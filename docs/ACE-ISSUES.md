@@ -136,6 +136,15 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Fix:** price each line of the purchase as a whole, by the item's value and the line's amount.
 - **Ease:** easy. `totalPrice` is also what `FinalizeBuyTransaction` takes from the character. Its other uses aren't checked.
 
+## 27. Being out of ammunition is said with another message
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, and in retail captures. Low priority.
+- **ACE:** sends `GameEventCommunicationTransientString` with "You are out of ammunition!", after the last shot (`Player_Missile.cs:255`) and on going into missile mode with none (`Player_Combat.cs:854`).
+- **Retail:** servers sent `WeenieError.YouAreOutOfAmmunition` (`0x3F8`), as in `02-06-2017/tunziSC_-_pkt_2017-1-25_1485402901_/pkt_2017-1-25_1485402901_log.pcap`. The client has the same words for it, and shows them as it shows the other message (acclient.c:415962, 422905).
+- **Impact:** none for a player. A program that reads the messages has to compare the text.
+- **Here:** `Combat` takes either.
+- **Fix and ease:** trivial: send `GameEventWeenieError` with it in both places.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

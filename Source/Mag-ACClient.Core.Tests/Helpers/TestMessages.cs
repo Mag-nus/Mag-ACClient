@@ -262,7 +262,7 @@ namespace Mag_ACClient.Core.Tests.Helpers
         public static byte[] ItemCreate(uint objectId, string name, uint containerId, uint wielderId = 0, EquipMask location = EquipMask.None,
             ushort stackSize = 0, ushort maxStackSize = 0, uint value = 0, ushort instance = 1, EquipMask validLocations = EquipMask.None,
             CombatUse combatUse = CombatUse.None, CoverageMask priority = 0, ItemType type = ItemType.Misc, Usable usable = Usable.Undef,
-            ItemType targetType = ItemType.None, uint classId = 1)
+            ItemType targetType = ItemType.None, uint classId = 1, AmmoType ammoType = AmmoType.None)
         {
             return Build(GameMessageOpcode.ObjectCreate, writer =>
             {
@@ -286,6 +286,9 @@ namespace Mag_ACClient.Core.Tests.Helpers
                 if (combatUse != CombatUse.None)
                     flags |= WeenieHeaderFlag.CombatUse;
 
+                if (ammoType != AmmoType.None)
+                    flags |= WeenieHeaderFlag.AmmoType;
+
                 if (usable != Usable.Undef)
                     flags |= WeenieHeaderFlag.Usable;
 
@@ -304,6 +307,9 @@ namespace Mag_ACClient.Core.Tests.Helpers
                 writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
                 writer.Write((uint)type);
                 writer.Write(0u);
+
+                if (ammoType != AmmoType.None)
+                    writer.Write((ushort)ammoType);
 
                 writer.Write(value);
 

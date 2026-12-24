@@ -1,7 +1,8 @@
 -- Hunts where the character stands: fights the monsters that come near, takes what is worth having from what it kills, heals
 -- itself, and keeps its spells up. It can also go to a vendor to sell what it took and restock, and come back.
 --
--- It is a sample to start from. Put your own names in the settings below. It fights in melee and heals with a healing kit.
+-- It is a sample to start from. Put your own names in the settings below. It fights with a melee weapon, which it walks up to a monster
+-- for, or with a bow or another missile weapon, which it shoots from where it stands. It heals with a healing kit.
 -- It doesn't rest: take the character to a place it can hold before you start it.
 --
 -- Run it with:
@@ -22,7 +23,8 @@
 
 local MONSTERS = { "*" }                -- what to fight
 local RANGE = 15                        -- meters: monsters further off than this are left alone
-local WEAPON = nil                      -- the weapon to fight with, such as "*Sword*". nil for the one in the hand at the start
+local WEAPON = nil                      -- the weapon to fight with, such as "*Sword*" or "Yumi". nil for the one in the hand at the start
+local AMMUNITION = nil                  -- what a bow shoots, such as "*Arrow", put on when there is none. nil for what is on at the start
 
 local HEAL_BELOW = 0.6                  -- heal when less than this part of the health is left
 local HEAL_WITH = "*Healing Kit*"
@@ -70,12 +72,19 @@ local function warn_once(text)
     end
 end
 
--- What the character has in its hand, or nil. A slot is where something is worn or held.
-local function in_hand()
+-- What the character wears or holds in one of these slots, or nil.
+local function in_slot(...)
     for _, item in ipairs(inventory.equipped()) do
-        if item.slot == "MeleeWeapon" or item.slot == "TwoHanded" or item.slot == "Held" then return item end
+        for _, slot in ipairs({ ... }) do
+            if item.slot == slot then return item end
+        end
     end
     return nil
+end
+
+-- What the character has in its hand, or nil.
+local function in_hand()
+    return in_slot("MeleeWeapon", "TwoHanded", "MissileWeapon", "Held")
 end
 
 -- Puts something in the character's hand, by name, if it isn't there yet.
@@ -189,8 +198,32 @@ local function pick_monster()
     return nil
 end
 
+-- Puts on more ammunition when there is none on. Returns whether the character has something to shoot.
+local function load_weapon()
+    -- A thrown weapon is its own ammunition, and then there is no name for any.
+    if not AMMUNITION or in_slot("MissileAmmo") then return true end
+
+    local item = inventory.find(AMMUNITION)
+    if not item then
+        warn_once("the character is out of " .. AMMUNITION)
+        return false
+    end
+
+    local ok, why = inventory.equip(item)
+    if not ok then warn_once("can't put on the " .. item.name .. ": " .. why) end
+    return ok
+end
+
 local function fight(monster)
-    if monster.distance > REACH then
+    local weapon = in_hand()
+    local shoots = weapon ~= nil and weapon.slot == "MissileWeapon"
+
+    if shoots and not load_weapon() then
+        leave_until[monster.id] = now() + 30
+        return
+    end
+
+    if not shoots and monster.distance > REACH then
         local ok, why = movement.go_to(monster, { within = 2, timeout = 20 })
         if not ok then
             log.debug("can't get to the " .. monster.name .. ": " .. why)
@@ -199,17 +232,22 @@ local function fight(monster)
         end
     end
 
-    if not be_in("melee") then
+    if not be_in(shoots and "missile" or "melee") then
         sleep(DRAW_TIME)
         return
     end
 
     -- This waits until the attack is over, which for a character that repeats its attacks is when the monster is dead.
     -- The timer below heals the character meanwhile.
-    local struck = combat.attack(monster)
+    -- The timeout is how long it may go on with no blow: a few shots are enough to know that a wall is in the way.
+    local struck, why, _, misses = combat.attack(monster, { timeout = shoots and 8 or 20 })
 
     if combat.health() == 0 then
         leave_until[monster.id] = now() + 60    -- dead. Its body still lies there
+    elseif why == "YouAreOutOfAmmunition" then
+        return                                  -- more is put on before the next shot
+    elseif not struck and misses > 0 then
+        leave_until[monster.id] = now() + 60    -- something is in the way of every shot
     elseif not struck then
         leave_until[monster.id] = now() + 3
     end
@@ -294,11 +332,13 @@ local function things_to_sell()
     return things
 end
 
--- How many of something the character carries. What doesn't stack has a stack of 0, and is one.
+-- How many of something the character has, in its packs or on it. What doesn't stack has a stack of 0, and is one.
 local function count(name)
     local total = 0
-    for _, item in ipairs(inventory.items()) do
-        if fits(item.name, { name }) then total = total + math.max(1, item.stack) end
+    for _, items in ipairs({ inventory.items(), inventory.equipped() }) do
+        for _, item in ipairs(items) do
+            if fits(item.name, { name }) then total = total + math.max(1, item.stack) end
+        end
     end
     return total
 end
@@ -439,6 +479,11 @@ if WEAPON then
 else
     local held = in_hand()
     if held and held.slot ~= "Held" then WEAPON = held.name end
+end
+
+if not AMMUNITION then
+    local worn = in_slot("MissileAmmo")
+    if worn then AMMUNITION = worn.name end
 end
 
 every(1, heal)

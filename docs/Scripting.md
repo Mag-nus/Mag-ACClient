@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, wearing, using and giving items, looting, buying and selling, examining, melee attacks, casting spells, watching the character's health and enchantments, answering the server's questions, and accepting a trade. It can't yet shoot, or open a trade or offer items in one. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, wearing, using and giving items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, answering the server's questions, and accepting a trade. It can't yet open a trade or offer items in one. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -181,7 +181,9 @@ end
 - **`equip` does what a double-click does in the retail client:**
   - Clothing and armor go on wherever they fit. If something worn is in the way, nothing is sent and the answer is `false, "You must remove your Leather Boots to wear that"`.
   - A weapon goes in the hand. What is in the way is put in the pack first, one request at a time: the weapon in the hand, a shield if the new weapon needs both hands, or ammunition of the wrong kind.
-  - Jewelry, shields and ammunition aren't done yet, and nor are stacks.
+  - Ammunition goes to its weapon: the whole stack, or as much as there is room for when the character has the same kind on. Another kind that is on goes to the pack first. Thrown weapons are added to those in the hand in the same way. The refusals are `"Cannot be used with Yumi"` and `"You cannot wield more Arrows"`.
+  - Nothing is put on from when an attack is sent until the server says its first blow is over.
+  - Jewelry and shields aren't done yet.
 
 **Corpses and chests**
 
@@ -358,19 +360,24 @@ end
 |---|---|
 | `combat.mode()` | The character's combat mode: `peace`, `melee`, `missile` or `magic` |
 | `combat.mode(name)` | Changes it. Returns `true`, or `false` and what the retail client says, such as "You can't enter missile mode while wielding the Mace" |
-| `combat.attack(creature, options)` | Attacks in melee and waits until the attack is over. Returns whether a blow was struck, the server's last word, and how many blows the server reported on, landed or evaded |
+| `combat.attack(creature, options)` | Attacks, in melee or missile mode, and waits until the attack is over. Returns whether a blow was struck, the server's last word, how many blows the server reported on, landed or evaded, and how many missiles hit something else, such as a wall |
 | `combat.health()` | How much of its health the creature last attacked has left, from 0 to 1, or `nil` if the server hasn't said |
 | `combat.kills()` | How many times the server has told the character it killed something, since it entered the world. The `kill` event says when |
 | `combat.cancel()` | Tells the server to stop the attack |
 
-- `options` may have `height` (`"high"`, `"medium"`, `"low"`; medium if not given), `power` (0 to 1; 0.5 if not given) and `timeout` (20 if not given): the seconds an attack may go on with no blow reported. A fight in which blows keep coming is left to go on.
+- `options` may have `height` (`"high"`, `"medium"`, `"low"`; medium if not given), `power` (0 to 1; 0.5 if not given; `accuracy` is the same thing by its name in missile mode) and `timeout` (20 if not given): the seconds an attack may go on with no blow reported. A fight in which blows keep coming is left to go on.
 - **One attack is usually one creature.** A character set to repeat its attacks (`character.option("AutoRepeatAttack")`), as a new one is, is kept attacking by the server until the creature is dead or out of reach: 1 to 31 blows in the runs below. ACE ends every attack with the error `ActionCancelled`, so that word alone doesn't mean it failed.
 - **A dead creature** has `combat.health()` at 0 when the attack ends. Its body stays a while and still looks like a creature, and an attack on it ends at once with no blow.
 - **`combat.kills()` can be more than the attacks made:** a weapon that sweeps kills creatures beside its target.
 - **Reach.** Within 4 m the server strikes without the character having to walk (ACE's `StickyDistance`). For a creature further off, the server has the character run to it. With the dat files it does, which hasn't been tried against a server. Without them the server waits: at the timeout the script tells it to stop and gets `false, "timed out"`.
 - A character not set to repeat strikes one blow, and the attack is over when the server says so.
-- Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s.
-- Missile attacks aren't done. A spell is cast with `cast`.
+- Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s. In missile mode there is no need to wait.
+- **With a bow, a crossbow, an atlatl or thrown weapons,** `combat.mode("missile")` and then `combat.attack` do what the retail client does when its player holds the attack key:
+  - The character stops. The attack is sent once it stands with its weapon drawn and loaded, and then for `accuracy` seconds more, the time the retail client's bar takes. If it isn't ready within 10 s, the answer is `false, "The character didn't get ready to shoot."`.
+  - The distance is the server's to judge. Too far is `false, "MissileOutOfRange"`.
+  - With nothing to shoot nothing is sent, and the answer is `false, "You are out of ammunition!"`. When the last arrow goes during an attack, the last word is `"YouAreOutOfAmmunition"`, and the server has taken the character out of combat: put on more with `inventory.equip`, and go into missile mode again.
+  - Shots that all hit a wall don't keep an attack going: at the timeout it is `false, "timed out"`, and the fourth value says how many did. An attack that times out, in melee too, first waits up to 3 s for the server to end it.
+- A spell is cast with `cast`.
 
 **Trading**
 
@@ -397,7 +404,7 @@ end
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
 - `loadtest.lua` loads `AutoRecharge.lua` with `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
-**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for its worth and to buy what it is to have, and comes back. What to fight, take, cast, sell and buy is at the top of the file. It needs the dat files.
+**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for its worth and to buy what it is to have, and comes back. What to fight, take, cast, sell and buy is at the top of the file. It needs the dat files.
 
 **`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, and `stay-in-world.lua` keeps a character in the world for a load test.
 
@@ -416,7 +423,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt use[p] item [on target]`, `usei`, `usel`, `use closestnpc` ... | `use(object)`, `use(object, target)`; `world.nearest("npc")` picks the target | Done |
 | `/mt give[p] item to target` | `give(item, target)`, with `*` in a name for a partial match | Done |
 | `/mt cast[p] spell [on target]` | `cast(spell, target)`, with `*` in a name for a partial match | Done |
-| `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within 4 m |
+| `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done: in melee for a creature within 4 m, and with missiles |
 | `/mt vendor ...` | `vendor.open`, `vendor.buy`, `vendor.sell` and `vendor.close` | Done |
 | `/mt fellow ...`, `/mt trade ...` | `trade.accept()` | Accepting a trade is done. The rest not yet |
 | `/mt face`, `/mt jump`, `/mt movement` | `movement.turn_to(degrees)`, `movement.jump(power)`, `movement.start(direction)` and `movement.stop`. `movement.face`, `go_to` and `follow` are this client's own | Done. Tried against a server: `start`, `stop` by a cast, and `go_to` |
@@ -465,13 +472,23 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **`hunt.lua`, with only its settings changed:** ten kills, 35 things taken, 1 km to the shopkeeper, 22 things sold for 30,694, the 12 that this vendor doesn't buy kept, one bought, and back to the hunt.
   - **What it showed was wrong, and is put right:** doorways that a search missed from some spots, and 1.5 m being nearer than a counter lets anybody come. Nine visits to those vendors after that all came off.
   - **Not tried there:** a sale taken in part, and a vendor with a currency of its own.
+- **Shooting against an ACE server, 2026-12-24,** one account, in the training academy:
+  - **Each kind of weapon** killed: a bow, a crossbow, an atlatl, a slingshot (which takes atlatl darts there) and thrown daggers, at 5 to 31 m. An attack took 1.4 to 3.4 s when the first shot killed.
+  - **Ammunition:** put on, added to what was on, put in the place of another kind, and refused for the wrong weapon.
+  - **Out of ammunition** several times, with arrows, and with daggers thrown to the last one. ACE says it again, and leaves missile mode again, a moment after a character without any goes into that mode, even if it has put some on since: put it on first.
+  - **A creature behind a wall** ended in `false, "timed out"` and a count of misses, and the next attack went out and killed. Before `combat.attack` waited for the server to end the first, the next came back at once as `ActionCancelled`.
+  - **Called off** before the shot, and begun while running: the character stopped first.
+  - **`hunt.lua` with a bow:** 22 kills in two runs, with arrows put on when they ran out.
+  - **Not tried there:** a target out of range.
 - **Not run against a server:** trading, the `death` and `trade` events, a locked chest, a corpse the character may not loot, and the macros. Two characters trading, a tinker and a death on ACE are still to try.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
+- **Shooting, against the scripted server:** `MissileTests` has a script shoot until its arrows are gone and put on more. It has the wait until the character is ready, a shot cancelled before it goes, a killing shot, one that hits a wall, one that lands after the attack is over, a character that stops first, and ammunition and thrown weapons put on, added to and put away.
+- **Shooting against retail captures:** in 201 captures, 9,286 missile attacks are ones the client would send, and are rebuilt byte for byte. 12 more were on something the server had just taken away. 31 went out while the last the server had said of the character was something else than standing ready. All 1,054 weapons and stacks of ammunition wielded, and 2 added to, are what `equip` does. `RetailMissileTests` does the same for two captures, or for a folder. The attacks were all with bows and crossbows, so **thrown weapons, slings and atlatls are by the decompilation only.**
 - **Giving and casting, against the scripted server:** `GiveTests` and `SpellcastingTests` have a script give a stack, part of one and a single item, and cast on itself, on a creature, on an item and without a target, and compare what is sent byte for byte. They have each refusal, the server's reasons as retail servers sent them and as ACE does, a second cast refused as too busy while the first goes on, and a walking character that stops first.
 - **Casts against retail captures:** the client was asked about each of 124,350 casts in 339 captures. It would send 124,129 as retail did, on the same target. It would decline 175 of a spell the character didn't know, which the server refused too, and 46 on something the server had taken away up to 17 ms before. `RetailCastTests` does the same for three captures, or for a folder. Every caster in them had a focus or the augmentation, so **the components of a character without one are by the decompilation only.**
 - **Gives against retail captures:** 2,578 gives in 169 captures all pass the client's checks but two, in which the player gave an NPC the character itself. All but two offered the whole stack.
-- **Looting and hunting, against the scripted server:** `ContainerTests` has a script open a corpse, take a stack and a sword, and close it, and has the ways a container isn't opened, closes or is left. `HuntingScriptTests` runs `hunt.lua` as it is, from its first spell through a fight and a healing kit to a looted corpse and its death, and on a trip to a vendor and back.
+- **Looting and hunting, against the scripted server:** `ContainerTests` has a script open a corpse, take a stack and a sword, and close it, and has the ways a container isn't opened, closes or is left. `HuntingScriptTests` runs `hunt.lua` as it is, from its first spell through a fight and a healing kit to a looted corpse and its death, with a bow until its arrows are gone and it puts on more, and on a trip to a vendor and back.
 - **Buying and selling, against the scripted server:** `ShopTests` has a script open a shop, buy, and sell two things at once, and compares what is sent byte for byte. It has the refusals, the server's answers in either order, a sale taken in part, a vendor's own currency, and the ways a shop closes.
 - **Buying and selling against retail captures:** 627 purchases and 234 sales in 488 captures are rebuilt byte for byte. All 749 whose price can be checked cost or paid what the client works out. The server refused 19, all or in part. The client wouldn't have asked for four, of things that the vendor doesn't buy, and the server took none of those things. `RetailShopTests` does the same for one capture, or for a folder.
 - **Against 197 retail captures:**
@@ -495,10 +512,11 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - Selling part of a stack: the retail client splits it first. Listing what is in a pack that is sold: its player may drop a full one on the shop.
 - Ways through portals, and a way planned over the whole map. Unlocking a door.
 - What is marked "not yet" above: fellowships, and the rest of trading: opening a trade, offering items, declining.
-- Missile attacks. The spells that a wand or another item casts when it is used.
+- The spells that a wand or another item casts when it is used.
+- The time the retail client's power bar takes before a melee attack, and its stop. Ours goes out at once.
 - A list of the spells the character knows, and a spell's name from its number.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
-- Equipping jewelry, shields, ammunition and stacks; the retail client's "Cannot hold while in combat" refusal.
+- Equipping jewelry and shields; the retail client's "Cannot hold while in combat" refusal.
 - An event for a blow struck. A script has the count, from `combat.attack`.
 - Attributes and skills with the enchantments on them.
 - Events for objects appearing and leaving, and for the character's own changes.

@@ -24,9 +24,6 @@ namespace Mag_ACClient.Core
     {
         private static readonly TaskCreationOptions async = TaskCreationOptions.RunContinuationsAsynchronously;
 
-        // The places a weapon is held: melee, missile, held and two-handed. retail: CInvSlotModule's weaponReadySlot
-        private const EquipMask WeaponSlot = (EquipMask)0x3500000;
-
         // Clothing, armor and a cloak, which are worn in layers. retail: CPlayerSystem::AutoWearIsLegal
         private const EquipMask WornInLayers = (EquipMask)0x8007FFF;
 
@@ -125,14 +122,18 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Wears or wields an item the character carries, as the retail client does when its player uses the item.
         /// Clothing and armor go on wherever they fit, unless something worn is in the way.
-        /// A weapon goes in the hand: what is in the way of it, a weapon or a shield or ammunition of another kind, is put in the pack first, one
-        /// request at a time.
-        /// Jewelry, shields and ammunition aren't done yet, and nor are stacks, which the retail client merges or splits.
+        /// A weapon goes in the hand, and ammunition to its weapon: what is in the way is put in the packs first, one request at a time.
+        /// More of what is there already is added to that stack, as much as there is room for.
+        /// Jewelry and shields aren't done yet.
         /// retail: ItemHolder::DetermineUseResult, CPlayerSystem::AutoWear, CPlayerSystem::AutoWield
         /// </summary>
         public async Task<EquipResult> EquipAsync(uint itemId)
         {
             var playerId = session.CharacterId;
+
+            // retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
+            if (combat.IsAttackInProgress)
+                return EquipResult.Declined("You cannot move or use an item while attacking");
 
             for (var round = 0; ; round++)
             {
@@ -165,21 +166,24 @@ namespace Mag_ACClient.Core
                     return EquipResult.From(await WieldAsync(itemId, valid).ConfigureAwait(false));
                 }
 
-                var hand = valid & WeaponSlot;
-                if (hand == 0)
-                    return EquipResult.Declined($"This client doesn't wield the {item.Name} yet: only weapons that go in the hand.");
+                var step = WieldRules.GetNextStep(item, wielded, trade.GetOwnItems());
 
-                var blocker = FindBlocker(item, wielded);
-                if (blocker == null)
-                    return EquipResult.From(await WieldAsync(itemId, hand).ConfigureAwait(false));
+                if (step.Problem != null)
+                    return EquipResult.Declined(step.Problem);
+
+                if (step.Stack != null)
+                    return EquipResult.From(await RequestAsync(itemId, new GameActionStackableMerge(itemId, step.Stack.Id, WieldRules.GetAmountToAdd(step.Stack, item))).ConfigureAwait(false));
+
+                if (step.Blocker == null)
+                    return EquipResult.From(await WieldAsync(itemId, step.Location).ConfigureAwait(false));
 
                 if (round >= MostUnblocking)
-                    return EquipResult.Declined($"The {blocker.Name} is still in the way of the {item.Name}.");
+                    return EquipResult.Declined($"The {step.Blocker.Name} is still in the way of the {item.Name}.");
 
                 // retail: "Moving %s to your backpack", and the wielding is tried again when the server has moved it.
-                var moved = await PutInContainerAsync(blocker.Id, playerId).ConfigureAwait(false);
+                var moved = await PickUpAsync(step.Blocker.Id).ConfigureAwait(false);
                 if (moved.Outcome != InventoryOutcome.Moved)
-                    return EquipResult.From(moved);
+                    return moved;
             }
         }
 
@@ -195,41 +199,6 @@ namespace Mag_ACClient.Core
                 return EquipResult.Declined("The character isn't wearing or wielding that.");
 
             return await PickUpAsync(itemId).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// What the character wields that has to come off before a weapon can go in its hand, or null.
-        /// retail: CPlayerSystem::AutoWield, ACCWeenieObject::BlocksUseOfShield
-        /// </summary>
-        private static KnownObject FindBlocker(KnownObject weapon, List<KnownObject> wielded)
-        {
-            KnownObject shield = null;
-            KnownObject ammunition = null;
-
-            foreach (var worn in wielded)
-            {
-                if ((worn.WieldLocation & WeaponSlot) != 0)
-                    return worn;
-
-                if ((worn.WieldLocation & EquipMask.Shield) != 0)
-                    shield = worn;
-                else if ((worn.WieldLocation & EquipMask.MissileAmmo) != 0)
-                    ammunition = worn;
-            }
-
-            var ammoType = weapon.Weenie.AmmoType ?? AmmoType.None;
-
-            // A launcher that takes ammunition, a two-handed weapon and a caster leave no hand for a shield.
-            var needsBothHands = weapon.Weenie.CombatUse == CombatUse.Missile && ammoType != AmmoType.None || weapon.Weenie.CombatUse == CombatUse.TwoHanded ||
-                (weapon.Weenie.Type & ItemType.Caster) != 0;
-
-            if (shield != null && needsBothHands)
-                return shield;
-
-            if (ammunition != null && ammoType != AmmoType.None && (ammunition.Weenie.AmmoType ?? AmmoType.None) != ammoType)
-                return ammunition;
-
-            return null;
         }
 
         /// <summary>

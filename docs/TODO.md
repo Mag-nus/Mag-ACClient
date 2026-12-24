@@ -64,7 +64,9 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Run against an ACE server: a locked chest, and a corpse the character may not loot.
 - [x] Scripts: vendors (`vendor.open`, `buy`, `sell`), several handlers for an event, and a trip to sell and restock in `scripts/hunting/hunt.lua`.
 - [x] Run against an ACE server: a vendor, a long `go_to` to a place, and `hunt.lua`'s trip.
-- [ ] Scripts: missile attacks, fellowship, and the rest of trading (opening a trade, offering, declining), each from the retail client.
+- [x] Scripts: missile attacks, and putting on ammunition.
+- [x] Run against an ACE server: missile attacks, and `hunt.lua` with a bow (2026-12-24).
+- [ ] Scripts: fellowship, and the rest of trading (opening a trade, offering, declining), each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
@@ -121,12 +123,13 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Containers: hooks and a house's storage, and unlocking a chest.
 - [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
 - [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading.
-- [ ] Items: refuse a drop, a wield and a move between packs while an attack is beginning, as the retail client does and as picking up, giving and `ItemUse` do ("You cannot move or use an item while attacking").
+- [ ] Items: refuse a drop and a move between packs while an attack is beginning, as the retail client does and as picking up, giving, equipping and `ItemUse` do ("You cannot move or use an item while attacking").
 - [x] Items: give, the whole stack or part of it (`Inventory.GiveAsync`).
 - [ ] Items: split stacks, and merge two the character carries. What it picks up is merged.
-- [x] Combat: melee attacks (`GameClient.Combat`).
+- [x] Combat: melee and missile attacks (`GameClient.Combat`).
+- [ ] Combat: before a melee attack, stop the character and wait until it is ready and the power bar has filled, as the retail client does and as our missile attacks do.
 - [x] Spellcasting (`GameClient.Spellcasting`).
-- [ ] Missile attacks, and the spells a wand casts when it is used.
+- [ ] The spells a wand casts when it is used.
 
 ## Rendering and UI
 

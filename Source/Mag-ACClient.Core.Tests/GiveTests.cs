@@ -27,6 +27,7 @@ namespace Mag_ACClient.Core.Tests
         private const uint Letter = 0x80000021;
         private const uint Mace = 0x80000022;
         private const uint Crier = 0x70000050;
+        private const uint Olthoi = 0x70000040;
         private const uint Bob = 0x50000060;
         private const uint Shopkeeper = 0x70000052;
         private const uint Chest = 0x70000053;
@@ -169,8 +170,11 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual(EquipResult.Declined("You are trading the Letter, it cannot be dropped"), await client.Inventory.GiveAsync(Letter, Crier).WaitAsync(timeout));
 
                 // An attack the server hasn't yet said is done.
+                await server.SendAsync(TestMessages.ObjectCreate(Olthoi, TestWorld.Here, new Vector3(2, 1, 1), Quaternion.Identity, new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1),
+                    "Olthoi Soldier", ItemType.Creature, ObjectDescriptionFlag.Attackable), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Olthoi), "the creature");
                 Assert.IsNull(client.Combat.SetMode(CombatMode.Melee));
-                var attacking = client.Combat.AttackAsync(Crier);
+                var attacking = client.Combat.AttackAsync(Olthoi);
                 await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout);
                 Assert.AreEqual(EquipResult.Declined("You cannot move or use an item while attacking"), await client.Inventory.GiveAsync(Notes, Crier).WaitAsync(timeout));
 

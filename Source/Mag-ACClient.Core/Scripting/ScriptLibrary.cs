@@ -31,6 +31,9 @@ namespace Mag_ACClient.Core.Scripting
         // How long an attack may go on with no blow reported before the script takes it to be over, unless the script says.
         private const double DefaultAttackTimeout = 20;
 
+        // A server ends a cancelled attack with the shot or the blow that is under way: on ACE that takes up to about two seconds.
+        private static readonly TimeSpan attackEndTimeout = TimeSpan.FromSeconds(3);
+
         // How long the server has to answer a use before the script stops waiting, unless the script says.
         private const double DefaultUseTimeout = 10;
 
@@ -1408,8 +1411,9 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// combat.attack(target, options) attacks a creature in melee and waits until the attack is over.
-        /// It returns whether a blow was struck, the server's last word, and how many blows the server reported on, landed or evaded.
+        /// combat.attack(target, options) attacks a creature, in melee or missile mode, and waits until the attack is over.
+        /// It returns whether a blow was struck, the server's last word, how many blows the server reported on, landed or evaded, and how many
+        /// missiles hit something else.
         /// The timeout is how long the attack may go on with no blow reported: a fight that is going on is left to go on.
         /// </summary>
         private async ValueTask<int> CombatAttack(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -1428,8 +1432,12 @@ namespace Mag_ACClient.Core.Scripting
                         throw Bad(context, 1, "combat.attack", "height as 'high', 'medium' or 'low'");
                 }
 
-                if (options["power"].Type != LuaValueType.Nil && (!options["power"].TryRead(out power) || !(power >= 0 && power <= 1)))
-                    throw Bad(context, 1, "combat.attack", "power as a number from 0 to 1");
+                // The same bar has either name, by the mode the character is in.
+                foreach (var bar in new[] { "power", "accuracy" })
+                {
+                    if (options[bar].Type != LuaValueType.Nil && (!options[bar].TryRead(out power) || !(power >= 0 && power <= 1)))
+                        throw Bad(context, 1, "combat.attack", bar + " as a number from 0 to 1");
+                }
 
                 if (options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
                     throw Bad(context, 1, "combat.attack", "timeout as a number of seconds");
@@ -1458,13 +1466,13 @@ namespace Mag_ACClient.Core.Scripting
                         switch (result.Outcome)
                         {
                             case AttackOutcome.Busy:
-                                return context.Return(false, "busy: the last attack isn't over yet", 0);
+                                return context.Return([false, "busy: the last attack isn't over yet", 0, 0]);
 
                             case AttackOutcome.Declined:
-                                return context.Return(false, result.Message, 0);
+                                return context.Return([false, result.Message, 0, 0]);
 
                             default:
-                                return context.Return(result.Blows > 0, result.Error.ToString(), result.Blows);
+                                return context.Return([result.Blows > 0, result.Error.ToString(), result.Blows, result.Misses]);
                         }
                     }
                     catch (TimeoutException)
@@ -1477,10 +1485,8 @@ namespace Mag_ACClient.Core.Scripting
                             continue;
                         }
 
-                        // As a player who has had enough does: tell the server to stop, and stop waiting for it.
-                        client.Combat.CancelAttack();
-                        client.Combat.AbandonAttack();
-                        return context.Return(blows > 0, "timed out", blows);
+                        var stopped = await StopAttackAsync(attack).ConfigureAwait(false);
+                        return context.Return([stopped.Blows > 0, "timed out", stopped.Blows, stopped.Misses]);
                     }
                 }
             }
@@ -1490,6 +1496,25 @@ namespace Mag_ACClient.Core.Scripting
                 client.Combat.CancelAttack();
                 client.Combat.AbandonAttack();
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Tells the server to stop an attack, as a player who has had enough does, and gives it a moment to say that it has.
+        /// Its answer would otherwise be taken for the end of the next attack.
+        /// </summary>
+        private async ValueTask<AttackResult> StopAttackAsync(Task<AttackResult> attack)
+        {
+            client.Combat.CancelAttack();
+
+            try
+            {
+                return await script.WaitOutOfTurnAsync(token => attack.WaitAsync(attackEndTimeout, timeProvider, token)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                client.Combat.AbandonAttack();
+                return await attack.ConfigureAwait(false);
             }
         }
 

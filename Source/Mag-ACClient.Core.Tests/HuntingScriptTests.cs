@@ -35,12 +35,19 @@ namespace Mag_ACClient.Core.Tests
         private const uint Kit = 0x80000070;
         private const uint Wand = 0x80000071;
         private const uint Sword = 0x80000072;
+        private const uint Bow = 0x80000073;
+        private const uint MoreArrows = 0x80000074;
+        private const uint WornArrows = 0x80000075;
+        private const uint Drudge = 0x70000051;
         private const uint Shopkeeper = 0x70000060;
         private const uint StockedKit = 0x80000090;
         private const uint Gem = 0x80000062;
         private const uint Shell = 0x80000063;
 
         private const ushort StrengthSelf = 2;
+
+        private const ushort Ready = 0x03;
+        private const ushort AimLevel = 0x1E;
 
         private static readonly TimeSpan timeout = TestWorld.Timeout;
 
@@ -152,6 +159,69 @@ namespace Mag_ACClient.Core.Tests
                 await script.Completion.WaitAsync(timeout);
                 Assert.IsTrue(script.HasLoggedOut);
 
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task Hunt_ShootsFromWhereItStands_AndPutsOnMoreArrows()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await EnterAsync(server, client);
+                await SetHealthAsync(server, client, 90);
+
+                await server.SendAsync(TestMessages.ItemCreate(Bow, "Yumi", 0, Character, EquipMask.MissileWeapon, validLocations: EquipMask.MissileWeapon,
+                    combatUse: CombatUse.Missile, ammoType: AmmoType.Arrow), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(WornArrows, "Arrow", 0, Character, EquipMask.MissileAmmo, stackSize: 1, maxStackSize: 250,
+                    validLocations: EquipMask.MissileAmmo, combatUse: CombatUse.Ammo, ammoType: AmmoType.Arrow), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(MoreArrows, "Arrow", Character, stackSize: 250, maxStackSize: 250,
+                    validLocations: EquipMask.MissileAmmo, combatUse: CombatUse.Ammo, ammoType: AmmoType.Arrow), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ObjectCreate(Drudge, TestWorld.Here, TestWorld.OnTheLand + Vector3.UnitX * 10, Quaternion.Identity,
+                    new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1), "Drudge Prowler", ItemType.Creature, ObjectDescriptionFlag.Attackable), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Drudge), "the bow, the arrows and the drudge");
+
+                var log = new NamedLog();
+                var script = Start(client, log, File.ReadAllText(FindScript()).Replace("local MONSTERS = { \"*\" }", "local MONSTERS = { 'Drudge*' }").Replace("local DRAW_TIME = 2", "local DRAW_TIME = 0.1"));
+
+                Assert.AreEqual("04000000", await ReceiveAsync(server, GameActionType.ChangeCombatMode));
+                await MoveAsync(server, 5, Ready);
+                Assert.AreEqual("51000070" + "02000000" + "0000003F", await ReceiveAsync(server, GameActionType.TargetedMissileAttack));
+                Assert.IsTrue(client.Motion.Position.Value.Distance(new WorldPosition(TestWorld.Here, TestWorld.OnTheLand, Quaternion.Identity)) < 0.1f, "It walked.");
+
+                // That was the last arrow of those it had on, as the retail server says it.
+                await MoveAsync(server, 6, AimLevel);
+                await server.SendAsync(TestMessages.ItemRemoved(WornArrows));
+                await server.SendAsync(TestMessages.BlowLanded(Character, stamp++, "Drudge Prowler", 20));
+                await SendEventAsync(server, GameEventType.WeenieError, writer => writer.Write((uint)WeenieError.YouAreOutOfAmmunition));
+                await server.SendAsync(TestMessages.PrivateUpdate((uint)GameMessageOpcode.PrivateUpdatePropertyInt, (byte)stamp, (uint)PropertyInt.CombatMode, writer => writer.Write((int)CombatMode.NonCombat)));
+                await MoveAsync(server, 7, Ready);
+                await SendEventAsync(server, GameEventType.AttackDone, writer => writer.Write(0u));
+
+                Assert.AreEqual("74000080" + "00008000", await ReceiveAsync(server, GameActionType.GetAndWieldItem));
+                await server.SendAsync(TestMessages.ItemWielded(Character, stamp++, MoreArrows, EquipMask.MissileAmmo));
+                Assert.AreEqual("04000000", await ReceiveAsync(server, GameActionType.ChangeCombatMode));
+                Assert.AreEqual("51000070", (await ReceiveAsync(server, GameActionType.TargetedMissileAttack)).Substring(0, 8));
+
+                await MoveAsync(server, 8, AimLevel);
+                await SendEventAsync(server, GameEventType.UpdateHealth, writer =>
+                {
+                    writer.Write(Drudge);
+                    writer.Write(0f);
+                });
+                await SendEventAsync(server, GameEventType.KillerNotification, writer => writer.WriteString16L("You killed Drudge Prowler!"));
+                await SendEventAsync(server, GameEventType.AttackDone, writer => writer.Write((uint)WeenieError.ActionCancelled));
+
+                // It leaves the dead one alone.
+                await WorldScript.WaitForAsync(() => !client.Combat.IsAttackPending && Printed(log).Length > 0, "the attack to be over");
+                await Task.Delay(500);
+                Assert.IsFalse(client.Combat.IsAttackPending);
+                Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
+                CollectionAssert.AreEqual(new[] { "You killed Drudge Prowler!" }, Printed(log), string.Join("\n", log.Entries));
+                Assert.IsFalse(log.Entries.Any(entry => entry.Contains("Warning")), string.Join("\n", log.Entries));
+
+                await script.DisposeAsync();
                 await client.DisposeAsync();
             }
         }
@@ -428,6 +498,14 @@ namespace Mag_ACClient.Core.Tests
         private Task SendEventAsync(ScriptedServer server, GameEventType type, Action<BinaryWriter> write)
         {
             return server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, type, write));
+        }
+
+        /// <summary>
+        /// The server has the character take up a motion, with its bow in hand.
+        /// </summary>
+        private static Task MoveAsync(ScriptedServer server, ushort sequence, ushort forwardCommand)
+        {
+            return server.SendAsync(TestMessages.Motion(Character, 100, sequence, sequence, 0x3F, forwardCommand), GameMessageGroup.SmartboxQueue);
         }
 
         private static string FindScript()
