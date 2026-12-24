@@ -84,22 +84,6 @@ namespace Mag_ACClient.UI
             }
         }
 
-        public void UpdateVitae(float multiplier, int deathLevel, int characterLevel, long vitaeCpPool, bool isInitialSync = false)
-        {
-            var prevMult = VitaeMultiplier;
-            VitaeMultiplier = Math.Clamp(multiplier, 0f, 1f);
-            var (penalty, _, text) = CombatMessageFormatter.FormatVitaePanel(VitaeMultiplier, deathLevel, characterLevel, vitaeCpPool);
-            VitaePenaltyPercent = penalty;
-            VitaePanelText = text;
-
-            // Retail gmVitaeUI::RecvNotice_VitaeChanged auto-opens the Vitae panel only on mid-session worsening, never on initial login sync.
-            if (!isInitialSync && VitaeMultiplier < prevMult - 0.0001f && (!ShowPanelsDock || ActiveTab != HudPanelTab.Vitae))
-            {
-                SelectTab(HudPanelTab.Vitae);
-                ShowPanelsDock = true;
-            }
-        }
-
         private void UpdateDesiredPowerFromSlider()
         {
             if (combatDesiredPowerEl == null || combatDesiredPowerEl.Bounds.Width <= 0)

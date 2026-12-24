@@ -251,45 +251,6 @@ namespace Mag_ACClient.UI
             SpellCastRequested?.Invoke(SelectedSpellBarSpellId);
         }
 
-        private void BindIndicatorPanelCloseButton(UiElement page)
-        {
-            var closeBtn = page?.FindById(0x100000FCu);
-            if (closeBtn == null)
-                return;
-            if (closeBtn.ImageTextureId == 0)
-            {
-                closeBtn.ImageTextureId = 0x06001283u;
-                closeBtn.StateImages[UiElement.StateNormal] = 0x06001283u;
-                closeBtn.StateImages[UiElement.StatePressed] = 0x06001282u;
-            }
-            closeBtn.Clicked = _ => CloseDockOrRestorePrevious();
-        }
-
-        private void ToggleIndicatorPanel(HudPanelTab tab)
-        {
-            if (ShowPanelsDock && ActiveTab == tab)
-                CloseDockOrRestorePrevious();
-            else
-            {
-                SelectTab(tab);
-                ShowPanelsDock = true;
-                if (tab == HudPanelTab.LinkStatus)
-                    RequestLinkPingNow();
-            }
-        }
-
-        /// <summary>
-        /// The link status panel pings again five seconds after an answer.
-        /// </summary>
-        public void OnPingAnswered() => linkPingAnswered = true;
-
-        private void RequestLinkPingNow()
-        {
-            lastLinkPingRequestSeconds = hudElapsedSeconds;
-            linkPingAnswered = false;
-            PingRequested?.Invoke();
-        }
-
         private void BindSpellbookFilterButton(UiElement panel, uint elementId, SpellBookFilterOptions bit, string tooltip)
         {
             var btn = panel.FindById(elementId);
@@ -621,29 +582,6 @@ namespace Mag_ACClient.UI
             SyncBarberModal();
         }
 
-        private static void SyncEffectsInfoText(UiElement infoEl, List<HudEnchantmentEntry> list, uint selectedId)
-        {
-            if (infoEl == null)
-                return;
-
-            if (list.Count == 0)
-            {
-                infoEl.Text = "NO SPELLS";
-                return;
-            }
-
-            var selected = selectedId != 0 ? list.Find(e => e.SpellId == selectedId) : null;
-            if (selected == null)
-            {
-                infoEl.Text = "SELECT A SPELL";
-                return;
-            }
-
-            infoEl.Text = string.IsNullOrEmpty(selected.Description)
-                ? selected.Name
-                : $"{selected.Name}\n\n{selected.Description}";
-        }
-
         private void HandleSpellClick(HudSpellDragPayload clicked)
         {
             if (clicked.FromSpellbar)
@@ -864,48 +802,6 @@ namespace Mag_ACClient.UI
                 if (!clipped.IsEmpty)
                     visibleSpellbarSlots.Add((null, clipped, spellId, i));
                 x += Step;
-            }
-        }
-
-        private void DrawEffectsList(List<HudEnchantmentEntry> entries, bool isBeneficial, UiElement el, UiDrawList list, UiRect clip)
-        {
-            var scrollEl = isBeneficial ? buffsScrollEl : debuffsScrollEl;
-            var scroll = isBeneficial ? buffsScroll : debuffsScroll;
-            const int RowH = 22;
-            SyncScroll(scroll, scrollEl, entries.Count * RowH, RowH, el.Bounds.Height);
-
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null || entries.Count == 0)
-                return;
-
-            var selectedId = isBeneficial ? selectedBuffSpellId : selectedDebuffSpellId;
-            var y = el.Bounds.Y - scroll.Offset % RowH;
-            for (var i = scroll.Offset / RowH; i < entries.Count && y < el.Bounds.Bottom; i++)
-            {
-                var eff = entries[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                var selected = selectedId == eff.SpellId;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
-
-                var effIconId = ResolveSpellIcon(eff.SpellId, eff.IconId);
-                if (effIconId != 0)
-                    list.AddImage(effIconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-
-                var durText = SpellFormulaResolver.FormatEnchantmentDuration(eff.RemainingSeconds, ShowSpellDurations);
-                var durW = string.IsNullOrEmpty(durText) ? 0 : Math.Max(42, font.Measure(durText, 72, oneLine: true).Width + 4);
-                var nameW = Math.Max(20, rowRect.Width - 28 - durW);
-                var nameColor = selected
-                    ? new UiColor(255, 240, 175, 255)
-                    : isBeneficial ? new UiColor(210, 245, 215, 255) : new UiColor(255, 185, 185, 255);
-                font.EmitText(list, eff.Name, rowRect.X + 26, y + 3, nameW, nameColor, UiColor.Black, clip, oneLine: true);
-                if (!string.IsNullOrEmpty(durText))
-                    font.EmitText(list, durText, rowRect.Right - durW, y + 3, durW - 2, new UiColor(235, 220, 165, 255), UiColor.Black, clip, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleEffectRows.Add((clipped, eff.SpellId, isBeneficial));
-                y += RowH;
             }
         }
     }

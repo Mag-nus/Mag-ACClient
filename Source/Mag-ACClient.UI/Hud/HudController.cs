@@ -180,32 +180,6 @@ namespace Mag_ACClient.UI
         private const uint PowerBarStateAdvMelee = 0x10000043u;
         private const uint PowerBarStateAdvOther = 0x10000044u;
 
-        // Retail Indicators (<INDI> 0x10000611), Effects panels (0x10000184/185), & Vitae panel (0x1000018A -> 0x100001C3).
-        private const uint IndicatorsRootId = 0x10000611u;
-        private const uint MiniGameLampId = 0x100000F3u;
-        private const uint VitaeLampId = 0x100000F4u;
-        private const uint BuffsLampId = 0x100000F5u;
-        private const uint DebuffsLampId = 0x100000F6u;
-        private const uint BurdenLampId = 0x100000F7u;
-        private const uint LinkLampId = 0x100000F8u;
-        private const uint IndicatorsLogoutBtnId = 0x100000FAu;
-        private const uint BurdenStateUnder = 0x0Eu;
-        private const uint BurdenStateOver = 0x0Fu;
-        private const uint BurdenStateWayOver = 0x10u;
-        private const uint LinkStateGood = 0x11u;
-        private const uint LinkStateYellow = 0x12u;
-        private const uint LinkStateWarn = 0x13u;
-        private const uint LinkStateDead = 0x14u;
-        private const uint PanelsBuffsSlotId = 0x10000184u;
-        private const uint PanelsDebuffsSlotId = 0x10000185u;
-        private const uint EffectsListBoxId = 0x10000123u;
-        private const uint EffectsListScrollId = 0x10000124u;
-        private const uint EffectsInfoTextId = 0x10000126u;
-        private const uint PanelsVitaeSlotId = 0x1000018Au;
-        private const uint VitaeMainTextId = 0x100001C3u;
-        private const uint PanelsLinkStatusSlotId = 0x10000187u;
-        private const uint LinkStatusMainTextId = 0x10000169u;
-
         // Retail Spellbook (0x100002AC), SpellComponent (0x10000464), and SpellcastingPanel (0x10000061 -> 0x100000A2) ElementIds.
         private const uint SpellbookListId = 0x10000295u;
         private const uint SpellbookScrollId = 0x10000296u;
@@ -645,8 +619,6 @@ namespace Mag_ACClient.UI
         private readonly List<uint>[] spellBars = CreateEmptySpellBars();
         private readonly uint[] selectedSpellPerTab = new uint[8];
         private readonly bool[] endowmentSelectedPerTab = new bool[8];
-        private readonly List<HudEnchantmentEntry> beneficialEnchantments = new List<HudEnchantmentEntry>();
-        private readonly List<HudEnchantmentEntry> harmfulEnchantments = new List<HudEnchantmentEntry>();
         private readonly List<(UiRect Rect, uint SpellId)> visibleSpellbookRows = new List<(UiRect, uint)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiElement, UiRect, uint, int)>();
         private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect DesiredRect, UiRect PlusRect, uint Wcid, int CurrentDesired, uint SampleObjectId)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, UiRect, uint, int, uint)>();
@@ -712,22 +684,6 @@ namespace Mag_ACClient.UI
         private UiElement powerBarMeterEl;
         private UiElement powerBarTextEl;
         private UiElement powerBarRecklessnessEl;
-
-        private UiElement indicatorsPanel;
-        private UiElement linkLampEl;
-        private UiElement buffsLampEl;
-        private UiElement debuffsLampEl;
-        private UiElement vitaeLampEl;
-        private UiElement burdenLampEl;
-        private UiElement miniGameLampEl;
-        private UiElement vitaeTextEl;
-        private UiElement linkStatusTextEl;
-        private UiElement buffsListEl;
-        private UiElement buffsScrollEl;
-        private UiElement buffsInfoEl;
-        private UiElement debuffsListEl;
-        private UiElement debuffsScrollEl;
-        private UiElement debuffsInfoEl;
 
         private UiElement spellbookPanelEl;
         private UiElement spellbookListEl;
@@ -1050,7 +1006,6 @@ namespace Mag_ACClient.UI
         private readonly ScrollbarDrag hudScrollbarDrag = new ScrollbarDrag();
         private uint nextFloatyFrontOrder = 100u;
         private double lastLinkPingRequestSeconds = -1000.0;
-        private bool linkPingAnswered;
         private UiElement hudRepeatElement;
         private Action hudRepeatAction;
         private double hudRepeatElapsed;
@@ -1075,10 +1030,6 @@ namespace Mag_ACClient.UI
         private readonly ScrollState componentScroll = new ScrollState();
         private readonly ScrollState spellbarScroll = new ScrollState();
         private HudEndowmentInfo? currentEndowment;
-        private readonly ScrollState buffsScroll = new ScrollState();
-        private readonly ScrollState debuffsScroll = new ScrollState();
-        private uint selectedBuffSpellId;
-        private uint selectedDebuffSpellId;
         private double lastSpellbookClickTime = -10.0;
         private uint lastSpellbookClickSpellId;
         private double lastSpellbarClickTime = -10.0;
@@ -1137,11 +1088,6 @@ namespace Mag_ACClient.UI
         public float DefaultTooltipDelay { get; set; } = 0.25f;
         public string WorldHoverTooltip { get; set; }
         public bool LocalEchoSubmittedChat { get; set; } = true;
-        public float? LinkRoundTripMs { get; set; }
-        public float LinkPacketLoss { get; set; }
-        public long LinkDatagramsSent { get; set; }
-        public long LinkDatagramsReceived { get; set; }
-        public long LinkPacketsResent { get; set; }
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
         public string ActiveTooltipText { get; private set; }
         private readonly RetailTooltip tooltip = new RetailTooltip();
@@ -1234,15 +1180,12 @@ namespace Mag_ACClient.UI
                 ReconcileSpellbarSelection();
             }
         }
-        public bool ShowSpellDurations { get; set; } = true;
         public bool MiniGameActive { get; set; }
-        public double SecondsSinceLastServerPacket { get; set; }
         public bool IsDraggingSpell => activeSpellDrag.HasValue;
         public Action<string> ChatSubmitted { get; set; }
         public Action<string> TalkFocusSquelchToggled { get; set; }
         public HudChatTalkFocus ActiveTalkFocus { get; private set; } = HudChatTalkFocus.Say;
         public bool IsPlayerOlthoi { get; set; }
-        public Action PingRequested { get; set; }
         public int? MissileAmmoCount { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<HudItemEntry> ItemRightClicked { get; set; }
@@ -1325,9 +1268,6 @@ namespace Mag_ACClient.UI
         public AttackHeight SelectedAttackHeight { get; set; } = AttackHeight.Medium;
         public float DesiredAttackPower { get; set; } = 0.5f;
         public HudPowerBarMode ActivePowerBarMode => activePowerBarMode;
-        public float VitaeMultiplier { get; set; } = 1f;
-        public int VitaePenaltyPercent { get; private set; }
-        public string VitaePanelText { get; private set; } = "Your Vitae, or life force, is at full strength.";
         public ChatManager Chat { get; } = new ChatManager();
         public IReadOnlyList<(string Text, UiColor Color)> ChatLines => Chat.Tabs[0].Lines.ConvertAll(entry => (entry.Text, entry.Color));
         public string ChatInputText => Chat.InputText;
@@ -1353,8 +1293,6 @@ namespace Mag_ACClient.UI
         public HudItemDragPayload? ActiveItemDrag => activeItemDrag;
         public IReadOnlyList<SpellbookEntry> SpellbookEntries => spellbookEntries;
         public IReadOnlyList<SpellComponentEntry> SpellComponents => spellComponents;
-        public IReadOnlyList<HudEnchantmentEntry> BeneficialEnchantments => beneficialEnchantments;
-        public IReadOnlyList<HudEnchantmentEntry> HarmfulEnchantments => harmfulEnchantments;
 
         public HudController(bool loadRetailLayouts = true)
         {
