@@ -952,5 +952,47 @@ namespace Mag_ACClient.UI
                 }
             return true;
         }
+
+        private bool HandleSalvageListRightClick(int x, int y)
+        {
+            if (Salvage.IsOpen && salvageItemsListEl != null && salvageItemsListEl.Visible && salvageItemsListEl.Bounds.Contains(x, y))
+            {
+                for (var i = 0; i < salvageItemsListEl.Children.Count; i++)
+                {
+                    var slot = salvageItemsListEl.Children[i];
+                    if (!slot.Bounds.Contains(x, y))
+                        continue;
+                    var itemIdx = salvageItemsListEl.ItemListFirstIndex + i;
+                    if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
+                    {
+                        SelectHudItem(Salvage.Items[itemIdx]);
+                        ItemRightClicked?.Invoke(Salvage.Items[itemIdx]);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool HandleSlumlordRightClick(int x, int y)
+        {
+            if (Slumlord.IsOpen && slumlordPage != null && slumlordPage.Visible && slumlordPage.Bounds.Contains(x, y))
+            {
+                var listEl = Slumlord.ActiveTab == 0 ? slumlordBuyListEl : slumlordMaintListEl;
+                var staged = Slumlord.ActiveStagedItems;
+                if (listEl != null && listEl.Visible && listEl.Bounds.Contains(x, y))
+                    for (var i = 0; i < listEl.Children.Count; i++)
+                    {
+                        var slot = listEl.Children[i];
+                        if (!slot.Bounds.Contains(x, y))
+                            continue;
+                        var itemIdx = listEl.ItemListFirstIndex + i;
+                        if (itemIdx >= 0 && itemIdx < staged.Count)
+                            Slumlord.RemoveStagedItem(staged[itemIdx].ObjectId);
+                        return true;
+                    }
+            }
+            return false;
+        }
     }
 }

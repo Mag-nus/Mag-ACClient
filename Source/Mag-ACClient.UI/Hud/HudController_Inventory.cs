@@ -1431,5 +1431,34 @@ namespace Mag_ACClient.UI
             }
             return false;
         }
+
+        private bool HandlePaperdollModelRightClick(int x, int y)
+        {
+            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdRightSlot) || pdRightSlot.IsDropOnlyMask)
+                && TryPickPaperdollModelItem(x, y, out var rightModelItem, out _))
+            {
+                SelectHudItem(rightModelItem);
+                if (ItemRightClicked != null)
+                    ItemRightClicked(rightModelItem);
+                else
+                    InventoryItemClicked?.Invoke(rightModelItem);
+                return true;
+            }
+            return false;
+        }
+
+        private bool HandleItemSlotRightClick(int x, int y)
+        {
+            if (TryFindItemSlotAt(x, y, out var slotHit) && slotHit.Item != null)
+            {
+                SelectHudItem(slotHit.Item);
+                if (ItemRightClicked != null)
+                    ItemRightClicked(slotHit.Item);
+                else
+                    InventoryItemClicked?.Invoke(slotHit.Item);
+                return true;
+            }
+            return false;
+        }
     }
 }

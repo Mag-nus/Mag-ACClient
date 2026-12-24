@@ -1357,5 +1357,17 @@ namespace Mag_ACClient.UI
                 }
             return true;
         }
+
+        private bool HandleKeyboardModalRightClick(int x, int y)
+        {
+            // Retail UIOption_ActionKeyMap::ListenToElementMessage (msg 25): right-click erases a single binding slot.
+            foreach (var (rect, entry, slot) in visibleKeybindCells)
+                if (rect.Contains(x, y))
+                {
+                    entry.Binds[slot] = string.Empty;
+                    return true;
+                }
+            return true;
+        }
     }
 }

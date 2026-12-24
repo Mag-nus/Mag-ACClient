@@ -1135,5 +1135,43 @@ namespace Mag_ACClient.UI
             }
             return false;
         }
+
+        private bool HandleSpellbarRightClick(int x, int y)
+        {
+            if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible)
+            {
+                if (spellcastingEndowmentEl != null && spellcastingEndowmentEl.Visible && spellcastingEndowmentEl.Bounds.Contains(x, y) && CurrentEndowment.HasValue)
+                {
+                    if (EndowmentRightClicked != null)
+                        EndowmentRightClicked(CurrentEndowment.Value.ItemObjectId);
+                    else
+                        SpellRightClicked?.Invoke(CurrentEndowment.Value.SpellId);
+                    return true;
+                }
+                foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
+                    if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
+                    {
+                        SpellRightClicked?.Invoke(spellId);
+                        return true;
+                    }
+            }
+            return false;
+        }
+
+        private bool HandleSpellbookListRightClick(int x, int y)
+        {
+            if (dockPanel != null && dockPanel.Visible && ActiveTab == HudPanelTab.Spellbook)
+            {
+                foreach (var (rect, spellId) in visibleSpellbookRows)
+                    if (rect.Contains(x, y))
+                    {
+                        SelectedSpellbookSpellId = spellId;
+                        ScrollSpellbookToSelection();
+                        SpellRightClicked?.Invoke(spellId);
+                        return true;
+                    }
+            }
+            return false;
+        }
     }
 }

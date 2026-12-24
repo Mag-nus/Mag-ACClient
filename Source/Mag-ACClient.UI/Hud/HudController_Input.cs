@@ -202,16 +202,7 @@ namespace Mag_ACClient.UI
             if (FindDialogAt(x, y) != null)
                 return true;
             if (Keyboard.IsOpen)
-            {
-                // Retail UIOption_ActionKeyMap::ListenToElementMessage (msg 25): right-click erases a single binding slot.
-                foreach (var (rect, entry, slot) in visibleKeybindCells)
-                    if (rect.Contains(x, y))
-                    {
-                        entry.Binds[slot] = string.Empty;
-                        return true;
-                    }
-                return true;
-            }
+                return HandleKeyboardModalRightClick(x, y);
             if (activeDropdown != null)
             {
                 CloseDropdown();
@@ -234,132 +225,16 @@ namespace Mag_ACClient.UI
             if (ActiveTab == HudPanelTab.Paperdoll && TrySelectCharacterRow(x, y))
                 return true;
 
-            if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible)
-            {
-                if (spellcastingEndowmentEl != null && spellcastingEndowmentEl.Visible && spellcastingEndowmentEl.Bounds.Contains(x, y) && CurrentEndowment.HasValue)
-                {
-                    if (EndowmentRightClicked != null)
-                        EndowmentRightClicked(CurrentEndowment.Value.ItemObjectId);
-                    else
-                        SpellRightClicked?.Invoke(CurrentEndowment.Value.SpellId);
-                    return true;
-                }
-                foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
-                    if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
-                    {
-                        SpellRightClicked?.Invoke(spellId);
-                        return true;
-                    }
-            }
-
-            if (dockPanel != null && dockPanel.Visible && ActiveTab == HudPanelTab.Spellbook)
-            {
-                foreach (var (rect, spellId) in visibleSpellbookRows)
-                    if (rect.Contains(x, y))
-                    {
-                        SelectedSpellbookSpellId = spellId;
-                        ScrollSpellbookToSelection();
-                        SpellRightClicked?.Invoke(spellId);
-                        return true;
-                    }
-            }
-
-            if (Salvage.IsOpen && salvageItemsListEl != null && salvageItemsListEl.Visible && salvageItemsListEl.Bounds.Contains(x, y))
-            {
-                for (var i = 0; i < salvageItemsListEl.Children.Count; i++)
-                {
-                    var slot = salvageItemsListEl.Children[i];
-                    if (!slot.Bounds.Contains(x, y))
-                        continue;
-                    var itemIdx = salvageItemsListEl.ItemListFirstIndex + i;
-                    if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
-                    {
-                        SelectHudItem(Salvage.Items[itemIdx]);
-                        ItemRightClicked?.Invoke(Salvage.Items[itemIdx]);
-                    }
-                    return true;
-                }
-            }
-
-            if (Slumlord.IsOpen && slumlordPage != null && slumlordPage.Visible && slumlordPage.Bounds.Contains(x, y))
-            {
-                var listEl = Slumlord.ActiveTab == 0 ? slumlordBuyListEl : slumlordMaintListEl;
-                var staged = Slumlord.ActiveStagedItems;
-                if (listEl != null && listEl.Visible && listEl.Bounds.Contains(x, y))
-                    for (var i = 0; i < listEl.Children.Count; i++)
-                    {
-                        var slot = listEl.Children[i];
-                        if (!slot.Bounds.Contains(x, y))
-                            continue;
-                        var itemIdx = listEl.ItemListFirstIndex + i;
-                        if (itemIdx >= 0 && itemIdx < staged.Count)
-                            Slumlord.RemoveStagedItem(staged[itemIdx].ObjectId);
-                        return true;
-                    }
-            }
-
-            if (Vendor.IsOpen && vendorPage != null && vendorPage.Visible && vendorPage.Bounds.Contains(x, y))
-            {
-                if (Vendor.ActiveTab == 0)
-                    foreach (var (slot, fallbackRect, idx) in visibleVendorStockSlots)
-                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.StockItems.Count)
-                        {
-                            var st = Vendor.StockItems[idx];
-                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = st.ObjectId, Name = st.Name, Icon = st.Icon, StackCount = st.StackSize });
-                            return true;
-                        }
-                if (Vendor.ActiveTab == 1)
-                    foreach (var (slot, fallbackRect, idx) in visibleVendorBuySlots)
-                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.BuyBasket.Count)
-                        {
-                            var b = Vendor.BuyBasket[idx];
-                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = b.ObjectId, Name = b.Name, Icon = b.Icon, StackCount = b.Count });
-                            return true;
-                        }
-                if (Vendor.ActiveTab == 2)
-                    foreach (var (slot, fallbackRect, idx) in visibleVendorSellSlots)
-                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.SellBasket.Count)
-                        {
-                            var s = Vendor.SellBasket[idx];
-                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = s.ObjectId, Name = s.Name, Icon = s.Icon, StackCount = s.Count });
-                            return true;
-                        }
-            }
-
-            if (Trade.Visible && tradePanel != null && tradePanel.Visible && tradePanel.Bounds.Contains(x, y))
-            {
-                if (TryHitTradeListItem(tradePartnerListEl, Trade.PartnerItems, x, y, out var partnerItem))
-                {
-                    ItemRightClicked?.Invoke(partnerItem);
-                    return true;
-                }
-                if (TryHitTradeListItem(tradeSelfListEl, Trade.SelfItems, x, y, out var selfItem))
-                {
-                    ItemRightClicked?.Invoke(selfItem);
-                    return true;
-                }
-            }
-
-            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdRightSlot) || pdRightSlot.IsDropOnlyMask)
-                && TryPickPaperdollModelItem(x, y, out var rightModelItem, out _))
-            {
-                SelectHudItem(rightModelItem);
-                if (ItemRightClicked != null)
-                    ItemRightClicked(rightModelItem);
-                else
-                    InventoryItemClicked?.Invoke(rightModelItem);
+            // The order is behaviour, as in HandleMouseDown.
+            if (HandleSpellbarRightClick(x, y)
+                || HandleSpellbookListRightClick(x, y)
+                || HandleSalvageListRightClick(x, y)
+                || HandleSlumlordRightClick(x, y)
+                || HandleVendorListRightClick(x, y)
+                || HandleTradeListRightClick(x, y)
+                || HandlePaperdollModelRightClick(x, y)
+                || HandleItemSlotRightClick(x, y))
                 return true;
-            }
-
-            if (TryFindItemSlotAt(x, y, out var slotHit) && slotHit.Item != null)
-            {
-                SelectHudItem(slotHit.Item);
-                if (ItemRightClicked != null)
-                    ItemRightClicked(slotHit.Item);
-                else
-                    InventoryItemClicked?.Invoke(slotHit.Item);
-                return true;
-            }
 
             return ContainsPoint(x, y);
         }

@@ -997,5 +997,55 @@ namespace Mag_ACClient.UI
             }
             return false;
         }
+
+        private bool HandleVendorListRightClick(int x, int y)
+        {
+            if (Vendor.IsOpen && vendorPage != null && vendorPage.Visible && vendorPage.Bounds.Contains(x, y))
+            {
+                if (Vendor.ActiveTab == 0)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorStockSlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.StockItems.Count)
+                        {
+                            var st = Vendor.StockItems[idx];
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = st.ObjectId, Name = st.Name, Icon = st.Icon, StackCount = st.StackSize });
+                            return true;
+                        }
+                if (Vendor.ActiveTab == 1)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorBuySlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.BuyBasket.Count)
+                        {
+                            var b = Vendor.BuyBasket[idx];
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = b.ObjectId, Name = b.Name, Icon = b.Icon, StackCount = b.Count });
+                            return true;
+                        }
+                if (Vendor.ActiveTab == 2)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorSellSlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.SellBasket.Count)
+                        {
+                            var s = Vendor.SellBasket[idx];
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = s.ObjectId, Name = s.Name, Icon = s.Icon, StackCount = s.Count });
+                            return true;
+                        }
+            }
+            return false;
+        }
+
+        private bool HandleTradeListRightClick(int x, int y)
+        {
+            if (Trade.Visible && tradePanel != null && tradePanel.Visible && tradePanel.Bounds.Contains(x, y))
+            {
+                if (TryHitTradeListItem(tradePartnerListEl, Trade.PartnerItems, x, y, out var partnerItem))
+                {
+                    ItemRightClicked?.Invoke(partnerItem);
+                    return true;
+                }
+                if (TryHitTradeListItem(tradeSelfListEl, Trade.SelfItems, x, y, out var selfItem))
+                {
+                    ItemRightClicked?.Invoke(selfItem);
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 }
