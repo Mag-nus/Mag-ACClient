@@ -319,7 +319,7 @@ namespace Mag_ACClient.UI
             {
                 var prev = Children[i - 1];
                 var curr = Children[i];
-                if (prev.ZLevel < curr.ZLevel || (prev.ZLevel == curr.ZLevel && prev.UiReadOrder > curr.UiReadOrder))
+                if (DrawsAfter(prev, curr))
                 {
                     alreadySorted = false;
                     break;
@@ -337,7 +337,7 @@ namespace Mag_ACClient.UI
             {
                 var key = drawOrderScratch[i];
                 var j = i - 1;
-                while (j >= 0 && (drawOrderScratch[j].ZLevel < key.ZLevel || (drawOrderScratch[j].ZLevel == key.ZLevel && drawOrderScratch[j].UiReadOrder > key.UiReadOrder)))
+                while (j >= 0 && DrawsAfter(drawOrderScratch[j], key))
                 {
                     drawOrderScratch[j + 1] = drawOrderScratch[j];
                     j--;
@@ -345,6 +345,14 @@ namespace Mag_ACClient.UI
                 drawOrderScratch[j + 1] = key;
             }
             return drawOrderScratch;
+        }
+
+        // retail: UIElement::CompareZLevel, lower ZLevel is frontmost, then read order, then the order of creation
+        private static bool DrawsAfter(UiElement a, UiElement b)
+        {
+            return a.ZLevel != b.ZLevel
+                ? a.ZLevel < b.ZLevel
+                : (a.UiReadOrder, a.creationOrder).CompareTo((b.UiReadOrder, b.creationOrder)) > 0;
         }
 
         private bool HasDescendantById(uint elementId)
@@ -687,7 +695,7 @@ namespace Mag_ACClient.UI
             if (Children.Count == 0)
                 return;
 
-            // Draw back-to-front: higher ZLevel drawn first, lower ZLevel (-1) drawn last (on top); tie-break by UiReadOrder.
+            // Draw back-to-front: higher ZLevel drawn first, lower ZLevel (-1) drawn last (on top); tie-break as DrawsAfter.
             var drawOrder = GetDrawOrderChildren();
             for (var i = 0; i < drawOrder.Count; i++)
             {

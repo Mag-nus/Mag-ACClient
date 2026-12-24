@@ -148,6 +148,10 @@ namespace Mag_ACClient.UI
         private List<UiElement> drawOrderScratch;
         private bool isItemSlotEmpty;
 
+        // retail: UIElementManager::CreateElementRecursiveFromFullDesc creates children from a hash table of this many buckets
+        private uint childBucketCount;
+        private uint creationOrder = uint.MaxValue;
+
         public uint ElementId { get; set; }
         public uint Type { get; set; }
         public uint UiReadOrder { get; set; }

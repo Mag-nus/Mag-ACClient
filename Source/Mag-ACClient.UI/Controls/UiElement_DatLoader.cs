@@ -11,6 +11,9 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class UiElement
     {
+        // retail: the IntrusiveHashTable sizes that a dat bucket size index selects
+        private static readonly uint[] ChildBucketCounts = { 11, 23, 47, 89, 191, 383, 761, 1531, 3067, 6143 };
+
         /// <summary>
         /// Builds a <see cref="UiElement"/> tree from a retail <see cref="LayoutDesc"/> (0x21xxxxxx) in <see cref="DatManager.LanguageDat"/>.
         /// When <paramref name="rootElementId"/> is non-zero, instantiates only that top-level element (ignoring sibling row/meter templates).
@@ -128,6 +131,8 @@ namespace Mag_ACClient.UI
                 el.Type = desc.Type;
             if (isFresh || desc.DefaultState != 0)
                 el.StateId = desc.DefaultState;
+            if (isFresh || desc.Type != 0)
+                el.childBucketCount = ChildBucketCounts[desc.ChildrenBucketSizeIndex];
 
             // Retail auto-hides inherited scrollbars (type 11 with BaseElement != 0) until content overflows.
             if (el.Type == ScrollbarElementType && desc.BaseElement != 0)
@@ -182,6 +187,7 @@ namespace Mag_ACClient.UI
                         if (childDesc.BaseElement != 0 && childDesc.Type == 0 && existing.baseRef != (childDesc.BaseLayout, childDesc.BaseElement))
                         {
                             var replaced = FromElementDesc(childDesc, currentLayout, baseDepth: 0, childDepth: childDepth + 1);
+                            replaced.creationOrder = existing.creationOrder;
                             el.ReplaceChild(el.Children.IndexOf(existing), replaced);
                         }
                         else
@@ -194,6 +200,8 @@ namespace Mag_ACClient.UI
                     {
                         var created = FromElementDesc(childDesc, currentLayout, baseDepth: 0, childDepth: childDepth + 1);
                         created.UiReadOrder += untouchedCount;
+                        // retail: ElementDesc::Incorporate puts an added child at the head of its bucket, ahead of the base's
+                        created.creationOrder = childDesc.ElementId % el.childBucketCount * 2 + (isFresh ? 1u : 0u);
                         el.AddChild(created);
                     }
                 }

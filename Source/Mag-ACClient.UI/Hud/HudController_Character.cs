@@ -69,12 +69,6 @@ namespace Mag_ACClient.UI
                     btn1.Clicked = _ => onRaise1();
                 if (btn10 != null)
                     btn10.Clicked = _ => onRaise10();
-                var meter = FindDescendantById(container, CharFooterProgressId);
-                if (meter != null && container.Children.Remove(meter))
-                {
-                    meter.UiReadOrder = 0;
-                    container.Children.Insert(0, meter);
-                }
             }
         }
 
