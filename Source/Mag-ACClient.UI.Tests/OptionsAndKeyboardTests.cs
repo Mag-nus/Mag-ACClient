@@ -508,6 +508,32 @@ namespace Mag_ACClient.UI.Tests
             }
         }
 
+        [TestMethod]
+        public void KeyNames_RightHandModifiersAreKeysOfTheirOwn_AndCharactersFollowTheLayout()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var keymap = HudKeyActions.BuildDefaultKeymap();
+            Assert.IsTrue(HudKeyActions.TryGetControl(keymap, "RightCtrl", out var control));
+            Assert.AreEqual("RightCtrl", HudKeyActions.BindName(keymap, HudKeyActions.NewBinding(control, 1)));
+
+            var kb = new HudKeyboardState();
+            Assert.IsTrue(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "RightCtrl"));
+
+            try
+            {
+                HudKeyActions.LayoutKeyName = name => name == "Q" ? "a" : null;
+                Assert.AreEqual("Ctrl+A", HudKeyActions.DisplayName("Ctrl+Q"));
+                Assert.AreEqual("Right Shift", HudKeyActions.DisplayName("RightShift"));
+                Assert.AreEqual("Space", HudKeyActions.DisplayName("Space"));
+            }
+            finally
+            {
+                HudKeyActions.LayoutKeyName = null;
+            }
+        }
+
         // Lines as retail writes them.
         private const string KeymapSample = """
             #Asheron's Call: Throne of Destiny Keymap File

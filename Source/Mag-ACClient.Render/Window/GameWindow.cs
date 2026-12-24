@@ -662,6 +662,11 @@ void main()
             if (!UseOffscreenBuffer)
             {
                 input = window.CreateInput();
+                var glfw = Silk.NET.GLFW.GlfwProvider.GLFW.Value;
+                // the main block's keys: the window library also names the keypad's, as the digits they share with it
+                var characterKeys = Enum.GetValues<Key>().Where(key => key is >= Key.Apostrophe and <= Key.World2).Distinct().ToDictionary(FormatBindKeyName);
+                // asked by key, so each platform's own scan code is looked up
+                HudKeyActions.LayoutKeyName = name => characterKeys.TryGetValue(name, out var key) ? glfw.GetKeyName((int)key, 0) : null;
                 foreach (var mouse in input.Mice.Append(automationMouse))
                 {
                     mouse.MouseDown += (m, button) =>
@@ -792,10 +797,11 @@ void main()
                             return;
                         if (options.Hud != null && delta != 0)
                         {
+                            var held = GetBindModifiers();
                             var wheelKey = delta > 0 ? "MouseWheelUp" : "MouseWheelDown";
-                            var shift = (mods & ModKeyModifiers.Shift) != 0;
-                            var ctrl = (mods & ModKeyModifiers.Control) != 0;
-                            var alt = (mods & ModKeyModifiers.Alt) != 0;
+                            var shift = (held & ModKeyModifiers.Shift) != 0;
+                            var ctrl = (held & ModKeyModifiers.Control) != 0;
+                            var alt = (held & ModKeyModifiers.Alt) != 0;
                             if (options.Hud.Keyboard.TryResolveAction(wheelKey, shift, ctrl, alt, out var wheelAction))
                             {
                                 // retail: a notch is one frame of the camera key
@@ -853,9 +859,12 @@ void main()
         private static string FormatBindKeyName(Key key) => key switch
         {
             Key.GraveAccent => "`",
-            Key.ShiftLeft or Key.ShiftRight => "Shift",
-            Key.ControlLeft or Key.ControlRight => "Ctrl",
-            Key.AltLeft or Key.AltRight => "Alt",
+            Key.ShiftLeft => "Shift",
+            Key.ShiftRight => "RightShift",
+            Key.ControlLeft => "Ctrl",
+            Key.ControlRight => "RightCtrl",
+            Key.AltLeft => "Alt",
+            Key.AltRight => "RightAlt",
             Key.Keypad0 => "Num0",
             Key.Keypad1 => "Num1",
             Key.Keypad2 => "Num2",
@@ -1535,6 +1544,15 @@ void main()
             var kb = Keyboard;
             if (kb != null)
                 kb.ClipboardText = text ?? string.Empty;
+        }
+
+        // As bindings count them: retail's keymaps make a modifier of either Ctrl and Alt, but only of the left Shift.
+        private ModKeyModifiers GetBindModifiers()
+        {
+            var mods = GetCurrentKeyModifiers();
+            if (Keyboard?.IsKeyPressed(Key.ShiftLeft) != true)
+                mods &= ~ModKeyModifiers.Shift;
+            return mods;
         }
 
         private ModKeyModifiers GetCurrentKeyModifiers()

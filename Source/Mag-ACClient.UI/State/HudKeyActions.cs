@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 
 using ACE.DatLoader;
@@ -157,6 +158,8 @@ namespace Mag_ACClient.UI
         private static readonly Dictionary<uint, string> ScanCodeNames = BuildScanCodeNames();
         private static readonly Dictionary<string, uint> ScanCodes = BuildScanCodes();
 
+        private const uint KeyNameTableId = 0x2300000A;
+
         // DirectInput's offsets of the mouse's wheel and of its first button.
         private const uint MouseWheelCode = 0x08;
         private const uint FirstMouseButtonCode = 0x0C;
@@ -191,10 +194,10 @@ namespace Mag_ACClient.UI
                 names[0x3B + i] = "F" + (i + 1);
             for (var i = 0u; i < 3; i++)
                 names[0x64 + i] = "F" + (i + 13);
-            // the rest of the keys a binding can be made with, under the window library's names; the right-hand modifiers are one with the left
+            // the rest of the keys a binding can be made with, under the window library's names
             foreach (var (code, name) in new (uint, string)[]
             {
-                (0x36, "Shift"), (0x9D, "Ctrl"), (0x38, "Alt"), (0xB8, "Alt"), (0x3A, "CapsLock"), (0x45, "NumLock"), (0x46, "ScrollLock"),
+                (0x36, "RightShift"), (0x9D, "RightCtrl"), (0x38, "Alt"), (0xB8, "RightAlt"), (0x3A, "CapsLock"), (0x45, "NumLock"), (0x46, "ScrollLock"),
                 (0x56, "World2"), (0x8D, "KeypadEqual"), (0xB7, "PrintScreen"), (0xC5, "Pause"), (0xDB, "SuperLeft"), (0xDC, "SuperRight"), (0xDD, "Menu")
             })
                 names[code] = name;
@@ -207,6 +210,37 @@ namespace Mag_ACClient.UI
             foreach (var (code, name) in ScanCodeNames)
                 codes.TryAdd(name, code);
             return codes;
+        }
+
+        /// <summary>
+        /// What the key of a bound name types in the current keyboard layout, or null for a key that types no character. The window sets it.
+        /// </summary>
+        public static Func<string, string> LayoutKeyName { get; set; }
+
+        /// <summary>
+        /// A bound name as the player reads it: a character key shows what it types in their layout.
+        /// </summary>
+        public static string DisplayName(string bind)
+        {
+            if (string.IsNullOrEmpty(bind))
+                return bind;
+
+            var start = bind.LastIndexOf('+') + 1;
+            var key = bind[start..];
+            var label = key switch
+            {
+                // the dat names only these two
+                "Ctrl" => UiElement.ResolveStringTableText(KeyNameTableId, 0x04CD833C, "Left Ctrl"),
+                "Alt" => UiElement.ResolveStringTableText(KeyNameTableId, 0x014152D5, "Left Alt"),
+                "Shift" => "Left Shift",
+                "RightCtrl" => "Right Ctrl",
+                "RightAlt" => "Right Alt",
+                "RightShift" => "Right Shift",
+                _ => key
+            };
+            if (LayoutKeyName?.Invoke(key) is { Length: > 0 } typed)
+                label = typed.ToUpper(CultureInfo.CurrentCulture);
+            return bind[..start] + label;
         }
 
         public static List<HudKeyBindingEntry> BuildDefaultEntries()

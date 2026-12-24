@@ -115,10 +115,11 @@ namespace Mag_ACClient.UI
             if (cancelled || Array.Exists(entry.Binds, bind => string.Equals(bind, keyName, StringComparison.OrdinalIgnoreCase)))
                 return true;
 
+            var shownName = HudKeyActions.DisplayName(keyName);
             if (Keyboard.IsBoundToFixedAction(keyName, entry))
             {
                 ShowPopupNotice(KeymapString("ID_ActionKeyMap_NonUserBindableBinding",
-                    $"'{keyName}' is currently bound to a non user-bindable action. Please select a different binding.", keyName),
+                    $"'{shownName}' is currently bound to a non user-bindable action. Please select a different binding.", shownName),
                     modal: true, queue: DialogQueueKeymap);
                 return true;
             }
@@ -137,10 +138,10 @@ namespace Mag_ACClient.UI
 
             var text = labels.Count == 1
                 ? KeymapString("ID_ActionKeyMap_OverwriteExistingBinding",
-                    $"'{keyName}' is currently bound to '{labels[0]}'. Do you wish to erase that binding?", keyName, labels[0])
+                    $"'{shownName}' is currently bound to '{labels[0]}'. Do you wish to erase that binding?", shownName, labels[0])
                 : KeymapString("ID_ActionKeyMap_OverwriteExistingBindings",
-                    $"'{keyName}' conflicts with the following bindings:\n{string.Join("\n", labels)}\nDo you wish to erase those bindings?",
-                    keyName, string.Join("\n", labels.ConvertAll(label => KeymapString("ID_ActionKeyMap_Binding", $"'{label}' ('{keyName}')", label, keyName))));
+                    $"'{shownName}' conflicts with the following bindings:\n{string.Join("\n", labels)}\nDo you wish to erase those bindings?",
+                    shownName, string.Join("\n", labels.ConvertAll(label => KeymapString("ID_ActionKeyMap_Binding", $"'{label}' ('{shownName}')", label, shownName))));
             ShowLocalConfirmation(text, accepted =>
             {
                 if (!accepted)
@@ -168,7 +169,8 @@ namespace Mag_ACClient.UI
                     return string.IsNullOrEmpty(entry.Binds[slot])
                         ? KeymapString("ID_ActionKeyMap_TT_NewBinding", "Left-Click to add a binding for this action.")
                         : KeymapString("ID_ActionKeyMap_TT_ExistingBinding",
-                            $"('{entry.Binds[slot]}') Left-Click to change this binding. Right-click to remove it.", entry.Binds[slot]);
+                            $"('{HudKeyActions.DisplayName(entry.Binds[slot])}') Left-Click to change this binding. Right-click to remove it.",
+                            HudKeyActions.DisplayName(entry.Binds[slot]));
             return null;
         }
 
@@ -1090,7 +1092,7 @@ namespace Mag_ACClient.UI
                     var cellRect = new UiRect(startX + s * BindColW, y, BindColW, 32);
                     var awaiting = ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == s;
                     var tint = UiColor.White;
-                    DrawKeycapButton(cellRect, tint, entry.Binds[s]);
+                    DrawKeycapButton(cellRect, tint, HudKeyActions.DisplayName(entry.Binds[s]));
                     var clipped = cellRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleKeybindCells.Add((clipped, entry, s));

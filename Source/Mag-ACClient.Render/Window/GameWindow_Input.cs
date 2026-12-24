@@ -181,7 +181,7 @@ namespace Mag_ACClient.Render
             if (key == Key.Escape)
             {
                 var keyboard = Keyboard;
-                var shiftHeld = keyboard != null && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight));
+                var shiftHeld = keyboard != null && (keyboard.IsKeyPressed(Key.ShiftLeft) || (options.Hud == null && keyboard.IsKeyPressed(Key.ShiftRight)));
                 var endsSession = options.Hud == null
                     ? shiftHeld
                     : options.Hud.Keyboard.TryResolveAction("Escape", shiftHeld, false, false, out var escapeAction) && escapeAction == "EndSession";
@@ -239,9 +239,10 @@ namespace Mag_ACClient.Render
             if (options.PlayerBody != null && followCamera != null)
             {
                 var combatKb = Keyboard;
-                var shiftHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ShiftLeft) || combatKb.IsKeyPressed(Key.ShiftRight));
-                var ctrlHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ControlLeft) || combatKb.IsKeyPressed(Key.ControlRight));
-                var altHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.AltLeft) || combatKb.IsKeyPressed(Key.AltRight));
+                var held = GetBindModifiers();
+                var shiftHeldCombat = held.HasFlag(ModKeyModifiers.Shift);
+                var ctrlHeldCombat = held.HasFlag(ModKeyModifiers.Control);
+                var altHeldCombat = held.HasFlag(ModKeyModifiers.Alt);
                 if (ctrlHeldCombat && key == Key.C)
                 {
                     if (options.Hud != null && options.Hud.HasChatLogSelection)
@@ -326,13 +327,13 @@ namespace Mag_ACClient.Render
         // The name with the held modifiers before it, as a binding has them.
         private string WithHeldModifiers(string keyName)
         {
-            var modifiers = GetCurrentKeyModifiers();
+            var modifiers = GetBindModifiers();
             var prefix = string.Empty;
-            if (keyName != "Ctrl" && modifiers.HasFlag(ModKeyModifiers.Control))
+            if (keyName is not ("Ctrl" or "RightCtrl") && modifiers.HasFlag(ModKeyModifiers.Control))
                 prefix += "Ctrl+";
-            if (keyName != "Alt" && modifiers.HasFlag(ModKeyModifiers.Alt))
+            if (keyName is not ("Alt" or "RightAlt") && modifiers.HasFlag(ModKeyModifiers.Alt))
                 prefix += "Alt+";
-            if (keyName != "Shift" && modifiers.HasFlag(ModKeyModifiers.Shift))
+            if (keyName is not ("Shift" or "RightShift") && modifiers.HasFlag(ModKeyModifiers.Shift))
                 prefix += "Shift+";
             return prefix + keyName;
         }
@@ -360,7 +361,7 @@ namespace Mag_ACClient.Render
             if (options.Hud == null)
                 return button == "MouseMiddle" && DispatchKeyboardAction(button, "CameraMouseLook");
 
-            var modifiers = GetCurrentKeyModifiers();
+            var modifiers = GetBindModifiers();
             if (!options.Hud.Keyboard.TryResolveAction(button, modifiers.HasFlag(ModKeyModifiers.Shift), modifiers.HasFlag(ModKeyModifiers.Control),
                 modifiers.HasFlag(ModKeyModifiers.Alt), out var action))
                 return false;
@@ -663,16 +664,15 @@ namespace Mag_ACClient.Render
             if (heldMouseBinds.Contains(keyName))
                 return true;
 
-            if (keyName.Equals("Shift", StringComparison.OrdinalIgnoreCase))
-                return kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight);
-            if (keyName.Equals("Ctrl", StringComparison.OrdinalIgnoreCase))
-                return kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight);
-            if (keyName.Equals("Alt", StringComparison.OrdinalIgnoreCase))
-                return kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight);
-
             var key = keyName.ToUpperInvariant() switch
             {
                 "`" => Key.GraveAccent,
+                "SHIFT" => Key.ShiftLeft,
+                "RIGHTSHIFT" => Key.ShiftRight,
+                "CTRL" => Key.ControlLeft,
+                "RIGHTCTRL" => Key.ControlRight,
+                "ALT" => Key.AltLeft,
+                "RIGHTALT" => Key.AltRight,
                 "NUM0" => Key.Keypad0,
                 "NUM1" => Key.Keypad1,
                 "NUM2" => Key.Keypad2,

@@ -713,7 +713,9 @@ namespace Mag_ACClient.UI
 
                     ParseBind(binds[s], out _, out _, out _, out var mainKey);
                     if (mainKey.Length > 0 && isKeyNamePressed(mainKey)
-                        && TryResolveAction(mainKey, isKeyNamePressed("Shift"), isKeyNamePressed("Ctrl"), isKeyNamePressed("Alt"), out var resolved)
+                        // either Ctrl and either Alt is the modifier; of the Shifts only the left one
+                        && TryResolveAction(mainKey, isKeyNamePressed("Shift"), isKeyNamePressed("Ctrl") || isKeyNamePressed("RightCtrl"),
+                            isKeyNamePressed("Alt") || isKeyNamePressed("RightAlt"), out var resolved)
                         && resolved == actionKey)
                         return true;
                 }
