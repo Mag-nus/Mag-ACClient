@@ -133,7 +133,6 @@ namespace Mag_ACClient.UI
         private const uint TradeSelfListId = 0x10000088u;
         private const uint TradeClearAllId = 0x1000008Au;
         private const uint TradeCloseId = 0x1000008Bu;
-        private const uint MapWindowRootId = 0x100001F2u;
         private const uint SelectionBorderTextureId = 0x06000F7Eu;
 
         public const uint SmallFontId = 0x40000008u;
@@ -168,9 +167,6 @@ namespace Mag_ACClient.UI
         private const uint SlumlordMaintListId = 0x1000009Cu;
         private const uint SlumlordMaintScrollId = 0x1000009Du;
         private const uint SlumlordCloseBtnId = 0x1000009Eu;
-        private const uint MapPageId = 0x100001F6u;
-        private const uint HousePageId = 0x100001F7u;
-        private const uint HouseTextListBoxId = 0x100001E6u;
         private const uint HouseTextRowId = 0x100001E7u;
         private const uint BarberRootId = 0x10000599u;
         private const uint BarberColorWheelId = 0x1000059Cu;
@@ -210,72 +206,14 @@ namespace Mag_ACClient.UI
         private const uint GroundContainerItemGridId = 0x1000006Au;
         private const uint GroundContainerScrollId = 0x1000006Bu;
 
-        private const uint MapDateTimeLabelId = 0x100001EBu;
-        private const uint MapImageId = 0x100001ECu;
-        private const uint MapPlayerIconId = 0x100001EDu;
-        private const uint MapHouseIconId = 0x100001EEu;
-        private const uint MapCoordsLabelId = 0x100001EFu;
-        private const uint QuestContractsPageId = 0x100005D4u;
-        private const uint QuestJournalTabId = 0x10000560u;
-        private const uint QuestJournalPageId = 0x10000563u;
-        private const uint QuestPageListPageId = 0x10000564u;
-        private const uint ContractSortNameBtnId = 0x100005CEu;
-        private const uint ContractSortStatusBtnId = 0x100005D6u;
         // row templates of the panels' lists and their parts
         private const uint LayoutFellowRows = 0x21000030u;
         private const uint LayoutVassalRows = 0x2100002Fu;
         private const uint LayoutFriendRows = 0x2100005Du;
         private const uint LayoutSquelchRows = 0x21000060u;
         private const uint LayoutContractRows = 0x21000069u;
-        private const uint ContractRowId = 0x100005D7u;
-        private const uint ContractRowNameId = 0x100005D1u;
-        private const uint ContractRowStatusId = 0x100005D2u;
         private const uint LayoutPageListRows = 0x21000067u;
-        private const uint PageListRowId = 0x10000589u;
-        private const uint PageListRowNumberId = 0x1000058Au;
-        private const uint PageListRowTitleId = 0x1000058Bu;
-        private const uint PageListRowTimerId = 0x1000058Cu;
-        private const uint PageListRowLabelId = 0x1000058Du;
 
-        private const uint ContractListId = 0x100005CFu;
-        private const uint ContractScrollId = 0x100005D0u;
-        private const uint ContractStatusTextId = 0x100005DFu;
-        private const uint ContractContactTextId = 0x100005E0u;
-        private const uint ContractContactLocTextId = 0x100005E1u;
-        private const uint ContractAreaTextId = 0x100005E2u;
-        private const uint ContractNotesTextId = 0x100005DEu;
-        private const uint ContractTimerTextId = 0x100005E3u;
-        private const uint ContractAbandonBtnId = 0x100005DCu;
-        private const uint JournalPrevBtnId = 0x10000565u;
-        private const uint JournalNextBtnId = 0x10000566u;
-        private const uint JournalNewBtnId = 0x10000567u;
-        private const uint JournalLabelEntryId = 0x10000569u;
-        private const uint JournalTitleEntryId = 0x1000056Bu;
-        private const uint JournalNotesEntryId = 0x1000056Du;
-        private const uint JournalNotesScrollId = 0x1000056Eu;
-        private const uint JournalFirstBtnId = 0x1000056Fu;
-        private const uint JournalPageNumLabelId = 0x10000570u;
-        private const uint JournalLastBtnId = 0x10000571u;
-        private const uint JournalLocationEntryId = 0x10000573u;
-        private const uint JournalRecordBtnId = 0x10000574u;
-        private const uint JournalDaysEntryId = 0x10000576u;
-        private const uint JournalDaysLabelId = 0x10000577u;
-        private const uint JournalHoursEntryId = 0x10000578u;
-        private const uint JournalHoursLabelId = 0x10000579u;
-        private const uint JournalMinutesEntryId = 0x1000057Au;
-        private const uint JournalMinutesLabelId = 0x1000057Bu;
-        private const uint JournalTimerTextId = 0x1000057Cu;
-        private const uint JournalTimerBtnId = 0x1000057Du;
-        private const uint PageListSortNumBtnId = 0x1000057Fu;
-        private const uint PageListSortTitleBtnId = 0x10000580u;
-        private const uint PageListSortTimerBtnId = 0x10000581u;
-        private const uint PageListSortLabelBtnId = 0x10000582u;
-        private const uint PageListBoxId = 0x10000583u;
-        private const uint PageListScrollId = 0x10000584u;
-        private const uint PageListDeleteBtnId = 0x10000585u;
-        private const uint PageListSearchBtnId = 0x10000586u;
-        private const uint PageListSearchEntryId = 0x10000587u;
-        private const uint PageListResetBtnId = 0x10000588u;
         private const uint OptionsGameplayPageId = 0x10000212u;
         private const uint OptionsCharPageId = 0x10000211u;
         private const uint OptionsChatPageId = 0x1000050Cu;
@@ -518,49 +456,6 @@ namespace Mag_ACClient.UI
         private AppraisalData lastExamineData;
         private string inscriptionEditText = string.Empty;
         private UiElement tradePanel;
-        private UiElement mapPanel;
-        private UiElement mapDateTimeEl;
-        private UiElement mapImageEl;
-        private UiElement mapPlayerIconEl;
-        private UiElement mapHouseIconEl;
-        private UiElement mapCoordsEl;
-        private UiElement questRootPanelEl;
-        private UiElement questContractsPageEl;
-        private UiElement questJournalPageEl;
-        private UiElement questPageListPageEl;
-        private UiElement contractListEl;
-        private UiElement contractScrollEl;
-        private UiElement contractStatusEl;
-        private UiElement contractContactEl;
-        private UiElement contractContactLocEl;
-        private UiElement contractAreaEl;
-        private UiElement contractNotesEl;
-        private UiElement contractTimerEl;
-        private UiElement contractAbandonBtn;
-        private readonly ScrollState contractScroll = new ScrollState();
-        private UiElement journalLabelEntryEl;
-        private UiElement journalTitleEntryEl;
-        private UiElement journalNotesEntryEl;
-        private UiElement journalNotesScrollEl;
-        private UiElement journalPageNumEl;
-        private UiElement journalLocationEntryEl;
-        private UiElement journalDaysEntryEl;
-        private UiElement journalDaysLabelEl;
-        private UiElement journalHoursEntryEl;
-        private UiElement journalHoursLabelEl;
-        private UiElement journalMinutesEntryEl;
-        private UiElement journalMinutesLabelEl;
-        private UiElement journalTimerTextEl;
-        private UiElement journalTimerBtnEl;
-        private UiElement journalPrevBtnEl;
-        private UiElement journalNextBtnEl;
-        private UiElement journalFirstBtnEl;
-        private UiElement journalLastBtnEl;
-        private UiElement pageListBoxEl;
-        private UiElement pageListScrollEl;
-        private UiElement pageListDeleteBtnEl;
-        private UiElement pageListSearchEntryEl;
-        private readonly ScrollState pageListScroll = new ScrollState();
         private int lastPageListClickNum;
         private double lastPageListClickTime = -10.0;
         private UiElement optionsCharPageEl;
@@ -593,11 +488,9 @@ namespace Mag_ACClient.UI
         private UiElement salvageItemsListEl;
         private UiElement salvageScrollEl;
         private UiElement salvageBtnEl;
-        private UiElement housePageEl;
         private UiElement houseTextListEl;
         private readonly ScrollState houseScroll = new ScrollState();
         private List<HudHouseLine> shownHouseLines = new List<HudHouseLine>();
-        private bool wasHousePageVisible;
         private UiElement slumlordPage;
         private bool slumlordHostedInEnvPanel;
         private UiElement slumlordBuyTabBtn;
@@ -735,9 +628,6 @@ namespace Mag_ACClient.UI
         public VendorState Vendor { get; } = new VendorState();
         public SecureTradeState Trade { get; } = new SecureTradeState();
         public BookState Book { get; } = new BookState();
-        public HudMapState Map { get; } = new HudMapState();
-        public HudContractsState Contracts { get; } = new HudContractsState();
-        public HudJournalState Journal { get; } = new HudJournalState();
         public HudOptionsState Options { get; } = new HudOptionsState();
         public HudKeyboardState Keyboard { get; } = new HudKeyboardState();
         public HudSalvageState Salvage { get; } = new HudSalvageState();
@@ -754,7 +644,6 @@ namespace Mag_ACClient.UI
         public Func<uint, bool> SlumlordAccepts { get; set; }
         public Action<uint, IReadOnlyList<uint>> SalvageRequested { get; set; }
         public Action SalvageClosed { get; set; }
-        public Action HouseTabOpened { get; set; }
         public Action<HudItemDragPayload> ItemDroppedOnSlumlord { get; set; }
         public Action<uint, IReadOnlyList<uint>> SlumlordBuyRequested { get; set; }
         public Action<uint, IReadOnlyList<uint>> SlumlordRentRequested { get; set; }
@@ -767,8 +656,6 @@ namespace Mag_ACClient.UI
         public Action ChessQuitRequested { get; set; }
         public float PlayerHeadingDegrees { get; set; }
         public double ServerClockSeconds { get; set; }
-        public Action<uint> AbandonContractRequested { get; set; }
-        public Action JournalChanged { get; set; }
         public Action LeaveWorldRequested { get; set; }
         public Action QuitGameRequested { get; set; }
         /// <summary>The character options page was opened or applied, when retail sends the changes it has been holding.</summary>
@@ -808,10 +695,6 @@ namespace Mag_ACClient.UI
         public Action<CharacterOption, bool> CharacterOptionChanged { get; set; }
         public Action<uint> SelectWorldObjectRequested { get; set; }
 
-        /// <summary>
-        /// A press on the world map, as the land coordinate it is on.
-        /// </summary>
-        public Action<int, int> MapPressed { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
         public uint MainPackId { get; private set; }
         public uint ActiveInventoryContainerId { get; set; }
@@ -2799,7 +2682,5 @@ namespace Mag_ACClient.UI
             if (btn.HasState(state))
                 btn.SetState(state);
         }
-
-        private double JournalClockSeconds => ServerClockSeconds > 0.0 ? ServerClockSeconds : hudElapsedSeconds;
     }
 }
