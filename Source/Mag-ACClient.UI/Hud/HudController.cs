@@ -141,18 +141,6 @@ namespace Mag_ACClient.UI
         private const uint MapWindowRootId = 0x100001F2u;
         private const uint SelectionBorderTextureId = 0x06000F7Eu;
 
-        private const uint RadarRootId = 0x100006D3u;
-        private const uint RadarDiscId = 0x1000003Fu;
-        private const uint RadarCoordsId = 0x1000003Eu;
-        private const uint RadarNorthId = 0x10000040u;
-        private const uint RadarEastId = 0x10000041u;
-        private const uint RadarSouthId = 0x10000042u;
-        private const uint RadarWestId = 0x10000043u;
-        private const uint RadarLockBtnId = 0x10000619u;
-        private const uint RadarLockStateLocked = 0x10000063u;
-        private const uint RadarLockStateUnlocked = 0x10000064u;
-        private const uint RadarDragId = 0x100006A3u;
-
         private const uint ChatRootId = 0x10000600u;
         private const uint ChatLogTextId = 0x10000011u;
         private const uint ChatScrollbarId = 0x10000012u;
@@ -693,7 +681,6 @@ namespace Mag_ACClient.UI
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<(UiRect Rect, uint LinkId, string TellTarget)> visibleTellLinks = new List<(UiRect, uint, string)>();
-        private readonly List<RadarBlip> radarBlips = new List<RadarBlip>();
         private readonly List<string> panelRows = new List<string>();
         private readonly List<HudItemEntry> inventoryItems = new List<HudItemEntry>();
         private readonly List<HudItemEntry> sidePacks = new List<HudItemEntry>();
@@ -716,7 +703,6 @@ namespace Mag_ACClient.UI
         private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
         private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
         private readonly List<(UiRect Rect, uint TitleId)> visibleCharTitleRows = new List<(UiRect, uint)>();
-        private readonly List<(int ScreenX, int ScreenY, uint ObjectId, string Name)> visibleRadarBlips = new List<(int, int, uint, string)>();
         private readonly List<(UiRect Rect, CharacterOption Option)> visibleCharOptionRows = new List<(UiRect, CharacterOption)>();
         private readonly List<(UiRect Rect, UiRect SliderRect, int RowIndex)> visibleChatOptionRows = new List<(UiRect, UiRect, int)>();
         private readonly List<(UiRect Rect, UiRect ToggleRect, UiRect SliderRect, int RowIndex)> visibleConfigOptionRows = new List<(UiRect, UiRect, UiRect, int)>();
@@ -727,16 +713,6 @@ namespace Mag_ACClient.UI
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
 
         private readonly UiElement root;
-
-        private UiElement radarPanel;
-        private UiElement radarDiscEl;
-        private UiElement radarCoords;
-        private UiElement radarLockBtn;
-        private UiElement radarNorthEl;
-        private UiElement radarEastEl;
-        private UiElement radarSouthEl;
-        private UiElement radarWestEl;
-        private float radarCompassRadius = 54.5f;
 
         private UiElement chatPanel;
         private UiElement chatLogEl;
@@ -1296,10 +1272,6 @@ namespace Mag_ACClient.UI
         public Action ChessQuitRequested { get; set; }
         public float PlayerHeadingDegrees { get; set; }
         public double ServerClockSeconds { get; set; }
-        public float RadarRangeMeters { get; set; } = 75f;
-        public bool RadarIndoor { get; set; }
-        public bool RadarBlank { get; set; }
-        public bool ShowRadarCoords { get; set; } = true;
         public Action<uint> AbandonContractRequested { get; set; }
         public Action JournalChanged { get; set; }
         public Action LeaveWorldRequested { get; set; }
