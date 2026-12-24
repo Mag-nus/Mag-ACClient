@@ -7,6 +7,7 @@ using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using TabooTable = ACE.DatLoader.FileTypes.TabooTable;
+using Mag_ACClient.Mods;
 
 namespace Mag_ACClient.UI
 {
@@ -748,6 +749,78 @@ namespace Mag_ACClient.UI
                 var linkRect = new UiRect(textX + preW, textY + r * lineH, segW, lineH).Intersect(logClip);
                 if (!linkRect.IsEmpty)
                     visibleTellLinks.Add((linkRect, linkId, tellTarget));
+            }
+        }
+
+        private const uint ChatRootId = 0x10000600u;
+        private const uint ChatLogTextId = 0x10000011u;
+        private const uint ChatScrollbarId = 0x10000012u;
+        private const uint ChatEntryId = 0x10000016u;
+        private const uint ChatTargetMenuBtnId = 0x10000014u;
+        private const uint ChatSendBtnId = 0x10000019u;
+        private const uint ChatMaximizeBtnId = 0x1000046Fu;
+        private const uint ChatMaximizeStateExpanded = 0x10000047u;
+        private const uint ChatMaximizeStateRestored = 0x10000048u;
+        private const uint ChatUnreadArrowId = 0x1000048Cu;
+        private static readonly uint[] ChatLampButtonIds = { 0x10000522u, 0x10000523u, 0x10000524u, 0x10000525u };
+        private static readonly uint[] FloatingChatRootIds = { 0x10000505u, 0x1000050Eu, 0x1000050Fu, 0x10000510u };
+        private const uint FloatingChatCloseBtnId = 0x100004EAu;
+        private const uint FloatingChatTitleId = 0x100004D9u;
+
+        public const uint LargeFontId = 0x4000000Cu;
+
+        private readonly List<(UiRect Rect, uint LinkId, string TellTarget)> visibleTellLinks = new List<(UiRect, uint, string)>();
+
+        private UiElement chatPanel;
+        private UiElement chatLogEl;
+        private UiElement chatInputBox;
+        private readonly UiElement[] floatingChatEntries = new UiElement[4];
+        private UiElement chatTargetMenuBtn;
+        private UiElement chatUnreadArrow;
+        private readonly UiElement[] chatLampButtons = new UiElement[4];
+        private readonly UiElement[] floatingChatPanels = new UiElement[4];
+        private readonly UiElement[] floatingChatScrollEls = new UiElement[4];
+        private readonly float[] chatWindowOpacities = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        public int ActiveChatWindowIndex { get; set; }
+        private UiElement chatMaximizeBtn;
+        private bool chatMaximized;
+        private int chatSavedY;
+        private int chatSavedHeight;
+
+        private UiElement chatScrollEl;
+
+        public Func<uint, string, ModKeyModifiers, bool> ChatLinkClicked { get; set; }
+
+        public bool LocalEchoSubmittedChat { get; set; } = true;
+
+        public string ChatFontFace { get; set; } = "PalatinoLinotype";
+        public int ChatFontSize { get; set; } = 1;
+
+        public Action<string> ChatSubmitted { get; set; }
+        public Action<string> TalkFocusSquelchToggled { get; set; }
+        public HudChatTalkFocus ActiveTalkFocus { get; private set; } = HudChatTalkFocus.Say;
+        public bool IsPlayerOlthoi { get; set; }
+
+        public ChatManager Chat { get; } = new ChatManager();
+        public IReadOnlyList<(string Text, UiColor Color)> ChatLines => Chat.Tabs[0].Lines.ConvertAll(entry => (entry.Text, entry.Color));
+        public string ChatInputText => Chat.InputText;
+        public bool ChatMaximized => chatMaximized;
+
+        public bool StayInChatMode { get; set; }
+
+        private static void ShowScrollbar(UiElement parent, uint scrollbarId)
+        {
+            var sb = parent.FindById(scrollbarId);
+            if (sb == null)
+                return;
+
+            sb.Visible = true;
+            var thumb = sb.FindById(1u);
+            if (thumb != null)
+            {
+                var trackH = Math.Max(16, sb.AuthoredHeight - 32);
+                thumb.AuthoredY = 16;
+                thumb.ResizeAuthored(thumb.AuthoredWidth, Math.Min(trackH, Math.Max(16, trackH / 2)));
             }
         }
     }

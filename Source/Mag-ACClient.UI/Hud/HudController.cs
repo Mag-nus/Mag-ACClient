@@ -138,22 +138,7 @@ namespace Mag_ACClient.UI
         private const uint MapWindowRootId = 0x100001F2u;
         private const uint SelectionBorderTextureId = 0x06000F7Eu;
 
-        private const uint ChatRootId = 0x10000600u;
-        private const uint ChatLogTextId = 0x10000011u;
-        private const uint ChatScrollbarId = 0x10000012u;
-        private const uint ChatEntryId = 0x10000016u;
-        private const uint ChatTargetMenuBtnId = 0x10000014u;
-        private const uint ChatSendBtnId = 0x10000019u;
-        private const uint ChatMaximizeBtnId = 0x1000046Fu;
-        private const uint ChatMaximizeStateExpanded = 0x10000047u;
-        private const uint ChatMaximizeStateRestored = 0x10000048u;
-        private const uint ChatUnreadArrowId = 0x1000048Cu;
-        private static readonly uint[] ChatLampButtonIds = { 0x10000522u, 0x10000523u, 0x10000524u, 0x10000525u };
-        private static readonly uint[] FloatingChatRootIds = { 0x10000505u, 0x1000050Eu, 0x1000050Fu, 0x10000510u };
-        private const uint FloatingChatCloseBtnId = 0x100004EAu;
-        private const uint FloatingChatTitleId = 0x100004D9u;
         public const uint SmallFontId = 0x40000008u;
-        public const uint LargeFontId = 0x4000000Cu;
 
         private const uint SpellcastingPageId = 0x10000061u;
 
@@ -584,7 +569,6 @@ namespace Mag_ACClient.UI
         };
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
-        private readonly List<(UiRect Rect, uint LinkId, string TellTarget)> visibleTellLinks = new List<(UiRect, uint, string)>();
         private readonly List<HudItemEntry> inventoryItems = new List<HudItemEntry>();
         private readonly List<HudItemEntry> sidePacks = new List<HudItemEntry>();
         private readonly Dictionary<uint, List<HudItemEntry>> sidePackContents = new Dictionary<uint, List<HudItemEntry>>();
@@ -614,21 +598,6 @@ namespace Mag_ACClient.UI
 
         private readonly UiElement root;
 
-        private UiElement chatPanel;
-        private UiElement chatLogEl;
-        private UiElement chatInputBox;
-        private readonly UiElement[] floatingChatEntries = new UiElement[4];
-        private UiElement chatTargetMenuBtn;
-        private UiElement chatUnreadArrow;
-        private readonly UiElement[] chatLampButtons = new UiElement[4];
-        private readonly UiElement[] floatingChatPanels = new UiElement[4];
-        private readonly UiElement[] floatingChatScrollEls = new UiElement[4];
-        private readonly float[] chatWindowOpacities = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
-        public int ActiveChatWindowIndex { get; set; }
-        private UiElement chatMaximizeBtn;
-        private bool chatMaximized;
-        private int chatSavedY;
-        private int chatSavedHeight;
         // retail: gmStatManagementUI::m_bAwaitingRaise; true once the raised stat has changed, null while no raise is out.
         private Func<bool> statRaiseAnswered;
         private bool statRaiseIsTen;
@@ -643,7 +612,6 @@ namespace Mag_ACClient.UI
         private UiElement spellbookListEl;
         private UiElement spellbookScrollEl;
         private UiElement spellbookDeleteBtn;
-        private UiElement chatScrollEl;
         private readonly List<(UiElement Button, SpellBookFilterOptions Bit)> spellbookFilterButtons = new List<(UiElement, SpellBookFilterOptions)>();
         private UiElement spellComponentListEl;
         private UiElement spellComponentScrollEl;
@@ -1035,11 +1003,9 @@ namespace Mag_ACClient.UI
         public bool LockUi { get; set; } = true;
         public bool ShiftHeld { get; set; }
         public ModKeyModifiers CurrentKeyModifiers { get; set; }
-        public Func<uint, string, ModKeyModifiers, bool> ChatLinkClicked { get; set; }
         public bool ShowTooltips { get; set; } = true;
         public float DefaultTooltipDelay { get; set; } = 0.25f;
         public string WorldHoverTooltip { get; set; }
-        public bool LocalEchoSubmittedChat { get; set; } = true;
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
         public string ActiveTooltipText { get; private set; }
         private readonly RetailTooltip tooltip = new RetailTooltip();
@@ -1051,8 +1017,6 @@ namespace Mag_ACClient.UI
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
         public bool ShowExaminePanel { get; set; }
         public string PreferencesDirectory { get; set; }
-        public string ChatFontFace { get; set; } = "PalatinoLinotype";
-        public int ChatFontSize { get; set; } = 1;
         public bool ShowFramerateDisplay { get; set; }
         public float CurrentFps { get; private set; }
         private double fpsAccumSeconds;
@@ -1134,10 +1098,6 @@ namespace Mag_ACClient.UI
         }
         public bool MiniGameActive { get; set; }
         public bool IsDraggingSpell => activeSpellDrag.HasValue;
-        public Action<string> ChatSubmitted { get; set; }
-        public Action<string> TalkFocusSquelchToggled { get; set; }
-        public HudChatTalkFocus ActiveTalkFocus { get; private set; } = HudChatTalkFocus.Say;
-        public bool IsPlayerOlthoi { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<HudItemEntry> ItemRightClicked { get; set; }
         public Action<HudItemEntry> ItemActivated { get; set; }
@@ -1203,10 +1163,6 @@ namespace Mag_ACClient.UI
         /// </summary>
         public Action<int, int> MapPressed { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
-        public ChatManager Chat { get; } = new ChatManager();
-        public IReadOnlyList<(string Text, UiColor Color)> ChatLines => Chat.Tabs[0].Lines.ConvertAll(entry => (entry.Text, entry.Color));
-        public string ChatInputText => Chat.InputText;
-        public bool ChatMaximized => chatMaximized;
         public uint MainPackId { get; private set; }
         public uint ActiveInventoryContainerId { get; set; }
         public IReadOnlyList<HudItemEntry> InventoryItems => inventoryItems;
@@ -1223,7 +1179,6 @@ namespace Mag_ACClient.UI
         public int AetheriaSlotsMask { get; set; }
         public HudUseTargetState? UseTarget => useTargetState;
         public bool IsUseTargetMode => useTargetState.HasValue;
-        public bool StayInChatMode { get; set; }
         public bool IsDraggingItem => activeItemDrag.HasValue;
         public HudItemDragPayload? ActiveItemDrag => activeItemDrag;
         public IReadOnlyList<SpellbookEntry> SpellbookEntries => spellbookEntries;
@@ -2248,22 +2203,6 @@ namespace Mag_ACClient.UI
             var el = parent.FindById(elementId);
             if (el != null)
                 el.Visible = false;
-        }
-
-        private static void ShowScrollbar(UiElement parent, uint scrollbarId)
-        {
-            var sb = parent.FindById(scrollbarId);
-            if (sb == null)
-                return;
-
-            sb.Visible = true;
-            var thumb = sb.FindById(1u);
-            if (thumb != null)
-            {
-                var trackH = Math.Max(16, sb.AuthoredHeight - 32);
-                thumb.AuthoredY = 16;
-                thumb.ResizeAuthored(thumb.AuthoredWidth, Math.Min(trackH, Math.Max(16, trackH / 2)));
-            }
         }
 
         private void RequestLogoffWithConfirmation()
