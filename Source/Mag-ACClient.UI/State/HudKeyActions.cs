@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
@@ -146,6 +147,15 @@ namespace Mag_ACClient.UI
 
         // DirectInput scan codes, under the names keys are bound by.
         private static readonly Dictionary<uint, string> ScanCodeNames = BuildScanCodeNames();
+        private static readonly Dictionary<string, uint> ScanCodes = BuildScanCodes();
+
+        // DirectInput's offsets of the mouse's wheel and of its first button.
+        private const uint MouseWheelCode = 0x08;
+        private const uint FirstMouseButtonCode = 0x0C;
+        public static readonly string[] MouseButtonNames = { "MouseLeft", "MouseRight", "MouseMiddle", "MouseButton4", "MouseButton5" };
+
+        // The modifiers a bound name can have, in the order it lists them.
+        private static readonly string[] ModifierNames = { "Ctrl", "Alt", "Shift" };
 
         private static Dictionary<uint, string> BuildScanCodeNames()
         {
@@ -171,7 +181,24 @@ namespace Mag_ACClient.UI
             Row(0x2C, "ZXCVBNM");
             for (var i = 0u; i < 10; i++)
                 names[0x3B + i] = "F" + (i + 1);
+            for (var i = 0u; i < 3; i++)
+                names[0x64 + i] = "F" + (i + 13);
+            // the rest of the keys a binding can be made with, under the window library's names; the right-hand modifiers are one with the left
+            foreach (var (code, name) in new (uint, string)[]
+            {
+                (0x36, "Shift"), (0x9D, "Ctrl"), (0x38, "Alt"), (0xB8, "Alt"), (0x3A, "CapsLock"), (0x45, "NumLock"), (0x46, "ScrollLock"),
+                (0x56, "World2"), (0x8D, "KeypadEqual"), (0xB7, "PrintScreen"), (0xC5, "Pause"), (0xDB, "SuperLeft"), (0xDC, "SuperRight"), (0xDD, "Menu")
+            })
+                names[code] = name;
             return names;
+        }
+
+        private static Dictionary<string, uint> BuildScanCodes()
+        {
+            var codes = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (code, name) in ScanCodeNames)
+                codes.TryAdd(name, code);
+            return codes;
         }
 
         public static List<HudKeyBindingEntry> BuildDefaultEntries()
@@ -182,10 +209,7 @@ namespace Mag_ACClient.UI
                 return entries;
 
             var actionMap = portal.ReadFromDat<ActionMap>(ActionMapId);
-            var defaults = ReadDefaultKeys(portal);
-            // deliberate deviation: S walks backward and X stops (docs/INTENDED-DEVIATIONS.md)
-            defaults[(0x00000004, 0x2A)] = new List<string> { "S", "Down" };
-            defaults[(0x00000004, 0x2B)] = new List<string> { "X" };
+            var defaults = ReadBinds(BuildDefaultKeymap());
 
             var names = new Dictionary<uint, string>(Names);
             foreach (var (action, motion) in Emotes)
@@ -215,13 +239,14 @@ namespace Mag_ACClient.UI
                         // the tab: retail's action classes are movement, camera, UI, combat, emotes and, as 7, character settings
                         Category = binding.ActionClass switch { 1 => 0, 2 => 1, 4 => 2, 3 => 3, 7 => 4, _ => 5 },
                         MapId = mapId,
+                        ActionId = actionId,
                         ConflictingMaps = conflicts,
                         Header = header,
                         ActionKey = name,
                         Label = Text(actionMap.StringTable, binding.ActionName, name).Trim(),
-                        DefaultBind1 = keys?.Count > 0 ? keys[0] : string.Empty,
-                        DefaultBind2 = keys?.Count > 1 ? keys[1] : string.Empty,
-                        DefaultBind3 = keys?.Count > 2 ? keys[2] : string.Empty
+                        DefaultBind1 = keys?.Count > 0 ? keys[0].Bind : string.Empty,
+                        DefaultBind2 = keys?.Count > 1 ? keys[1].Bind : string.Empty,
+                        DefaultBind3 = keys?.Count > 2 ? keys[2].Bind : string.Empty
                     };
                     entry.Binds[0] = entry.SavedBinds[0] = entry.DefaultBind1;
                     entry.Binds[1] = entry.SavedBinds[1] = entry.DefaultBind2;
@@ -234,37 +259,181 @@ namespace Mag_ACClient.UI
 
         private static string Text(uint table, uint hash, string fallback) => UiElement.ResolveStringTableText(table, hash, fallback);
 
-        private static Dictionary<(uint Map, uint Action), List<string>> ReadDefaultKeys(PortalDatDatabase portal)
+        /// <summary>
+        /// The keymap a player starts with: the dat's two default keymaps as one.
+        /// </summary>
+        public static KeyMap BuildDefaultKeymap()
         {
-            var result = new Dictionary<(uint, uint), List<string>>();
+            var keymap = new KeyMap
+            {
+                Name = "User Defined Keymap",
+                Devices = new List<KeyMapDevice>
+                {
+                    new() { Type = KeymapText.KeyboardDevice, Id = KeymapText.SystemKeyboard },
+                    new() { Type = KeymapText.MouseDevice, Id = KeymapText.SystemMouse },
+                    new() { Type = KeymapText.VirtualDevice }
+                }
+            };
+            var portal = DatManager.PortalDat;
+            if (portal == null)
+                return keymap;
+
             foreach (var keymapId in DefaultKeymapIds)
             {
                 if (!portal.AllFiles.ContainsKey(keymapId))
                     continue;
 
-                foreach (var (mapId, bindings) in portal.ReadFromDat<KeyMap>(keymapId).InputMaps)
-                    foreach (var binding in bindings)
-                    {
-                        // a low word names a mouse button or axis, not a key
-                        var control = binding.Control;
-                        if ((control.Key & 0xFFFF) != 0 || !ScanCodeNames.TryGetValue(control.Key >> 16, out var key))
-                            continue;
-
-                        if ((control.Modifier & 0x80000000u) != 0)
-                            key = "Shift+" + key;
-                        if ((control.Modifier & 0x20000000u) != 0)
-                            key = "Alt+" + key;
-                        if ((control.Modifier & 0x40000000u) != 0)
-                            key = "Ctrl+" + key;
-
-                        var at = (mapId, binding.Unknown);
-                        if (!result.TryGetValue(at, out var keys))
-                            result[at] = keys = new List<string>();
-                        if (keys.Count < 3 && !keys.Contains(key))
-                            keys.Add(key);
-                    }
+                var part = portal.ReadFromDat<KeyMap>(keymapId);
+                if (keymap.MetaKeys.Count == 0)
+                    keymap.MetaKeys.AddRange(part.MetaKeys);
+                foreach (var (mapId, bindings) in part.InputMaps)
+                {
+                    if (!keymap.InputMaps.TryGetValue(mapId, out var list))
+                        keymap.InputMaps[mapId] = list = new List<KeyMapBinding>();
+                    list.AddRange(bindings);
+                }
             }
+
+            // deliberate deviation: S walks backward and X stops (docs/INTENDED-DEVIATIONS.md)
+            SetKeys(keymap, 0x00000004, 0x2A, "S", "Down");
+            SetKeys(keymap, 0x00000004, 0x2B, "X");
+            return keymap;
+        }
+
+        private static void SetKeys(KeyMap keymap, uint mapId, uint actionId, params string[] binds)
+        {
+            if (!keymap.InputMaps.TryGetValue(mapId, out var bindings))
+                return;
+
+            bindings.RemoveAll(b => b.Unknown == actionId);
+            foreach (var bind in binds)
+                if (TryGetControl(keymap, bind, out var control))
+                    bindings.Add(NewBinding(control, actionId));
+        }
+
+        // KeyMapBinding.Unknown is the action.
+        public static KeyMapBinding NewBinding(KeyMapControl control, uint actionId) =>
+            new() { Control = control, Activation = KeymapText.ClickActivation, Unknown = actionId };
+
+        /// <summary>
+        /// The bindings the keyboard page shows of each action, under the names keys are bound by: the first three it has a name for.
+        /// </summary>
+        public static Dictionary<(uint Map, uint Action), List<(string Bind, KeyMapBinding Binding)>> ReadBinds(KeyMap keymap)
+        {
+            var result = new Dictionary<(uint, uint), List<(string Bind, KeyMapBinding Binding)>>();
+            foreach (var (mapId, bindings) in keymap.InputMaps)
+                foreach (var binding in bindings)
+                {
+                    var bind = BindName(keymap, binding);
+                    if (bind == null)
+                        continue;
+
+                    var at = (mapId, binding.Unknown);
+                    if (!result.TryGetValue(at, out var binds))
+                        result[at] = binds = new List<(string, KeyMapBinding)>();
+                    if (binds.Count < 3 && !binds.Exists(b => b.Bind == bind))
+                        binds.Add((bind, binding));
+                }
             return result;
+        }
+
+        /// <summary>
+        /// The name a binding is shown and matched by, or null for one that a key or mouse button can't trigger here.
+        /// </summary>
+        public static string BindName(KeyMap keymap, KeyMapBinding binding)
+        {
+            var control = binding.Control;
+            var device = (int)(control.Key & 0xFF);
+            if (binding.Activation != KeymapText.ClickActivation || device >= keymap.Devices.Count)
+                return null;
+
+            var subControl = (control.Key >> 8) & 0xFF;
+            var code = control.Key >> 16;
+            string name = null;
+            if (keymap.Devices[device].Type == KeymapText.KeyboardDevice && subControl == 0)
+                ScanCodeNames.TryGetValue(code, out name);
+            else if (keymap.Devices[device].Type == KeymapText.MouseDevice)
+            {
+                if (code == MouseWheelCode)
+                    name = subControl == KeymapText.AxisPositive ? "MouseWheelUp" : subControl == KeymapText.AxisNegative ? "MouseWheelDown" : null;
+                else if (subControl == 0 && code >= FirstMouseButtonCode && code - FirstMouseButtonCode < MouseButtonNames.Length)
+                    name = MouseButtonNames[code - FirstMouseButtonCode];
+            }
+            if (name == null)
+                return null;
+
+            var modifiers = control.Modifier;
+            var prefix = string.Empty;
+            foreach (var modifier in ModifierNames)
+            {
+                var bits = ModifierBits(keymap, modifier);
+                if ((modifiers & bits) != 0)
+                {
+                    prefix += modifier + "+";
+                    modifiers &= ~bits;
+                }
+            }
+            // the Windows key and the mouse buttons can be metakeys too, which no binding here can ask for
+            return modifiers == 0 ? prefix + name : null;
+        }
+
+        // The bits the keymap's metakeys give a modifier.
+        private static uint ModifierBits(KeyMap keymap, string name)
+        {
+            var bits = 0u;
+            foreach (var metaKey in keymap.MetaKeys)
+            {
+                var device = (int)(metaKey.Key & 0xFF);
+                if (device < keymap.Devices.Count && keymap.Devices[device].Type == KeymapText.KeyboardDevice
+                    && ScanCodeNames.TryGetValue(metaKey.Key >> 16, out var key) && key == name)
+                    bits |= metaKey.Modifier;
+            }
+            return bits;
+        }
+
+        /// <summary>
+        /// The keymap's form of a bound name.
+        /// </summary>
+        public static bool TryGetControl(KeyMap keymap, string bind, out KeyMapControl control)
+        {
+            control = null;
+            var parts = bind.Split('+');
+            var modifiers = 0u;
+            for (var i = 0; i < parts.Length - 1; i++)
+            {
+                var bits = ModifierBits(keymap, parts[i]);
+                if (bits == 0)
+                    return false;
+
+                // the first of the modifier's metakeys
+                modifiers |= 0x80000000u >> BitOperations.LeadingZeroCount(bits);
+            }
+
+            var name = parts[^1];
+            var type = KeymapText.MouseDevice;
+            var subControl = 0u;
+            uint code;
+            var button = Array.IndexOf(MouseButtonNames, name);
+            if (button >= 0)
+                code = FirstMouseButtonCode + (uint)button;
+            else if (name == "MouseWheelUp" || name == "MouseWheelDown")
+            {
+                code = MouseWheelCode;
+                subControl = name == "MouseWheelUp" ? KeymapText.AxisPositive : KeymapText.AxisNegative;
+            }
+            else
+            {
+                type = KeymapText.KeyboardDevice;
+                if (!ScanCodes.TryGetValue(name, out code))
+                    return false;
+            }
+
+            var device = keymap.Devices.FindIndex(d => d.Type == type);
+            if (device < 0)
+                return false;
+
+            control = new KeyMapControl { Key = (code << 16) | (subControl << 8) | (uint)device, Modifier = modifiers };
+            return true;
         }
     }
 }

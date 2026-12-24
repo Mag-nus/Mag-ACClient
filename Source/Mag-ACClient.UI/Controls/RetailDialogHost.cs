@@ -8,12 +8,13 @@ namespace Mag_ACClient.UI
         Message = 1,
         Confirm = 2,
         TextInputConfirm = 3,
-        Wait = 4
+        Wait = 4,
+        ConfirmMenu = 5
     }
 
     /// <summary>
     /// Reusable modal dialog overlay backed by retail layout <c>0x2100003C</c> (Confirmation <c>0x15</c>, Message <c>0x24</c>,
-    /// TextInputConfirm <c>0x2C</c>, Wait <c>0x31</c>) with automatic text-fit centering, hover/press states, and headless fallback.
+    /// TextInputConfirm <c>0x2C</c>, Wait <c>0x31</c>, ConfirmMenu <c>0x1F</c>) with automatic text-fit centering, hover/press states, and headless fallback.
     /// </summary>
     public sealed class RetailDialogHost
     {
@@ -29,12 +30,17 @@ namespace Mag_ACClient.UI
         public const uint TextInputDoneBtnId = 0x0000002Eu;
         public const uint TextInputCancelBtnId = 0x0000002Fu;
         public const uint WaitRootId = 0x00000031u;
+        public const uint MenuRootId = 0x0000001Fu;
+        public const uint MenuFieldId = 0x00000021u;
+        public const uint MenuAcceptBtnId = 0x00000022u;
+        public const uint MenuCancelBtnId = 0x00000023u;
 
         private const uint FrameElementId = 0x0000003Du;
         private const uint BodyTextElementId = 0x0000003Eu;
         private const uint ConfirmButtonsId = 0x1000032Fu;
         private const uint MessageButtonsId = 0x10000338u;
         private const uint TextInputButtonsId = 0x10000332u;
+        private const uint MenuButtonsId = 0x10000336u;
 
         private readonly bool loadRetailLayouts;
         private UiElement activeRoot;
@@ -42,6 +48,7 @@ namespace Mag_ACClient.UI
         private UiElement bodyTextEl;
         private UiElement inputBoxEl;
         private UiElement inputFieldEl;
+        private UiElement menuEl;
         private UiElement buttonStripEl;
         private UiElement primaryBtnEl;
         private UiElement secondaryBtnEl;
@@ -70,6 +77,10 @@ namespace Mag_ACClient.UI
         public string Message => message;
         public Action<uint, uint> UiSoundTriggered { get; set; }
 
+        // The pick list of a ConfirmMenu dialog, null without the retail layout.
+        public UiElement Menu => menuEl;
+        public Action MenuPressed { get; set; }
+
         public RetailDialogHost(bool loadRetailLayouts = true)
         {
             this.loadRetailLayouts = loadRetailLayouts;
@@ -96,6 +107,11 @@ namespace Mag_ACClient.UI
             onConfirmText = onDone;
             Input.MaxLength = Math.Max(1, maxLength);
             Input.SetText(initialText);
+        }
+
+        public void ShowConfirmMenu(string dialogTitle, string body, Action onAccept, Action onCancelAction = null)
+        {
+            Open(RetailDialogKind.ConfirmMenu, MenuRootId, dialogTitle, body, null, onAccept, onCancelAction);
         }
 
         public void UpdateMessage(string body)
@@ -154,6 +170,13 @@ namespace Mag_ACClient.UI
                 buttonStripEl = frameEl?.FindById(MessageButtonsId);
                 primaryBtnEl = frameEl?.FindById(MessageOkBtnId);
             }
+            else if (kind == RetailDialogKind.ConfirmMenu)
+            {
+                buttonStripEl = frameEl?.FindById(MenuButtonsId);
+                menuEl = frameEl?.FindById(MenuFieldId);
+                primaryBtnEl = frameEl?.FindById(MenuAcceptBtnId);
+                secondaryBtnEl = frameEl?.FindById(MenuCancelBtnId);
+            }
             else if (kind == RetailDialogKind.TextInputConfirm)
             {
                 inputBoxEl = frameEl?.FindById(TextInputBoxId);
@@ -177,6 +200,7 @@ namespace Mag_ACClient.UI
             bodyTextEl = null;
             inputBoxEl = null;
             inputFieldEl = null;
+            menuEl = null;
             buttonStripEl = null;
             primaryBtnEl = null;
             secondaryBtnEl = null;
@@ -342,7 +366,7 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            if (Kind == RetailDialogKind.Confirm)
+            if (Kind is RetailDialogKind.Confirm or RetailDialogKind.ConfirmMenu)
             {
                 fallbackOkRect = new UiRect(bx + boxW - 186, by + boxH - 38, 80, 26);
                 fallbackCancelRect = new UiRect(bx + boxW - 96, by + boxH - 38, 80, 26);
@@ -387,6 +411,8 @@ namespace Mag_ACClient.UI
                     foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
                         UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
                 }
+                else if (menuEl != null && menuEl.Bounds.Contains(x, y))
+                    MenuPressed?.Invoke();
                 else if (inputFieldEl != null && inputFieldEl.Bounds.Contains(x, y))
                 {
                     Input.MoveCaret(inputFieldEl.GetTextIndexAt(x, y), extendSelection);

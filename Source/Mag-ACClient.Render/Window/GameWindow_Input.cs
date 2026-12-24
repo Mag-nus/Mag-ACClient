@@ -157,25 +157,11 @@ namespace Mag_ACClient.Render
                 return;
             }
 
+            // a keyboard page cell that waits takes the key on its release
             if (options.Hud != null && options.Hud.IsAwaitingKeybind)
-            {
-                var bindName = FormatBindKeyName(key);
-                if (!string.IsNullOrEmpty(bindName))
-                {
-                    var kbBind = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-                    var prefix = string.Empty;
-                    if (kbBind != null && bindName != "Ctrl" && (kbBind.IsKeyPressed(Key.ControlLeft) || kbBind.IsKeyPressed(Key.ControlRight)))
-                        prefix += "Ctrl+";
-                    if (kbBind != null && bindName != "Alt" && (kbBind.IsKeyPressed(Key.AltLeft) || kbBind.IsKeyPressed(Key.AltRight)))
-                        prefix += "Alt+";
-                    if (kbBind != null && bindName != "Shift" && (kbBind.IsKeyPressed(Key.ShiftLeft) || kbBind.IsKeyPressed(Key.ShiftRight)))
-                        prefix += "Shift+";
-                    options.Hud.HandleKeyboardBindInput(prefix + bindName);
-                }
                 return;
-            }
 
-            if (options.Hud != null && options.Hud.Keyboard.IsOpen)
+            if (options.Hud != null && options.Hud.Keyboard.IsOpen && !options.Hud.HasTextPrompt)
             {
                 if (key == Key.Escape)
                     options.Hud.TryDismissEscapeModal();
@@ -270,7 +256,7 @@ namespace Mag_ACClient.Render
                 var keyName = FormatBindKeyName(key);
                 if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(keyName, shiftHeldCombat, ctrlHeldCombat, altHeldCombat, out var boundAction))
                 {
-                    if (DispatchKeyboardAction(key, boundAction))
+                    if (DispatchKeyboardAction(keyName, boundAction))
                         return;
                 }
                 if (ctrlHeldCombat || altHeldCombat)
@@ -309,18 +295,84 @@ namespace Mag_ACClient.Render
             if (heldEditKey == key)
                 heldEditKey = null;
 
-            // The key ends its attack whatever has taken the input since it went down.
-            if (heldAttackKeys.Remove(key))
-                options.OnAttackKey?.Invoke(default, false);
+            var keyName = FormatBindKeyName(key);
+            ReleaseBinding(keyName);
+
+            // retail: UIOption_ActionKeyMap::KeyHitHandler takes the release, so a modifier held then is part of the binding
+            if (options.Hud != null && options.Hud.IsAwaitingKeybind)
+                options.Hud.HandleKeyboardBindInput(WithHeldModifiers(keyName));
         }
 
-        private void PressAttackKey(Key key, AttackHeight height)
+        // The key or button ends what it holds, whatever has taken the input since it went down.
+        private void ReleaseBinding(string keyName)
         {
-            if (heldAttackKeys.Add(key))
+            heldMouseBinds.Remove(keyName);
+            if (heldAttackKeys.Remove(keyName))
+                options.OnAttackKey?.Invoke(default, false);
+            if (mouseLookBinding == keyName)
+            {
+                mouseLookBinding = null;
+                if (!rightLookActive)
+                    EndMouseLook();
+            }
+        }
+
+        private void PressAttackKey(string keyName, AttackHeight height)
+        {
+            if (heldAttackKeys.Add(keyName))
                 options.OnAttackKey?.Invoke(height, true);
         }
 
-        private bool DispatchKeyboardAction(Key key, string actionKey)
+        // The name with the held modifiers before it, as a binding has them.
+        private string WithHeldModifiers(string keyName)
+        {
+            var modifiers = GetCurrentKeyModifiers();
+            var prefix = string.Empty;
+            if (keyName != "Ctrl" && modifiers.HasFlag(ModKeyModifiers.Control))
+                prefix += "Ctrl+";
+            if (keyName != "Alt" && modifiers.HasFlag(ModKeyModifiers.Alt))
+                prefix += "Alt+";
+            if (keyName != "Shift" && modifiers.HasFlag(ModKeyModifiers.Shift))
+                prefix += "Shift+";
+            return prefix + keyName;
+        }
+
+        // in the order of HudKeyActions.MouseButtonNames
+        private static readonly MouseButton[] BindButtons =
+        {
+            MouseButton.Left, MouseButton.Right, MouseButton.Middle, MouseButton.Button4, MouseButton.Button5
+        };
+
+        private static string MouseBindName(MouseButton button)
+        {
+            var index = Array.IndexOf(BindButtons, button);
+            return index < 0 ? null : HudKeyActions.MouseButtonNames[index];
+        }
+
+        // A bound mouse button acts as a bound key does.
+        // False when nothing is bound to it.
+        private bool TryPressMouseBinding(string button)
+        {
+            if (options.SkipWorldRender)
+                return false;
+
+            // the viewer without a HUD has no keymap, and looks with the middle button
+            if (options.Hud == null)
+                return button == "MouseMiddle" && DispatchKeyboardAction(button, "CameraMouseLook");
+
+            var modifiers = GetCurrentKeyModifiers();
+            if (!options.Hud.Keyboard.TryResolveAction(button, modifiers.HasFlag(ModKeyModifiers.Shift), modifiers.HasFlag(ModKeyModifiers.Control),
+                modifiers.HasFlag(ModKeyModifiers.Alt), out var action))
+                return false;
+
+            // retail: CInputManager gives a press to one action, and a player's binding comes before what the button does on its own
+            // movement is read every frame, from the buttons whose press came here
+            heldMouseBinds.Add(button);
+            DispatchKeyboardAction(button, action);
+            return true;
+        }
+
+        private bool DispatchKeyboardAction(string keyName, string actionKey)
         {
             if (actionKey.StartsWith(HudKeyActions.EmotePrefix, StringComparison.Ordinal))
             {
@@ -344,17 +396,17 @@ namespace Mag_ACClient.Render
                 case "AttackHigh":
                 case "MissileAttackHigh":
                     if (!inPortalSpace)
-                        PressAttackKey(key, AttackHeight.High);
+                        PressAttackKey(keyName, AttackHeight.High);
                     return true;
                 case "AttackMedium":
                 case "MissileAttackMedium":
                     if (!inPortalSpace)
-                        PressAttackKey(key, AttackHeight.Medium);
+                        PressAttackKey(keyName, AttackHeight.Medium);
                     return true;
                 case "AttackLow":
                 case "MissileAttackLow":
                     if (!inPortalSpace)
-                        PressAttackKey(key, AttackHeight.Low);
+                        PressAttackKey(keyName, AttackHeight.Low);
                     return true;
                 case "StepPowerUp":
                 case "MissileAccuracyUp":
@@ -454,6 +506,16 @@ namespace Mag_ACClient.Render
                 case "CameraMapMode":
                     if (!inPortalSpace)
                         followCamera?.ToggleMapMode();
+                    return true;
+                // retail: the camera looks around for as long as the key or button is down
+                case "CameraMouseLook":
+                    if (!inPortalSpace && input != null && input.Mice.Count > 0)
+                    {
+                        mouseLookBinding = keyName;
+                        lookMouse = input.Mice[0];
+                        lastMouse = lookMouse.Position;
+                        SetCursorLocked(lookMouse, true);
+                    }
                     return true;
                 case "ClosestEnemy":
                     if (!inPortalSpace)
@@ -598,6 +660,9 @@ namespace Mag_ACClient.Render
             if (kb == null || string.IsNullOrWhiteSpace(keyName))
                 return false;
 
+            if (heldMouseBinds.Contains(keyName))
+                return true;
+
             if (keyName.Equals("Shift", StringComparison.OrdinalIgnoreCase))
                 return kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight);
             if (keyName.Equals("Ctrl", StringComparison.OrdinalIgnoreCase))
@@ -712,7 +777,7 @@ namespace Mag_ACClient.Render
             }
             ActiveScreen?.HandleMouseMove(mx, my);
 
-            var isLooking = !inPortalSpace && (rightLookActive || middleMouseDown);
+            var isLooking = !inPortalSpace && (rightLookActive || mouseLookBinding != null);
             if (isLooking)
                 pendingLookDelta += point - lastMouse;
             if (leftMouseDown && leftWorldDragPending && !isLooking && Vector2.DistanceSquared(point, leftPressPos) >= 16f)
@@ -728,7 +793,7 @@ namespace Mag_ACClient.Render
         // retail: UIElement_SmartBoxWrapper::Global_Loop looks under the cursor every frame, so what walks under a still mouse is found too
         private void StepWorldHover()
         {
-            if (input == null || options.SkipWorldRender || options.OnWorldHover == null || rightLookActive || middleMouseDown
+            if (input == null || options.SkipWorldRender || options.OnWorldHover == null || rightLookActive || mouseLookBinding != null
                 || elapsedSeconds - lastWorldHoverPickTime < 0.05)
                 return;
 
@@ -746,7 +811,7 @@ namespace Mag_ACClient.Render
         // retail: CameraSet::MouseLookHandler takes one delta a frame, at about 60 frames a second, and a zero once the mouse has rested 0.2 s
         private void StepMouseLook()
         {
-            if (inPortalSpace || !(rightLookActive || middleMouseDown))
+            if (inPortalSpace || !(rightLookActive || mouseLookBinding != null))
             {
                 pendingLookDelta = Vector2.Zero;
                 mouseLookExtentX = mouseLookExtentY = 0;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using ACE.Entity.Enum;
 
@@ -72,7 +73,11 @@ namespace Mag_ACClient.UI
         string InitialInput = null,
         Action<string> TextPromptCallback = null,
         bool Modal = false,
-        uint Queue = HudController.DialogQueueDefault);
+        uint Queue = HudController.DialogQueueDefault,
+        bool IsWait = false,
+        IReadOnlyList<string> Choices = null,
+        Action<string> ChoiceCallback = null,
+        string InitialChoice = null);
 
     public sealed class HudScreenNotice
     {

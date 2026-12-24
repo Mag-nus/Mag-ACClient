@@ -260,7 +260,8 @@ void main()
         private double lastWorldHoverPickTime = -1.0;
         private bool rightMouseDown;
         private bool rightLookActive;
-        private bool middleMouseDown;
+        // The key or button that holds mouse look, null when none does.
+        private string mouseLookBinding;
         private IMouse lookMouse;
         private readonly Dictionary<uint, RawImage> cursorImageCache = new Dictionary<uint, RawImage>();
         private uint lastCursorTextureId;
@@ -277,7 +278,10 @@ void main()
             if (window != null)
                 window.Title = title ?? string.Empty;
         }
-        private readonly HashSet<Key> heldAttackKeys = new HashSet<Key>();
+        private readonly HashSet<string> heldAttackKeys = new HashSet<string>();
+        private readonly HashSet<string> heldMouseBinds = new HashSet<string>();
+        // The button pressed while a keyboard page cell waited, which binds on its release.
+        private MouseButton? capturedButton;
         private Key? heldEditKey;
         private double heldEditKeyElapsed;
         private double heldEditKeyNextRepeat;
@@ -560,6 +564,8 @@ void main()
                 {
                     heldEditKey = null;
                     autoRun = false;
+                    mouseLookBinding = null;
+                    heldMouseBinds.Clear();
                     EndMouseLook();
                     options.Hud?.CancelItemDrag();
                 }
@@ -666,7 +672,17 @@ void main()
                         var mods = GetCurrentKeyModifiers();
                         if (options.Hud != null)
                             options.Hud.CurrentKeyModifiers = mods;
+                        // a keyboard page cell that waits takes the button, on its release
+                        // any other press forgets one whose release never came
+                        capturedButton = options.Hud != null && options.Hud.IsAwaitingKeybind && MouseBindName(button) != null ? button : null;
+                        if (capturedButton != null)
+                            return;
                         if (TryMapMouseButton(button, out var modBtn) && options.OnModMouseDown != null && options.OnModMouseDown(mx, my, modBtn, mods))
+                            return;
+
+                        // retail: a binding's input map is above the one the interface's clicks come from, so it takes the button wherever
+                        // the pointer is, and only target mode is above it
+                        if (!inPortalSpace && options.Hud?.IsUseTargetMode != true && MouseBindName(button) is string bound && TryPressMouseBinding(bound))
                             return;
 
                         if (button == MouseButton.Left)
@@ -676,8 +692,8 @@ void main()
 
                             leftMouseDown = true;
                             leftPressPos = m.Position;
-                            leftWorldDragPending = !options.SkipWorldRender && options.OnWorldDragStart != null && !(rightLookActive || middleMouseDown);
-                            if (!options.SkipWorldRender && options.OnWorldClick != null && !(rightLookActive || middleMouseDown))
+                            leftWorldDragPending = !options.SkipWorldRender && options.OnWorldDragStart != null && !(rightLookActive || mouseLookBinding != null);
+                            if (!options.SkipWorldRender && options.OnWorldClick != null && !(rightLookActive || mouseLookBinding != null))
                             {
                                 var isDouble = elapsedSeconds - lastLeftClickTime <= InputSettings.DoubleClickSeconds
                                     && MathF.Abs(m.Position.X - lastLeftClickPos.X) <= InputSettings.DoubleClickWidth / 2f
@@ -710,18 +726,6 @@ void main()
                                 SetCursorLocked(m, true);
                             return;
                         }
-
-                        if (button == MouseButton.Middle)
-                        {
-                            if (ActiveScreen != null && ActiveScreen.ContainsPoint(mx, my))
-                                return;
-                            if (inPortalSpace)
-                                return;
-
-                            middleMouseDown = true;
-                            lookMouse = m;
-                            SetCursorLocked(m, true);
-                        }
                     };
                     mouse.MouseUp += (m, button) =>
                     {
@@ -730,7 +734,22 @@ void main()
                         var mods = GetCurrentKeyModifiers();
                         if (options.Hud != null)
                             options.Hud.CurrentKeyModifiers = mods;
+                        var taken = false;
+                        if (MouseBindName(button) is string released)
+                        {
+                            taken = heldMouseBinds.Contains(released);
+                            ReleaseBinding(released);
+                            if (capturedButton == button)
+                            {
+                                capturedButton = null;
+                                options.Hud?.HandleKeyboardBindInput(WithHeldModifiers(released));
+                                return;
+                            }
+                        }
                         var modHandled = TryMapMouseButton(button, out var modBtn) && options.OnModMouseUp != null && options.OnModMouseUp(mx, my, modBtn, mods);
+                        // the interface didn't get the press a binding took, so it doesn't get the release
+                        if (taken)
+                            return;
 
                         if (button == MouseButton.Left)
                         {
@@ -744,19 +763,13 @@ void main()
                             var wasClick = rightMouseDown && !rightLookActive;
                             rightMouseDown = false;
                             rightLookActive = false;
-                            if (!middleMouseDown)
+                            if (mouseLookBinding == null)
                                 EndMouseLook();
                             if (!modHandled && wasClick && !options.SkipWorldRender && options.OnWorldClick != null)
                             {
                                 var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
                                 options.OnWorldClick(rayOrigin, rayDir, WorldClickKind.RightExamine);
                             }
-                        }
-                        else if (button == MouseButton.Middle)
-                        {
-                            middleMouseDown = false;
-                            if (!rightLookActive)
-                                EndMouseLook();
                         }
                     };
                     mouse.MouseMove += OnMouseMove;
@@ -770,7 +783,7 @@ void main()
                             return;
                         if (options.Hud != null && options.Hud.IsAwaitingKeybind && delta != 0)
                         {
-                            options.Hud.HandleKeyboardBindInput(delta > 0 ? "MouseWheelUp" : "MouseWheelDown");
+                            options.Hud.HandleKeyboardBindInput(WithHeldModifiers(delta > 0 ? "MouseWheelUp" : "MouseWheelDown"));
                             return;
                         }
                         if (ActiveScreen != null && (ActiveScreen.HandleScroll(mx, my, delta) || ActiveScreen.ContainsPoint(mx, my)))
@@ -796,9 +809,9 @@ void main()
                                     followCamera?.Zoom(MathF.Abs(scroll.Y) * followCamera.AdjustmentSpeed / 60f);
                                     return;
                                 }
-                                if (DispatchKeyboardAction(Key.Unknown, wheelAction))
+                                if (DispatchKeyboardAction(wheelKey, wheelAction))
                                 {
-                                    OnKeyUp(Key.Unknown);
+                                    ReleaseBinding(wheelKey);
                                     return;
                                 }
                             }
@@ -1315,7 +1328,8 @@ void main()
             leftWorldDragPending = false;
             rightMouseDown = false;
             rightLookActive = false;
-            middleMouseDown = false;
+            mouseLookBinding = null;
+            heldMouseBinds.Clear();
             EndMouseLook();
             ambientScheduler?.Reset();
             audioBackend?.StopAll();

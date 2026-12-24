@@ -34,7 +34,6 @@ namespace Mag_ACClient.UI.Tests
                 ChatActiveOpacity = 0.9f
             };
             store.SetChatWindowFilter(0, 0x155ul);
-            store.SetKeyBinding("MoveForward", 0, "I");
 
             var parsed = ClientPreferencesStore.Parse(store.Serialize().Split('\n'));
             Assert.IsFalse(parsed.StereoSound);
@@ -51,7 +50,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Anisotropic", parsed.TextureFiltering);
             Assert.AreEqual(0.9f, parsed.MouseLookSensitivity, 1e-3f);
             Assert.AreEqual(0x155ul, parsed.GetChatWindowFilter(0, 0ul));
-            Assert.AreEqual("I", parsed.GetKeyBinding("MoveForward", 0, "W"));
 
             parsed.ApplyMouseTurningDefaults();
             Assert.IsFalse(parsed.BuildingDetailTextures);
@@ -97,7 +95,6 @@ namespace Mag_ACClient.UI.Tests
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
             var prefs = new ClientPreferencesStore();
             hud.Options.LoadPreferences(prefs);
-            hud.Keyboard.LoadFromPreferences(prefs);
             hud.SelectTab(HudPanelTab.Options);
 
             var drawList = new UiDrawList();
@@ -135,7 +132,7 @@ namespace Mag_ACClient.UI.Tests
             okBtn.Clicked?.Invoke(okBtn);
             Assert.IsFalse(hud.Keyboard.IsOpen);
             Assert.AreEqual(1, kbSaved);
-            Assert.AreEqual("F7", prefs.GetKeyBinding("MoveForward", 2, ""));
+            Assert.AreEqual("F7", hud.Keyboard.Entries[0].SavedBinds[2]);
 
             // Switch to Character Settings tab, toggle an option, Apply sends bitfields.
             hud.SelectOptionsSubPage(0x10000211u);
@@ -155,11 +152,9 @@ namespace Mag_ACClient.UI.Tests
         public void HudKeyboardState_RebindsResolveActionsWithModifiersAndHolds()
         {
             var kb = new HudKeyboardState();
-            var prefs = new ClientPreferencesStore();
-            prefs.SetKeyBinding("MoveForward", 0, "I");
-            prefs.SetKeyBinding("ToggleQuest", 0, "F7");
-            prefs.SetKeyBinding("Emote:Wave", 0, "Shift+F7");
-            kb.LoadFromPreferences(prefs);
+            kb.SetSavedBind("MoveForward", 0, "I");
+            kb.SetSavedBind("ToggleQuest", 0, "F7");
+            kb.SetSavedBind("Emote:Wave", 0, "Shift+F7");
 
             Assert.IsTrue(kb.IsActionHeld("MoveForward", name => name == "I"));
             Assert.IsFalse(kb.IsActionHeld("MoveForward", name => name == "W"));
@@ -304,40 +299,173 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void HudKeyboardState_RoundTripsKeymapFileAndFallsBackToLegacyPreferences()
+        public void HudKeyboardState_SavesTheKeymapFileAndKeepsWhatThePageCannotShow()
         {
-            var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "magac-keymap-" + System.Guid.NewGuid().ToString("N"));
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var tempDir = Path.Combine(Path.GetTempPath(), "magac-keymap-" + Guid.NewGuid().ToString("N"));
             try
             {
-                System.IO.Directory.CreateDirectory(tempDir);
-                var legacyPrefs = new ClientPreferencesStore { KeymapFile = "custom.keymap" };
-                legacyPrefs.SetKeyBinding("MoveForward", 0, "I");
+                Directory.CreateDirectory(tempDir);
+                var path = Path.Combine(tempDir, "custom.keymap");
+                File.WriteAllText(path, KeymapSample);
 
                 var kb = new HudKeyboardState();
-                var keymapPath = kb.ResolveKeymapPath(tempDir);
-                kb.LoadFromKeymapFile(keymapPath, legacyPrefs);
-                Assert.AreEqual("I", kb.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0]);
+                Assert.IsTrue(kb.LoadFromKeymapFile(path));
+                var forward = kb.Entries.Find(e => e.ActionKey == "MoveForward");
+                CollectionAssert.AreEqual(new[] { "W", "Shift+MouseButton4", "" }, forward.Binds);
+                Assert.AreEqual("MouseMiddle", kb.Entries.Find(e => e.ActionKey == "CameraMouseLook").Binds[0]);
+                // an action the file doesn't bind has no key
+                Assert.AreEqual(string.Empty, kb.Entries.Find(e => e.ActionKey == "Jump").Binds[0]);
 
-                kb.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0] = "E";
-                kb.SaveToKeymapFile(kb.ResolveKeymapPath(tempDir));
-                Assert.IsTrue(System.IO.File.Exists(kb.ResolveKeymapPath(tempDir)));
+                forward.Binds[0] = "E";
+                kb.SaveToKeymapFile(path);
+                var saved = File.ReadAllText(path);
+                StringAssert.Contains(saved, "MovementForward [ \"\" [ 0 DIK_E ] ]");
+                StringAssert.Contains(saved, "MovementForward [ \"\" [ 1 DIMOFS_BUTTON3 ] 0x00000001 ]");
+                StringAssert.Contains(saved, "MovementForward [ \"\" [ 3 DIJOFS_POV0 POVUp ] ]");
+                StringAssert.Contains(saved, "SelectDblLeft [ \"\" [ 1 DIMOFS_BUTTON0 ] 0x00000000 MouseDblClick ]");
+                StringAssert.Contains(saved, "Joystick [ 272C4700-A207-11F1-8001-444553540000 ]");
+                Assert.IsFalse(saved.Contains("DIK_W"), "The replaced key is gone.");
 
-                var reloaded = new HudKeyboardState { KeymapFile = "custom.keymap" };
-                reloaded.LoadFromKeymapFile(reloaded.ResolveKeymapPath(tempDir), new ClientPreferencesStore());
-                Assert.AreEqual("E", reloaded.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0]);
+                // a fresh HUD takes the file the preferences name
+                var hud = new HudController(loadRetailLayouts: false) { PreferencesDirectory = tempDir };
+                hud.ApplyPreferences(new ClientPreferencesStore { KeymapFile = "custom.keymap" });
+                Assert.AreEqual("E", hud.Keyboard.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0]);
 
-                // Fresh HudController must resolve custom.keymap from prefs.KeymapFile rather than stale default ac.keymap.
-                var freshHud = new HudController(loadRetailLayouts: false) { PreferencesDirectory = tempDir };
-                freshHud.ApplyPreferences(new ClientPreferencesStore { KeymapFile = "custom.keymap" });
-                Assert.AreEqual("custom.keymap", freshHud.Keyboard.KeymapFile);
-                Assert.AreEqual("E", freshHud.Keyboard.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0]);
+                File.WriteAllText(path, "MoveForward=I||");
+                Assert.IsFalse(kb.LoadFromKeymapFile(path), "A file that is no keymap is refused.");
+                Assert.AreEqual("E", forward.Binds[0]);
             }
             finally
             {
-                if (System.IO.Directory.Exists(tempDir))
-                    System.IO.Directory.Delete(tempDir, recursive: true);
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
             }
         }
+
+        [TestMethod]
+        public void HudController_BindsMouseButtonsAsRetailDoes()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.SetKeyboardModalOpen(true);
+            var forward = hud.Keyboard.Entries.Find(e => e.ActionKey == "MoveForward");
+            void Press(string bind)
+            {
+                hud.Keyboard.AwaitingEntry = forward;
+                hud.Keyboard.AwaitingSlot = 2;
+                Assert.IsTrue(hud.HandleKeyboardBindInput(bind));
+            }
+
+            Press("F20");
+            Assert.IsTrue(hud.IsAwaitingKeybind, "A key no keymap can name is ignored.");
+            Assert.IsTrue(hud.HandleKeyboardBindInput("KeypadEqual"));
+            Assert.AreEqual("KeypadEqual", forward.Binds[2]);
+            Press("MouseLeft");
+            Assert.IsTrue(hud.IsAwaitingKeybind, "The plain left button is ignored.");
+            Assert.IsTrue(hud.HandleKeyboardBindInput("MouseRight"));
+            Assert.AreEqual("MouseRight", forward.Binds[2]);
+            Press("Ctrl+Escape");
+            Assert.AreEqual("MouseRight", forward.Binds[2]);
+
+            // Enter is Begin Chat Mode's key, so binding it asks first
+            Press("Enter");
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            hud.RespondToConfirmation(true);
+            Assert.AreEqual("Enter", forward.Binds[2]);
+        }
+
+        [TestMethod]
+        public void HudKeyboardState_SavingKeepsTheOrderOfMoreBindingsThanThePageShows()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var tempDir = Path.Combine(Path.GetTempPath(), "magac-keymap-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                var path = Path.Combine(tempDir, "custom.keymap");
+                var sample = KeymapSample
+                    .Replace("1 [ 0 DIK_LSHIFT ]", "1 [ 0 DIK_LCONTROL ]")
+                    .Replace("MovementForward [ \"\" [ 1 DIMOFS_BUTTON3 ] 0x00000001 ]", """
+                        MovementForward [ "" [ 0 DIK_E ] 0x00000001 ]
+                        MovementForward [ "" [ 0 DIK_R ] ]
+                        MovementForward [ "" [ 0 DIK_T ] ]
+                        """);
+                File.WriteAllText(path, sample);
+
+                var kb = new HudKeyboardState();
+                Assert.IsTrue(kb.LoadFromKeymapFile(path));
+                var forward = kb.Entries.Find(e => e.ActionKey == "MoveForward");
+                CollectionAssert.AreEqual(new[] { "W", "Ctrl+E", "R" }, forward.Binds, "The file's metakeys say what each bit is.");
+
+                forward.Binds[1] = string.Empty;
+                kb.SaveToKeymapFile(path);
+                CollectionAssert.AreEqual(new[] { "W", "R", "T" }, forward.Binds);
+                forward.Binds[0] = "Y";
+                kb.SaveToKeymapFile(path);
+                Assert.IsTrue(kb.LoadFromKeymapFile(path));
+                CollectionAssert.AreEqual(new[] { "Y", "R", "T" }, forward.Binds);
+
+                kb.RestoreDefaults();
+                kb.SaveToKeymapFile(path);
+                kb.RestoreDefaults();
+                Assert.IsTrue(kb.Dirty, "Restored defaults are saved even when the cells already show them.");
+
+                File.WriteAllText(path, "edited by hand");
+                kb.SaveToKeymapFile(path);
+                Assert.AreEqual("edited by hand", File.ReadAllText(path + ".bak"));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        // Lines as retail writes them.
+        private const string KeymapSample = """
+            #Asheron's Call: Throne of Destiny Keymap File
+            "User Defined Keymap" [ 00000000-0000-0000-0000-000000000000 ]
+
+            Devices
+            [
+              Keyboard [ GUID_SysKeyboard ]
+              Mouse [ GUID_SysMouse ]
+              Virtual [ GUID_Virtual ]
+              Joystick [ 272C4700-A207-11F1-8001-444553540000 ]
+            ]
+
+            MetaKeys
+            [
+              1 [ 0 DIK_LSHIFT ]
+            ]
+
+            Bindings
+            [
+              MovementCommands
+              [
+                MovementForward [ "" [ 0 DIK_W ] ]
+                MovementForward [ "" [ 1 DIMOFS_BUTTON3 ] 0x00000001 ]
+                MovementForward [ "" [ 3 DIJOFS_POV0 POVUp ] ]
+              ]
+
+              CameraControls
+              [
+                CameraInstantMouseLook [ "" [ 1 DIMOFS_BUTTON2 ] ]
+              ]
+
+              MouseCommands
+              [
+                SelectDblLeft [ "" [ 1 DIMOFS_BUTTON0 ] 0x00000000 MouseDblClick ]
+              ]
+            ]
+            """;
 
         [TestMethod]
         public void HudController_ResolveChatFontDid_ResolvesAll25RetailCombinationsOnEoRDats()
@@ -413,7 +541,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void HudController_KeyboardModal_ConflictPromptNonBindableAndClear()
+        public void HudController_KeyboardModal_ConflictPromptAndClear()
         {
             var hud = new HudController(loadRetailLayouts: false);
             hud.SetKeyboardModalOpen(true);
@@ -422,15 +550,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNotNull(moveForward);
             Assert.IsNotNull(toggleSkills);
             Assert.AreEqual("F9", toggleSkills.Binds[0]);
-
-            // Binding a reserved non-bindable key shows a notice and leaves slot unchanged.
-            hud.Keyboard.AwaitingEntry = moveForward;
-            hud.Keyboard.AwaitingSlot = 2;
-            Assert.IsTrue(hud.HandleKeyboardBindInput("Enter"));
-            Assert.AreEqual(string.Empty, moveForward.Binds[2]);
-            Assert.IsTrue(hud.HasActiveConfirmation);
-            hud.RespondToConfirmation(true);
-            Assert.IsFalse(hud.HasActiveConfirmation);
 
             // Binding a key already used by ToggleSkills triggers conflict confirmation.
             hud.Keyboard.AwaitingEntry = moveForward;
@@ -471,12 +590,12 @@ namespace Mag_ACClient.UI.Tests
                 Assert.IsNotNull(moveForward);
                 moveForward.Binds[0] = "F2";
 
-                // Trigger Save As button, erase initial "ac.keymap" via Backspace, type a >16-char filename, and press Enter.
+                // Trigger Save As button, erase the initial file name via Backspace, type a >16-char filename, and press Enter.
                 var saveAsBtn = hud.FindElement(0x10000029u);
                 Assert.IsNotNull(saveAsBtn);
                 saveAsBtn.Clicked?.Invoke(saveAsBtn);
                 Assert.IsTrue(hud.HasActiveConfirmation);
-                for (var i = 0; i < 12; i++)
+                for (var i = 0; i < HudKeyboardState.DefaultKeymapFile.Length; i++)
                     hud.HandleChar('\b');
                 foreach (var ch in "my_custom_long_profile")
                     hud.HandleChar(ch);
@@ -486,13 +605,18 @@ namespace Mag_ACClient.UI.Tests
                 Assert.AreEqual("my_custom_long_profile.keymap", hud.Keyboard.KeymapFile);
                 Assert.IsTrue(File.Exists(Path.Combine(tempDir, "my_custom_long_profile.keymap")));
 
-                // Modify binding, then Load the saved keymap back through the Load text prompt.
+                // Modify binding, then Load the saved keymap back from the pick list, which starts at the current file.
                 moveForward.Binds[0] = "W";
                 var loadBtn = hud.FindElement(0x10000027u);
                 Assert.IsNotNull(loadBtn);
                 loadBtn.Clicked?.Invoke(loadBtn);
+                Assert.IsTrue(hud.TryDismissEscapeModal());
+                Assert.IsFalse(hud.HasActiveConfirmation);
+                Assert.IsTrue(hud.Keyboard.IsOpen, "Escape closes the pick list, not the page under it.");
+                Assert.AreEqual("W", moveForward.Binds[0]);
+                loadBtn.Clicked?.Invoke(loadBtn);
                 Assert.IsTrue(hud.HasActiveConfirmation);
-                hud.HandleChar('\r');
+                hud.RespondToConfirmation(true);
 
                 Assert.IsFalse(hud.HasActiveConfirmation);
                 Assert.AreEqual("F2", moveForward.Binds[0]);

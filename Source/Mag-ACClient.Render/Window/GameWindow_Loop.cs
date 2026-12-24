@@ -187,9 +187,9 @@ namespace Mag_ACClient.Render
                     StopMovementPressed = hasFocus && !typing && stopMovementPending,
                     JumpHeld = jumpHeld,
                     CancelJumpPressed = cancelJumpPending,
-                    MouseLookActive = hasFocus && !inPortalSpace && (rightLookActive || middleMouseDown),
+                    MouseLookActive = hasFocus && !inPortalSpace && (rightLookActive || mouseLookBinding != null),
                     MouseLeftDown = hasFocus && !inPortalSpace && leftMouseDown,
-                    MouseTurnSpeed = hasFocus && !inPortalSpace && (rightLookActive || middleMouseDown) ? mouseTurnSpeed : 0f
+                    MouseTurnSpeed = hasFocus && !inPortalSpace && (rightLookActive || mouseLookBinding != null) ? mouseTurnSpeed : 0f
                 };
                 options.OnHostPlayerInput(lastHostKeys);
                 toggleAutoRunPending = false;
@@ -203,11 +203,11 @@ namespace Mag_ACClient.Render
             audioBackend?.SetListener(position, Forward, Up);
             if (inPortalSpace)
             {
-                if (rightLookActive || middleMouseDown)
+                if (rightLookActive || mouseLookBinding != null)
                     EndMouseLook();
                 rightMouseDown = false;
                 rightLookActive = false;
-                middleMouseDown = false;
+                mouseLookBinding = null;
                 portalTunnel?.Update(deltaTime);
             }
             if (characterPreview.Visible)
@@ -325,7 +325,7 @@ namespace Mag_ACClient.Render
                         Run = run,
                         JumpHeld = keyboard.IsKeyPressed(Key.Space),
                         CancelJump = cancelJumpPending,
-                        MouseTurnSpeed = (rightLookActive || middleMouseDown) ? mouseTurnSpeed : 0f
+                        MouseTurnSpeed = (rightLookActive || mouseLookBinding != null) ? mouseTurnSpeed : 0f
                     };
                     cancelJumpPending = false;
                 }

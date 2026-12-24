@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Core;
@@ -438,6 +440,7 @@ namespace Mag_ACClient.UI
     {
         public int Category { get; init; }
         public uint MapId { get; init; }
+        public uint ActionId { get; init; }
         /// <summary>The input maps whose bindings a key of this action may not share.</summary>
         public List<uint> ConflictingMaps { get; init; } = new();
         /// <summary>The input map's name, which heads its rows.</summary>
@@ -455,7 +458,14 @@ namespace Mag_ACClient.UI
     {
         public bool IsOpen { get; set; }
         public int ActiveCategory { get; set; }
-        public string KeymapFile { get; set; } = "ac.keymap";
+        // retail names it after the executable
+        public const string DefaultKeymapFile = "Mag-ACClient.keymap";
+
+        // The keymap the bindings were taken from, and the default one while Reset to Defaults isn't saved yet.
+        private KeyMap keymap = HudKeyActions.BuildDefaultKeymap();
+        private KeyMap restored;
+
+        public string KeymapFile { get; set; } = DefaultKeymapFile;
         public HudKeyBindingEntry AwaitingEntry { get; set; }
         public int AwaitingSlot { get; set; } = -1;
         public List<HudKeyBindingEntry> Entries { get; } = HudKeyActions.BuildDefaultEntries();
@@ -468,6 +478,10 @@ namespace Mag_ACClient.UI
         {
             get
             {
+                // Reset to Defaults also drops what the page doesn't show
+                if (restored != null)
+                    return true;
+
                 for (var i = 0; i < Entries.Count; i++)
                     for (var s = 0; s < 3; s++)
                         if (!string.Equals(Entries[i].Binds[s], Entries[i].SavedBinds[s], StringComparison.Ordinal))
@@ -490,119 +504,106 @@ namespace Mag_ACClient.UI
 
         public string ResolveKeymapPath(string preferencesDirectory)
         {
-            var fileName = NormalizeKeymapFilename(KeymapFile) ?? "ac.keymap";
+            var fileName = NormalizeKeymapFilename(KeymapFile) ?? DefaultKeymapFile;
             var dir = !string.IsNullOrWhiteSpace(preferencesDirectory) ? preferencesDirectory : ClientPaths.UserDataDirectory;
             return Path.Combine(dir, fileName);
         }
 
-        public void LoadFromKeymapFile(string path, ClientPreferencesStore fallbackPrefs = null)
+        /// <summary>
+        /// Takes the bindings of a keymap.
+        /// An action without one in it has no key.
+        /// </summary>
+        public void Apply(KeyMap source)
         {
-            if (fallbackPrefs != null)
-                KeymapFile = fallbackPrefs.KeymapFile;
-
-            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            keymap = source;
+            restored = null;
+            var binds = HudKeyActions.ReadBinds(source);
+            foreach (var e in Entries)
             {
-                try
-                {
-                    var map = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var raw in File.ReadLines(path))
-                    {
-                        var line = raw.Trim();
-                        if (line.Length == 0 || line[0] == ';' || line[0] == '#')
-                            continue;
-                        var eq = line.IndexOf('=');
-                        if (eq <= 0)
-                            continue;
-                        var actionKey = line.Substring(0, eq).Trim();
-                        var slots = line.Substring(eq + 1).Split('|');
-                        map[actionKey] = slots;
-                    }
-
-                    for (var i = 0; i < Entries.Count; i++)
-                    {
-                        var e = Entries[i];
-                        if (map.TryGetValue(e.ActionKey, out var slots))
-                        {
-                            e.SavedBinds[0] = e.Binds[0] = slots.Length > 0 ? slots[0].Trim() : string.Empty;
-                            e.SavedBinds[1] = e.Binds[1] = slots.Length > 1 ? slots[1].Trim() : string.Empty;
-                            e.SavedBinds[2] = e.Binds[2] = slots.Length > 2 ? slots[2].Trim() : string.Empty;
-                        }
-                        else
-                        {
-                            e.SavedBinds[0] = e.Binds[0] = e.DefaultBind1;
-                            e.SavedBinds[1] = e.Binds[1] = e.DefaultBind2;
-                            e.SavedBinds[2] = e.Binds[2] = e.DefaultBind3;
-                        }
-                    }
-
-                    AwaitingEntry = null;
-                    AwaitingSlot = -1;
-                    return;
-                }
-                catch (IOException)
-                {
-                }
+                binds.TryGetValue((e.MapId, e.ActionId), out var keys);
+                for (var s = 0; s < 3; s++)
+                    e.SavedBinds[s] = e.Binds[s] = s < keys?.Count ? keys[s].Bind : string.Empty;
             }
-
-            if (fallbackPrefs != null)
-                LoadFromPreferences(fallbackPrefs);
+            AwaitingEntry = null;
+            AwaitingSlot = -1;
         }
 
+        /// <summary>
+        /// False, with the bindings left as they are, when there is no such file or it is no keymap.
+        /// </summary>
+        public bool LoadFromKeymapFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                return false;
+
+            try
+            {
+                if (!KeymapText.TryRead(File.ReadAllText(path), out var read))
+                    return false;
+
+                Apply(read);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        // The keymap to save: the one that was loaded, with the page's bindings in place of those it showed of each action.
+        // What the page can't show, such as a joystick's or a fourth key, stays.
+        private KeyMap BuildKeymap()
+        {
+            var source = restored ?? keymap;
+            var shown = HudKeyActions.ReadBinds(source);
+            var result = new KeyMap
+            {
+                Name = source.Name,
+                MapGuid = source.MapGuid,
+                Devices = source.Devices,
+                MetaKeys = source.MetaKeys,
+                InputMaps = source.InputMaps.ToDictionary(map => map.Key, map => new List<KeyMapBinding>(map.Value))
+            };
+            foreach (var e in Entries)
+            {
+                if (!result.InputMaps.TryGetValue(e.MapId, out var bindings))
+                    result.InputMaps[e.MapId] = bindings = new List<KeyMapBinding>();
+                // the page's bindings go where those it showed were, ahead of the ones it didn't
+                var at = -1;
+                if (shown.TryGetValue((e.MapId, e.ActionId), out var keys))
+                {
+                    bool Shown(KeyMapBinding b) => b.Unknown == e.ActionId && keys.Exists(k => k.Bind == HudKeyActions.BindName(source, b));
+                    at = bindings.FindIndex(Shown);
+                    bindings.RemoveAll(Shown);
+                }
+                if (at < 0)
+                    at = bindings.Count;
+                foreach (var bind in e.Binds)
+                    if (!string.IsNullOrEmpty(bind) && HudKeyActions.TryGetControl(result, bind, out var control))
+                        bindings.Insert(at++, HudKeyActions.NewBinding(control, e.ActionId));
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Keeps the bindings, and writes them to the file when there is one to write to.
+        /// </summary>
         public void SaveToKeymapFile(string path)
         {
+            // taken back from the keymap, so the cells show what a later save will replace
+            Apply(BuildKeymap());
             if (string.IsNullOrWhiteSpace(path))
                 return;
 
-            var sb = new StringBuilder();
-            for (var i = 0; i < Entries.Count; i++)
-            {
-                var e = Entries[i];
-                for (var s = 0; s < 3; s++)
-                    e.SavedBinds[s] = e.Binds[s];
-                sb.Append(e.ActionKey).Append('=').Append(e.Binds[0]).Append('|').Append(e.Binds[1]).Append('|').AppendLine(e.Binds[2]);
-            }
-
-            ClientPaths.WriteAllTextAtomic(path, sb.ToString());
-            AwaitingEntry = null;
-            AwaitingSlot = -1;
-        }
-
-        public void LoadFromPreferences(ClientPreferencesStore prefs)
-        {
-            if (prefs == null)
-                return;
-            KeymapFile = prefs.KeymapFile;
-            for (var i = 0; i < Entries.Count; i++)
-            {
-                var e = Entries[i];
-                e.SavedBinds[0] = e.Binds[0] = prefs.GetKeyBinding(e.ActionKey, 0, e.DefaultBind1);
-                e.SavedBinds[1] = e.Binds[1] = prefs.GetKeyBinding(e.ActionKey, 1, e.DefaultBind2);
-                e.SavedBinds[2] = e.Binds[2] = prefs.GetKeyBinding(e.ActionKey, 2, e.DefaultBind3);
-            }
-            AwaitingEntry = null;
-            AwaitingSlot = -1;
-        }
-
-        public void SaveToPreferences(ClientPreferencesStore prefs)
-        {
-            if (prefs == null)
-                return;
-            prefs.KeymapFile = KeymapFile;
-            for (var i = 0; i < Entries.Count; i++)
-            {
-                var e = Entries[i];
-                for (var s = 0; s < 3; s++)
-                {
-                    e.SavedBinds[s] = e.Binds[s];
-                    prefs.SetKeyBinding(e.ActionKey, s, e.Binds[s]);
-                }
-            }
-            AwaitingEntry = null;
-            AwaitingSlot = -1;
+            // a file that is no keymap may be one a player edited by hand, so it is kept
+            if (File.Exists(path) && !KeymapText.TryRead(File.ReadAllText(path), out _))
+                File.Copy(path, path + ".bak", overwrite: true);
+            ClientPaths.WriteAllTextAtomic(path, KeymapText.Write(keymap));
         }
 
         public void Revert()
         {
+            restored = null;
             for (var i = 0; i < Entries.Count; i++)
                 for (var s = 0; s < 3; s++)
                     Entries[i].Binds[s] = Entries[i].SavedBinds[s];
@@ -612,6 +613,8 @@ namespace Mag_ACClient.UI
 
         public void RestoreDefaults()
         {
+            // retail: gmKeyboardUI::RestoreDefaultValues drops the whole keymap, also what the page doesn't show
+            restored = HudKeyActions.BuildDefaultKeymap();
             for (var i = 0; i < Entries.Count; i++)
             {
                 var e = Entries[i];
@@ -654,6 +657,26 @@ namespace Mag_ACClient.UI
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// Whether the keymap has a way to write the name.
+        /// </summary>
+        public bool CanBind(string bind) => HudKeyActions.TryGetControl(restored ?? keymap, bind, out _);
+
+        /// <summary>
+        /// Whether the name is bound to an action the keyboard page doesn't have, in a map this entry may not share a key with.
+        /// </summary>
+        public bool IsBoundToFixedAction(string bind, HudKeyBindingEntry entry)
+        {
+            var current = restored ?? keymap;
+            foreach (var mapId in entry.ConflictingMaps)
+                if (current.InputMaps.TryGetValue(mapId, out var bindings)
+                    // action 1 is DoNothing
+                    && bindings.Exists(b => b.Unknown > 1 && string.Equals(HudKeyActions.BindName(current, b), bind, StringComparison.OrdinalIgnoreCase)
+                        && !Entries.Exists(e => e.MapId == mapId && e.ActionId == b.Unknown)))
+                    return true;
+            return false;
         }
 
         public bool SetSavedBind(string actionKey, int slot, string keyName)

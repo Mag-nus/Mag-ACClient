@@ -31,6 +31,7 @@ namespace Mag_ACClient.UI
         private double caretBlinkElapsed;
 
         public bool AnyTextInputFocused => focusedField != HudTextField.None || ActiveTextPrompt != null;
+        public bool HasTextPrompt => ActiveTextPrompt != null;
 
         // Setting these to false drops the focus without sending what was typed.
         public bool ChatFocused

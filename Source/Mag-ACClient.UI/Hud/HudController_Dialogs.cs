@@ -15,6 +15,7 @@ namespace Mag_ACClient.UI
         private sealed class HudDialog
         {
             public HudConfirmationRequest Request { get; init; }
+            public string Choice { get; set; }
             public RetailDialogHost Host { get; init; }
             public double RemainingSeconds { get; set; }
             public int DisplaySeconds { get; set; }
@@ -73,6 +74,45 @@ namespace Mag_ACClient.UI
                 Queue: DialogQueueKeymap));
         }
 
+        // A box without buttons, which stays until CloseWaitDialog.
+        private void ShowWaitDialog(string text, uint queue) =>
+            AddDialog(new HudConfirmationRequest(ConfirmationType.Undefined, 0, text, IsLocal: true, Modal: true, Queue: queue, IsWait: true));
+
+        private void CloseWaitDialog()
+        {
+            waitingDialogs.RemoveAll(r => r.IsWait);
+            var dialog = openDialogs.Find(d => d.Request.IsWait);
+            if (dialog != null)
+                CloseDialog(dialog);
+        }
+
+        // retail: gmKeyboardUI::MakeLoadKeymapDialog, a message with a pick list
+        private void ShowLocalChoice(string text, IReadOnlyList<string> choices, string initialChoice, Action<string> onAccept, uint queue) =>
+            AddDialog(new HudConfirmationRequest(ConfirmationType.Undefined, 0, text, IsLocal: true, Modal: true, Queue: queue,
+                Choices: choices, ChoiceCallback: onAccept, InitialChoice: initialChoice));
+
+        private void SetDialogChoice(HudDialog dialog, string choice)
+        {
+            dialog.Choice = choice;
+            if (dialog.Host.Menu != null)
+                dialog.Host.Menu.Text = choice;
+        }
+
+        private void OpenDialogMenu(HudDialog dialog)
+        {
+            var choices = dialog.Request.Choices;
+            var entries = new List<DropdownEntry>(choices.Count);
+            for (var i = 0; i < choices.Count; i++)
+                entries.Add(new DropdownEntry(choices[i], string.Empty, i, choices[i] == dialog.Choice));
+            OpenDropdown(new ActiveDropdownState
+            {
+                Anchor = dialog.Host.Menu,
+                Entries = entries,
+                AboveDialogs = true,
+                OnSelected = i => SetDialogChoice(dialog, choices[i])
+            });
+        }
+
         public void CancelConfirmation(ConfirmationType type, uint contextId)
         {
             bool Matches(HudConfirmationRequest request) =>
@@ -97,6 +137,11 @@ namespace Mag_ACClient.UI
             {
                 if (accepted)
                     request.TextPromptCallback?.Invoke(text);
+            }
+            else if (request.Choices != null)
+            {
+                if (accepted && dialog.Choice != null)
+                    request.ChoiceCallback?.Invoke(dialog.Choice);
             }
             else if (request.IsLocal)
                 request.LocalCallback?.Invoke(accepted);
@@ -123,6 +168,14 @@ namespace Mag_ACClient.UI
 
             if (request.IsTextPrompt)
                 dialog.Host.ShowTextPrompt("Input", request.Text, request.InitialInput, text => RespondToDialog(dialog, true, text), () => RespondToDialog(dialog, false));
+            else if (request.IsWait)
+                dialog.Host.ShowWait(request.Text);
+            else if (request.Choices != null)
+            {
+                dialog.Host.ShowConfirmMenu("Confirmation", request.Text, () => RespondToDialog(dialog, true), () => RespondToDialog(dialog, false));
+                SetDialogChoice(dialog, request.InitialChoice ?? (request.Choices.Count > 0 ? request.Choices[0] : null));
+                dialog.Host.MenuPressed = () => OpenDialogMenu(dialog);
+            }
             else if (request.IsMessageOnly)
                 dialog.Host.ShowMessage("Notice", request.Text, () => RespondToDialog(dialog, true));
             else
@@ -145,6 +198,8 @@ namespace Mag_ACClient.UI
 
             if (pressedDialog == dialog)
                 pressedDialog = null;
+            if (dialog.Request.Choices != null && activeDropdown?.AboveDialogs == true)
+                CloseDropdown();
             var next = waitingDialogs.FindIndex(r => r.Queue == dialog.Request.Queue);
             if (next < 0)
                 return;

@@ -20,6 +20,8 @@ namespace Mag_ACClient.UI
             public UiRect? AnchorRect;
             // The element that names the popup and its rows, when it isn't the anchor.
             public UiElement Menu;
+            // A dialog's pick list, whose popup is over the dialog.
+            public bool AboveDialogs;
             public List<DropdownEntry> Entries;
             public Action<int> OnSelected;
 

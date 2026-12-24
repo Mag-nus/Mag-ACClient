@@ -970,5 +970,20 @@ namespace Mag_ACClient.UI
             var parts = ResolveStringTableParts(tableId, stringId);
             return parts != null && parts.Count > 0 ? string.Join(value, parts) : fallback;
         }
+
+        /// <summary>
+        /// Reads a text with variables, and puts the values in their places in order.
+        /// </summary>
+        public static string FormatStringTableText(uint tableId, uint stringId, string[] values, string fallback)
+        {
+            var parts = ResolveStringTableParts(tableId, stringId);
+            if (parts == null || parts.Count == 0)
+                return fallback;
+
+            var text = parts[0];
+            for (var i = 1; i < parts.Count; i++)
+                text += (i <= values.Length ? values[i - 1] : string.Empty) + parts[i];
+            return text;
+        }
     }
 }

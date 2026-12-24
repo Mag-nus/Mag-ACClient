@@ -35,8 +35,15 @@ namespace Mag_ACClient.UI
         {
             if (Keyboard.IsOpen)
             {
-                Keyboard.Revert();
-                SetKeyboardModalOpen(false);
+                if (HasOpenDropdown)
+                    CloseDropdown();
+                else if (openDialogs.FindLast(d => d.Request.Queue == DialogQueueKeymap) is { } dialog)
+                    RespondToDialog(dialog, false);
+                else
+                {
+                    Keyboard.Revert();
+                    SetKeyboardModalOpen(false);
+                }
                 return true;
             }
             if (Barber.IsOpen)
@@ -52,80 +59,108 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        private static bool IsNonBindableKey(string keyName)
-        {
-            if (string.IsNullOrWhiteSpace(keyName))
-                return true;
-            var main = keyName.Contains('+', StringComparison.Ordinal)
-                ? keyName[(keyName.LastIndexOf('+') + 1)..]
-                : keyName;
-            return main.Equals("Enter", StringComparison.OrdinalIgnoreCase)
-                || main.Equals("Return", StringComparison.OrdinalIgnoreCase)
-                || main.Equals("SuperLeft", StringComparison.OrdinalIgnoreCase)
-                || main.Equals("SuperRight", StringComparison.OrdinalIgnoreCase)
-                || main.Equals("CapsLock", StringComparison.OrdinalIgnoreCase)
-                || main.Equals("Menu", StringComparison.OrdinalIgnoreCase)
-                || main.Equals("Pause", StringComparison.OrdinalIgnoreCase);
-        }
-
         public void SetKeyboardModalOpen(bool open)
         {
             Keyboard.IsOpen = open;
-            Keyboard.AwaitingEntry = null;
-            Keyboard.AwaitingSlot = -1;
+            EndKeyCapture();
             if (open)
                 LoadKeyboardBindings(Options.SavedPreferences);
             if (keyboardModalPanel != null)
                 keyboardModalPanel.Visible = open;
         }
 
+        private static string KeymapString(string id, string fallback, params string[] values) =>
+            UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash(id), values, fallback);
+
+        // retail: UIOption_ActionKeyMap::InitiateBinding
+        private void BeginKeyCapture(HudKeyBindingEntry entry, int slot)
+        {
+            Keyboard.AwaitingEntry = entry;
+            Keyboard.AwaitingSlot = slot;
+            ShowWaitDialog(KeymapString("ID_ActionKeyMap_MapInstructions",
+                $"The next key you press or mouse button that you click will be mapped to the '{entry.Label}' action.\n\nPress the ESC key to cancel.",
+                entry.Label), DialogQueueKeymap);
+        }
+
+        private void EndKeyCapture()
+        {
+            Keyboard.AwaitingEntry = null;
+            Keyboard.AwaitingSlot = -1;
+            CloseWaitDialog();
+        }
+
+        /// <summary>
+        /// Takes the key or mouse button a keyboard page cell waits for, under its bound name.
+        /// False when none waits.
+        /// retail: UIOption_ActionKeyMap::KeyHitHandler
+        /// </summary>
         public bool HandleKeyboardBindInput(string keyName)
         {
             if (!IsAwaitingKeybind || string.IsNullOrWhiteSpace(keyName))
                 return false;
 
+            // the plain left button can't be bound, and the cell waits on
+            if (keyName == "MouseLeft")
+                return true;
+
+            // a key that no keymap can name leaves the cell waiting
+            var cancelled = keyName.EndsWith("Escape", StringComparison.OrdinalIgnoreCase);
+            if (!cancelled && !Keyboard.CanBind(keyName))
+                return true;
+
             var entry = Keyboard.AwaitingEntry;
             var slot = Keyboard.AwaitingSlot;
-            Keyboard.AwaitingEntry = null;
-            Keyboard.AwaitingSlot = -1;
+            EndKeyCapture();
 
-            if (string.Equals(keyName, "Escape", StringComparison.OrdinalIgnoreCase))
+            if (cancelled || Array.Exists(entry.Binds, bind => string.Equals(bind, keyName, StringComparison.OrdinalIgnoreCase)))
                 return true;
 
-            if (IsNonBindableKey(keyName))
+            if (Keyboard.IsBoundToFixedAction(keyName, entry))
             {
-                ShowPopupNotice($"The key '{keyName}' cannot be bound.", modal: true, queue: DialogQueueKeymap);
+                ShowPopupNotice(KeymapString("ID_ActionKeyMap_NonUserBindableBinding",
+                    $"'{keyName}' is currently bound to a non user-bindable action. Please select a different binding.", keyName),
+                    modal: true, queue: DialogQueueKeymap);
                 return true;
             }
-
-            if (string.Equals(entry.Binds[slot], keyName, StringComparison.OrdinalIgnoreCase))
-                return true;
 
             var conflicts = Keyboard.FindConflicts(keyName, entry, slot);
-            if (conflicts.Count > 0)
+            if (conflicts.Count == 0)
             {
-                var names = new List<string>(conflicts.Count);
-                for (var i = 0; i < conflicts.Count; i++)
-                    if (!names.Contains(conflicts[i].Entry.Label))
-                        names.Add(conflicts[i].Entry.Label);
-                var conflictList = string.Join(", ", names);
-                ShowLocalConfirmation(
-                    $"'{keyName}' is currently bound to {conflictList}. Overwrite and assign it to {entry.Label}?",
-                    accepted =>
-                    {
-                        if (!accepted)
-                            return;
-                        for (var i = 0; i < conflicts.Count; i++)
-                            conflicts[i].Entry.Binds[conflicts[i].Slot] = string.Empty;
-                        entry.Binds[slot] = keyName;
-                    },
-                    modal: true,
-                    queue: DialogQueueKeymap);
+                entry.Binds[slot] = keyName;
                 return true;
             }
 
-            entry.Binds[slot] = keyName;
+            var labels = new List<string>(conflicts.Count);
+            foreach (var conflict in conflicts)
+                if (!labels.Contains(conflict.Entry.Label))
+                    labels.Add(conflict.Entry.Label);
+
+            var text = labels.Count == 1
+                ? KeymapString("ID_ActionKeyMap_OverwriteExistingBinding",
+                    $"'{keyName}' is currently bound to '{labels[0]}'. Do you wish to erase that binding?", keyName, labels[0])
+                : KeymapString("ID_ActionKeyMap_OverwriteExistingBindings",
+                    $"'{keyName}' conflicts with the following bindings:\n{string.Join("\n", labels)}\nDo you wish to erase those bindings?",
+                    keyName, string.Join("\n", labels.ConvertAll(label => KeymapString("ID_ActionKeyMap_Binding", $"'{label}' ('{keyName}')", label, keyName))));
+            ShowLocalConfirmation(text, accepted =>
+            {
+                if (!accepted)
+                    return;
+                foreach (var conflict in conflicts)
+                    conflict.Entry.Binds[conflict.Slot] = string.Empty;
+                entry.Binds[slot] = keyName;
+            }, modal: true, queue: DialogQueueKeymap);
             return true;
+        }
+
+        private string ResolveKeybindTooltip(int x, int y)
+        {
+            foreach (var (rect, entry, slot) in visibleKeybindCells)
+                if (rect.Contains(x, y))
+                    return string.IsNullOrEmpty(entry.Binds[slot])
+                        ? KeymapString("ID_ActionKeyMap_TT_NewBinding", "Left-Click to add a binding for this action.")
+                        : KeymapString("ID_ActionKeyMap_TT_ExistingBinding",
+                            $"('{entry.Binds[slot]}') Left-Click to change this binding. Right-click to remove it.", entry.Binds[slot]);
+            return null;
         }
 
         private void BindOptionsPanelElements(UiElement optionsPage)
@@ -414,8 +449,12 @@ namespace Mag_ACClient.UI
             if (okBtn != null)
                 okBtn.Clicked = _ =>
                 {
-                    SaveKeyboardBindings();
-                    KeyboardBindingsSaved?.Invoke();
+                    // retail: gmKeyboardUI saves only what changed, so a file it couldn't read isn't written over
+                    if (Keyboard.Dirty)
+                    {
+                        SaveKeyboardBindings();
+                        KeyboardBindingsSaved?.Invoke();
+                    }
                     SetKeyboardModalOpen(false);
                 };
 
@@ -478,50 +517,42 @@ namespace Mag_ACClient.UI
                     available.Add(Path.GetFileName(file));
                 available.Sort(StringComparer.OrdinalIgnoreCase);
             }
-            var body = available.Count > 0
-                ? $"Enter the keymap filename to load.\nAvailable: {string.Join(", ", available)}"
-                : "Enter the keymap filename to load:";
-            ShowLocalTextPrompt(body, Keyboard.KeymapFile, input =>
-            {
-                var fileName = HudKeyboardState.NormalizeKeymapFilename(input);
-                if (fileName == null)
+            var current = available.Find(name => name.Equals(Keyboard.KeymapFile, StringComparison.OrdinalIgnoreCase));
+
+            ShowLocalChoice(KeymapString("ID_KeyMapLoadKeymap_Label",
+                "Select a keymap from the list. WARNING: Any changes you have made to the current keymap will be lost!"),
+                available, current, fileName =>
                 {
-                    ShowPopupNotice("Invalid keymap filename.", modal: true, queue: DialogQueueKeymap);
-                    return;
-                }
-                var fullPath = Path.Combine(dir, fileName);
-                if (!File.Exists(fullPath))
-                {
-                    ShowPopupNotice($"Keymap file '{fileName}' was not found.", modal: true, queue: DialogQueueKeymap);
-                    return;
-                }
-                Keyboard.KeymapFile = fileName;
-                Keyboard.LoadFromKeymapFile(fullPath, null);
-                Options.SavedPreferences.KeymapFile = fileName;
-                KeyboardBindingsSaved?.Invoke();
-            });
+                    if (!Keyboard.LoadFromKeymapFile(Path.Combine(dir, fileName)))
+                    {
+                        ShowPopupNotice($"Could not load {fileName}.", modal: true, queue: DialogQueueKeymap);
+                        return;
+                    }
+                    Keyboard.KeymapFile = fileName;
+                    Options.SavedPreferences.KeymapFile = fileName;
+                    KeyboardBindingsSaved?.Invoke();
+                }, DialogQueueKeymap);
         }
 
         private void PromptSaveKeymapAs()
         {
             var dir = GetKeymapDirectory();
-            ShowLocalTextPrompt("Enter a filename for this keymap:", Keyboard.KeymapFile, input =>
+            ShowLocalTextPrompt(KeymapString("ID_KeyMapSaveKeymap_Label", "Enter a name to save your customized keymap:"), Keyboard.KeymapFile, input =>
             {
                 var fileName = HudKeyboardState.NormalizeKeymapFilename(input);
                 if (fileName == null)
-                {
-                    ShowPopupNotice("Invalid keymap filename.", modal: true, queue: DialogQueueKeymap);
                     return;
-                }
+
                 var fullPath = Path.Combine(dir, fileName);
                 if (File.Exists(fullPath))
                 {
                     if ((File.GetAttributes(fullPath) & FileAttributes.ReadOnly) != 0)
                     {
-                        ShowPopupNotice($"Cannot overwrite read-only keymap '{fileName}'.", modal: true, queue: DialogQueueKeymap);
+                        ShowPopupNotice(KeymapString("ID_KeyMapCantOverwriteReadOnlyKeymap_Label",
+                            $"Could not overwrite {fileName}. Keymap was not saved.", fileName), modal: true, queue: DialogQueueKeymap);
                         return;
                     }
-                    ShowLocalConfirmation($"Keymap '{fileName}' already exists. Overwrite it?", accepted =>
+                    ShowLocalConfirmation(KeymapString("ID_KeyMapOverwriteKeymap_Label", $"Overwrite {fileName}?", fileName), accepted =>
                     {
                         if (accepted)
                             CommitSaveKeymapAs(fileName, fullPath);
@@ -540,30 +571,25 @@ namespace Mag_ACClient.UI
             KeyboardBindingsSaved?.Invoke();
         }
 
+        // Without a preferences directory the bindings last as long as the client runs.
         private void LoadKeyboardBindings(ClientPreferencesStore prefs)
         {
             if (prefs != null)
                 Keyboard.KeymapFile = prefs.KeymapFile;
-            if (!string.IsNullOrWhiteSpace(PreferencesDirectory))
-                Keyboard.LoadFromKeymapFile(Keyboard.ResolveKeymapPath(PreferencesDirectory), prefs);
-            else
-                Keyboard.LoadFromPreferences(prefs);
+            if (!string.IsNullOrWhiteSpace(PreferencesDirectory) && !Keyboard.LoadFromKeymapFile(Keyboard.ResolveKeymapPath(PreferencesDirectory)))
+                Keyboard.Apply(HudKeyActions.BuildDefaultKeymap());
         }
 
         private void SaveKeyboardBindings()
         {
             Options.SavedPreferences.KeymapFile = Keyboard.KeymapFile;
-            if (!string.IsNullOrWhiteSpace(PreferencesDirectory))
-                Keyboard.SaveToKeymapFile(Keyboard.ResolveKeymapPath(PreferencesDirectory));
-            else
-                Keyboard.SaveToPreferences(Options.SavedPreferences);
+            Keyboard.SaveToKeymapFile(string.IsNullOrWhiteSpace(PreferencesDirectory) ? null : Keyboard.ResolveKeymapPath(PreferencesDirectory));
         }
 
         private void SelectKeyboardCategory(int catIndex)
         {
             Keyboard.ActiveCategory = Math.Clamp(catIndex, 0, KeyboardCategoryTabs.Length - 1);
-            Keyboard.AwaitingEntry = null;
-            Keyboard.AwaitingSlot = -1;
+            EndKeyCapture();
             for (var i = 0; i < KeyboardCategoryTabs.Length; i++)
             {
                 if (keyboardTabPages[i] != null)
@@ -1117,7 +1143,7 @@ namespace Mag_ACClient.UI
                     var cellRect = new UiRect(startX + s * BindColW, y + 4, BindColW, 32);
                     var awaiting = ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == s;
                     var tint = awaiting ? new UiColor(255, 225, 130, 255) : UiColor.White;
-                    DrawKeycapButton(cellRect, tint, awaiting ? "[Press Key]" : entry.Binds[s], maxCapW: 32, padX: 4);
+                    DrawKeycapButton(cellRect, tint, entry.Binds[s], maxCapW: 32, padX: 4);
                     var clipped = cellRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleKeybindCells.Add((clipped, entry, s));

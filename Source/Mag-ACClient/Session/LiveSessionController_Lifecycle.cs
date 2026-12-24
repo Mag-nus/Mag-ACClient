@@ -928,7 +928,6 @@ namespace Mag_ACClient
             if (preferences != null)
             {
                 hud.Options.LoadPreferences(preferences);
-                hud.Keyboard.LoadFromPreferences(preferences);
                 ctx.ApplyPreferences(preferences);
                 client.Motion.SetUseMouseTurning(preferences.TurnWithTheMouse);
             }

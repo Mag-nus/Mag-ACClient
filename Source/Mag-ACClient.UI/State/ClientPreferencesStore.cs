@@ -188,8 +188,8 @@ namespace Mag_ACClient.UI
 
         public string KeymapFile
         {
-            get => GetString("Input", "KeymapFile", "ac.keymap");
-            set => SetString("Input", "KeymapFile", string.IsNullOrWhiteSpace(value) ? "ac.keymap" : value.Trim());
+            get => GetString("Input", "KeymapFile", HudKeyboardState.DefaultKeymapFile);
+            set => SetString("Input", "KeymapFile", string.IsNullOrWhiteSpace(value) ? HudKeyboardState.DefaultKeymapFile : value.Trim());
         }
 
         public bool StereoSound
@@ -537,12 +537,6 @@ namespace Mag_ACClient.UI
 
         public void SetChatWindowFilter(int windowIndex, ulong mask) =>
             SetString("Chat", $"Window{windowIndex}Mask", mask.ToString("X16", CultureInfo.InvariantCulture));
-
-        public string GetKeyBinding(string actionKey, int slot, string defaultBinding) =>
-            GetString("Keymap", $"{actionKey}_{slot}", defaultBinding);
-
-        public void SetKeyBinding(string actionKey, int slot, string binding) =>
-            SetString("Keymap", $"{actionKey}_{slot}", binding ?? string.Empty);
 
         /// <summary>
         /// Retail gmConfigUI::SetMouseTurningDefaults preset.

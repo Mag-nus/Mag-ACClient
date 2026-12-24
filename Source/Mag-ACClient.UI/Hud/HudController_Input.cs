@@ -23,6 +23,16 @@ namespace Mag_ACClient.UI
             hoverIdleSeconds = 0.0;
             ActiveTooltipText = null;
 
+            if (activeDropdown?.AboveDialogs == true)
+            {
+                pressedDialog = null;
+                if (activeDropdown.Popup.Bounds.Contains(x, y))
+                    HandleDropdownMouseDown(x, y);
+                else
+                    CloseDropdown();
+                return true;
+            }
+
             pressedDialog = FindDialogAt(x, y);
             if (pressedDialog != null)
             {
@@ -35,8 +45,7 @@ namespace Mag_ACClient.UI
                 foreach (var (rect, entry, slot) in visibleKeybindCells)
                     if (rect.Contains(x, y))
                     {
-                        Keyboard.AwaitingEntry = entry;
-                        Keyboard.AwaitingSlot = slot;
+                        BeginKeyCapture(entry, slot);
                         return true;
                     }
                 foreach (var (rect, entry) in visibleKeybindClearButtons)
@@ -621,11 +630,6 @@ namespace Mag_ACClient.UI
                     if (rect.Contains(x, y))
                     {
                         entry.Binds[slot] = string.Empty;
-                        if (ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == slot)
-                        {
-                            Keyboard.AwaitingEntry = null;
-                            Keyboard.AwaitingSlot = -1;
-                        }
                         return true;
                     }
                 return true;

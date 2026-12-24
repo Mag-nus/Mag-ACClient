@@ -3254,6 +3254,8 @@ namespace Mag_ACClient.UI
 
             foreach (var dialog in openDialogs)
                 dialog.Host.Draw(list, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
+            if (activeDropdown?.AboveDialogs == true)
+                activeDropdown.Popup.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
             tooltip.Draw(list, mouseOverElement, activeDropdown == null ? ActiveTooltipText : null, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
         }
 
@@ -3550,6 +3552,9 @@ namespace Mag_ACClient.UI
 
         private string ResolveDynamicTooltip(int x, int y)
         {
+            if (Keyboard.IsOpen)
+                return ResolveKeybindTooltip(x, y);
+
             foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
                 if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
                     return $"{sb.Name}\nDouble-click to cast this spell";
