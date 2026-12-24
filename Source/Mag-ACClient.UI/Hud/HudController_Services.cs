@@ -588,10 +588,7 @@ namespace Mag_ACClient.UI
             {
                 for (var cur = chessBoardGridEl; cur != null && cur != page; cur = cur.Parent)
                     cur.Visible = true;
-                chessBoardGridEl.ClipChildren = true;
-                chessBoardGridEl.CustomDraw = DrawChessBoardGrid;
-                var (squareLayoutId, squareId) = chessBoardGridEl.RowTemplate(0);
-                chessSelectedSquareImage = UiElement.FromLayoutElement(squareLayoutId, squareId)?.FindById(ChessSquareSelectedId)?.ImageTextureId ?? 0;
+                BuildChessSquares(chessBoardGridEl);
                 chessBoardGridEl.Clicked = el => HandleChessBoardClick(el, lastMouseX, lastMouseY);
             }
 
@@ -656,14 +653,44 @@ namespace Mag_ACClient.UI
                 CloseMiniGame();
         }
 
-        private void HandleChessBoardClick(UiElement gridEl, int mouseX, int mouseY)
+        // retail: GameBoardGrid is a list of copies of its square template, eight to a row from the top left of the screen
+        private static void BuildChessSquares(UiElement gridEl)
         {
-            if (gridEl == null || gridEl.Bounds.Width <= 0 || gridEl.Bounds.Height <= 0)
+            for (var i = 0; i < 64; i++)
+            {
+                var square = CreateListRow(gridEl, 0);
+                if (square == null)
+                    return;
+                square.AuthoredX = i % 8 * square.AuthoredWidth;
+                square.AuthoredY = i / 8 * square.AuthoredHeight;
+                gridEl.AddChild(square);
+            }
+        }
+
+        private void SyncChessBoard()
+        {
+            if (chessBoardGridEl == null || !ShowPanelsDock || ActiveTab != HudPanelTab.MiniGame)
                 return;
 
-            var col = Math.Clamp((mouseX - gridEl.Bounds.X) * 8 / gridEl.Bounds.Width, 0, 7);
-            var row = Math.Clamp((mouseY - gridEl.Bounds.Y) * 8 / gridEl.Bounds.Height, 0, 7);
-            var (bx, by) = Chess.ScreenToBoard(col, row);
+            var images = chessBoardGridEl.BoardPieceTextures;
+            for (var i = 0; i < chessBoardGridEl.Children.Count; i++)
+            {
+                var square = chessBoardGridEl.Children[i];
+                var (x, y) = Chess.ScreenToBoard(i % 8, i / 8);
+                var piece = HudChessState.GetPieceImageIndex(Chess.GetPiece(x, y));
+                square.ImageTextureId = piece >= 0 && piece < images?.Length ? images[piece] : 0;
+                if (square.FindById(ChessSquareSelectedId) is { } selected)
+                    selected.Visible = Chess.SelectedSquare == (x, y);
+            }
+        }
+
+        private void HandleChessBoardClick(UiElement gridEl, int mouseX, int mouseY)
+        {
+            var square = ListRowAt(gridEl, mouseX, mouseY);
+            if (square < 0)
+                return;
+
+            var (bx, by) = Chess.ScreenToBoard(square % 8, square / 8);
             var move = Chess.ClickSquare(bx, by, out var message);
             AddChatMessage(message);
             if (move is var (fx, fy, tx, ty))
@@ -672,39 +699,6 @@ namespace Mag_ACClient.UI
 
         // the square template's selection child
         private const uint ChessSquareSelectedId = 0x10000179u;
-        private uint chessSelectedSquareImage;
-
-        private void DrawChessBoardGrid(UiElement el, UiDrawList list, UiRect clip)
-        {
-            var bounds = el.Bounds;
-            if (bounds.Width < 16 || bounds.Height < 16)
-                return;
-
-            var cellW = bounds.Width / 8f;
-            var cellH = bounds.Height / 8f;
-
-            for (var row = 0; row < 8; row++)
-                for (var col = 0; col < 8; col++)
-                {
-                    var x0 = bounds.X + (int)MathF.Round(col * cellW);
-                    var y0 = bounds.Y + (int)MathF.Round(row * cellH);
-                    var x1 = bounds.X + (int)MathF.Round((col + 1) * cellW);
-                    var y1 = bounds.Y + (int)MathF.Round((row + 1) * cellH);
-                    var cellRect = new UiRect(x0, y0, Math.Max(1, x1 - x0), Math.Max(1, y1 - y0));
-
-                    var (bx, by) = Chess.ScreenToBoard(col, row);
-                    var piece = Chess.GetPiece(bx, by);
-                    if (piece.Kind != HudChessPieceKind.None)
-                    {
-                        var index = HudChessState.GetPieceImageIndex(piece);
-                        if (index >= 0 && index < el.BoardPieceTextures?.Length)
-                            list.AddImage(el.BoardPieceTextures[index], cellRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    }
-
-                    if (chessSelectedSquareImage != 0 && Chess.SelectedSquare is var (sx, sy) && sx == bx && sy == by)
-                        list.AddImage(chessSelectedSquareImage, cellRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                }
-        }
 
         public const uint BarberViewportElementId = 0x1000059Bu;
 

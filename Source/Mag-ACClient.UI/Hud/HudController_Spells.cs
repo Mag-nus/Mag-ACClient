@@ -570,6 +570,7 @@ namespace Mag_ACClient.UI
             SyncMapPanel();
             SyncQuestPanels();
             SyncOptionsPanels();
+            SyncChessBoard();
             SyncKeyboardModal();
             SyncBarberModal();
         }

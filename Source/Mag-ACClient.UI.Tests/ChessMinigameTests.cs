@@ -202,6 +202,8 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseMove(e2X, e2Y);
             grid.Clicked?.Invoke(grid);
             Assert.AreEqual((4, 1), hud.Chess.SelectedSquare);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(grid.Children[6 * 8 + 4].FindById(0x10000179u).Visible, "The picked square shows the template's frame.");
             hud.HandleMouseMove(e2X, e4Y);
             grid.Clicked?.Invoke(grid);
             Assert.AreEqual((4, 1, 4, 3), sentMove);
