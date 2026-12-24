@@ -33,7 +33,8 @@ namespace Mag_ACClient.UI
         string MinLabel = null,
         string MaxLabel = null,
         string Token = null,
-        string SliderToken = null);
+        string SliderToken = null,
+        string ChoiceTokenPrefix = null);
 
     public enum HudChatTalkFocus
     {
@@ -143,7 +144,7 @@ namespace Mag_ACClient.UI
         public static readonly HudConfigOptionRow[] ConfigOptionRows =
         {
             new(HudConfigOptionKind.Header, "", "Sound Options", Token: "ID_Sound_SoundSection"),
-            new(HudConfigOptionKind.Choice, "SoundFeatures", "Sound Features", Choices: SoundFeatureChoices, Token: "ID_Sound_SoundFeatures"),
+            new(HudConfigOptionKind.Choice, "SoundFeatures", "Sound Features", Choices: SoundFeatureChoices, Token: "ID_Sound_SoundFeatures", ChoiceTokenPrefix: "ID_Sound_"),
             new(HudConfigOptionKind.BoolSlider, "EffectSound", "Sound Effects", 0f, 1f, Token: "ID_Sound_DisableSound", SliderToken: "ID_Sound_EffectVolume"),
             new(HudConfigOptionKind.BoolSlider, "AmbientSound", "Ambient Sounds", 0f, 1f, Token: "ID_Sound_DisableAmbientSound", SliderToken: "ID_Sound_AmbientVolume"),
             new(HudConfigOptionKind.BoolSlider, "InterfaceSound", "Interface Sounds", 0f, 1f, Token: "ID_Sound_DisableInterfaceSound", SliderToken: "ID_Sound_InterfaceVolume"),
@@ -165,10 +166,10 @@ namespace Mag_ACClient.UI
             new(HudConfigOptionKind.FloatSlider, "DegradeDistance", "Degrade Distance", 0f, 100f, MinLabel: "Close", MaxLabel: "Far", Token: "ID_Graphics_DegradeDistance"),
 
             new(HudConfigOptionKind.Header, "", "Texture Options", Token: "ID_Graphics_TextureSection"),
-            new(HudConfigOptionKind.Choice, "LandscapeTextureDetail", "Landscape Texture Detail", Choices: TextureDetailChoices, Token: "ID_Graphics_LandscapeTextureDetail"),
-            new(HudConfigOptionKind.Choice, "EnvironmentTextureDetail", "Environment Texture Detail", Choices: TextureDetailChoices, Token: "ID_Graphics_EnvironmentTextureDetail"),
-            new(HudConfigOptionKind.Choice, "TextureFiltering", "Texture Filtering", Choices: TextureFilterChoices, Token: "ID_Graphics_TextureFiltering"),
-            new(HudConfigOptionKind.Choice, "LandscapeDrawDistance", "Landscape Draw Distance", Choices: DrawDistanceChoices, Token: "ID_Graphics_LandscapeDrawDistance"),
+            new(HudConfigOptionKind.Choice, "LandscapeTextureDetail", "Landscape Texture Detail", Choices: TextureDetailChoices, Token: "ID_Graphics_LandscapeTextureDetail", ChoiceTokenPrefix: "ID_Graphics_Value_"),
+            new(HudConfigOptionKind.Choice, "EnvironmentTextureDetail", "Environment Texture Detail", Choices: TextureDetailChoices, Token: "ID_Graphics_EnvironmentTextureDetail", ChoiceTokenPrefix: "ID_Graphics_Value_"),
+            new(HudConfigOptionKind.Choice, "TextureFiltering", "Texture Filtering", Choices: TextureFilterChoices, Token: "ID_Graphics_TextureFiltering", ChoiceTokenPrefix: "ID_Graphics_TextureFiltering_"),
+            new(HudConfigOptionKind.Choice, "LandscapeDrawDistance", "Landscape Draw Distance", Choices: DrawDistanceChoices, Token: "ID_Graphics_LandscapeDrawDistance", ChoiceTokenPrefix: "ID_Graphics_Value_"),
             new(HudConfigOptionKind.Bool, "BuildingDetailTextures", "Building Detail Textures", Token: "ID_Graphics_BuildingDetailTextures"),
             new(HudConfigOptionKind.Bool, "MultiPassAlpha", "Multi-Pass Alpha", Token: "ID_Graphics_MultiPassAlpha"),
 
@@ -178,8 +179,8 @@ namespace Mag_ACClient.UI
             new(HudConfigOptionKind.Bool, "TurnWithTheMouse", "Use Mouse Turning", Token: "ID_Input_UseMouseTurning"),
 
             new(HudConfigOptionKind.Header, "", "UI Options", Token: "ID_UI_UISection"),
-            new(HudConfigOptionKind.Choice, "ChatFontFace", "Chat Font Face", Choices: ChatFontFaceChoices, Token: "ID_UI_ChatFontFace"),
-            new(HudConfigOptionKind.Choice, "ChatFontSize", "Chat Font Size", Choices: ChatFontSizeChoices, Token: "ID_UI_ChatFontSize")
+            new(HudConfigOptionKind.Choice, "ChatFontFace", "Chat Font Face", Choices: ChatFontFaceChoices, Token: "ID_UI_ChatFontFace", ChoiceTokenPrefix: "ID_UI_Value_"),
+            new(HudConfigOptionKind.Choice, "ChatFontSize", "Chat Font Size", Choices: ChatFontSizeChoices, Token: "ID_UI_ChatFontSize", ChoiceTokenPrefix: "ID_UI_Value_")
         };
 
         public static readonly HudChatOptionRow[] ChatOptionRows = BuildChatOptionRows();

@@ -456,7 +456,7 @@ namespace Mag_ACClient.UI
                 HudPanelTab.Paperdoll => TrySelectCharacterRow(x, y),
                 HudPanelTab.Social => HandleSocialListMouseDown(x, y),
                 HudPanelTab.Journal => HandleQuestListMouseDown(x, y),
-                HudPanelTab.Options => HandleOptionsListClick(x, y),
+                HudPanelTab.Options => HandleOptionSliderMouseDown(x, y),
                 _ => false
             };
         }

@@ -201,6 +201,30 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(charApplied > 0);
         }
 
+        // A chat window's filters are one tall row of the list, which mustn't lengthen the scroll step.
+        [TestMethod]
+        public void HudController_ChatOptions_WheelScrollsOneOptionRow()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.Options.LoadPreferences(new ClientPreferencesStore());
+            hud.SelectTab(HudPanelTab.Options);
+            hud.SelectOptionsSubPage(0x1000050Cu);
+            void Sync()
+            {
+                hud.Layout(1280, 720);
+                hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => null);
+            }
+            Sync();
+
+            var list = hud.FindElement(0x1000050Du);
+            Assert.IsTrue(hud.HandleScroll(list.Bounds.X + 10, list.Bounds.Y + 10, -1));
+            Sync();
+            Assert.AreEqual(-20, list.Children[0].AuthoredY);
+        }
+
         [TestMethod]
         public void HudKeyboardState_RebindsResolveActionsWithModifiersAndHolds()
         {

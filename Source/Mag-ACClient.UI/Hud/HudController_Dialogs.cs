@@ -200,9 +200,6 @@ namespace Mag_ACClient.UI
             if (Keyboard.IsOpen)
                 return ResolveKeybindTooltip(x, y);
 
-            if (ResolveOptionTooltip(x, y) is string optionHelp)
-                return optionHelp;
-
             foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
                 if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
                     return $"{sb.Name}\nDouble-click to cast this spell";

@@ -161,43 +161,6 @@ namespace Mag_ACClient.UI
             return UiElement.ResolveStringTableText(tableId, CharGenController.ComputeRetailStringHash(token), fallback);
         }
 
-        // retail: PlayerOptionPage::SetToggleLabel, gmClient::InitUIPreferences
-        private string ResolveOptionTooltip(int x, int y)
-        {
-            foreach (var (rect, option) in visibleCharOptionRows)
-            {
-                if (rect.Contains(x, y))
-                {
-                    var row = Array.Find(HudOptionsState.CharacterOptionRows, r => !r.IsHeader && r.Option == option);
-                    return OptionText(row.Token + "_Help", null);
-                }
-            }
-
-            foreach (var (rect, _, rowIndex) in visibleChatOptionRows)
-            {
-                if (rect.Contains(x, y))
-                {
-                    var row = HudOptionsState.ChatOptionRows[rowIndex];
-                    if (row.IsSlider)
-                        return UiElement.ResolveStringTableText(0x2300000D, row.ChannelBit == 0 ? 0x0E688803u : 0x053DD8C3u);
-
-                    return OptionText(row.Token + "_Desc", null);
-                }
-            }
-
-            foreach (var (rect, _, sliderRect, rowIndex) in visibleConfigOptionRows)
-            {
-                if (rect.Contains(x, y))
-                {
-                    var row = HudOptionsState.ConfigOptionRows[rowIndex];
-                    var token = row.SliderToken != null && sliderRect.Contains(x, y) ? row.SliderToken : row.Token;
-                    return OptionText(token + "_Help", null);
-                }
-            }
-
-            return null;
-        }
-
         private string ResolveKeybindTooltip(int x, int y)
         {
             foreach (var (rect, entry, slot) in visibleKeybindCells)
@@ -254,7 +217,7 @@ namespace Mag_ACClient.UI
                 if (optionsCharListEl != null)
                 {
                     optionsCharListEl.ClipChildren = true;
-                    optionsCharListEl.CustomDraw = DrawCharOptionsList;
+                    BuildCharacterOptionList(optionsCharListEl);
                 }
                 BindScroll(optionsCharListEl, optionsCharScrollEl, optionsCharScroll);
                 if (optionsCharApplyBtn != null)
@@ -280,7 +243,7 @@ namespace Mag_ACClient.UI
                 if (optionsChatListEl != null)
                 {
                     optionsChatListEl.ClipChildren = true;
-                    optionsChatListEl.CustomDraw = DrawChatOptionsList;
+                    BuildChatOptionList(optionsChatListEl);
                 }
                 BindScroll(optionsChatListEl, optionsChatScrollEl, optionsChatScroll);
                 if (optionsChatApplyBtn != null)
@@ -312,7 +275,7 @@ namespace Mag_ACClient.UI
                 if (optionsConfigListEl != null)
                 {
                     optionsConfigListEl.ClipChildren = true;
-                    optionsConfigListEl.CustomDraw = DrawConfigOptionsList;
+                    BuildConfigOptionList(optionsConfigListEl);
                 }
                 BindScroll(optionsConfigListEl, optionsConfigScrollEl, optionsConfigScroll);
                 if (optionsConfigApplyBtn != null)
@@ -641,102 +604,6 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private bool HandleOptionsListClick(int x, int y)
-        {
-            if (optionsCharPageEl != null && optionsCharPageEl.Visible)
-                foreach (var (rect, opt) in visibleCharOptionRows)
-                    if (rect.Contains(x, y))
-                    {
-                        BlurTextInputs();
-                        ChangeCharacterOption(opt, !Options.GetPendingCharacterOption(opt));
-                        return true;
-                    }
-
-            if (optionsChatPageEl != null && optionsChatPageEl.Visible)
-                foreach (var (rect, sliderRect, rowIdx) in visibleChatOptionRows)
-                    if (rect.Contains(x, y))
-                    {
-                        BlurTextInputs();
-                        var row = HudOptionsState.ChatOptionRows[rowIdx];
-                        if (row.IsSlider && sliderRect.Width > 0)
-                        {
-                            var frac = Math.Clamp((x - sliderRect.X) / (float)sliderRect.Width, 0f, 1f);
-                            if (row.ChannelBit == 0)
-                                Options.SetPendingChatInactiveOpacity(frac);
-                            else
-                                Options.SetPendingChatActiveOpacity(frac);
-                        }
-                        else if (!row.IsHeader && row.WindowIndex >= 0 && row.WindowIndex < 5 && row.ChannelMask != 0)
-                        {
-                            var cur = Options.PendingChatFilters[row.WindowIndex];
-                            var isOn = (cur & row.ChannelMask) == row.ChannelMask;
-                            Options.PendingChatFilters[row.WindowIndex] = isOn ? cur & ~row.ChannelMask : cur | row.ChannelMask;
-                            Options.ChatDirty = true;
-                            SyncChatOptionsToManager();
-                        }
-                        return true;
-                    }
-
-            if (optionsConfigPageEl != null && optionsConfigPageEl.Visible)
-                foreach (var (rect, toggleRect, sliderRect, rowIdx) in visibleConfigOptionRows)
-                    if (rect.Contains(x, y))
-                    {
-                        BlurTextInputs();
-                        ApplyConfigRowClick(HudOptionsState.ConfigOptionRows[rowIdx], toggleRect, sliderRect, x, y);
-                        return true;
-                    }
-
-            return false;
-        }
-
-        private void ApplyConfigRowClick(HudConfigOptionRow row, UiRect toggleRect, UiRect sliderRect, int x, int y)
-        {
-            var p = Options.PendingPreferences;
-            switch (row.Kind)
-            {
-                case HudConfigOptionKind.Bool:
-                    ChangeConfig(store => SetConfigBool(store, row.Key, !GetConfigBool(store, row.Key)));
-                    break;
-                case HudConfigOptionKind.FloatSlider:
-                    if (sliderRect.Width > 0)
-                    {
-                        var frac = Math.Clamp((x - sliderRect.X) / (float)sliderRect.Width, 0f, 1f);
-                        ChangeConfig(store => SetConfigFloat(store, row.Key, row.Min + frac * (row.Max - row.Min)));
-                    }
-                    break;
-                case HudConfigOptionKind.BoolSlider:
-                    if (sliderRect.Width > 0 && sliderRect.Contains(x, y))
-                    {
-                        var frac = Math.Clamp((x - sliderRect.X) / (float)sliderRect.Width, 0f, 1f);
-                        ChangeConfig(store => SetConfigFloat(store, row.Key, row.Min + frac * (row.Max - row.Min)));
-                    }
-                    else if (toggleRect.Contains(x, y) || !sliderRect.Contains(x, y))
-                        ChangeConfig(store => SetConfigBool(store, row.Key, !GetConfigBool(store, row.Key)));
-                    break;
-                case HudConfigOptionKind.Choice:
-                    if (row.Choices != null && row.Choices.Length > 0)
-                    {
-                        var cur = GetConfigChoice(p, row.Key);
-                        var entries = new System.Collections.Generic.List<DropdownEntry>(row.Choices.Length);
-                        for (var c = 0; c < row.Choices.Length; c++)
-                            entries.Add(new DropdownEntry(row.Choices[c], string.Empty, c, string.Equals(row.Choices[c], cur, StringComparison.OrdinalIgnoreCase)));
-                        OpenDropdown(new ActiveDropdownState
-                        {
-                            Anchor = optionsConfigListEl ?? optionsConfigPageEl,
-                            AnchorRect = toggleRect.Width > 0 ? toggleRect : (UiRect?)null,
-                            Menu = UiElement.FromLayoutElement(LayoutMenus, OptionMenuId),
-                            Entries = entries,
-                            OnSelected = idx =>
-                            {
-                                if (idx >= 0 && idx < row.Choices.Length)
-                                    ChangeConfig(store => SetConfigChoice(store, row.Key, row.Choices[idx]));
-                            }
-                        });
-                    }
-                    break;
-            }
-        }
-
         private static bool GetConfigBool(ClientPreferencesStore p, string key) => key switch
         {
             "StereoSound" => p.StereoSound,
@@ -867,6 +734,10 @@ namespace Mag_ACClient.UI
             SetButtonEnabledState(optionsChatResetBtn, Options.ChatDirty);
             SetButtonEnabledState(optionsConfigApplyBtn, Options.ConfigDirty);
             SetButtonEnabledState(optionsConfigResetBtn, Options.ConfigDirty);
+
+            SyncOptionList(optionsCharPageEl, optionsCharListEl, optionsCharScrollEl, optionsCharScroll, charOptionSyncs);
+            SyncOptionList(optionsChatPageEl, optionsChatListEl, optionsChatScrollEl, optionsChatScroll, chatOptionSyncs);
+            SyncOptionList(optionsConfigPageEl, optionsConfigListEl, optionsConfigScrollEl, optionsConfigScroll, configOptionSyncs);
         }
 
         private static void SetButtonEnabledState(UiElement btn, bool enabled)
@@ -891,232 +762,265 @@ namespace Mag_ACClient.UI
             SetButtonEnabledState(keyboardRevertBtn, Keyboard.Dirty);
         }
 
-        private static void DrawCheckboxGlyph(UiDrawList list, UiRect box, bool checkedVal, UiRect clip)
+        // retail: PlayerOptionPage adds a copy of one of the list's row templates per option
+        private static UiElement AddOptionRow(UiElement listEl, int template)
         {
-            var texId = checkedVal ? OptionsCheckboxOnTexId : OptionsCheckboxOffTexId;
-            list.AddImage(texId, new UiRect(box.X, box.Y, 13, 13), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+            var row = CreateListRow(listEl, template);
+            if (row != null)
+                listEl.AddChild(row);
+            return row;
         }
 
-        private static void DrawSliderBar(UiDrawList list, UiRect track, float frac, bool enabled, UiRect clip)
+        private static void AddOptionHeader(UiElement listEl, string label)
         {
-            var clamped = Math.Clamp(frac, 0f, 1f);
-            var tint = enabled ? UiColor.White : new UiColor(150, 150, 150, 210);
-            var trackRect = new UiRect(track.X, track.Y, track.Width, 12);
-            list.AddImage(OptionsSliderTrackTexId, trackRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), tint, clip);
-            const int ThumbW = 7;
-            var knobX = trackRect.X + (int)MathF.Round(Math.Max(0, trackRect.Width - ThumbW) * clamped);
-            list.AddImage(OptionsSliderThumbTexId, new UiRect(knobX, trackRect.Y, ThumbW, 12), new System.Numerics.Vector4(0f, 0f, 1f, 1f), tint, clip);
+            if (AddOptionRow(listEl, HeaderTemplate) is { } header)
+                header.Text = label;
         }
 
-        private static void DrawOptionsHeader(UiDrawList list, UiFont font, UiRect rowRect, string label, bool drawDividerAbove, UiRect clip)
+        // retail: only the element right under the mouse is asked for a tooltip, so a control's parts let the mouse through
+        private static void SetOptionTooltip(UiElement control, string text)
         {
-            var textY = rowRect.Y + 2;
-            if (drawDividerAbove)
+            control.TooltipText = text;
+            foreach (var part in control.Children)
+                part.MouseVisible = false;
+        }
+
+        private void BindOptionCheckbox(UiElement control, string label, string help, Func<bool> get, Action<bool> set, List<Action> syncs)
+        {
+            control.Text = label;
+            SetOptionTooltip(control, help);
+            control.Clicked = _ =>
             {
-                list.AddImage(OptionsDividerTexId, new UiRect(rowRect.X, rowRect.Y, rowRect.Width, 8), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                textY = rowRect.Y + 9;
-            }
-            font.EmitText(list, label, rowRect.X + 4, textY, rowRect.Width - 8, new UiColor(255, 239, 0, 255), UiColor.Black, clip, oneLine: true);
+                BlurTextInputs();
+                set(!get());
+            };
+            syncs.Add(() => SyncButtonSelected(control, get()));
         }
 
-        private static int GetOptionRowHeight(bool isHeader, int index) => isHeader && index > 0 ? 28 : 20;
-
-        private void DrawCharOptionsList(UiElement el, UiDrawList list, UiRect clip)
+        // The value is the thumb's place along the track, from 0 to 1.
+        private void BindOptionSlider(UiElement slider, string help, Func<float> get, Action<float> set, List<Action> syncs)
         {
-            var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
-                return;
+            SetOptionTooltip(slider, help);
+            optionSliders[slider] = value =>
+            {
+                // a drag reports every move of the mouse, also those that leave the thumb where it is
+                if (MathF.Abs(value - get()) > 0.001f)
+                    set(value);
+            };
+            syncs.Add(() =>
+            {
+                if (slider.ScrollbarThumb is { } thumb)
+                    thumb.AuthoredX = (int)MathF.Round((slider.AuthoredWidth - thumb.AuthoredWidth) * Math.Clamp(get(), 0f, 1f));
+            });
+        }
 
-            var listClip = el.Bounds.Intersect(clip);
+        private void BuildCharacterOptionList(UiElement listEl)
+        {
             var rows = HudOptionsState.CharacterOptionRows;
-            var contentHeight = 0;
             for (var i = 0; i < rows.Length; i++)
-                contentHeight += GetOptionRowHeight(rows[i].IsHeader, i);
-            SyncScroll(optionsCharScroll, optionsCharScrollEl, contentHeight, contentHeight / rows.Length, el.Bounds.Height);
-
-            var y = el.Bounds.Y - optionsCharScroll.Offset;
-            var rowW = Math.Max(0, el.Bounds.Width - 6);
-            for (var i = 0; i < rows.Length && y < el.Bounds.Bottom; i++)
             {
-                var row = rows[i];
-                var drawDivider = row.IsHeader && i > 0;
-                var h = GetOptionRowHeight(row.IsHeader, i);
-                if (y + h <= el.Bounds.Y)
+                var option = rows[i];
+                if (option.IsHeader)
                 {
-                    y += h;
-                    continue;
+                    if (i > 0)
+                        AddOptionRow(listEl, DividerTemplate);
+                    AddOptionHeader(listEl, OptionText(option.Token, option.Label));
                 }
-                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
-                if (row.IsHeader)
-                    DrawOptionsHeader(list, font, rowRect, OptionText(row.Token, row.Label), drawDivider, listClip);
-                else
-                {
-                    var checkedVal = Options.GetPendingCharacterOption(row.Option);
-                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 4, y + 3, 13, 13), checkedVal, listClip);
-                    font.EmitText(list, OptionText(row.Token, row.Label), rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
-                    var clipped = rowRect.Intersect(listClip);
-                    if (!clipped.IsEmpty)
-                        visibleCharOptionRows.Add((clipped, row.Option));
-                }
-                y += h;
+                else if (AddOptionRow(listEl, CheckboxTemplate)?.FindById(OptionCheckboxId) is { } box)
+                    BindOptionCheckbox(box, OptionText(option.Token, option.Label), OptionText(option.Token + "_Help", null),
+                        () => Options.GetPendingCharacterOption(option.Option), value => ChangeCharacterOption(option.Option, value), charOptionSyncs);
             }
+            AddOptionRow(listEl, DividerTemplate);
         }
 
-        private void DrawChatOptionsList(UiElement el, UiDrawList list, UiRect clip)
+        private void BuildChatOptionList(UiElement listEl)
         {
-            var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
-                return;
-
-            var listClip = el.Bounds.Intersect(clip);
+            UiElement filters = null;
             var rows = HudOptionsState.ChatOptionRows;
-            var contentHeight = 0;
             for (var i = 0; i < rows.Length; i++)
-                contentHeight += GetOptionRowHeight(rows[i].IsHeader, i);
-            SyncScroll(optionsChatScroll, optionsChatScrollEl, contentHeight, contentHeight / rows.Length, el.Bounds.Height);
-
-            var y = el.Bounds.Y - optionsChatScroll.Offset;
-            var rowW = Math.Max(0, el.Bounds.Width - 6);
-            for (var i = 0; i < rows.Length && y < el.Bounds.Bottom; i++)
             {
-                var row = rows[i];
-                var drawDivider = row.IsHeader && i > 0;
-                var h = GetOptionRowHeight(row.IsHeader, i);
-                if (y + h <= el.Bounds.Y)
+                var option = rows[i];
+                if (option.IsHeader)
                 {
-                    y += h;
-                    continue;
+                    if (i > 0)
+                        AddOptionRow(listEl, DividerTemplate);
+                    AddOptionHeader(listEl, OptionText(option.Token, option.Label));
+                    // a window's filters are a list of their own, as tall as its rows
+                    filters = option.WindowIndex >= 0 ? AddOptionRow(listEl, ChatFiltersTemplate) : null;
                 }
-                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
-                if (row.IsHeader)
-                    DrawOptionsHeader(list, font, rowRect, OptionText(row.Token, row.Label), drawDivider, listClip);
-                else if (row.IsSlider)
+                else if (option.IsSlider)
+                    AddChatOpacityRow(listEl, option);
+                else if (filters != null && AddOptionRow(filters, 0) is { } filterRow && filterRow.FindById(OptionCheckboxId) is { } box)
                 {
-                    var val = row.ChannelBit == 0 ? Options.PendingChatInactiveOpacity : Options.PendingChatActiveOpacity;
-                    var sliderW = Math.Clamp(rowW - 148, 80, 120);
-                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 4, sliderW, 12);
-                    font.EmitText(list, row.Label, rowRect.X + 4, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 10), UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
-                    DrawSliderBar(list, sliderRect, val, enabled: true, listClip);
-                    var clipped = rowRect.Intersect(listClip);
-                    if (!clipped.IsEmpty)
-                        visibleChatOptionRows.Add((clipped, sliderRect, i));
+                    filterRow.AuthoredY = (filters.Children.Count - 1) * filterRow.AuthoredHeight;
+                    filters.ResizeAuthored(filters.AuthoredWidth, filters.Children.Count * filterRow.AuthoredHeight);
+                    BindOptionCheckbox(box, OptionText(option.Token, option.Label), OptionText(option.Token + "_Desc", null),
+                        () => (Options.PendingChatFilters[option.WindowIndex] & option.ChannelMask) == option.ChannelMask,
+                        value =>
+                        {
+                            var current = Options.PendingChatFilters[option.WindowIndex];
+                            Options.PendingChatFilters[option.WindowIndex] = value ? current | option.ChannelMask : current & ~option.ChannelMask;
+                            Options.ChatDirty = true;
+                            SyncChatOptionsToManager();
+                        }, chatOptionSyncs);
                 }
-                else
-                {
-                    var checkedVal = row.ChannelMask != 0 && (Options.PendingChatFilters[row.WindowIndex] & row.ChannelMask) == row.ChannelMask;
-                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 4, y + 3, 13, 13), checkedVal, listClip);
-                    font.EmitText(list, OptionText(row.Token, row.Label), rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
-                    var clipped = rowRect.Intersect(listClip);
-                    if (!clipped.IsEmpty)
-                        visibleChatOptionRows.Add((clipped, default, i));
-                }
-                y += h;
             }
+            AddOptionRow(listEl, DividerTemplate);
         }
 
-        private static int GetConfigRowHeight(HudConfigOptionRow row, int index) => row.Kind switch
+        // retail: gmChatOptionsUI::InitOptions, only the active opacity has end labels
+        private void AddChatOpacityRow(UiElement listEl, HudChatOptionRow option)
         {
-            HudConfigOptionKind.Header => GetOptionRowHeight(isHeader: true, index),
-            HudConfigOptionKind.FloatSlider when !string.IsNullOrEmpty(row.MinLabel) || !string.IsNullOrEmpty(row.MaxLabel) => 34,
-            _ => 20
-        };
-
-        private void DrawConfigOptionsList(UiElement el, UiDrawList list, UiRect clip)
-        {
-            var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
+            var inactive = option.ChannelBit == 0;
+            if (AddOptionRow(listEl, inactive ? SliderTemplate : LabelledSliderTemplate) is not { } row)
                 return;
 
-            var listClip = el.Bounds.Intersect(clip);
-            var rows = HudOptionsState.ConfigOptionRows;
-            var contentHeight = 0;
-            for (var i = 0; i < rows.Length; i++)
-                contentHeight += GetConfigRowHeight(rows[i], i);
-            SyncScroll(optionsConfigScroll, optionsConfigScrollEl, contentHeight, contentHeight / rows.Length, el.Bounds.Height);
-
-            var p = Options.PendingPreferences;
-            var y = el.Bounds.Y - optionsConfigScroll.Offset;
-            var rowW = Math.Max(0, el.Bounds.Width - 6);
-            var controlX = el.Bounds.X + Math.Max(136, rowW - 124);
-            var controlW = Math.Max(80, Math.Min(120, el.Bounds.Right - 6 - controlX));
-            var labelW = Math.Max(20, controlX - (el.Bounds.X + 8));
-            var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
-            for (var i = 0; i < rows.Length && y < el.Bounds.Bottom; i++)
+            SetChildText(row, OptionSliderLabelId, UiElement.ResolveStringTableText(0x2300000D, inactive ? 0x0BB249E9u : 0x0CE74559u, option.Label));
+            if (!inactive)
             {
-                var row = rows[i];
-                var drawDivider = row.Kind == HudConfigOptionKind.Header && i > 0;
-                var h = GetConfigRowHeight(row, i);
-                if (y + h <= el.Bounds.Y)
+                SetChildText(row, OptionMinLabelId, OptionText("ID_UI_Value_Transparent", "Transparent"));
+                SetChildText(row, OptionMaxLabelId, OptionText("ID_UI_Value_Opaque", "Opaque"));
+            }
+            if (row.FindById(OptionSliderId) is { } slider)
+                BindOptionSlider(slider, UiElement.ResolveStringTableText(0x2300000D, inactive ? 0x0E688803u : 0x053DD8C3u),
+                    () => inactive ? Options.PendingChatInactiveOpacity : Options.PendingChatActiveOpacity,
+                    value =>
+                    {
+                        if (inactive)
+                            Options.SetPendingChatInactiveOpacity(value);
+                        else
+                            Options.SetPendingChatActiveOpacity(value);
+                    }, chatOptionSyncs);
+        }
+
+        private void BuildConfigOptionList(UiElement listEl)
+        {
+            var rows = HudOptionsState.ConfigOptionRows;
+            for (var i = 0; i < rows.Length; i++)
+            {
+                var option = rows[i];
+                if (option.Kind == HudConfigOptionKind.Header)
                 {
-                    y += h;
+                    if (i > 0)
+                        AddOptionRow(listEl, DividerTemplate);
+                    AddOptionHeader(listEl, OptionText(option.Token, option.Label));
                     continue;
                 }
 
-                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
-                if (row.Kind == HudConfigOptionKind.Header)
-                    DrawOptionsHeader(list, font, rowRect, OptionText(row.Token, row.Label), drawDivider, listClip);
-                else if (row.Kind == HudConfigOptionKind.Bool)
+                var labelled = option.MinLabel != null;
+                var template = option.Kind switch
                 {
-                    var box = new UiRect(rowRect.X + 4, y + 3, 13, 13);
-                    DrawCheckboxGlyph(list, box, GetConfigBool(p, row.Key), listClip);
-                    font.EmitText(list, OptionText(row.Token, row.Label), rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
-                    var clipped = rowRect.Intersect(listClip);
-                    if (!clipped.IsEmpty)
-                        visibleConfigOptionRows.Add((clipped, box, default, i));
-                }
-                else if (row.Kind == HudConfigOptionKind.FloatSlider)
+                    HudConfigOptionKind.Bool => CheckboxTemplate,
+                    HudConfigOptionKind.Choice => MenuTemplate,
+                    HudConfigOptionKind.BoolSlider => CheckboxSliderTemplate,
+                    _ => labelled ? LabelledSliderTemplate : SliderTemplate
+                };
+                if (AddOptionRow(listEl, template) is not { } row)
+                    continue;
+
+                var label = OptionText(option.Token, option.Label);
+                var help = OptionText(option.Token + "_Help", null);
+                if (option.Kind == HudConfigOptionKind.Choice)
                 {
-                    var val = GetConfigFloat(p, row.Key);
-                    var frac = row.Max > row.Min ? (val - row.Min) / (row.Max - row.Min) : 0f;
-                    var sliderRect = new UiRect(controlX, y + 4, controlW, 12);
-                    font.EmitText(list, OptionText(row.Token, row.Label), el.Bounds.X + 4, y + 2, labelW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
-                    DrawSliderBar(list, sliderRect, frac, enabled: true, listClip);
-                    if (!string.IsNullOrEmpty(row.MinLabel) || !string.IsNullOrEmpty(row.MaxLabel))
-                    {
-                        var halfW = controlW / 2;
-                        if (!string.IsNullOrEmpty(row.MinLabel))
-                            font.EmitText(list, row.MinLabel, controlX, y + 17, halfW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 2u, oneLine: true);
-                        if (!string.IsNullOrEmpty(row.MaxLabel))
-                            font.EmitText(list, row.MaxLabel, controlX + halfW, y + 17, controlW - halfW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
-                    }
-                    var clipped = rowRect.Intersect(listClip);
-                    if (!clipped.IsEmpty)
-                        visibleConfigOptionRows.Add((clipped, default, sliderRect, i));
+                    AddOptionMenu(row, option, label, help);
+                    continue;
                 }
-                else if (row.Kind == HudConfigOptionKind.BoolSlider)
+
+                if (row.FindById(OptionCheckboxId) is { } box)
+                    BindOptionCheckbox(box, label, help, () => GetConfigBool(Options.PendingPreferences, option.Key),
+                        value => ChangeConfig(store => SetConfigBool(store, option.Key, value)), configOptionSyncs);
+                else
+                    SetChildText(row, OptionSliderLabelId, label);
+                if (labelled)
                 {
-                    var enabled = GetConfigBool(p, row.Key);
-                    var val = GetConfigFloat(p, row.Key);
-                    var frac = row.Max > row.Min ? (val - row.Min) / (row.Max - row.Min) : 0f;
-                    var box = new UiRect(rowRect.X + 4, y + 3, 13, 13);
-                    var sliderRect = new UiRect(controlX, y + 4, controlW, 12);
-                    DrawCheckboxGlyph(list, box, enabled, listClip);
-                    font.EmitText(list, OptionText(row.Token, row.Label), rowRect.X + 21, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 25), enabled ? UiColor.White : new UiColor(150, 150, 155, 255), UiColor.Black, listClip, oneLine: true);
-                    DrawSliderBar(list, sliderRect, frac, enabled, listClip);
-                    var clipped = rowRect.Intersect(listClip);
-                    if (!clipped.IsEmpty)
-                        visibleConfigOptionRows.Add((clipped, box, sliderRect, i));
+                    SetChildText(row, OptionMinLabelId, OptionText("ID_Graphics_Value_" + option.MinLabel, option.MinLabel));
+                    SetChildText(row, OptionMaxLabelId, OptionText("ID_Graphics_Value_" + option.MaxLabel, option.MaxLabel));
                 }
-                else if (row.Kind == HudConfigOptionKind.Choice)
-                {
-                    var cur = GetConfigChoice(p, row.Key);
-                    const int ArrowW = 17;
-                    var boxW = Math.Max(40, controlW - ArrowW);
-                    var dropRect = new UiRect(controlX, y + 1, controlW, 18);
-                    var textBoxRect = new UiRect(controlX, y + 1, boxW, 18);
-                    var arrowRect = new UiRect(controlX + boxW, y, ArrowW, 19);
-                    var isOpen = activeDropdown != null && activeDropdown.AnchorRect.HasValue && activeDropdown.AnchorRect.Value.Equals(dropRect);
-                    // Retail dropdown template 0x21000043:0x10000353: 0x060012B3 field box + 0x060012B1/0x060012B2 arrow button.
-                    list.AddImage(0x060012B3u, textBoxRect, fullUv, UiColor.White, listClip);
-                    list.AddImage(isOpen ? 0x060012B2u : 0x060012B1u, arrowRect, fullUv, UiColor.White, listClip);
-                    font.EmitText(list, OptionText(row.Token, row.Label), el.Bounds.X + 4, y + 2, labelW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
-                    font.EmitText(list, cur, textBoxRect.X + 4, y + 2, Math.Max(0, textBoxRect.Width - 6), UiColor.White, UiColor.Black, listClip, oneLine: true);
-                    var clipped = rowRect.Intersect(listClip);
-                    if (!clipped.IsEmpty)
-                        visibleConfigOptionRows.Add((clipped, dropRect, default, i));
-                }
-                y += h;
+                if (row.FindById(OptionSliderId) is not { } slider)
+                    continue;
+
+                BindOptionSlider(slider, option.SliderToken != null ? OptionText(option.SliderToken + "_Help", null) : help,
+                    () => (GetConfigFloat(Options.PendingPreferences, option.Key) - option.Min) / (option.Max - option.Min),
+                    value => ChangeConfig(store => SetConfigFloat(store, option.Key, option.Min + value * (option.Max - option.Min))),
+                    configOptionSyncs);
             }
+            AddOptionRow(listEl, DividerTemplate);
+        }
+
+        private void AddOptionMenu(UiElement row, HudConfigOptionRow option, string label, string help)
+        {
+            SetChildText(row, OptionMenuLabelId, label);
+            if (row.FindById(OptionMenuId) is not { } menu)
+                return;
+
+            var arrow = menu.FindById(OptionMenuArrowId);
+            SetOptionTooltip(menu, help);
+            menu.Clicked = _ =>
+            {
+                BlurTextInputs();
+                var current = GetConfigChoice(Options.PendingPreferences, option.Key);
+                var entries = new List<DropdownEntry>(option.Choices.Length);
+                for (var i = 0; i < option.Choices.Length; i++)
+                    entries.Add(new DropdownEntry(ChoiceText(option, option.Choices[i]), string.Empty, i,
+                        string.Equals(option.Choices[i], current, StringComparison.OrdinalIgnoreCase)));
+                OpenDropdown(new ActiveDropdownState
+                {
+                    Anchor = menu,
+                    Entries = entries,
+                    OnSelected = i => ChangeConfig(store => SetConfigChoice(store, option.Key, option.Choices[i]))
+                });
+            };
+            configOptionSyncs.Add(() =>
+            {
+                SetChildText(menu, OptionMenuFieldId, ChoiceText(option, GetConfigChoice(Options.PendingPreferences, option.Key)));
+                // the pointer leaving the menu puts it back to normal, with the arrow still to show it open
+                if (activeDropdown?.Anchor == menu)
+                    arrow?.SetState(UiElement.StateSelected);
+            });
+        }
+
+        // retail: gmClient::InitUIPreferences names each choice in the string table
+        private static string ChoiceText(HudConfigOptionRow option, string value)
+        {
+            if (option.ChoiceTokenPrefix == null)
+                return value;
+            return OptionText(option.ChoiceTokenPrefix + value.Replace("Extra ", "X").Replace(" ", string.Empty), value);
+        }
+
+        private bool HandleOptionSliderMouseDown(int x, int y)
+        {
+            for (var cur = root.HitTest(x, y); cur != null; cur = cur.Parent)
+                if (optionSliders.TryGetValue(cur, out var set))
+                {
+                    BlurTextInputs();
+                    draggedOptionSlider = cur;
+                    if (!BeginSliderDrag(cur, x, y))
+                        set(GetSliderFraction(cur));
+                    return true;
+                }
+            return false;
+        }
+
+        // retail: UIElement_ListBox, rows of the templates' own heights one under the other
+        private static void SyncOptionList(UiElement pageEl, UiElement listEl, UiElement scrollEl, ScrollState scroll, List<Action> syncs)
+        {
+            if (pageEl?.Visible != true || listEl == null || listEl.Children.Count == 0)
+                return;
+
+            var height = 0;
+            foreach (var row in listEl.Children)
+                height += row.AuthoredHeight;
+            SyncScroll(scroll, scrollEl, height, OptionScrollStep, listEl.AuthoredHeight);
+
+            var y = -scroll.Offset;
+            foreach (var row in listEl.Children)
+            {
+                row.AuthoredY = y;
+                y += row.AuthoredHeight;
+                row.Visible = y > 0 && row.AuthoredY < listEl.AuthoredHeight;
+            }
+            foreach (var sync in syncs)
+                sync();
         }
 
         private void DrawKeyboardCategoryList(int catIndex, UiElement el, UiDrawList list, UiRect clip)
@@ -1194,11 +1098,28 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private const uint OptionsCheckboxOffTexId = 0x06004D15u;
-        private const uint OptionsCheckboxOnTexId = 0x06004D17u;
-        private const uint OptionsDividerTexId = 0x060012C5u;
-        private const uint OptionsSliderTrackTexId = 0x06001285u;
-        private const uint OptionsSliderThumbTexId = 0x06001286u;
+        // the height of a row with one option
+        private const int OptionScrollStep = 20;
+
+        // indices into the option lists' row templates
+        private const int HeaderTemplate = 0;
+        private const int DividerTemplate = 1;
+        private const int CheckboxTemplate = 2;
+        private const int SliderTemplate = 3;
+        private const int MenuTemplate = 4;
+        private const int CheckboxSliderTemplate = 5;
+        private const int LabelledSliderTemplate = 6;
+        private const int ChatFiltersTemplate = 8;
+
+        private const uint OptionCheckboxId = 0x10000219u;
+        private const uint OptionSliderLabelId = 0x1000021Bu;
+        private const uint OptionSliderId = 0x1000021Cu;
+        private const uint OptionMinLabelId = 0x1000021Eu;
+        private const uint OptionMaxLabelId = 0x1000021Fu;
+        private const uint OptionMenuLabelId = 0x10000223u;
+        private const uint OptionMenuId = 0x10000224u;
+        private const uint OptionMenuFieldId = 0x10000355u;
+        private const uint OptionMenuArrowId = 0x10000356u;
 
         private const uint OptionsGameplayPageId = 0x10000212u;
         private const uint OptionsCharPageId = 0x10000211u;
@@ -1242,9 +1163,12 @@ namespace Mag_ACClient.UI
             (0x100004A4u, 0x100004A5u)
         };
 
-        private readonly List<(UiRect Rect, CharacterOption Option)> visibleCharOptionRows = new List<(UiRect, CharacterOption)>();
-        private readonly List<(UiRect Rect, UiRect SliderRect, int RowIndex)> visibleChatOptionRows = new List<(UiRect, UiRect, int)>();
-        private readonly List<(UiRect Rect, UiRect ToggleRect, UiRect SliderRect, int RowIndex)> visibleConfigOptionRows = new List<(UiRect, UiRect, UiRect, int)>();
+        // what brings each page's rows up to date with the pending options
+        private readonly List<Action> charOptionSyncs = new List<Action>();
+        private readonly List<Action> chatOptionSyncs = new List<Action>();
+        private readonly List<Action> configOptionSyncs = new List<Action>();
+        private readonly Dictionary<UiElement, Action<float>> optionSliders = new Dictionary<UiElement, Action<float>>();
+        private UiElement draggedOptionSlider;
         private readonly List<(UiRect Rect, HudKeyBindingEntry Entry, int Slot)> visibleKeybindCells = new List<(UiRect, HudKeyBindingEntry, int)>();
 
         private UiElement optionsCharPageEl;

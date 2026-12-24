@@ -54,7 +54,7 @@ namespace Mag_ACClient.UI
                     return true;
                 }
 
-                var clickedSameAnchor = (activeDropdown.AnchorRect ?? activeDropdown.Anchor.Bounds).Contains(x, y);
+                var clickedSameAnchor = activeDropdown.Anchor.Bounds.Contains(x, y);
                 CloseDropdown();
                 if (clickedSameAnchor)
                     return true;
@@ -117,7 +117,7 @@ namespace Mag_ACClient.UI
                         cur.Clicked(cur);
                         StartHudRepeat(cur, () => cur.Clicked?.Invoke(cur), cur.ButtonHotClickDelay, cur.ButtonHotClickRepeat);
                     }
-                    else if ((cur.HasPressedState || cur.Type == UiElement.ButtonElementType) && FindTextField(cur) == HudTextField.None && cur.Type != UiElement.MenuElementType)
+                    else if ((cur.HasPressedState || cur.Type == UiElement.ButtonElementType) && FindTextField(cur) == HudTextField.None && cur.Type != UiElement.MenuElementType && cur.MenuPopupElementId == 0)
                     {
                         RestoreHoverState();
                         pressedElement = cur;
@@ -214,6 +214,7 @@ namespace Mag_ACClient.UI
         {
             draggingStackSlider = false;
             draggingPowerSlider = false;
+            draggedOptionSlider = null;
             draggingBarberShade = false;
             draggingExaminePortrait = false;
             hudScrollbarDrag.End();
@@ -355,6 +356,11 @@ namespace Mag_ACClient.UI
             if (draggingPowerSlider)
             {
                 UpdateDesiredPowerFromSlider();
+                return;
+            }
+            if (draggedOptionSlider != null)
+            {
+                optionSliders[draggedOptionSlider](GetSliderFraction(draggedOptionSlider));
                 return;
             }
             if (draggingBarberShade)

@@ -5,9 +5,6 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        // The options list draws its own rows; its menus use the popup and rows of this one.
-        private const uint LayoutMenus = 0x21000043u;
-        private const uint OptionMenuId = 0x10000353u;
         // The book's rows show the author themselves and the page in this child.
         private const uint MenuRowLabelId = 0x10000479u;
         private const int DropdownZLevel = -100000;
@@ -17,9 +14,6 @@ namespace Mag_ACClient.UI
         private sealed class ActiveDropdownState
         {
             public UiElement Anchor;
-            public UiRect? AnchorRect;
-            // The element that names the popup and its rows, when it isn't the anchor.
-            public UiElement Menu;
             // A dialog's pick list, whose popup is over the dialog.
             public bool AboveDialogs;
             public List<DropdownEntry> Entries;
@@ -46,7 +40,7 @@ namespace Mag_ACClient.UI
             if (dropdown.Entries.Count == 0)
                 return;
 
-            var menu = dropdown.Menu ?? dropdown.Anchor;
+            var menu = dropdown.Anchor;
             var popup = UiElement.FromLayoutElement(menu.MenuPopupLayoutId, menu.MenuPopupElementId);
             var list = popup?.FindById(menu.MenuListId);
             if (list == null)
@@ -95,7 +89,7 @@ namespace Mag_ACClient.UI
             dropdown.Scroll.Measure(contentHeight, dropdown.RowHeight, list.AuthoredHeight);
             dropdown.Scrollbar = popup.Children.Find(c => c.Type == UiElement.ScrollbarElementType);
 
-            var anchorRect = dropdown.AnchorRect ?? dropdown.Anchor.Bounds;
+            var anchorRect = menu.Bounds;
             popup.AuthoredX = anchorRect.X;
             popup.AuthoredY = menu.MenuOpensUpward ? anchorRect.Y - popup.AuthoredHeight : anchorRect.Bottom - 1;
             popup.LeftEdge = popup.TopEdge = popup.RightEdge = popup.BottomEdge = 0;

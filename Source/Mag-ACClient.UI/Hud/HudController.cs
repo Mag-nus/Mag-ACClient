@@ -645,9 +645,6 @@ namespace Mag_ACClient.UI
             visibleTellLinks.Clear();
             visibleSpellbarSlots.Clear();
             visibleRadarBlips.Clear();
-            visibleCharOptionRows.Clear();
-            visibleChatOptionRows.Clear();
-            visibleConfigOptionRows.Clear();
             visibleKeybindCells.Clear();
             visibleVendorStockSlots.Clear();
             visibleVendorBuySlots.Clear();
@@ -802,13 +799,12 @@ namespace Mag_ACClient.UI
                 listEl.Children.RemoveRange(entries.Count, listEl.Children.Count - entries.Count);
             for (var i = 0; i < entries.Count; i++)
             {
-                var (layoutId, rowId) = listEl.RowTemplate(templateOf(entries[i]));
-                if (i < listEl.Children.Count && listEl.Children[i].ElementId == rowId)
+                var template = templateOf(entries[i]);
+                if (i < listEl.Children.Count && listEl.Children[i].ElementId == listEl.RowTemplate(template).ElementId)
                     continue;
-                var row = UiElement.FromLayoutElement(layoutId, rowId);
+                var row = CreateListRow(listEl, template);
                 if (row == null)
                     return;
-                row.LeftEdge = row.TopEdge = row.RightEdge = row.BottomEdge = 0;
                 if (i < listEl.Children.Count)
                     listEl.ReplaceChild(i, row);
                 else
@@ -828,6 +824,16 @@ namespace Mag_ACClient.UI
                 row.SetState(isSelected(entries[i]) ? UiElement.StateSelected : row.HasState(UiElement.StateNormal) ? UiElement.StateNormal : 0u);
                 fill(row, entries[i]);
             }
+        }
+
+        // A copy of one of the list's row templates, placed by the list's owner rather than by anchors.
+        private static UiElement CreateListRow(UiElement listEl, int template)
+        {
+            var (layoutId, rowId) = listEl.RowTemplate(template);
+            var row = UiElement.FromLayoutElement(layoutId, rowId);
+            if (row != null)
+                row.LeftEdge = row.TopEdge = row.RightEdge = row.BottomEdge = 0;
+            return row;
         }
 
         internal static int ListRowAt(UiElement listEl, int x, int y)
