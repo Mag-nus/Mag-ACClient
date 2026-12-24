@@ -138,10 +138,6 @@ namespace Mag_ACClient.UI
 
         public const uint SmallFontId = 0x40000008u;
 
-        // Retail Character Skills header and Options checkbox/slider/divider texture DataIds.
-        private const uint SkillGroupHeaderTexId = 0x06000F90u;
-        private const uint StatRowSelectedTexId = 0x06000F93u;
-        private const int StatRowHeight = 20;
         private const uint OptionsCheckboxOffTexId = 0x06004D15u;
         private const uint OptionsCheckboxOnTexId = 0x06004D17u;
         private const uint OptionsDividerTexId = 0x060012C5u;
@@ -214,43 +210,6 @@ namespace Mag_ACClient.UI
         private const uint GroundContainerItemGridId = 0x1000006Au;
         private const uint GroundContainerScrollId = 0x1000006Bu;
 
-        private const uint PanelsCharSlotId = 0x1000018Eu;
-        private const uint PanelsCharInfoSlotId = 0x10000183u;
-        public const uint CharAttrPageId = 0x1000022Bu;
-        public const uint CharSkillPageId = 0x1000022Cu;
-        private const uint CharTitlePageId = 0x10000539u;
-        private const uint CharHeaderNameId = 0x10000231u;
-        private const uint CharHeaderTitleId = 0x10000232u;
-        private const uint CharHeaderPkId = 0x10000233u;
-        private const uint CharHeaderLumLabelId = 0x100005C5u;
-        private const uint CharHeaderLumValueId = 0x100005C6u;
-        private const uint CharHeaderTotalXpId = 0x10000235u;
-        private const uint CharHeaderXpMeterId = 0x10000236u;
-        private const uint CharHeaderXpRemainId = 0x10000238u;
-        private const uint CharHeaderLevelId = 0x1000023Bu;
-        private const uint CharStatListId = 0x1000023Du;
-        private const uint CharStatScrollId = 0x1000023Eu;
-        private const uint CharFooterDefaultContainerId = 0x10000240u;
-        private const uint CharFooterBasicContainerId = 0x10000241u;
-        private const uint CharFooterSkillContainerId = 0x10000247u;
-        private const uint CharFooterTitleId = 0x1000024Eu;
-        private const uint CharFooterLine1LabelId = 0x10000242u;
-        private const uint CharFooterLine1ValId = 0x10000243u;
-        private const uint CharFooterLine2LabelId = 0x10000244u;
-        private const uint CharFooterLine2ValId = 0x10000245u;
-        private const uint CharFooterProgressId = 0x10000247u;
-        private const uint CharFooterRaiseBtnId = 0x10000246u;
-        private const uint CharFooterRaise10BtnId = 0x100005EBu;
-        private const uint CharFooterStateDefault = 0x10000011u;
-        private const uint CharFooterStateBasic = 0x10000012u;
-        private const uint CharFooterStateSkill = 0x10000013u;
-        private const uint CharCurrentTitleId = 0x1000052Fu;
-        private const uint CharTitleListId = 0x10000532u;
-        private const uint CharTitleScrollId = 0x10000533u;
-        private const uint CharSetTitleBtnId = 0x10000535u;
-        private const uint CharInfoTitleId = 0x100000FEu;
-        private const uint CharInfoTextId = 0x1000011Du;
-        private const uint CharInfoScrollId = 0x1000011Eu;
         private const uint SocialCloseBtnId = 0x10000290u;
         public const uint SocialAllegiancePageId = 0x10000291u;
         public const uint SocialFellowshipPageId = 0x10000292u;
@@ -519,9 +478,6 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<uint, List<HudItemEntry>> sidePackContents = new Dictionary<uint, List<HudItemEntry>>();
         private readonly Dictionary<EquipMask, HudItemEntry> equippedItems = new Dictionary<EquipMask, HudItemEntry>();
         private readonly List<HudItemEntry> equippedItemList = new List<HudItemEntry>();
-        private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
-        private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
-        private readonly List<(UiRect Rect, uint TitleId)> visibleCharTitleRows = new List<(UiRect, uint)>();
         private readonly List<(UiRect Rect, CharacterOption Option)> visibleCharOptionRows = new List<(UiRect, CharacterOption)>();
         private readonly List<(UiRect Rect, UiRect SliderRect, int RowIndex)> visibleChatOptionRows = new List<(UiRect, UiRect, int)>();
         private readonly List<(UiRect Rect, UiRect ToggleRect, UiRect SliderRect, int RowIndex)> visibleConfigOptionRows = new List<(UiRect, UiRect, UiRect, int)>();
@@ -532,11 +488,6 @@ namespace Mag_ACClient.UI
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
 
         private readonly UiElement root;
-
-        // retail: gmStatManagementUI::m_bAwaitingRaise; true once the raised stat has changed, null while no raise is out.
-        private Func<bool> statRaiseAnswered;
-        private bool statRaiseIsTen;
-        private double awaitingStatRaiseElapsed;
 
         private bool draggingPowerSlider;
         private bool draggingExaminePortrait;
@@ -643,23 +594,6 @@ namespace Mag_ACClient.UI
         private string inscriptionEditText = string.Empty;
         private UiElement tradePanel;
         private UiElement mapPanel;
-        private UiElement charAttrPageEl;
-        private UiElement charAttrListEl;
-        private UiElement charAttrScrollEl;
-        private UiElement charSkillPageEl;
-        private UiElement charSkillListEl;
-        private UiElement charSkillScrollEl;
-        private UiElement charTitlePageEl;
-        private UiElement charCurrentTitleEl;
-        private UiElement charTitleListEl;
-        private UiElement charTitleScrollEl;
-        private UiElement charSetTitleBtn;
-        private UiElement charInfoTitleEl;
-        private UiElement charInfoTextEl;
-        private UiElement charInfoScrollEl;
-        private readonly ScrollState charAttrScroll = new ScrollState();
-        private readonly ScrollState charSkillScroll = new ScrollState();
-        private readonly ScrollState charTitleScroll = new ScrollState();
         private UiElement socialAllegiancePageEl;
         private UiElement socialFellowshipPageEl;
         private UiElement socialFriendsPageEl;
@@ -908,7 +842,6 @@ namespace Mag_ACClient.UI
         public Action<ConfirmationType, uint, bool> ConfirmationResponded { get; set; }
         public Action LockUiChanged { get; set; }
         public Action LayoutChanged { get; set; }
-        public string CharacterName { get; set; } = "Character";
         public int BurdenPercent { get; set; }
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
         public bool ShowExaminePanel { get; set; }
@@ -922,7 +855,6 @@ namespace Mag_ACClient.UI
         public VendorState Vendor { get; } = new VendorState();
         public SecureTradeState Trade { get; } = new SecureTradeState();
         public BookState Book { get; } = new BookState();
-        public HudCharacterSheetState CharacterSheet { get; } = new HudCharacterSheetState();
         public HudSocialState Social { get; } = new HudSocialState();
         public HudMapState Map { get; } = new HudMapState();
         public HudContractsState Contracts { get; } = new HudContractsState();
@@ -995,11 +927,6 @@ namespace Mag_ACClient.UI
         public Action TradeCloseRequested { get; set; }
         public Action<HudItemDragPayload> ItemDroppedOnTrade { get; set; }
         public Action<CharacterOption, bool> CharacterOptionChanged { get; set; }
-        public Action<PropertyAttribute, uint> RaiseAttributeRequested { get; set; }
-        public Action<PropertyAttribute2nd, uint> RaiseVitalRequested { get; set; }
-        public Action<Skill, uint> RaiseSkillRequested { get; set; }
-        public Action<Skill, int> TrainSkillRequested { get; set; }
-        public Action<uint> SetDisplayTitleRequested { get; set; }
         public Action<string, bool> CreateFellowshipRequested { get; set; }
         public Action<bool> QuitFellowshipRequested { get; set; }
         public Action<uint> DismissFellowRequested { get; set; }
@@ -2941,17 +2868,6 @@ namespace Mag_ACClient.UI
             var state = selected ? UiElement.StateSelected : UiElement.StateNormal;
             if (el.HasState(state))
                 el.SetState(state);
-        }
-
-        private static UiElement FindDescendantById(UiElement parent, uint elementId)
-        {
-            foreach (var child in parent.Children)
-            {
-                var found = child.FindById(elementId);
-                if (found != null)
-                    return found;
-            }
-            return null;
         }
 
         private static void BindScroll(UiElement listEl, UiElement scrollEl, ScrollState scroll)

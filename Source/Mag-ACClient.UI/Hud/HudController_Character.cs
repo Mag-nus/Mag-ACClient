@@ -644,5 +644,98 @@ namespace Mag_ACClient.UI
                 y += RowH;
             }
         }
+
+        // Retail Character Skills header and Options checkbox/slider/divider texture DataIds.
+        private const uint SkillGroupHeaderTexId = 0x06000F90u;
+
+        private const uint StatRowSelectedTexId = 0x06000F93u;
+        private const int StatRowHeight = 20;
+
+        private const uint PanelsCharSlotId = 0x1000018Eu;
+        private const uint PanelsCharInfoSlotId = 0x10000183u;
+        public const uint CharAttrPageId = 0x1000022Bu;
+        public const uint CharSkillPageId = 0x1000022Cu;
+        private const uint CharTitlePageId = 0x10000539u;
+        private const uint CharHeaderNameId = 0x10000231u;
+        private const uint CharHeaderTitleId = 0x10000232u;
+        private const uint CharHeaderPkId = 0x10000233u;
+        private const uint CharHeaderLumLabelId = 0x100005C5u;
+        private const uint CharHeaderLumValueId = 0x100005C6u;
+        private const uint CharHeaderTotalXpId = 0x10000235u;
+        private const uint CharHeaderXpMeterId = 0x10000236u;
+        private const uint CharHeaderXpRemainId = 0x10000238u;
+        private const uint CharHeaderLevelId = 0x1000023Bu;
+        private const uint CharStatListId = 0x1000023Du;
+        private const uint CharStatScrollId = 0x1000023Eu;
+        private const uint CharFooterDefaultContainerId = 0x10000240u;
+        private const uint CharFooterBasicContainerId = 0x10000241u;
+        private const uint CharFooterSkillContainerId = 0x10000247u;
+        private const uint CharFooterTitleId = 0x1000024Eu;
+        private const uint CharFooterLine1LabelId = 0x10000242u;
+        private const uint CharFooterLine1ValId = 0x10000243u;
+        private const uint CharFooterLine2LabelId = 0x10000244u;
+        private const uint CharFooterLine2ValId = 0x10000245u;
+        private const uint CharFooterProgressId = 0x10000247u;
+        private const uint CharFooterRaiseBtnId = 0x10000246u;
+        private const uint CharFooterRaise10BtnId = 0x100005EBu;
+        private const uint CharFooterStateDefault = 0x10000011u;
+        private const uint CharFooterStateBasic = 0x10000012u;
+        private const uint CharFooterStateSkill = 0x10000013u;
+        private const uint CharCurrentTitleId = 0x1000052Fu;
+        private const uint CharTitleListId = 0x10000532u;
+        private const uint CharTitleScrollId = 0x10000533u;
+        private const uint CharSetTitleBtnId = 0x10000535u;
+        private const uint CharInfoTitleId = 0x100000FEu;
+        private const uint CharInfoTextId = 0x1000011Du;
+        private const uint CharInfoScrollId = 0x1000011Eu;
+
+        private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
+        private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
+        private readonly List<(UiRect Rect, uint TitleId)> visibleCharTitleRows = new List<(UiRect, uint)>();
+
+        // retail: gmStatManagementUI::m_bAwaitingRaise; true once the raised stat has changed, null while no raise is out.
+        private Func<bool> statRaiseAnswered;
+
+        private bool statRaiseIsTen;
+        private double awaitingStatRaiseElapsed;
+
+        private UiElement charAttrPageEl;
+        private UiElement charAttrListEl;
+        private UiElement charAttrScrollEl;
+        private UiElement charSkillPageEl;
+        private UiElement charSkillListEl;
+        private UiElement charSkillScrollEl;
+        private UiElement charTitlePageEl;
+        private UiElement charCurrentTitleEl;
+        private UiElement charTitleListEl;
+        private UiElement charTitleScrollEl;
+        private UiElement charSetTitleBtn;
+        private UiElement charInfoTitleEl;
+        private UiElement charInfoTextEl;
+        private UiElement charInfoScrollEl;
+        private readonly ScrollState charAttrScroll = new ScrollState();
+        private readonly ScrollState charSkillScroll = new ScrollState();
+        private readonly ScrollState charTitleScroll = new ScrollState();
+
+        public string CharacterName { get; set; } = "Character";
+
+        public HudCharacterSheetState CharacterSheet { get; } = new HudCharacterSheetState();
+
+        public Action<PropertyAttribute, uint> RaiseAttributeRequested { get; set; }
+        public Action<PropertyAttribute2nd, uint> RaiseVitalRequested { get; set; }
+        public Action<Skill, uint> RaiseSkillRequested { get; set; }
+        public Action<Skill, int> TrainSkillRequested { get; set; }
+        public Action<uint> SetDisplayTitleRequested { get; set; }
+
+        private static UiElement FindDescendantById(UiElement parent, uint elementId)
+        {
+            foreach (var child in parent.Children)
+            {
+                var found = child.FindById(elementId);
+                if (found != null)
+                    return found;
+            }
+            return null;
+        }
     }
 }
