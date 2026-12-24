@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+
+using ACE.DatLoader;
+using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
+
+namespace Mag_ACClient.UI
+{
+    /// <summary>
+    /// The actions a key can be bound to, as the portal dat has them: the action map 0x26000000 gives their names, pages and
+    /// conflicts, the keymaps 0x14000000 and 0x14000002 their default keys.
+    /// </summary>
+    public static class HudKeyActions
+    {
+        public const string EmotePrefix = "Emote:";
+        public const string OptionPrefix = "Option:";
+        public const string AlternatePrefix = "Alternate";
+
+        public const uint MeleeMap = 0x10000003u;
+        public const uint MissileMap = 0x10000004u;
+        public const uint MagicMap = 0x10000005u;
+        public const uint AlternateCameraMap = 0x00000006u;
+
+        private const uint ActionMapId = 0x26000000u;
+        private static readonly uint[] DefaultKeymapIds = { 0x14000000u, 0x14000002u };
+
+        // Retail's action ids, under the names the key handlers know them by.
+        private static readonly Dictionary<uint, string> Names = new()
+        {
+            { 0x00000029, "MoveForward" }, { 0x0000002A, "MoveBackward" }, { 0x0000002B, "MovementStop" }, { 0x0000002C, "SidestepRight" },
+            { 0x0000002D, "SidestepLeft" }, { 0x0000002E, "TurnRight" }, { 0x0000002F, "TurnLeft" }, { 0x00000030, "AutoRun" },
+            { 0x00000031, "Jump" }, { 0x00000032, "ToggleRun" }, { 0x00000033, "CameraZoomIn" }, { 0x00000034, "CameraZoomOut" },
+            { 0x00000035, "CameraLeft" }, { 0x00000036, "CameraRight" }, { 0x00000037, "CameraUp" }, { 0x00000038, "CameraDown" },
+            { 0x00000039, "CameraCenter" }, { 0x0000003A, "CameraFirstPerson" }, { 0x0000003B, "CameraLookDown" }, { 0x0000003C, "CameraMapMode" },
+            { 0x0000003D, "CameraMouseLook" }, { 0x0000003E, "CameraAlternate" }, { 0x00000055, "Screenshot" }, { 0x0000007B, "OpenHelp" },
+            { 0x0000007C, "TogglePluginManager" }, { 0x10000003, "ToggleAbuse" }, { 0x10000005, "ToggleCharacterInfo" }, { 0x10000006, "TogglePositiveMagic" },
+            { 0x10000007, "ToggleNegativeMagic" }, { 0x10000009, "ToggleLinkStatus" }, { 0x1000000B, "ToggleUrgentAssistance" }, { 0x1000000C, "ToggleVitae" },
+            { 0x1000000D, "ToggleSocial" }, { 0x1000000E, "ToggleAllegiance" }, { 0x1000000F, "ToggleFellowship" }, { 0x10000118, "ToggleFriends" },
+            { 0x10000010, "ToggleSpellManagement" }, { 0x10000011, "ToggleSpellbook" }, { 0x10000012, "ToggleComponents" }, { 0x10000013, "ToggleCharacter" },
+            { 0x10000014, "ToggleAttributes" }, { 0x10000015, "ToggleSkills" }, { 0x1000011A, "ToggleTitles" }, { 0x10000127, "ToggleQuest" },
+            { 0x10000128, "ToggleJournalPage" }, { 0x1000012E, "ToggleContracts" }, { 0x10000129, "ToggleJournalPageList" }, { 0x10000016, "ToggleWorld" },
+            { 0x10000017, "ToggleMap" }, { 0x10000018, "ToggleHouse" }, { 0x10000019, "ToggleInventory" }, { 0x1000001A, "ToggleOptions" },
+            { 0x1000001B, "ToggleGameplayOptions" }, { 0x1000001C, "ToggleCharacterOptions" }, { 0x1000001D, "ToggleConfigOptions" }, { 0x1000001E, "ToggleCompass" },
+            { 0x1000001F, "ToggleKeyboard" }, { 0x10000114, "ToggleFloatChat1" }, { 0x10000115, "ToggleFloatChat2" }, { 0x10000116, "ToggleFloatChat3" },
+            { 0x10000117, "ToggleFloatChat4" }, { 0x10000020, "ReplyMonarch" }, { 0x10000021, "ReplyPatron" }, { 0x10000022, "ReplyTell" },
+            { 0x10000023, "BeginChat" }, { 0x10000024, "ToggleChatEntry" }, { 0x10000025, "UseSelection" }, { 0x10000026, "EndSession" },
+            { 0x10000028, "StartCommand" }, { 0x10000119, "TellSelected" }, { 0x1000002A, "TargetSelf" }, { 0x1000002B, "Examine" },
+            { 0x1000002C, "PickupSelection" }, { 0x1000011C, "PutInMainPack" }, { 0x1000002D, "SplitStack" }, { 0x1000002E, "PreviousSelection" },
+            { 0x1000002F, "ClosestEnemy" }, { 0x10000030, "PrevCompassItem" }, { 0x10000031, "NextCompassItem" }, { 0x10000032, "ClosestItem" },
+            { 0x10000033, "PrevItem" }, { 0x10000034, "NextItem" }, { 0x10000035, "ClosestMonster" }, { 0x10000036, "PrevEnemy" },
+            { 0x10000037, "NextEnemy" }, { 0x10000038, "SelectLastAttacker" }, { 0x10000039, "ClosestPlayer" }, { 0x1000003A, "PrevPlayer" },
+            { 0x1000003B, "NextPlayer" }, { 0x1000003C, "SelectPrevFellow" }, { 0x1000003D, "SelectNextFellow" }, { 0x10000121, "SelectClosestCorpse" },
+            { 0x10000122, "SelectNextCorpse" }, { 0x1000003E, "UseClosestCorpse" }, { 0x1000003F, "UseNextCorpse" }, { 0x10000040, "GiveSelection" },
+            { 0x10000041, "DropSelection" }, { 0x1000010D, "CreateShortcut" }, { 0x1000005A, "ToggleCombat" }, { 0x1000005B, "StepPowerDown" },
+            { 0x1000005C, "StepPowerUp" }, { 0x1000005D, "AttackLow" }, { 0x1000005E, "AttackMedium" }, { 0x1000005F, "AttackHigh" },
+            { 0x100000EF, "MissileAccuracyDown" }, { 0x100000F0, "MissileAccuracyUp" }, { 0x100000F1, "MissileAttackLow" }, { 0x100000F2, "MissileAttackMedium" },
+            { 0x100000F3, "MissileAttackHigh" }, { 0x10000060, "CastSpell" }, { 0x10000061, "PrevSpell" }, { 0x10000062, "NextSpell" },
+            { 0x10000063, "PrevSpellTab" }, { 0x10000064, "NextSpellTab" }, { 0x10000102, "FirstSpell" }, { 0x10000103, "LastSpell" },
+            { 0x10000104, "FirstSpellTab" }, { 0x10000105, "LastSpellTab" }, { 0x10000065, "SpellSlot1" }, { 0x10000066, "SpellSlot2" },
+            { 0x10000067, "SpellSlot3" }, { 0x10000068, "SpellSlot4" }, { 0x10000069, "SpellSlot5" }, { 0x1000006A, "SpellSlot6" },
+            { 0x1000006B, "SpellSlot7" }, { 0x1000006C, "SpellSlot8" }, { 0x1000006D, "SpellSlot9" }, { 0x1000006E, "SpellSlot10" },
+            { 0x1000006F, "SpellSlot11" }, { 0x10000070, "SpellSlot12" }, { 0x10000042, "Shortcut1" }, { 0x10000043, "Shortcut2" },
+            { 0x10000044, "Shortcut3" }, { 0x10000045, "Shortcut4" }, { 0x10000046, "Shortcut5" }, { 0x10000047, "Shortcut6" },
+            { 0x10000048, "Shortcut7" }, { 0x10000049, "Shortcut8" }, { 0x1000004A, "Shortcut9" }, { 0x1000004B, "Shortcut10" },
+            { 0x1000004C, "Shortcut11" }, { 0x1000004D, "Shortcut12" }, { 0x10000132, "Shortcut13" }, { 0x10000133, "Shortcut14" },
+            { 0x10000134, "Shortcut15" }, { 0x10000135, "Shortcut16" }, { 0x10000136, "Shortcut17" }, { 0x10000137, "Shortcut18" },
+            { 0x1000004E, "SelectShortcut1" }, { 0x1000004F, "SelectShortcut2" }, { 0x10000050, "SelectShortcut3" }, { 0x10000051, "SelectShortcut4" },
+            { 0x10000052, "SelectShortcut5" }, { 0x10000053, "SelectShortcut6" }, { 0x10000054, "SelectShortcut7" }, { 0x10000055, "SelectShortcut8" },
+            { 0x10000056, "SelectShortcut9" },
+        };
+
+        // retail: ACCmdInterp::InitializeEmoteInputActionHash
+        private static readonly (uint Action, MotionCommand Motion)[] Emotes =
+        {
+            (0x10000094, MotionCommand.Ready), (0x10000095, MotionCommand.Crouch), (0x10000096, MotionCommand.Sitting),
+            (0x10000097, MotionCommand.Sleeping), (0x10000098, MotionCommand.AFKState), (0x10000099, MotionCommand.Akimbo),
+            (0x1000009A, MotionCommand.ATOYOT), (0x1000009B, MotionCommand.AkimboState), (0x1000009C, MotionCommand.AtEaseState),
+            (0x1000009D, MotionCommand.Beckon), (0x1000009E, MotionCommand.BeSeeingYou), (0x1000009F, MotionCommand.BlowKiss),
+            (0x100000A0, MotionCommand.BowDeep), (0x100000A1, MotionCommand.BowDeepState), (0x100000A2, MotionCommand.Cheer),
+            (0x100000A3, MotionCommand.ClapHands), (0x100000A4, MotionCommand.ClapHandsState), (0x100000A5, MotionCommand.Cringe),
+            (0x100000A6, MotionCommand.CrossArmsState), (0x100000A7, MotionCommand.Cry), (0x100000A8, MotionCommand.CurtseyState),
+            (0x100000A9, MotionCommand.DrudgeDance), (0x100000AA, MotionCommand.DrudgeDanceState), (0x100000AB, MotionCommand.HaveASeat),
+            (0x100000AC, MotionCommand.HaveASeatState), (0x100000AD, MotionCommand.HeartyLaugh), (0x100000AE, MotionCommand.Helper),
+            (0x100000AF, MotionCommand.Kneel), (0x100000B0, MotionCommand.KneelState), (0x100000B1, MotionCommand.Knock),
+            (0x100000B2, MotionCommand.Laugh), (0x100000B3, MotionCommand.LeanState), (0x100000B4, MotionCommand.MeditateState),
+            (0x100000B5, MotionCommand.MimeDrink), (0x100000B6, MotionCommand.MimeEat), (0x100000B7, MotionCommand.Mock),
+            (0x100000B8, MotionCommand.Nod), (0x100000B9, MotionCommand.NudgeLeft), (0x100000BA, MotionCommand.NudgeRight),
+            (0x100000BB, MotionCommand.Plead), (0x100000BC, MotionCommand.PleadState), (0x100000BD, MotionCommand.Point),
+            (0x100000BE, MotionCommand.PointState), (0x100000BF, MotionCommand.PointDown), (0x100000C0, MotionCommand.PointDownState),
+            (0x100000C1, MotionCommand.PointLeft), (0x100000C2, MotionCommand.PointLeftState), (0x100000C3, MotionCommand.PointRight),
+            (0x100000C4, MotionCommand.PointRightState), (0x100000C5, MotionCommand.PossumState), (0x100000C6, MotionCommand.Pray),
+            (0x100000C7, MotionCommand.PrayState), (0x100000C8, MotionCommand.ReadState), (0x100000C9, MotionCommand.Salute),
+            (0x100000CA, MotionCommand.SaluteState), (0x100000CB, MotionCommand.ScanHorizon), (0x100000CC, MotionCommand.ScratchHead),
+            (0x100000CD, MotionCommand.ScratchHeadState), (0x100000CE, MotionCommand.ShakeFist), (0x100000CF, MotionCommand.ShakeFistState),
+            (0x100000D0, MotionCommand.ShakeHead), (0x100000D1, MotionCommand.Shiver), (0x100000D2, MotionCommand.ShiverState),
+            (0x100000D3, MotionCommand.Shoo), (0x100000D4, MotionCommand.Shrug), (0x100000D5, MotionCommand.SitState),
+            (0x100000D6, MotionCommand.SitBackState), (0x100000D7, MotionCommand.SitCrossleggedState), (0x100000D8, MotionCommand.Slouch),
+            (0x100000D9, MotionCommand.SlouchState), (0x100000DA, MotionCommand.SmackHead), (0x100000DB, MotionCommand.SnowAngelState),
+            (0x100000DC, MotionCommand.Spit), (0x100000DD, MotionCommand.Surrender), (0x100000DE, MotionCommand.SurrenderState),
+            (0x100000DF, MotionCommand.TalktotheHandState), (0x100000E0, MotionCommand.TapFoot), (0x100000E1, MotionCommand.TapFootState),
+            (0x100000E2, MotionCommand.Teapot), (0x100000E3, MotionCommand.ThinkerState), (0x100000E4, MotionCommand.WarmHands),
+            (0x100000E5, MotionCommand.Wave), (0x100000E6, MotionCommand.WaveState), (0x100000E7, MotionCommand.WaveLow),
+            (0x100000E8, MotionCommand.WaveHigh), (0x100000E9, MotionCommand.Winded), (0x100000EA, MotionCommand.WindedState),
+            (0x100000EB, MotionCommand.Woah), (0x100000EC, MotionCommand.WoahState), (0x100000ED, MotionCommand.YawnStretch),
+            (0x100000EE, MotionCommand.YMCA),
+        };
+
+        // retail: CPlayerSystem::OnAction
+        private static readonly (uint Action, CharacterOption Option)[] Options =
+        {
+            (0x10000071, CharacterOption.AutoRepeatAttacks), (0x10000072, CharacterOption.IgnoreAllegianceRequests),
+            (0x10000073, CharacterOption.IgnoreFellowshipRequests), (0x10000074, CharacterOption.IgnoreAllTradeRequests),
+            (0x10000076, CharacterOption.AlwaysDaylightOutdoors), (0x10000077, CharacterOption.LetOtherPlayersGiveYouItems),
+            (0x10000078, CharacterOption.KeepCombatTargetsInView), (0x10000079, CharacterOption.Display3dTooltips),
+            (0x1000007A, CharacterOption.AttemptToDeceiveOtherPlayers), (0x1000007B, CharacterOption.RunAsDefaultMovement),
+            (0x1000007C, CharacterOption.StayInChatModeAfterSendingMessage), (0x1000007D, CharacterOption.AdvancedCombatInterface),
+            (0x1000007E, CharacterOption.AutoTarget), (0x1000007F, CharacterOption.VividTargetingIndicator),
+            (0x10000080, CharacterOption.ShareFellowshipExpAndLuminance), (0x10000081, CharacterOption.AcceptCorpseLootingPermissions),
+            (0x10000082, CharacterOption.ShareFellowshipLoot), (0x10000083, CharacterOption.AutomaticallyAcceptFellowshipRequests),
+            (0x10000085, CharacterOption.ShowCoordinatesByTheRadar), (0x10000086, CharacterOption.DisplaySpellDurations),
+            (0x10000087, CharacterOption.DisableHouseRestrictionEffects), (0x10000088, CharacterOption.DragItemToPlayerOpensTrade),
+            (0x10000089, CharacterOption.ShowAllegianceLogons), (0x1000008A, CharacterOption.UseChargeAttack),
+            (0x1000008B, CharacterOption.UseCraftingChanceOfSuccessDialog), (0x1000008C, CharacterOption.ListenToAllegianceChat),
+            (0x1000008D, CharacterOption.AllowOthersToSeeYourDateOfBirth), (0x1000008E, CharacterOption.AllowOthersToSeeYourAge),
+            (0x1000008F, CharacterOption.AllowOthersToSeeYourChessRank), (0x10000090, CharacterOption.AllowOthersToSeeYourFishingSkill),
+            (0x10000091, CharacterOption.AllowOthersToSeeYourNumberOfDeaths), (0x10000092, CharacterOption.DisplayTimestamps),
+            (0x10000093, CharacterOption.SalvageMultipleMaterialsAtOnce), (0x1000010E, CharacterOption.ListenToGeneralChat),
+            (0x1000010F, CharacterOption.ListenToTradeChat), (0x10000110, CharacterOption.ListenToLFGChat),
+            (0x10000112, CharacterOption.ListenToRoleplayChat), (0x1000011B, CharacterOption.AllowOthersToSeeYourNumberOfTitles),
+            (0x1000011D, CharacterOption.UseMainPackAsDefaultForPickingUpItems), (0x1000011E, CharacterOption.LeadMissileTargets),
+            (0x1000011F, CharacterOption.UseFastMissiles), (0x10000120, CharacterOption.FilterLanguage),
+            (0x10000123, CharacterOption.ConfirmUseOfRareGems), (0x10000125, CharacterOption.ListenToSocietyChat),
+            (0x1000012A, CharacterOption.ShowYourHelmOrHeadGear), (0x1000012C, CharacterOption.DisableDistanceFog),
+            (0x1000012F, CharacterOption.ShowYourCloak), (0x1000013E, CharacterOption.SideBySideVitals),
+        };
+
+        // The names retail's GetStringInfoFromInputMapID gives the maps, which head their rows on the keyboard page.
+        private static readonly Dictionary<uint, string> MapHeaders = new()
+        {
+            { 0x00000004, "MovementCommands" }, { 0x00000005, "CameraControls" }, { AlternateCameraMap, "CameraAlternateControls" },
+            { 0x10000002, "Combat" }, { MeleeMap, "MeleeCombat" }, { MissileMap, "MissileCombat" }, { MagicMap, "MagicCombat" },
+            { 0x10000006, "Emotes" }, { 0x10000007, "ItemSelectionCommands" }, { 0x10000008, "CharacterOptionCommands" },
+            { 0x10000009, "UICommands" }, { 0x1000000A, "ChatCommands" }, { 0x1000000C, "QuickslotCommands" }, { 0x1000000D, "ToggleChatEntry" }
+        };
+
+        // DirectInput scan codes, under the names keys are bound by.
+        private static readonly Dictionary<uint, string> ScanCodeNames = BuildScanCodeNames();
+
+        private static Dictionary<uint, string> BuildScanCodeNames()
+        {
+            var names = new Dictionary<uint, string>
+            {
+                { 0x01, "Escape" }, { 0x0C, "Minus" }, { 0x0D, "Equal" }, { 0x0E, "Backspace" }, { 0x0F, "Tab" }, { 0x1A, "LeftBracket" },
+                { 0x1B, "RightBracket" }, { 0x1C, "Enter" }, { 0x1D, "Ctrl" }, { 0x27, "Semicolon" }, { 0x28, "Apostrophe" }, { 0x29, "`" },
+                { 0x2A, "Shift" }, { 0x2B, "BackSlash" }, { 0x33, "Comma" }, { 0x34, "Period" }, { 0x35, "Slash" }, { 0x37, "NumMultiply" },
+                { 0x39, "Space" }, { 0x47, "Num7" }, { 0x48, "Num8" }, { 0x49, "Num9" }, { 0x4A, "NumSubtract" }, { 0x4B, "Num4" },
+                { 0x4C, "Num5" }, { 0x4D, "Num6" }, { 0x4E, "NumAdd" }, { 0x4F, "Num1" }, { 0x50, "Num2" }, { 0x51, "Num3" },
+                { 0x52, "Num0" }, { 0x53, "NumDecimal" }, { 0x57, "F11" }, { 0x58, "F12" }, { 0x9C, "NumEnter" }, { 0xB5, "NumDivide" },
+                { 0xC7, "Home" }, { 0xC8, "Up" }, { 0xC9, "PageUp" }, { 0xCB, "Left" }, { 0xCD, "Right" }, { 0xCF, "End" },
+                { 0xD0, "Down" }, { 0xD1, "PageDown" }, { 0xD2, "Insert" }, { 0xD3, "Delete" }
+            };
+            void Row(uint first, string keys)
+            {
+                for (var i = 0; i < keys.Length; i++)
+                    names[first + (uint)i] = keys.Substring(i, 1);
+            }
+            Row(0x02, "1234567890");
+            Row(0x10, "QWERTYUIOP");
+            Row(0x1E, "ASDFGHJKL");
+            Row(0x2C, "ZXCVBNM");
+            for (var i = 0u; i < 10; i++)
+                names[0x3B + i] = "F" + (i + 1);
+            return names;
+        }
+
+        public static List<HudKeyBindingEntry> BuildDefaultEntries()
+        {
+            var entries = new List<HudKeyBindingEntry>();
+            var portal = DatManager.PortalDat;
+            if (portal == null || !portal.AllFiles.ContainsKey(ActionMapId))
+                return entries;
+
+            var actionMap = portal.ReadFromDat<ActionMap>(ActionMapId);
+            var defaults = ReadDefaultKeys(portal);
+            // deliberate deviation: S walks backward and X stops (docs/INTENDED-DEVIATIONS.md)
+            defaults[(0x00000004, 0x2A)] = new List<string> { "S", "Down" };
+            defaults[(0x00000004, 0x2B)] = new List<string> { "X" };
+
+            var names = new Dictionary<uint, string>(Names);
+            foreach (var (action, motion) in Emotes)
+                names[action] = EmotePrefix + motion;
+            foreach (var (action, option) in Options)
+                names[action] = OptionPrefix + option;
+
+            foreach (var (mapId, actions) in actionMap.InputMaps)
+            {
+                var header = MapHeaders.TryGetValue(mapId, out var headerName)
+                    ? Text(actionMap.StringTable, CharGenController.ComputeRetailStringHash("ID_InputMap_" + headerName), headerName)
+                    : string.Empty;
+                var conflicts = actionMap.ConflictingMaps.TryGetValue(mapId, out var conflict) ? conflict.ConflictingInputMaps : new List<uint> { mapId };
+
+                foreach (var (actionId, value) in actions)
+                {
+                    // retail: ActionMap::IsUserBindable
+                    var binding = value.UserBindingData;
+                    if (binding.ActionClass == 0 || binding.ActionName == 0 || !names.TryGetValue(actionId, out var name))
+                        continue;
+
+                    if (mapId == AlternateCameraMap)
+                        name = AlternatePrefix + name;
+                    defaults.TryGetValue((mapId, actionId), out var keys);
+                    var entry = new HudKeyBindingEntry
+                    {
+                        // the tab: retail's action classes are movement, camera, UI, combat, emotes and, as 7, character settings
+                        Category = binding.ActionClass switch { 1 => 0, 2 => 1, 4 => 2, 3 => 3, 7 => 4, _ => 5 },
+                        MapId = mapId,
+                        ConflictingMaps = conflicts,
+                        Header = header,
+                        ActionKey = name,
+                        Label = Text(actionMap.StringTable, binding.ActionName, name).Trim(),
+                        DefaultBind1 = keys?.Count > 0 ? keys[0] : string.Empty,
+                        DefaultBind2 = keys?.Count > 1 ? keys[1] : string.Empty,
+                        DefaultBind3 = keys?.Count > 2 ? keys[2] : string.Empty
+                    };
+                    entry.Binds[0] = entry.SavedBinds[0] = entry.DefaultBind1;
+                    entry.Binds[1] = entry.SavedBinds[1] = entry.DefaultBind2;
+                    entry.Binds[2] = entry.SavedBinds[2] = entry.DefaultBind3;
+                    entries.Add(entry);
+                }
+            }
+            return entries;
+        }
+
+        private static string Text(uint table, uint hash, string fallback) => UiElement.ResolveStringTableText(table, hash, fallback);
+
+        private static Dictionary<(uint Map, uint Action), List<string>> ReadDefaultKeys(PortalDatDatabase portal)
+        {
+            var result = new Dictionary<(uint, uint), List<string>>();
+            foreach (var keymapId in DefaultKeymapIds)
+            {
+                if (!portal.AllFiles.ContainsKey(keymapId))
+                    continue;
+
+                foreach (var (mapId, bindings) in portal.ReadFromDat<KeyMap>(keymapId).InputMaps)
+                    foreach (var binding in bindings)
+                    {
+                        // a low word names a mouse button or axis, not a key
+                        var control = binding.Control;
+                        if ((control.Key & 0xFFFF) != 0 || !ScanCodeNames.TryGetValue(control.Key >> 16, out var key))
+                            continue;
+
+                        if ((control.Modifier & 0x80000000u) != 0)
+                            key = "Shift+" + key;
+                        if ((control.Modifier & 0x20000000u) != 0)
+                            key = "Alt+" + key;
+                        if ((control.Modifier & 0x40000000u) != 0)
+                            key = "Ctrl+" + key;
+
+                        var at = (mapId, binding.Unknown);
+                        if (!result.TryGetValue(at, out var keys))
+                            result[at] = keys = new List<string>();
+                        if (keys.Count < 3 && !keys.Contains(key))
+                            keys.Add(key);
+                    }
+            }
+            return result;
+        }
+    }
+}

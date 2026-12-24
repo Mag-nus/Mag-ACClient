@@ -437,6 +437,11 @@ namespace Mag_ACClient.UI
     public sealed class HudKeyBindingEntry
     {
         public int Category { get; init; }
+        public uint MapId { get; init; }
+        /// <summary>The input maps whose bindings a key of this action may not share.</summary>
+        public List<uint> ConflictingMaps { get; init; } = new();
+        /// <summary>The input map's name, which heads its rows.</summary>
+        public string Header { get; init; } = string.Empty;
         public string ActionKey { get; init; } = string.Empty;
         public string Label { get; init; } = string.Empty;
         public string DefaultBind1 { get; init; } = string.Empty;
@@ -453,7 +458,11 @@ namespace Mag_ACClient.UI
         public string KeymapFile { get; set; } = "ac.keymap";
         public HudKeyBindingEntry AwaitingEntry { get; set; }
         public int AwaitingSlot { get; set; } = -1;
-        public List<HudKeyBindingEntry> Entries { get; } = BuildDefaultEntries();
+        public List<HudKeyBindingEntry> Entries { get; } = HudKeyActions.BuildDefaultEntries();
+
+        // The maps of a combat mode and of the alternate camera mode take keys only while that mode is on.
+        public CombatMode CombatMode { get; set; } = CombatMode.NonCombat;
+        public bool AlternateCamera { get; set; }
 
         public bool Dirty
         {
@@ -465,155 +474,6 @@ namespace Mag_ACClient.UI
                             return true;
                 return false;
             }
-        }
-
-        private static List<HudKeyBindingEntry> BuildDefaultEntries()
-        {
-            static HudKeyBindingEntry Make(int cat, string key, string label, string b1, string b2 = "", string b3 = "")
-            {
-                var e = new HudKeyBindingEntry { Category = cat, ActionKey = key, Label = label, DefaultBind1 = b1, DefaultBind2 = b2, DefaultBind3 = b3 };
-                e.Binds[0] = e.SavedBinds[0] = b1;
-                e.Binds[1] = e.SavedBinds[1] = b2;
-                e.Binds[2] = e.SavedBinds[2] = b3;
-                return e;
-            }
-
-            return new List<HudKeyBindingEntry>
-            {
-                // 0: Movement (deliberate deviation: S = MoveBackward and X = MovementStop; see docs/INTENDED-DEVIATIONS.md)
-                Make(0, "MoveForward", "Move Forward", "W", "Up"),
-                Make(0, "MoveBackward", "Move Backward", "S", "Down"),
-                Make(0, "MovementStop", "Stop Movement", "X"),
-                Make(0, "TurnLeft", "Turn Left", "A", "Left"),
-                Make(0, "TurnRight", "Turn Right", "D", "Right"),
-                Make(0, "SidestepLeft", "Sidestep Left", "Z", "Alt+A", "Alt+Left"),
-                Make(0, "SidestepRight", "Sidestep Right", "C", "Alt+D", "Alt+Right"),
-                Make(0, "Jump", "Jump", "Space"),
-                Make(0, "ToggleRun", "Walk / Run", "Shift"),
-                Make(0, "AutoRun", "Auto-Run", "Q"),
-                // 1: Camera (retail DefaultMap 0x14000002: NUMPADMINUS = CameraMoveToward, NUMPADPLUS = CameraMoveAway)
-                Make(1, "CameraZoomIn", "Zoom In", "NumSubtract"),
-                Make(1, "CameraZoomOut", "Zoom Out", "NumAdd"),
-                Make(1, "CameraUp", "Tilt Camera Up", "Num8"),
-                Make(1, "CameraDown", "Tilt Camera Down", "Num2"),
-                Make(1, "CameraLeft", "Rotate Camera Left", "Num4"),
-                Make(1, "CameraRight", "Rotate Camera Right", "Num6"),
-                Make(1, "CameraFirstPerson", "First-Person View", "NumDecimal"),
-                Make(1, "CameraCenter", "Reset Camera", "Num0"),
-                Make(1, "CameraLookDown", "Look Down", "Num5"),
-                Make(1, "CameraMapMode", "Overhead View", "NumEnter"),
-                Make(1, "CameraAlternate", "Arrows Move Camera (Hold)", "NumDivide", "F2"),
-                // 2: Combat
-                Make(2, "ToggleCombat", "Toggle Combat Mode", "`"),
-                Make(2, "AttackHigh", "High Attack", "PageDown"),
-                Make(2, "AttackMedium", "Medium Attack", "End"),
-                Make(2, "AttackLow", "Low Attack", "Delete"),
-                Make(2, "StepPowerUp", "Increase Power / Next Spell Tab", "PageUp"),
-                Make(2, "StepPowerDown", "Decrease Power / Prev Spell Tab", "Insert"),
-                Make(2, "NextEnemy", "Select Next Enemy", "Semicolon"),
-                Make(2, "PrevEnemy", "Select Previous Enemy", "L"),
-                Make(2, "ClosestMonster", "Select Closest Monster", "Apostrophe"),
-                Make(2, "ClosestEnemy", "Select Closest Compass Item", "Backspace"),
-                Make(2, "PrevCompassItem", "Select Previous Compass Item", "Minus"),
-                Make(2, "NextCompassItem", "Select Next Compass Item", "Equal"),
-                Make(2, "ClosestItem", "Select Closest Item", "BackSlash"),
-                Make(2, "PrevItem", "Select Previous Item", "LeftBracket"),
-                Make(2, "NextItem", "Select Next Item", "RightBracket"),
-                Make(2, "ClosestPlayer", "Select Closest Player", "Slash"),
-                Make(2, "PrevPlayer", "Select Previous Player", "Comma"),
-                Make(2, "NextPlayer", "Select Next Player", "Period"),
-                Make(2, "PreviousSelection", "Previous Selection", "P"),
-                Make(2, "SelectLastAttacker", "Select Last Attacker", "Home"),
-                Make(2, "SelectClosestCorpse", "Select Closest Corpse", ""),
-                Make(2, "SelectNextCorpse", "Select Next Corpse", ""),
-                Make(2, "UseClosestCorpse", "Use Closest Corpse", ""),
-                Make(2, "UseNextCorpse", "Use Next Corpse", ""),
-                Make(2, "SelectNextFellow", "Select Next Fellow", "M"),
-                Make(2, "SelectPrevFellow", "Select Previous Fellow", "N"),
-                // 3: UI (retail gmDefaultMap 0x14000000 Map 0x10000009)
-                Make(3, "ToggleAllegiance", "Allegiance Panel", "F3"),
-                Make(3, "ToggleFellowship", "Fellowship Panel", "F4"),
-                Make(3, "ToggleSpellbook", "Spellbook Panel", "F5"),
-                Make(3, "ToggleComponents", "Spell Components Panel", "F6"),
-                Make(3, "ToggleQuest", "Quest / Journal Panel", "F7"),
-                Make(3, "ToggleAttributes", "Attributes Panel", "F8"),
-                Make(3, "ToggleSkills", "Skills Panel", "F9"),
-                Make(3, "ToggleMap", "World Map Panel", "F10"),
-                Make(3, "ToggleOptions", "Options Panel", "F11"),
-                Make(3, "ToggleInventory", "Inventory Panel", "F12"),
-                Make(3, "ToggleCharacter", "Character Panel", ""),
-                Make(3, "ToggleSocial", "Social Panel", ""),
-                Make(3, "ToggleFloatChat1", "Floating Chat Window 1", ""),
-                Make(3, "ToggleFloatChat2", "Floating Chat Window 2", ""),
-                Make(3, "ToggleFloatChat3", "Floating Chat Window 3", ""),
-                Make(3, "ToggleFloatChat4", "Floating Chat Window 4", ""),
-                Make(3, "Examine", "Examine Selection", "E"),
-                Make(3, "Screenshot", "Take Screenshot", "NumMultiply"),
-                Make(3, "ToggleChatEntry", "Start / Stop Typing", "Tab"),
-                Make(3, "StartCommand", "Start a Command", ""),
-                Make(3, "ReplyTell", "Reply to Last Tell", ""),
-                Make(3, "ReplyMonarch", "Reply to Monarch", ""),
-                Make(3, "ReplyPatron", "Reply to Patron", ""),
-                Make(3, "TellSelected", "Tell to Selected", ""),
-                // 4: Character
-                Make(4, "UseSelection", "Use Selected Item", "R"),
-                Make(4, "PickupSelection", "Put in Backpack", "F"),
-                Make(4, "SplitStack", "Split Selected Stack", "T"),
-                Make(4, "CastSpell", "Cast Selected Spell", ""),
-                Make(4, "TargetSelf", "Select Self", ""),
-                Make(4, "Shortcut1", "Shortcut 1", "1", "Ctrl+1"),
-                Make(4, "Shortcut2", "Shortcut 2", "2", "Ctrl+2"),
-                Make(4, "Shortcut3", "Shortcut 3", "3", "Ctrl+3"),
-                Make(4, "Shortcut4", "Shortcut 4", "4", "Ctrl+4"),
-                Make(4, "Shortcut5", "Shortcut 5", "5", "Ctrl+5"),
-                Make(4, "Shortcut6", "Shortcut 6", "6", "Ctrl+6"),
-                Make(4, "Shortcut7", "Shortcut 7", "7", "Ctrl+7"),
-                Make(4, "Shortcut8", "Shortcut 8", "8", "Ctrl+8"),
-                Make(4, "Shortcut9", "Shortcut 9", "9", "Ctrl+9"),
-                Make(4, "Shortcut10", "Shortcut 10", "Alt+1"),
-                Make(4, "Shortcut11", "Shortcut 11", "Alt+2"),
-                Make(4, "Shortcut12", "Shortcut 12", "Alt+3"),
-                Make(4, "Shortcut13", "Shortcut 13", "Alt+4"),
-                Make(4, "Shortcut14", "Shortcut 14", "Alt+5"),
-                Make(4, "Shortcut15", "Shortcut 15", "Alt+6"),
-                Make(4, "Shortcut16", "Shortcut 16", "Alt+7"),
-                Make(4, "Shortcut17", "Shortcut 17", "Alt+8"),
-                Make(4, "Shortcut18", "Shortcut 18", "Alt+9"),
-                Make(4, "SelectShortcut1", "Select Shortcut 1", ""),
-                Make(4, "SelectShortcut2", "Select Shortcut 2", ""),
-                Make(4, "SelectShortcut3", "Select Shortcut 3", ""),
-                Make(4, "SelectShortcut4", "Select Shortcut 4", ""),
-                Make(4, "SelectShortcut5", "Select Shortcut 5", ""),
-                Make(4, "SelectShortcut6", "Select Shortcut 6", ""),
-                Make(4, "SelectShortcut7", "Select Shortcut 7", ""),
-                Make(4, "SelectShortcut8", "Select Shortcut 8", ""),
-                Make(4, "SelectShortcut9", "Select Shortcut 9", ""),
-                Make(4, "SelectShortcut10", "Select Shortcut 10", ""),
-                Make(4, "SelectShortcut11", "Select Shortcut 11", ""),
-                Make(4, "SelectShortcut12", "Select Shortcut 12", ""),
-                Make(4, "SelectShortcut13", "Select Shortcut 13", ""),
-                Make(4, "SelectShortcut14", "Select Shortcut 14", ""),
-                Make(4, "SelectShortcut15", "Select Shortcut 15", ""),
-                Make(4, "SelectShortcut16", "Select Shortcut 16", ""),
-                Make(4, "SelectShortcut17", "Select Shortcut 17", ""),
-                Make(4, "SelectShortcut18", "Select Shortcut 18", ""),
-                Make(4, "CreateShortcut", "Create Shortcut", "0", "Ctrl+0"),
-                Make(4, "PutInMainPack", "Put in Main Pack", ""),
-                Make(4, "GiveSelection", "Give Selection", ""),
-                Make(4, "DropSelection", "Drop Selection", ""),
-                // 5: Emotes & Postures (retail gmDefaultMap Map 0x00000004 & 0x10000006)
-                Make(5, "EmoteWave", "Wave", "J"),
-                Make(5, "EmoteBow", "Bow", ""),
-                Make(5, "EmoteCheer", "Cheer", "O"),
-                Make(5, "EmoteLaugh", "Laugh", "I"),
-                Make(5, "EmoteCry", "Cry", "U"),
-                Make(5, "EmoteSit", "Sit", "G"),
-                Make(5, "EmoteCrouch", "Crouch", "H"),
-                Make(5, "EmoteSleep", "Sleep", "B"),
-                Make(5, "EmoteReady", "Ready", "Y"),
-                Make(5, "EmotePoint", "Point", "K"),
-                Make(5, "EmoteSalute", "Salute", "")
-            };
         }
 
         public static string NormalizeKeymapFilename(string raw)
@@ -786,7 +646,8 @@ namespace Mag_ACClient.UI
                 var e = Entries[i];
                 for (var s = 0; s < 3; s++)
                 {
-                    if (ReferenceEquals(e, excludeEntry) && s == excludeSlot)
+                    if ((ReferenceEquals(e, excludeEntry) && s == excludeSlot)
+                        || (excludeEntry != null && !excludeEntry.ConflictingMaps.Contains(e.MapId)))
                         continue;
                     if (string.Equals(e.Binds[s], keyName, StringComparison.OrdinalIgnoreCase))
                         result.Add((e, s));
@@ -846,17 +707,31 @@ namespace Mag_ACClient.UI
             return false;
         }
 
+        // 1 while the map's mode is on, -1 while it is off, 0 for a map that always takes keys.
+        private int MapRank(uint mapId) => mapId switch
+        {
+            HudKeyActions.MeleeMap => CombatMode == CombatMode.Melee ? 1 : -1,
+            HudKeyActions.MissileMap => CombatMode == CombatMode.Missile ? 1 : -1,
+            HudKeyActions.MagicMap => CombatMode == CombatMode.Magic ? 1 : -1,
+            HudKeyActions.AlternateCameraMap => AlternateCamera ? 1 : -1,
+            _ => 0
+        };
+
         // retail: QualifiedControl::IsBetterMatch, a binding applies when its modifiers are among those held, and the one asking for most wins.
+        // Between equals, the map of the mode that is on wins.
         public bool TryResolveAction(string keyName, bool shift, bool ctrl, bool alt, out string actionKey)
         {
             actionKey = null;
             if (string.IsNullOrWhiteSpace(keyName))
                 return false;
 
-            var bestModifiers = -1;
+            var best = -1;
             for (var i = 0; i < Entries.Count; i++)
             {
                 var entry = Entries[i];
+                var mapRank = MapRank(entry.MapId);
+                if (mapRank < 0)
+                    continue;
                 for (var s = 0; s < 3; s++)
                 {
                     var bind = entry.SavedBinds[s];
@@ -868,10 +743,10 @@ namespace Mag_ACClient.UI
                         || (reqShift && !shift) || (reqCtrl && !ctrl) || (reqAlt && !alt))
                         continue;
 
-                    var modifiers = (reqShift ? 1 : 0) + (reqCtrl ? 1 : 0) + (reqAlt ? 1 : 0);
-                    if (modifiers > bestModifiers)
+                    var rank = ((reqShift ? 1 : 0) + (reqCtrl ? 1 : 0) + (reqAlt ? 1 : 0)) * 2 + mapRank;
+                    if (rank > best)
                     {
-                        bestModifiers = modifiers;
+                        best = rank;
                         actionKey = entry.ActionKey;
                     }
                 }

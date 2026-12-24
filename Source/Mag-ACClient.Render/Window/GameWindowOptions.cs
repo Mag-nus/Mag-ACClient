@@ -229,7 +229,7 @@ namespace Mag_ACClient.Render
         public Action OnSelectLastAttacker;
         public Action OnSelectSelf;
         public Action<bool> OnSelectFellow;
-        public Action<string> OnBoundEmote;
+        public Action<MotionCommand> OnEmoteKey;
         public Action<AttackHeight, bool> OnAttackKey;
         public Action OnLogoffRequested;
 

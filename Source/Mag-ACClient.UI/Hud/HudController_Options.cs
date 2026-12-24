@@ -151,15 +151,15 @@ namespace Mag_ACClient.UI
 
                 var helpBtn = gameplayPage.FindById(OptionsHelpBtnId);
                 if (helpBtn != null)
-                    helpBtn.Clicked = _ => AddChatMessage("Type /help in chat for available commands.", type: ChatMessageType.Help);
+                    helpBtn.Clicked = _ => ShowHelp();
 
                 var urgentBtn = gameplayPage.FindById(OptionsUrgentBtnId);
                 if (urgentBtn != null)
-                    urgentBtn.Clicked = _ => AddChatMessage("Urgent assistance is not available on this server.", type: ChatMessageType.Broadcast);
+                    urgentBtn.Clicked = _ => ShowUrgentAssistance();
 
                 var abuseBtn = gameplayPage.FindById(OptionsAbuseBtnId);
                 if (abuseBtn != null)
-                    abuseBtn.Clicked = _ => AddChatMessage("Report abuse is not available on this server.", type: ChatMessageType.Broadcast);
+                    abuseBtn.Clicked = _ => ShowAbuseReport();
             }
 
             optionsCharPageEl = optionsPage.FindById(OptionsCharPageId);
@@ -246,6 +246,14 @@ namespace Mag_ACClient.UI
                     defBtn.Clicked = _ => ChangeConfig(p => p.ResetConfigDefaults());
             }
         }
+
+        public void ToggleCharacterOption(CharacterOption option) => ChangeCharacterOption(option, !Options.GetPendingCharacterOption(option));
+
+        private void ShowHelp() => AddChatMessage("Type /help in chat for available commands.", type: ChatMessageType.Help);
+
+        private void ShowUrgentAssistance() => AddChatMessage("Urgent assistance is not available on this server.", type: ChatMessageType.Broadcast);
+
+        private void ShowAbuseReport() => AddChatMessage("Report abuse is not available on this server.", type: ChatMessageType.Broadcast);
 
         private void ChangeCharacterOption(CharacterOption option, bool value)
         {
@@ -1057,7 +1065,15 @@ namespace Mag_ACClient.UI
             var entries = Keyboard.GetCategoryEntries(catIndex);
             // Retail Keyboard Config uses 40px rows with three 100x32 3-slice red keycap buttons aligned at x=270/370/470.
             const int RowH = 40;
-            var totalRows = entries.Count + 1;
+            // each input map's rows follow a row with its name
+            var rows = new List<(string Header, HudKeyBindingEntry Entry)>();
+            for (var i = 0; i < entries.Count; i++)
+            {
+                if (i == 0 || entries[i].MapId != entries[i - 1].MapId)
+                    rows.Add((entries[i].Header, null));
+                rows.Add((null, entries[i]));
+            }
+            var totalRows = rows.Count;
             var scroll = keyboardScrolls[catIndex];
             SyncScroll(scroll, keyboardListScrolls[catIndex], totalRows * RowH, RowH, el.Bounds.Height);
 
@@ -1085,16 +1101,15 @@ namespace Mag_ACClient.UI
 
             for (var r = scroll.Offset / RowH; r < totalRows && y < el.Bounds.Bottom; r++)
             {
-                if (r == 0)
+                var (header, entry) = rows[r];
+                if (entry == null)
                 {
-                    var catTitle = catIndex >= 0 && catIndex < KeyboardCategoryTitles.Length ? KeyboardCategoryTitles[catIndex] : string.Empty;
                     var titleY = y + Math.Max(0, (RowH - titleFont.LineHeight) / 2);
-                    titleFont.EmitText(list, catTitle, el.Bounds.X + 4, titleY, Math.Max(60, el.Bounds.Width - 8), new UiColor(218, 167, 85, 255), UiColor.Black, listClip, oneLine: true);
+                    titleFont.EmitText(list, header, el.Bounds.X + 4, titleY, Math.Max(60, el.Bounds.Width - 8), new UiColor(218, 167, 85, 255), UiColor.Black, listClip, oneLine: true);
                     y += RowH;
                     continue;
                 }
 
-                var entry = entries[r - 1];
                 var labelY = y + Math.Max(0, (RowH - font.LineHeight) / 2);
                 font.EmitText(list, entry.Label, el.Bounds.X + 4, labelY, labelW, UiColor.White, UiColor.Black, listClip, oneLine: true);
                 for (var s = 0; s < 3; s++)

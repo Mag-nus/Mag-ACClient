@@ -171,6 +171,8 @@ namespace Mag_ACClient.Render
 
                 var isFirstPerson = followCamera != null && followCamera.FirstPerson;
                 cameraArrows = IsActionHeld(keyboard, "CameraAlternate", Key.KeypadDivide, Key.F2);
+                if (options.Hud != null)
+                    options.Hud.Keyboard.AlternateCamera = cameraArrows;
                 lastHostKeys = new HostPlayerInput
                 {
                     HasKeyboardFocus = hasFocus,

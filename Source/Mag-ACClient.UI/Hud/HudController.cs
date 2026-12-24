@@ -351,6 +351,7 @@ namespace Mag_ACClient.UI
         private const uint SlumlordMaintListId = 0x1000009Cu;
         private const uint SlumlordMaintScrollId = 0x1000009Du;
         private const uint SlumlordCloseBtnId = 0x1000009Eu;
+        private const uint MapPageId = 0x100001F6u;
         private const uint HousePageId = 0x100001F7u;
         private const uint HouseTextListBoxId = 0x100001E6u;
         private const uint BarberRootId = 0x10000599u;
@@ -1424,7 +1425,11 @@ namespace Mag_ACClient.UI
         /// </summary>
         public Action<int, int> MapPressed { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
-        public CombatMode CurrentCombatMode { get; set; } = CombatMode.NonCombat;
+        public CombatMode CurrentCombatMode
+        {
+            get => Keyboard.CombatMode;
+            set => Keyboard.CombatMode = value;
+        }
         public bool AdvancedCombatUi { get; set; }
         public bool RecklessnessTrained { get; set; }
         public bool AutoRepeatAttackOption { get; set; } = true;
@@ -2552,6 +2557,8 @@ namespace Mag_ACClient.UI
                 HudPanelTab.Social => PanelsSocialSlotId,
                 HudPanelTab.Spellbook => PanelsMagicSlotId,
                 HudPanelTab.Options => PanelsOptionsSlotId,
+                HudPanelTab.Journal => PanelsJournalSlotId,
+                HudPanelTab.Map => PanelsMapSlotId,
                 _ => 0u
             };
             if (ShowPanelsDock && ActiveTab == tab && (slotId == 0 || (activeSubPageByPanel.TryGetValue(slotId, out var cur) && cur == subPageId)))
@@ -2563,6 +2570,59 @@ namespace Mag_ACClient.UI
             ShowPanelsDock = true;
             if (slotId != 0 && panelSubTabSelectors.TryGetValue(slotId, out var selector))
                 selector(subPageId);
+        }
+
+        public void ToggleDockTab(HudPanelTab tab)
+        {
+            if (ShowPanelsDock && ActiveTab == tab)
+                ShowPanelsDock = false;
+            else
+            {
+                SelectTab(tab);
+                ShowPanelsDock = true;
+            }
+        }
+
+        /// <summary>Opens or closes what a key bound to an interface action stands for. False for any other action.</summary>
+        public bool HandlePanelKey(string actionKey)
+        {
+            switch (actionKey)
+            {
+                case "ToggleInventory": ToggleDockTab(HudPanelTab.Inventory); break;
+                case "ToggleCharacter": ToggleDockTab(HudPanelTab.Paperdoll); break;
+                case "ToggleAttributes": TogglePanelSubPage(HudPanelTab.Paperdoll, CharAttrPageId); break;
+                case "ToggleSkills": TogglePanelSubPage(HudPanelTab.Paperdoll, CharSkillPageId); break;
+                case "ToggleTitles": TogglePanelSubPage(HudPanelTab.Paperdoll, CharTitlePageId); break;
+                case "ToggleSpellManagement": ToggleDockTab(HudPanelTab.Spellbook); break;
+                case "ToggleSpellbook": TogglePanelSubPage(HudPanelTab.Spellbook, SpellbookPageContentId); break;
+                case "ToggleComponents": TogglePanelSubPage(HudPanelTab.Spellbook, SpellComponentsPageId); break;
+                case "ToggleWorld": ToggleDockTab(HudPanelTab.Map); break;
+                case "ToggleMap": TogglePanelSubPage(HudPanelTab.Map, MapPageId); break;
+                case "ToggleHouse": TogglePanelSubPage(HudPanelTab.Map, HousePageId); break;
+                case "ToggleQuest": ToggleDockTab(HudPanelTab.Journal); break;
+                case "ToggleContracts": TogglePanelSubPage(HudPanelTab.Journal, QuestContractsPageId); break;
+                case "ToggleJournalPage": TogglePanelSubPage(HudPanelTab.Journal, QuestJournalPageId); break;
+                case "ToggleJournalPageList": TogglePanelSubPage(HudPanelTab.Journal, QuestPageListPageId); break;
+                case "ToggleSocial": ToggleDockTab(HudPanelTab.Social); break;
+                case "ToggleAllegiance": TogglePanelSubPage(HudPanelTab.Social, SocialAllegiancePageId); break;
+                case "ToggleFellowship": TogglePanelSubPage(HudPanelTab.Social, SocialFellowshipPageId); break;
+                case "ToggleFriends": TogglePanelSubPage(HudPanelTab.Social, SocialFriendsPageId); break;
+                case "ToggleOptions": ToggleDockTab(HudPanelTab.Options); break;
+                case "ToggleGameplayOptions": TogglePanelSubPage(HudPanelTab.Options, OptionsGameplayPageId); break;
+                case "ToggleCharacterOptions": TogglePanelSubPage(HudPanelTab.Options, OptionsCharPageId); break;
+                case "ToggleConfigOptions": TogglePanelSubPage(HudPanelTab.Options, OptionsConfigPageId); break;
+                case "ToggleCharacterInfo": ToggleDockTab(HudPanelTab.CharacterInfo); break;
+                case "TogglePositiveMagic": ToggleDockTab(HudPanelTab.Buffs); break;
+                case "ToggleNegativeMagic": ToggleDockTab(HudPanelTab.Debuffs); break;
+                case "ToggleVitae": ToggleDockTab(HudPanelTab.Vitae); break;
+                case "ToggleLinkStatus": ToggleDockTab(HudPanelTab.LinkStatus); break;
+                case "ToggleKeyboard": SetKeyboardModalOpen(true); break;
+                case "OpenHelp": ShowHelp(); break;
+                case "ToggleUrgentAssistance": ShowUrgentAssistance(); break;
+                case "ToggleAbuse": ShowAbuseReport(); break;
+                default: return false;
+            }
+            return true;
         }
 
         private static bool IsTransientDockTab(HudPanelTab tab) =>
@@ -3597,7 +3657,5 @@ namespace Mag_ACClient.UI
         }
 
         private double JournalClockSeconds => ServerClockSeconds > 0.0 ? ServerClockSeconds : hudElapsedSeconds;
-
-        private static readonly string[] KeyboardCategoryTitles = { "Movement", "Camera", "Combat", "UI", "CharacterSettings", "Emotes" };
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
@@ -126,15 +127,15 @@ namespace Mag_ACClient.UI.Tests
             hud.KeyboardBindingsSaved = () => kbSaved++;
             hud.Keyboard.AwaitingEntry = hud.Keyboard.Entries[0];
             hud.Keyboard.AwaitingSlot = 2;
-            Assert.IsTrue(hud.HandleKeyboardBindInput("F1"));
-            Assert.AreEqual("F1", hud.Keyboard.Entries[0].Binds[2]);
+            Assert.IsTrue(hud.HandleKeyboardBindInput("F7"));
+            Assert.AreEqual("F7", hud.Keyboard.Entries[0].Binds[2]);
 
             var okBtn = hud.FindElement(0x1000002Cu);
             Assert.IsNotNull(okBtn);
             okBtn.Clicked?.Invoke(okBtn);
             Assert.IsFalse(hud.Keyboard.IsOpen);
             Assert.AreEqual(1, kbSaved);
-            Assert.AreEqual("F1", prefs.GetKeyBinding("MoveForward", 2, ""));
+            Assert.AreEqual("F7", prefs.GetKeyBinding("MoveForward", 2, ""));
 
             // Switch to Character Settings tab, toggle an option, Apply sends bitfields.
             hud.SelectOptionsSubPage(0x10000211u);
@@ -156,7 +157,8 @@ namespace Mag_ACClient.UI.Tests
             var kb = new HudKeyboardState();
             var prefs = new ClientPreferencesStore();
             prefs.SetKeyBinding("MoveForward", 0, "I");
-            prefs.SetKeyBinding("EmoteWave", 0, "Shift+F7");
+            prefs.SetKeyBinding("ToggleQuest", 0, "F7");
+            prefs.SetKeyBinding("Emote:Wave", 0, "Shift+F7");
             kb.LoadFromPreferences(prefs);
 
             Assert.IsTrue(kb.IsActionHeld("MoveForward", name => name == "I"));
@@ -166,7 +168,46 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(kb.TryResolveAction("F7", shift: false, ctrl: false, alt: false, out var bareAction));
             Assert.AreEqual("ToggleQuest", bareAction);
             Assert.IsTrue(kb.TryResolveAction("F7", shift: true, ctrl: false, alt: false, out var actionId));
-            Assert.AreEqual("EmoteWave", actionId);
+            Assert.AreEqual("Emote:Wave", actionId);
+        }
+
+        [TestMethod]
+        public void HudKeyboardState_ListsTheDatsActionsByModeAndConflictingMaps()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var kb = new HudKeyboardState();
+            Assert.AreEqual(306, kb.Entries.Count);
+            Assert.AreEqual(306, kb.Entries.Select(e => e.ActionKey).Distinct().Count(), "bindings are stored by name");
+            Assert.AreEqual("Movement", kb.Entries.Find(e => e.ActionKey == "MoveForward").Header);
+            Assert.AreEqual("Strafe Left", kb.Entries.Find(e => e.ActionKey == "SidestepLeft").Label);
+
+            string Resolve(string key, bool ctrl = false, bool alt = false) =>
+                kb.TryResolveAction(key, false, ctrl, alt, out var action) ? action : null;
+
+            Assert.AreEqual("Shortcut1", Resolve("1"));
+            Assert.IsNull(Resolve("Delete"));
+            kb.CombatMode = CombatMode.Melee;
+            Assert.AreEqual("AttackLow", Resolve("Delete"));
+            kb.CombatMode = CombatMode.Missile;
+            Assert.AreEqual("MissileAttackLow", Resolve("Delete"));
+            kb.CombatMode = CombatMode.Magic;
+            Assert.AreEqual("PrevSpell", Resolve("Delete"));
+            Assert.AreEqual("FirstSpell", Resolve("Delete", ctrl: true));
+            Assert.AreEqual("SpellSlot1", Resolve("1"));
+            Assert.AreEqual("Shortcut1", Resolve("1", ctrl: true));
+            Assert.AreEqual("Shortcut10", Resolve("1", alt: true));
+
+            Assert.IsTrue(kb.IsActionHeld("MoveForward", name => name == "Up"));
+            kb.AlternateCamera = true;
+            Assert.IsFalse(kb.IsActionHeld("MoveForward", name => name == "Up"));
+            Assert.IsTrue(kb.IsActionHeld("AlternateCameraUp", name => name == "Up"));
+
+            // melee, missile and magic share keys; a key in one of them does conflict with movement
+            var low = kb.Entries.Find(e => e.ActionKey == "AttackLow");
+            Assert.AreEqual(0, kb.FindConflicts("Delete", low, 0).Count);
+            Assert.AreEqual("MoveForward", kb.FindConflicts("W", low, 0).Single().Entry.ActionKey);
         }
 
         [TestMethod]

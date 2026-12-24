@@ -231,7 +231,7 @@ namespace Mag_ACClient
             viewerOptions.OnSelectLastAttacker = SelectLastAttacker;
             viewerOptions.OnSelectSelf = SelectSelf;
             viewerOptions.OnSelectFellow = SelectFellow;
-            viewerOptions.OnBoundEmote = PerformBoundEmote;
+            viewerOptions.OnEmoteKey = PerformEmoteKey;
             viewerOptions.OnAttackKey = OnAttackKey;
             viewerOptions.OnLogoffRequested = () => BeginLogoff(currentContext);
             ModManager.AttachWindowHooks(viewerOptions);

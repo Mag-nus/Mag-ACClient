@@ -473,12 +473,13 @@ namespace Mag_ACClient
             SelectTarget(chosen.Id, chosen);
         }
 
-        private void PerformBoundEmote(string emoteCmd)
+        // retail: ACCmdInterp::OnAction only sets the motion for an emote key, with no emote text.
+        private void PerformEmoteKey(MotionCommand motion)
         {
-            if (phase != Phase.InWorld || inPortalSpace || client == null || string.IsNullOrWhiteSpace(emoteCmd))
+            if (phase != Phase.InWorld || inPortalSpace || client == null)
                 return;
 
-            TryPerformChatPose(hud, emoteCmd);
+            client.Motion.SetKey(motion, true);
         }
 
         private bool TryProcessSpeechPoses(HudController controller, string input, out string remainingSpeech)
@@ -495,19 +496,6 @@ namespace Mag_ACClient
             for (var i = 0; i < poses.Count; i++)
                 ExecuteChatPose(controller, poses[i]);
             remainingSpeech = remaining;
-            return true;
-        }
-
-        private bool TryPerformChatPose(HudController controller, string keyword)
-        {
-            if (client == null || client.Session.State != ClientSessionState.InWorld || string.IsNullOrWhiteSpace(keyword))
-                return false;
-
-            var table = DatManager.PortalDat?.ChatPoseTable;
-            if (!ChatPoseResolver.TryResolvePose(table, keyword, out var pose))
-                return false;
-
-            ExecuteChatPose(controller, pose);
             return true;
         }
 

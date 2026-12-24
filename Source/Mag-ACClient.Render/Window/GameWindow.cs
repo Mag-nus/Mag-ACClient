@@ -796,7 +796,7 @@ void main()
                                     followCamera?.Zoom(MathF.Abs(scroll.Y) * followCamera.AdjustmentSpeed / 60f);
                                     return;
                                 }
-                                if (DispatchKeyboardAction(Key.Unknown, wheelAction, options.Hud.CurrentCombatMode, ctrl))
+                                if (DispatchKeyboardAction(Key.Unknown, wheelAction))
                                 {
                                     OnKeyUp(Key.Unknown);
                                     return;

@@ -192,19 +192,14 @@ namespace Mag_ACClient.Render
                 return;
             }
 
-            if (key == Key.Enter && options.Hud != null && !options.SkipWorldRender)
-            {
-                // retail: ChatInterface::OnAction selects what is in the entry, so typing replaces it.
-                options.Hud.ChatFocused = true;
-                options.Hud.Chat.Input.SelectAll();
-                return;
-            }
-
             if (key == Key.Escape)
             {
                 var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
                 var shiftHeld = keyboard != null && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight));
-                if (shiftHeld && options.OnLogoffRequested != null)
+                var endsSession = options.Hud == null
+                    ? shiftHeld
+                    : options.Hud.Keyboard.TryResolveAction("Escape", shiftHeld, false, false, out var escapeAction) && escapeAction == "EndSession";
+                if (endsSession && options.OnLogoffRequested != null)
                 {
                     options.OnLogoffRequested();
                     return;
@@ -272,29 +267,10 @@ namespace Mag_ACClient.Render
                     return;
                 }
                 var combatMode = options.Hud?.CurrentCombatMode ?? CombatMode.NonCombat;
-                if (ctrlHeldCombat && !inPortalSpace && combatMode == CombatMode.Magic)
-                {
-                    // Retail ID_InputMap_MagicCombat (0x10000005): Ctrl+Insert/PgUp/Delete/PgDn jump to First/Last spell tab or spell.
-                    switch (key)
-                    {
-                        case Key.Insert:
-                            options.Hud?.SelectFirstSpellBarTab();
-                            return;
-                        case Key.PageUp:
-                            options.Hud?.SelectLastSpellBarTab();
-                            return;
-                        case Key.Delete:
-                            options.Hud?.SelectFirstSpellBarSelection();
-                            return;
-                        case Key.PageDown:
-                            options.Hud?.SelectLastSpellBarSelection();
-                            return;
-                    }
-                }
                 var keyName = FormatBindKeyName(key);
                 if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(keyName, shiftHeldCombat, ctrlHeldCombat, altHeldCombat, out var boundAction))
                 {
-                    if (DispatchKeyboardAction(key, boundAction, combatMode, ctrlHeldCombat))
+                    if (DispatchKeyboardAction(key, boundAction))
                         return;
                 }
                 if (ctrlHeldCombat || altHeldCombat)
@@ -344,67 +320,102 @@ namespace Mag_ACClient.Render
                 options.OnAttackKey?.Invoke(height, true);
         }
 
-        private bool DispatchKeyboardAction(Key key, string actionKey, CombatMode combatMode, bool ctrlHeld)
+        private bool DispatchKeyboardAction(Key key, string actionKey)
         {
+            if (actionKey.StartsWith(HudKeyActions.EmotePrefix, StringComparison.Ordinal))
+            {
+                options.OnEmoteKey?.Invoke(Enum.Parse<MotionCommand>(actionKey.AsSpan(HudKeyActions.EmotePrefix.Length)));
+                return true;
+            }
+            if (actionKey.StartsWith(HudKeyActions.OptionPrefix, StringComparison.Ordinal))
+            {
+                options.Hud?.ToggleCharacterOption(Enum.Parse<CharacterOption>(actionKey.AsSpan(HudKeyActions.OptionPrefix.Length)));
+                return true;
+            }
+            // the alternate camera map's actions are the camera's own
+            if (actionKey.StartsWith(HudKeyActions.AlternatePrefix, StringComparison.Ordinal))
+                actionKey = actionKey[HudKeyActions.AlternatePrefix.Length..];
+
             switch (actionKey)
             {
                 case "ToggleCombat":
                     options.OnCombatToggle?.Invoke();
                     return true;
                 case "AttackHigh":
+                case "MissileAttackHigh":
                     if (!inPortalSpace)
-                    {
-                        if (combatMode == CombatMode.Magic)
-                        {
-                            if (ctrlHeld)
-                                options.Hud?.SelectLastSpellBarSelection();
-                            else
-                                options.Hud?.StepSpellBarSelection(1);
-                        }
-                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                            PressAttackKey(key, AttackHeight.High);
-                    }
+                        PressAttackKey(key, AttackHeight.High);
                     return true;
                 case "AttackMedium":
+                case "MissileAttackMedium":
                     if (!inPortalSpace)
-                    {
-                        if (combatMode == CombatMode.Magic)
-                            options.Hud?.CastSelectedSpell();
-                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                            PressAttackKey(key, AttackHeight.Medium);
-                    }
+                        PressAttackKey(key, AttackHeight.Medium);
                     return true;
                 case "AttackLow":
+                case "MissileAttackLow":
                     if (!inPortalSpace)
-                    {
-                        if (combatMode == CombatMode.Magic)
-                        {
-                            if (ctrlHeld)
-                                options.Hud?.SelectFirstSpellBarSelection();
-                            else
-                                options.Hud?.StepSpellBarSelection(-1);
-                        }
-                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                            PressAttackKey(key, AttackHeight.Low);
-                    }
+                        PressAttackKey(key, AttackHeight.Low);
                     return true;
                 case "StepPowerUp":
+                case "MissileAccuracyUp":
                     if (!inPortalSpace)
-                    {
-                        if (combatMode == CombatMode.Magic)
-                            options.Hud?.StepSpellBarTab(1);
-                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                            options.Hud?.StepDesiredAttackPower(1);
-                    }
+                        options.Hud?.StepDesiredAttackPower(1);
                     return true;
                 case "StepPowerDown":
+                case "MissileAccuracyDown":
                     if (!inPortalSpace)
+                        options.Hud?.StepDesiredAttackPower(-1);
+                    return true;
+                case "CastSpell":
+                    if (!inPortalSpace)
+                        options.Hud?.CastSelectedSpell();
+                    return true;
+                case "PrevSpell":
+                    if (!inPortalSpace)
+                        options.Hud?.StepSpellBarSelection(-1);
+                    return true;
+                case "NextSpell":
+                    if (!inPortalSpace)
+                        options.Hud?.StepSpellBarSelection(1);
+                    return true;
+                case "PrevSpellTab":
+                    if (!inPortalSpace)
+                        options.Hud?.StepSpellBarTab(-1);
+                    return true;
+                case "NextSpellTab":
+                    if (!inPortalSpace)
+                        options.Hud?.StepSpellBarTab(1);
+                    return true;
+                case "FirstSpell":
+                    if (!inPortalSpace)
+                        options.Hud?.SelectFirstSpellBarSelection();
+                    return true;
+                case "LastSpell":
+                    if (!inPortalSpace)
+                        options.Hud?.SelectLastSpellBarSelection();
+                    return true;
+                case "FirstSpellTab":
+                    if (!inPortalSpace)
+                        options.Hud?.SelectFirstSpellBarTab();
+                    return true;
+                case "LastSpellTab":
+                    if (!inPortalSpace)
+                        options.Hud?.SelectLastSpellBarTab();
+                    return true;
+                case var slot when slot.StartsWith("SpellSlot", StringComparison.Ordinal):
+                    if (!inPortalSpace)
+                        options.Hud?.CastSpellBarQuickSlot(int.Parse(slot.AsSpan("SpellSlot".Length), CultureInfo.InvariantCulture) - 1);
+                    return true;
+                case "BeginChat":
+                    // retail: ChatInterface::OnAction selects what is in the entry, so typing replaces it.
+                    if (options.Hud != null)
                     {
-                        if (combatMode == CombatMode.Magic)
-                            options.Hud?.StepSpellBarTab(-1);
-                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                            options.Hud?.StepDesiredAttackPower(-1);
+                        options.Hud.ChatFocused = true;
+                        options.Hud.Chat.Input.SelectAll();
                     }
+                    return true;
+                case "EndSession":
+                    options.OnLogoffRequested?.Invoke();
                     return true;
                 case "ToggleChatEntry":
                     if (options.Hud != null)
@@ -565,97 +576,20 @@ namespace Mag_ACClient.Render
                 case var shortcut when shortcut.StartsWith("Shortcut", StringComparison.Ordinal):
                     if (!inPortalSpace && options.Hud != null)
                     {
-                        var idx = int.Parse(shortcut.AsSpan("Shortcut".Length), CultureInfo.InvariantCulture) - 1;
-                        if (idx < 9 && !ctrlHeld && combatMode == CombatMode.Magic)
-                            options.Hud.CastSpellBarQuickSlot(idx);
-                        else
-                            options.Hud.ActivateShortcut(idx);
+                        options.Hud.ActivateShortcut(int.Parse(shortcut.AsSpan("Shortcut".Length), CultureInfo.InvariantCulture) - 1);
                     }
                     return true;
                 case var select when select.StartsWith("SelectShortcut", StringComparison.Ordinal):
                     if (!inPortalSpace)
                         options.Hud?.ActivateShortcut(int.Parse(select.AsSpan("SelectShortcut".Length), CultureInfo.InvariantCulture) - 1, use: false);
                     return true;
-                case "CastSpell":
-                    if (!inPortalSpace)
-                        options.Hud?.CastSelectedSpell();
-                    return true;
-                case "ToggleInventory":
-                    ToggleDockTab(HudPanelTab.Inventory);
-                    return true;
-                case "ToggleCharacter":
-                    ToggleDockTab(HudPanelTab.Paperdoll);
-                    return true;
-                case "ToggleAttributes":
-                    options.Hud?.TogglePanelSubPage(HudPanelTab.Paperdoll, HudController.CharAttrPageId);
-                    return true;
-                case "ToggleSkills":
-                    options.Hud?.TogglePanelSubPage(HudPanelTab.Paperdoll, HudController.CharSkillPageId);
-                    return true;
-                case "ToggleSpellbook":
-                    options.Hud?.TogglePanelSubPage(HudPanelTab.Spellbook, HudController.SpellbookPageContentId);
-                    return true;
-                case "ToggleComponents":
-                    options.Hud?.TogglePanelSubPage(HudPanelTab.Spellbook, HudController.SpellComponentsPageId);
-                    return true;
-                case "ToggleMap":
-                    ToggleDockTab(HudPanelTab.Map);
-                    return true;
-                case "ToggleQuest":
-                    ToggleDockTab(HudPanelTab.Journal);
-                    return true;
-                case "ToggleSocial":
-                    ToggleDockTab(HudPanelTab.Social);
-                    return true;
-                case "ToggleAllegiance":
-                    options.Hud?.TogglePanelSubPage(HudPanelTab.Social, HudController.SocialAllegiancePageId);
-                    return true;
-                case "ToggleFellowship":
-                    options.Hud?.TogglePanelSubPage(HudPanelTab.Social, HudController.SocialFellowshipPageId);
-                    return true;
-                case "ToggleOptions":
-                    ToggleDockTab(HudPanelTab.Options);
-                    return true;
                 case "Screenshot":
                     var screenshotDir = ClientPaths.ScreenshotsDirectory;
                     Directory.CreateDirectory(screenshotDir);
                     RequestScreenshot(Path.Combine(screenshotDir, $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
                     return true;
-                case "EmoteWave":
-                    options.OnBoundEmote?.Invoke("wave");
-                    return true;
-                case "EmoteBow":
-                    options.OnBoundEmote?.Invoke("bow");
-                    return true;
-                case "EmoteCheer":
-                    options.OnBoundEmote?.Invoke("cheer");
-                    return true;
-                case "EmoteLaugh":
-                    options.OnBoundEmote?.Invoke("laugh");
-                    return true;
-                case "EmoteCry":
-                    options.OnBoundEmote?.Invoke("cry");
-                    return true;
-                case "EmoteSit":
-                    options.OnBoundEmote?.Invoke("sit");
-                    return true;
-                case "EmoteCrouch":
-                    options.OnBoundEmote?.Invoke("crouch");
-                    return true;
-                case "EmoteSleep":
-                    options.OnBoundEmote?.Invoke("sleep");
-                    return true;
-                case "EmoteReady":
-                    options.OnBoundEmote?.Invoke("ready");
-                    return true;
-                case "EmotePoint":
-                    options.OnBoundEmote?.Invoke("point");
-                    return true;
-                case "EmoteSalute":
-                    options.OnBoundEmote?.Invoke("salute");
-                    return true;
                 default:
-                    return false;
+                    return options.Hud?.HandlePanelKey(actionKey) == true;
             }
         }
 
@@ -702,9 +636,6 @@ namespace Mag_ACClient.Render
                 "9" => Key.Number9,
                 _ => Enum.TryParse<Key>(keyName, ignoreCase: true, out var parsed) ? parsed : Key.Unknown
             };
-            // retail: the alternate camera mode takes the arrow keys from movement
-            if (cameraArrows && key is Key.Up or Key.Down or Key.Left or Key.Right)
-                return false;
             // Ctrl+C on a chat log selection copies it, and must not also step.
             if (key == Key.C && options.Hud?.HasChatLogSelection == true && (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight)))
                 return false;
@@ -712,7 +643,8 @@ namespace Mag_ACClient.Render
         }
 
         private bool IsCameraHeld(IKeyboard kb, string actionKey, Key numpad, Key arrow) =>
-            IsActionHeld(kb, actionKey, numpad) || (cameraArrows && kb.IsKeyPressed(arrow));
+            IsActionHeld(kb, actionKey, numpad)
+            || (cameraArrows && (options.Hud == null ? arrow != Key.Unknown && kb.IsKeyPressed(arrow) : IsActionHeld(kb, HudKeyActions.AlternatePrefix + actionKey, Key.Unknown)));
 
         private bool IsActionHeld(IKeyboard kb, string actionKey, Key fallbackA, Key fallbackB = Key.Unknown)
         {
@@ -720,19 +652,6 @@ namespace Mag_ACClient.Render
                 return options.Hud.Keyboard.IsActionHeld(actionKey, token => IsBindKeyPressed(kb, token));
 
             return kb.IsKeyPressed(fallbackA) || (fallbackB != Key.Unknown && kb.IsKeyPressed(fallbackB));
-        }
-
-        private void ToggleDockTab(HudPanelTab tab)
-        {
-            if (options.Hud == null)
-                return;
-            if (options.Hud.ShowPanelsDock && options.Hud.ActiveTab == tab)
-                options.Hud.ShowPanelsDock = false;
-            else
-            {
-                options.Hud.ShowPanelsDock = true;
-                options.Hud.SelectTab(tab);
-            }
         }
 
         internal void TrackTarget(Vector3? point)
@@ -909,9 +828,9 @@ namespace Mag_ACClient.Render
                 followCamera.AdjustPitch(tilt, dt * 60f);
             if (IsCameraHeld(keyboard, "CameraDown", Key.Keypad2, Key.Down))
                 followCamera.AdjustPitch(-tilt, dt * 60f);
-            if (IsActionHeld(keyboard, "CameraZoomOut", Key.KeypadAdd))
+            if (IsCameraHeld(keyboard, "CameraZoomOut", Key.KeypadAdd, Key.Unknown))
                 followCamera.Zoom(amount);
-            if (IsActionHeld(keyboard, "CameraZoomIn", Key.KeypadSubtract))
+            if (IsCameraHeld(keyboard, "CameraZoomIn", Key.KeypadSubtract, Key.Unknown))
                 followCamera.Zoom(-amount);
         }
 

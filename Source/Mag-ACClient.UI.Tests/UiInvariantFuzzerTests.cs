@@ -610,7 +610,7 @@ namespace Mag_ACClient.UI.Tests
             ExpectBind("F6", false, false, false, "ToggleComponents", "retail F6 = ToggleSpellComponentsPanel");
             ExpectBind("F8", false, false, false, "ToggleAttributes", "retail F8 = ToggleAttributesPanel");
             ExpectBind("F9", false, false, false, "ToggleSkills", "retail F9 = ToggleSkillsPanel");
-            ExpectBind("F10", false, false, false, "ToggleMap", "retail F10 = ToggleWorldPanel");
+            ExpectBind("F10", false, false, false, "ToggleWorld", "retail F10 = ToggleWorldPanel");
             ExpectBind("F11", false, false, false, "ToggleOptions", "retail F11 = ToggleOptionsPanel");
             ExpectBind("F12", false, false, false, "ToggleInventory", "retail F12 = ToggleInventoryPanel");
 
@@ -619,15 +619,20 @@ namespace Mag_ACClient.UI.Tests
             ExpectBind("M", false, false, false, "SelectNextFellow", "retail M = SelectionNextFellow");
             ExpectBind("R", false, false, false, "UseSelection", "retail R = USE");
             ExpectBind("F", false, false, false, "PickupSelection", "retail F = SelectionPickUp");
-            ExpectBind("G", false, false, false, "EmoteSit", "retail G = Sitting");
-            ExpectBind("H", false, false, false, "EmoteCrouch", "retail H = Crouch");
-            ExpectBind("B", false, false, false, "EmoteSleep", "retail B = Sleeping");
-            ExpectBind("Y", false, false, false, "EmoteReady", "retail Y = Ready");
-            ExpectBind("K", false, false, false, "EmotePoint", "retail K = PointState");
-            ExpectBind("I", false, false, false, "EmoteLaugh", "retail I = Laugh");
-            ExpectBind("J", false, false, false, "EmoteWave", "retail J = Wave");
-            ExpectBind("O", false, false, false, "EmoteCheer", "retail O = Cheer");
-            ExpectBind("U", false, false, false, "EmoteCry", "retail U = Cry (must not collide with UseSelection)");
+            ExpectBind("G", false, false, false, "Emote:Sitting", "retail G = Sitting");
+            ExpectBind("H", false, false, false, "Emote:Crouch", "retail H = Crouch");
+            ExpectBind("B", false, false, false, "Emote:Sleeping", "retail B = Sleeping");
+            ExpectBind("Y", false, false, false, "Emote:Ready", "retail Y = Ready");
+            ExpectBind("K", false, false, false, "Emote:PointState", "retail K = PointState");
+            ExpectBind("I", false, false, false, "Emote:Laugh", "retail I = Laugh");
+            ExpectBind("J", false, false, false, "Emote:Wave", "retail J = Wave");
+            ExpectBind("O", false, false, false, "Emote:Cheer", "retail O = Cheer");
+            ExpectBind("U", false, false, false, "Emote:Cry", "retail U = Cry (must not collide with UseSelection)");
+
+            ExpectBind("F1", false, false, false, "OpenHelp", "retail F1 = OpenHelp");
+            ExpectBind("Tab", false, false, false, "ToggleChatEntry", "retail TAB = ToggleChatEntry");
+            ExpectBind("Enter", false, false, false, "BeginChat", "retail RETURN = BeginChatMode");
+            ExpectBind("Escape", true, false, false, "EndSession", "retail Shift+ESCAPE = EndCharacterSession");
 
             Assert.AreEqual(0, findings.Count, "Retail KeyMap parity mismatches:\n" + string.Join("\n", findings));
         }
