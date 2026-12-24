@@ -563,6 +563,76 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public async Task SeveralHandlers_HearTheSame_InTurn()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, "listen.lua", @"
+                    local stop_first = on('chat', function(m) print('first', m.text) end)
+                    local stop_third
+                    on('chat', function(m)
+                        print('second', m.text)
+                        if m.text == 'one' then stop_third() stop_third() end
+                        if m.text == 'two' then stop_first() end
+                        if m.text == 'three' then on('chat', nil) end
+                    end)
+                    stop_third = on('chat', function(m) print('third', m.text) end)
+                    print('ready')
+                    while true do sleep(1) end");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+
+                // One that is taken away while the same line goes around doesn't hear it any more.
+                foreach (var text in new[] { "one", "two", "three", "four" })
+                    await server.SendAsync(TestMessages.Speech(text, "Someone", 0x50000002));
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: second\tthree"), "the third line");
+                await Task.Delay(100);
+                await script.DisposeAsync();
+
+                CollectionAssert.AreEqual(new[] { "ready", "first\tone", "second\tone", "first\ttwo", "second\ttwo", "second\tthree" },
+                    log.Entries.Where(entry => !entry.Contains(": Script ")).Select(entry => entry.Replace("[script] Information: ", string.Empty)).ToArray(),
+                    string.Join("\n", log.Entries));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task TheFirstHandlerWithAnAnswer_AnswersTheQuestion()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, "answer.lua", @"
+                    on('confirmation', function(q) print('first', q.text) end)
+                    on('confirmation', function(q) return q.text == 'Asheron' end)
+                    on('confirmation', function(q) print('third', q.text) return true end)
+                    print('ready')");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 2, ConfirmationType.Fellowship, 7, "Asheron"));
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 3, ConfirmationType.Fellowship, 8, "Bael'Zharon"));
+
+                Assert.AreEqual("04000000" + "07000000" + "01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+                Assert.AreEqual("04000000" + "08000000" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: third\tBael'Zharon"), "the last handler");
+                Assert.IsTrue(log.Has("[script] Information: first\tAsheron") && log.Has("[script] Information: third\tAsheron"));
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task AHandlerThatGoesWrong_EndsTheScript()
         {
             using (var server = new ScriptedServer())

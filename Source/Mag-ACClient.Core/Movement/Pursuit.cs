@@ -10,10 +10,11 @@ using ACE.Physics.Common;
 namespace Mag_ACClient.Core.Movement
 {
     /// <summary>
-    /// Takes the character to an object, or keeps it near one, with the keys a player would hold: forward, and left or right to keep the object
-    /// ahead.
+    /// Takes the character to an object or a place, or keeps it near an object, with the keys a player would hold: forward, and left or right to
+    /// keep the object ahead.
     /// It goes straight at the object while nothing is in between.
     /// Otherwise it stands, has a <see cref="PathSearch"/> look for a way around, and goes by the places of that way.
+    /// To a place further off than a search can reach it goes leg by leg, and what is said of the object here then goes for the end of the leg.
     /// A closed door that a player may use counts as open for a way. The character stands before it, uses it and goes on once it is open.<para />
     /// The retail client has nothing of the kind: its player steers, and so does a plugin, with these keys and with the turn that the client has for
     /// plugins (CommandInterpreter::TurnToHeading).
@@ -48,11 +49,23 @@ namespace Mag_ACClient.Core.Movement
         // On a way around something the character turns on the spot from fewer degrees, so that it turns a corner where the way has it.
         private const float TurnAtACornerFrom = 30f;
 
+        // It sets off on one with hardly any error. A way may run right along a face or the edge of deep water, and a few degrees toward that
+        // hold the body where it is.
+        private const float SetOffOnAWayFrom = 0.1f;
+
         // A place on the way is reached within this distance on the map, or once the character has gone past it.
         private const float PlaceReached = 0.4f;
 
         // How far the object may move before a way that led to it, or a line to it that was found free, counts for nothing.
         private const float Stale = 3f;
+
+        // A place outdoors that is further off on the map than this is gone to in legs, each of which brings the character so much nearer to it.
+        // A search covers some 65 m of open ground to every side, and has to have room to go around things.
+        private const float LongestLastLeg = 60f;
+        private const float Leg = 40f;
+
+        // A leg is over within this distance of its end, so that a character that runs goes on into the next.
+        private const float LegReached = 1f;
 
         // How many meters of walks a search may try in one frame, so that the world's lock is held no longer than a frame can spare.
         private const float MetersAFrame = 300f;
@@ -88,6 +101,9 @@ namespace Mag_ACClient.Core.Movement
         private MotionCommand turnKey;
         private bool turnsOnTheSpot;
         private bool isNear;
+
+        // How near the place the character is at the end of this leg, in meters on the map. 0 on the last leg, and not a number before the first.
+        private float legEnd = float.NaN;
         private float nearest;
         private double nearestAt;
         private WorldPosition movedFrom;
@@ -137,6 +153,7 @@ namespace Mag_ACClient.Core.Movement
         private readonly Func<uint, bool> isShut;
         private double time;
 
+        /// <param name="targetId">The object, or 0 for a place.</param>
         /// <param name="within">How near the object the character is to come, in meters from the one's middle to the other's.</param>
         /// <param name="follows">Whether it goes on after the character has come near, for as long as the object is there.</param>
         /// <param name="deadline">The time of the world by which the character has to be there, or null for no limit.</param>
@@ -154,6 +171,16 @@ namespace Mag_ACClient.Core.Movement
         }
 
         public uint TargetId { get; }
+
+        /// <summary>
+        /// The place the character is sent to, or null when it is an object.
+        /// </summary>
+        public Destination? Place { get; init; }
+
+        /// <summary>
+        /// Whether a place that is far off is gone to in legs. In a dungeon a way may lead anywhere before it comes nearer.
+        /// </summary>
+        public bool GoesInLegs { get; init; }
 
         public bool Follows { get; }
 
@@ -182,12 +209,12 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// One frame of it: the keys are pressed or let go as the object now lies.
         /// </summary>
-        /// <param name="target">The object's body, or null if the world no longer has it in a place of its own.</param>
+        /// <param name="destination">The object as it now is, or the place. Null if the world no longer has the object in a place of its own.</param>
         /// <param name="doors">The doors of the world.</param>
         /// <returns>How it ended, or null while it goes on.</returns>
-        public PursuitOutcome? Step(CharacterCommands commands, PhysicsObj target, double now, Doors doors)
+        public PursuitOutcome? Step(CharacterCommands commands, Destination? destination, double now, Doors doors)
         {
-            if (target == null)
+            if (destination is not Destination target)
                 return PursuitOutcome.NoObject;
 
             time = now;
@@ -200,7 +227,7 @@ namespace Mag_ACClient.Core.Movement
             var player = commands.Player;
             var place = player.Position;
             var goal = target.Position;
-            var distance = place.Distance(goal);
+            var distance = target.DistanceFrom(place);
 
             if (door != null && HasWaitedFor(door, now))
             {
@@ -288,7 +315,9 @@ namespace Mag_ACClient.Core.Movement
             var heading = place.Heading(aim);
             var aside = ToOneSide(heading - place.Frame.GetHeading());
 
-            if (Math.Abs(aside) > (!goesForward ? SteerFrom : way != null ? TurnAtACornerFrom : TurnOnTheSpotFrom))
+            var most = way != null ? (goesForward ? TurnAtACornerFrom : SetOffOnAWayFrom) : (goesForward ? TurnOnTheSpotFrom : SteerFrom);
+
+            if (Math.Abs(aside) > most)
             {
                 LetGo(commands);
                 commands.TurnToHeading(heading, run: true);
@@ -337,7 +366,10 @@ namespace Mag_ACClient.Core.Movement
                 movedAt = now;
             }
             else if (now - movedAt >= LooksForAWayAfter)
+            {
+                (walk ??= new WalkProbe(player)).HeldUpAt(place);
                 return BeginToLook(commands);
+            }
 
             return null;
         }
@@ -347,12 +379,15 @@ namespace Mag_ACClient.Core.Movement
         /// </summary>
         /// <param name="ended">How the pursuit ended, when it has: no way is left to try.</param>
         /// <returns>False when it has to stand: it looks for a way, has found none, or has given up.</returns>
-        private bool HasAWay(CharacterCommands commands, PhysicsObj player, PhysicsObj target, double now, out PursuitOutcome? ended)
+        private bool HasAWay(CharacterCommands commands, PhysicsObj player, in Destination target, double now, out PursuitOutcome? ended)
         {
             ended = null;
 
             var place = player.Position;
             var goal = target.Position;
+
+            if (GoesInLegs)
+                BeginLegWhenDue(OnTheMap(place, goal).Length());
 
             // The object has moved on. The way still serves while nothing is between its end and the object.
             if (way != null && ledTo.Distance(goal) > Stale)
@@ -374,9 +409,9 @@ namespace Mag_ACClient.Core.Movement
                 if (next < way.Count)
                     return true;
 
-                // From the end of a way the line to the object was found free.
+                // From the end of a way the line to the object was found free. From the end of a leg nothing was tried.
                 way = null;
-                freeTo = ledTo;
+                freeTo = legEnd > 0 ? null : ledTo;
             }
 
             if (freeTo is WorldPosition free && free.Distance(goal) <= Stale)
@@ -403,7 +438,6 @@ namespace Mag_ACClient.Core.Movement
                 return true;
             }
 
-
             freeTo = null;
             heldFrom = goal;
 
@@ -418,9 +452,26 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
+        /// Begins the next leg to a place when the character is at the end of the last.
+        /// </summary>
+        /// <param name="left">How far off the place is, on the map.</param>
+        private void BeginLegWhenDue(float left)
+        {
+            if (left > legEnd + LegReached || legEnd == 0)
+                return;
+
+            legEnd = left > LongestLastLeg ? left - Leg : 0;
+
+            way = null;
+            freeTo = null;
+            heldFrom = null;
+            searches = 0;
+        }
+
+        /// <summary>
         /// The closed door that the character is about to walk into on its way to a place, if it is one that it could open.
         /// </summary>
-        private PhysicsObj ClosedDoorAhead(PhysicsObj player, PhysicsObj target, in WorldPosition aim, Doors doors)
+        private PhysicsObj ClosedDoorAhead(PhysicsObj player, in Destination target, in WorldPosition aim, Doors doors)
         {
             if (!doors.IsOneNear(player.Position, DoorsNear, isShut))
                 return null;
@@ -436,7 +487,7 @@ namespace Mag_ACClient.Core.Movement
             var met = walk.Meets(player.Position, player.CurCell, line * (Math.Min(length, OpensADoorFrom) / length));
 
             // A door that the character was sent to is not one in its way.
-            return met != null && !ReferenceEquals(met, target) && Doors.CanBeOpened(met) && !IsShut(met.Id) ? met : null;
+            return met != null && !ReferenceEquals(met, target.Body) && Doors.CanBeOpened(met) && !IsShut(met.Id) ? met : null;
         }
 
         /// <summary>
@@ -481,7 +532,7 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// Whether the body can walk from a place straight to the object, as near as it has to come.
         /// </summary>
-        private bool IsFree(in Footing from, PhysicsObj player, PhysicsObj target)
+        private bool IsFree(in Footing from, PhysicsObj player, in Destination target)
         {
             var line = from.To(target.Position);
             var length = line.Length();
@@ -492,13 +543,13 @@ namespace Mag_ACClient.Core.Movement
                 return false;
 
             // Near enough on the map, the object may still be on another floor or behind a wall.
-            return IsThere(end.Position, end.Cell, player, target);
+            return IsAtTheEnd(end, player, target);
         }
 
         /// <summary>
         /// Whether the character is at the object where it now stands.
         /// </summary>
-        private bool IsThereNow(PhysicsObj player, PhysicsObj target)
+        private bool IsThereNow(PhysicsObj player, in Destination target)
         {
             var place = player.Position;
             var goal = target.Position;
@@ -518,20 +569,35 @@ namespace Mag_ACClient.Core.Movement
         /// but creatures is in between.
         /// A distance alone would have the character there with a wall between the two, or on the floor below the object.
         /// </summary>
-        private bool IsThere(in WorldPosition place, ObjCell cell, PhysicsObj player, PhysicsObj target)
+        private bool IsThere(in WorldPosition place, ObjCell cell, PhysicsObj player, in Destination target)
         {
             var goal = target.Position;
 
-            if (WorldPosition.CylinderDistance(player.GetRadius(), player.GetHeight(), place, target.GetRadius(), target.GetHeight(), goal) <= Touching)
+            if (target.Body != null
+                && WorldPosition.CylinderDistance(player.GetRadius(), player.GetHeight(), place, target.Radius, target.Height, goal) <= Touching)
                 return true;
 
-            return place.Distance(goal) <= within && (walk ??= new WalkProbe(player)).Sees(place, cell, target);
+            if (target.DistanceFrom(place) > within)
+                return false;
+
+            // Of a place on the map it isn't known on which floor it is, or on which side of a wall.
+            return !target.IsHeightKnown || (walk ??= new WalkProbe(player)).Sees(place, cell, target);
+        }
+
+        /// <summary>
+        /// Whether the character, if it stood at a place, would be where a way has to lead: at the object, or at the end of the leg.
+        /// </summary>
+        private bool IsAtTheEnd(in Footing place, PhysicsObj player, in Destination target)
+        {
+            if (legEnd > 0)
+                return OnTheMap(place.Position, target.Position).Length() <= legEnd + PlaceReached;
+
+            return IsThere(place.Position, place.Cell, player, target);
         }
 
         /// <summary>
         /// Has the character stand and look for a way, unless it has looked often enough.
         /// </summary>
-
         private PursuitOutcome? BeginToLook(CharacterCommands commands)
         {
             way = null;
@@ -552,7 +618,7 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// One frame of looking for a way, while the character stands.
         /// </summary>
-        private PursuitOutcome? Look(PhysicsObj player, PhysicsObj target, double now)
+        private PursuitOutcome? Look(PhysicsObj player, in Destination target, double now)
         {
             if (search == null)
             {
@@ -589,6 +655,14 @@ namespace Mag_ACClient.Core.Movement
                 searches++;
                 search = SearchWith(walk, done.Start, player, target);
 
+                return null;
+            }
+
+            // A door's opening is hardly wider than the body, and whether a walk from square to square goes through it is a matter of where the
+            // squares lie, which is where the character stands. So it goes over the ground once more, with other squares.
+            if (found == false && !done.IsShifted)
+            {
+                search = SearchWith(walk, done.Start, player, target, isShifted: true);
                 return null;
             }
 
@@ -636,16 +710,25 @@ namespace Mag_ACClient.Core.Movement
         /// It is the distance asked for as it shows on the map of the steepest ground a body can stand on, so that the character is within
         /// that distance there whatever the slope, and no nearer than two that touch.
         /// </summary>
-        private float Near(PhysicsObj player, PhysicsObj target)
+        private float Near(PhysicsObj player, in Destination target)
         {
-            var near = Math.Max(within * PhysicsGlobals.FloorZ, player.GetRadius() + target.GetRadius() + (float)Touching);
+            if (legEnd > 0)
+                return legEnd;
+
+            var near = within * PhysicsGlobals.FloorZ;
+
+            if (target.Body != null)
+                near = Math.Max(near, player.GetRadius() + target.Radius + (float)Touching);
 
             return Math.Max(0, near - PlaceReached / 2);
         }
 
-        private PathSearch SearchWith(PathProbe probe, in Footing from, PhysicsObj player, PhysicsObj target)
+        private PathSearch SearchWith(PathProbe probe, in Footing from, PhysicsObj player, in Destination target, bool isShifted = false)
         {
-            return new PathSearch(probe, from, target.Position, Near(player, target), place => IsThere(place.Position, place.Cell, player, target));
+            // The end of a leg stays where it is while the character stands and looks.
+            var end = target;
+
+            return new PathSearch(probe, from, target.Position, Near(player, target), place => IsAtTheEnd(place, player, end), isShifted);
         }
 
         private bool HasReached(in WorldPosition place, in WorldPosition reached)

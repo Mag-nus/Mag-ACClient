@@ -16,7 +16,8 @@ namespace Mag_ACClient.Core
     /// as a door, and one thing on another, such as a mana stone on the character.<para />
     /// The server answers every use, and nothing in an answer says which use it is for. They are taken in the order the uses were sent, but for
     /// one that says the character is too busy: that is about the last use sent, and what the character is busy with is answered later.
-    /// The server ends a spell cast with the same answer, so <see cref="Spellcasting"/> sends its casts through here.
+    /// The server ends a spell cast, a purchase and a sale with the same answer, so <see cref="Spellcasting"/> and <see cref="Shop"/> send theirs
+    /// through here.
     /// retail: ItemHolder::UseObject, ItemHolder::TargetAcquired, ClientUISystem::Handle_Item__UseDone
     /// </summary>
     public sealed class ItemUse
@@ -150,6 +151,15 @@ namespace Mag_ACClient.Core
         internal Task<UseResult> CastAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
         {
             return SendAsync(action, new Request { IsCast = true }, cancellationToken);
+        }
+
+        /// <summary>
+        /// Sends a purchase or a sale, and waits for the server's answer.
+        /// retail: gmVendorUI::SendShopEvent, which counts it with the uses (ClientUISystem::IncrementBusyCount)
+        /// </summary>
+        internal Task<UseResult> SendShopRequestAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
+        {
+            return SendAsync(action, new Request(), cancellationToken);
         }
 
         /// <summary>

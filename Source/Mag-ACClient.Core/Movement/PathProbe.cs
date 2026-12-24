@@ -47,7 +47,7 @@ namespace Mag_ACClient.Core.Movement
         /// A small sphere is swept from the body's upper part to the object's near side.
         /// </summary>
         /// <param name="cell">The cell that the place is in.</param>
-        public bool Sees(in WorldPosition from, ObjCell cell, PhysicsObj target)
+        public bool Sees(in WorldPosition from, ObjCell cell, in Destination target)
         {
             if (cell == null)
                 return false;
@@ -56,12 +56,12 @@ namespace Mag_ACClient.Core.Movement
             if (spheres.Length == 0)
                 return true;
 
-            var aim = Math.Max(target.GetHeight() * SightHeight, LowestSight);
+            var aim = Math.Max(target.Height * SightHeight, LowestSight);
 
             // It ends at the object's near side, because an object may stand against a wall, or in one.
             var line = from.GetOffset(target.Position) + new Vector3(0, 0, aim - spheres[spheres.Length - 1].Center.Z * Body.Scale);
             var length = line.Length();
-            var shorter = length - target.GetRadius() - SightRadius * Body.Scale;
+            var shorter = length - target.Radius - SightRadius * Body.Scale;
 
             return shorter <= 0 || !IsStopped(from, cell, line * (shorter / length), out _);
         }

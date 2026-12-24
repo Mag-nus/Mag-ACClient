@@ -125,7 +125,7 @@ namespace Mag_ACClient.Core.Tests
                     "false\tTradeAiDoesntWant",
                     "false\tAiRefuseItemDuringEmote",
                     "false\tthe server refused, and gave no reason",
-                    "false\tThe retail client sells the Letter when it is given to a vendor, which this client doesn't do yet.",
+                    "false\tThe retail client sells the Letter when it is given to a vendor: sell it there instead.",
                     "false\tnobody nearby is called 'Chest'",
                     "false\tCannot give Letter to Chest",
                     "false\tThe retail client puts the Letter in the main pack when it is given to the character itself: move it there instead.",

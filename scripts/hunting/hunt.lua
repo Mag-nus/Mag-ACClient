@@ -1,14 +1,18 @@
 -- Hunts where the character stands: fights the monsters that come near, takes what is worth having from what it kills, heals
--- itself, and keeps its spells up.
+-- itself, and keeps its spells up. It can also go to a vendor to sell what it took and restock, and come back.
 --
 -- It is a sample to start from. Put your own names in the settings below. It fights in melee and heals with a healing kit.
--- It doesn't rest, sell, or travel: take the character to a place it can hold before you start it.
+-- It doesn't rest: take the character to a place it can hold before you start it.
 --
 -- Run it with:
 --   Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --dats <folder> --script scripts/hunting/hunt.lua
 --
 -- It needs the dat files (--dats): without them the client doesn't know the spells or the most health the character can have, and
 -- can't walk.
+--
+-- A trip to a vendor starts from where the character then stands, and it needs a vendor it can walk to: no portals. It heals itself
+-- on the way and doesn't fight. It sells only what this run of the script took from corpses for its worth: nothing named in TAKE, and
+-- nothing the character had before.
 --
 -- docs/Scripting.md lists every function used here.
 
@@ -30,6 +34,13 @@ local WAND = "*Wand*"                   -- what to hold while casting
 local TAKE = { "Pyreal", "*Trade Note*", "*Mana Stone*", "*Key" }   -- what to take from a corpse, whatever it is worth
 local TAKE_WORTH = 2000                 -- take anything worth at least this much too; nil for only the names above
 
+local VENDOR = nil                      -- who to sell to and buy from, such as "Shopkeeper*". nil for no trips
+local WAY_TO_VENDOR = {}                -- places to go by, in order, the last one near the vendor: { "42.1N, 33.6E", "42.4N, 33.9E" }
+                                        -- It gets around a house by itself, but not around a lake or a range of hills
+local SELL_AT = 20                      -- go when there are this many things to sell
+local BUY = {}                          -- what to buy, up to how many: { { name = "Healing Kit", keep = 5 } }
+                                        -- Having none left of one of them starts a trip too
+
 local LOG_OUT_ON_DEATH = true
 
 ---------------------------------------------------------------- small helpers
@@ -37,6 +48,7 @@ local LOG_OUT_ON_DEATH = true
 local DRAW_TIME = 2                     -- seconds the character needs to draw a weapon
 local REACH = 3                         -- meters: nearer than this it strikes without walking first
 local CORPSE_WAIT = 8                   -- seconds after a kill that the corpse has to appear
+local TRIP_AGAIN = 600                  -- seconds from one trip to the next, so that one that came to nothing isn't made over and over
 
 -- Whether a name fits one of the names in a list.
 local function fits(name, list)
@@ -207,6 +219,7 @@ end
 
 local kills = {}                        -- kills whose corpse hasn't been looked into: the server's line, and until when to look
 local looked_into = {}                  -- corpses already opened, or refused, by ID
+local to_sell = {}                      -- what was taken only for its worth, by ID
 
 on("kill", function(kill)
     print(kill.text)
@@ -242,6 +255,7 @@ local function loot(corpse)
             ok, why = container.take(item)
             if ok then
                 print("took " .. (item.stack > 1 and item.stack .. " " or "") .. item.name)
+                if not fits(item.name, TAKE) then to_sell[item.id] = true end
             else
                 print("couldn't take the " .. item.name .. ": " .. why)
             end
@@ -267,6 +281,152 @@ local function loot_kills()
     end
 end
 
+---------------------------------------------------------------- selling and restocking
+
+local next_trip_at = 0                  -- by now()
+
+-- What there is to sell. Something taken may since have been used, dropped, or put on a stack.
+local function things_to_sell()
+    local things = {}
+    for _, item in ipairs(inventory.items()) do
+        if to_sell[item.id] then table.insert(things, item) end
+    end
+    return things
+end
+
+-- How many of something the character carries. What doesn't stack has a stack of 0, and is one.
+local function count(name)
+    local total = 0
+    for _, item in ipairs(inventory.items()) do
+        if fits(item.name, { name }) then total = total + math.max(1, item.stack) end
+    end
+    return total
+end
+
+local function wants_a_trip()
+    if not VENDOR or now() < next_trip_at then return false end
+    if #things_to_sell() >= SELL_AT then return true end
+
+    for _, want in ipairs(BUY) do
+        if count(want.name) == 0 then return true end
+    end
+    return false
+end
+
+local function sell()
+    local things = {}
+    local worth = 0
+
+    for _, item in ipairs(things_to_sell()) do
+        local price, why = vendor.price(item)
+        if price then
+            table.insert(things, item)
+            worth = worth + price
+        else
+            print("kept the " .. item.name .. ": " .. why)
+            to_sell[item.id] = nil
+        end
+    end
+
+    if #things == 0 then return end
+
+    local ok, why = vendor.sell(things)
+    if ok then
+        print("sold " .. #things .. (#things == 1 and " thing" or " things") .. " for " .. worth)
+    else
+        log.warn("not everything was sold: " .. why)
+    end
+    sleep(1)    -- the server tells of the money a moment later
+end
+
+local function restock()
+    for _, want in ipairs(BUY) do
+        local missing = want.keep - count(want.name)
+        local shop = vendor.current()
+        local wanted = nil
+
+        for _, item in ipairs(vendor.items()) do
+            if not wanted and fits(item.name, { want.name }) then wanted = item end
+        end
+
+        if missing > 0 and shop and not wanted then
+            warn_once("the " .. shop.name .. " doesn't sell " .. want.name)
+        elseif missing > 0 and shop then
+            -- As many as there is money for. An amount is there when the vendor has only so many.
+            local amount = math.min(missing, math.floor(shop.money / wanted.cost), wanted.amount or missing)
+            local ok, why = false, "not enough money"
+
+            if amount > 0 then ok, why = vendor.buy(wanted, { amount = amount }) end
+
+            if ok then
+                print("bought " .. amount .. " " .. wanted.name)
+                sleep(1)
+            else
+                log.warn("couldn't buy " .. wanted.name .. ": " .. why)
+            end
+        end
+    end
+end
+
+-- Goes from place to place. Returns how many of them it got to.
+local function travel(places)
+    for i, place in ipairs(places) do
+        local ok, why
+
+        -- When the character heals itself the server may take it over for a moment, which ends the walk. So it sets off again.
+        for try = 1, 5 do
+            ok, why = movement.go_to(place, { within = 3 })
+            if ok then break end
+            sleep(2)
+        end
+
+        if not ok then
+            log.warn("stopped on the way at " .. tostring(character.position().coordinates) .. ": " .. why)
+            return i - 1
+        end
+    end
+    return #places
+end
+
+local function trade()
+    local who = world.find(VENDOR, { kind = "vendor" })
+    if not who then
+        log.warn("there is no " .. VENDOR .. " here")
+        return
+    end
+
+    -- As near as the server asks for to use it. Some stand behind a counter, where nobody gets nearer than two meters.
+    movement.go_to(who, { within = who.use_radius })
+
+    local ok, why = vendor.open(who)
+    if not ok then
+        log.warn("the " .. who.name .. " doesn't trade: " .. why)
+        return
+    end
+
+    sell()
+    restock()
+    vendor.close()
+end
+
+local function make_a_trip()
+    local began = character.position()
+
+    print("going to a vendor")
+    combat.mode("peace")
+
+    local reached = travel(WAY_TO_VENDOR)
+    if reached == #WAY_TO_VENDOR then trade() end
+
+    -- Back by the same places, the last one first.
+    local way_back = {}
+    for i = reached, 1, -1 do table.insert(way_back, WAY_TO_VENDOR[i]) end
+    table.insert(way_back, began)
+
+    if travel(way_back) == #way_back then print("back from the vendor") end
+    next_trip_at = now() + TRIP_AGAIN
+end
+
 ---------------------------------------------------------------- the hunt
 
 on("death", function(death)
@@ -290,6 +450,8 @@ while true do
     local monster = pick_monster()
     if monster then
         fight(monster)
+    elseif wants_a_trip() then
+        make_a_trip()
     else
         sleep(1)
     end

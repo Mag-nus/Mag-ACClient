@@ -51,7 +51,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: a way around what is between the character and an object (`path` of `go_to` and `follow`).
 - [x] Scripts: ways indoors, up ramps and over other floors; near an object with a wall between isn't there.
 - [x] Scripts: a way goes through a closed door, which the character opens.
-- [ ] Scripts: going to a place that isn't an object; ways through portals; unlocking a door.
+- [x] Scripts: going to a place, by a position or the map's coordinates.
+- [ ] Scripts: a way planned over the whole map; ways through portals; unlocking a door.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
 - [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.
@@ -61,7 +62,9 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: corpses and chests, the `kill` event, the most each vital can be, enchantments and their time left, and `scripts/hunting/hunt.lua`.
 - [x] Run against an ACE server: looting a corpse and a chest, `character.time_left`, and `scripts/hunting/hunt.lua` (2026-12-24).
 - [ ] Run against an ACE server: a locked chest, and a corpse the character may not loot.
-- [ ] Scripts: missile attacks, fellowship, the rest of trading (opening a trade, offering, declining) and vendors, each from the retail client.
+- [x] Scripts: vendors (`vendor.open`, `buy`, `sell`), several handlers for an event, and a trip to sell and restock in `scripts/hunting/hunt.lua`.
+- [x] Run against an ACE server: a vendor, a long `go_to` to a place, and `hunt.lua`'s trip.
+- [ ] Scripts: missile attacks, fellowship, and the rest of trading (opening a trade, offering, declining), each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
@@ -116,7 +119,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: use, alone or on a target (`GameClient.ItemUse`).
 - [x] Containers: open a corpse or a chest, take from it and close it (`GameClient.Container`).
 - [ ] Containers: hooks and a house's storage, and unlocking a chest.
-- [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading and vendors.
+- [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
+- [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading.
 - [ ] Items: refuse a drop, a wield and a move between packs while an attack is beginning, as the retail client does and as picking up, giving and `ItemUse` do ("You cannot move or use an item while attacking").
 - [x] Items: give, the whole stack or part of it (`Inventory.GiveAsync`).
 - [ ] Items: split stacks, and merge two the character carries. What it picks up is merged.

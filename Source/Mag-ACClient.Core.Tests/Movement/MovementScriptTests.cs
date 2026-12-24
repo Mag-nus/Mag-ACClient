@@ -140,6 +140,49 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public async Task AScript_TakesTheCharacterToAPlace()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
+
+                // A position as the client gives it, the map's coordinates as numbers, and as players write them. 0.04 of the map's is 9.6 m.
+                var (script, log) = Start(client, @"
+                    command_delay(0)
+                    local began = character.position()
+                    print(movement.go_to({ north = began.north, east = began.east + 0.04 }, { within = 1 }))
+                    print(character.position().x - began.x > 8, math.abs(character.position().y - began.y) < 1.1)
+                    print(movement.go_to(began, { within = 1 }))
+                    print(math.abs(character.position().x - began.x) <= 1)
+                    print(movement.go_to('42.1N, 33.6E', { within = 13 }))
+                    print(movement.go_to({ cell = 0x01E50123, x = 30, y = -40, z = 0 }))
+                    print(movement.go_to('102.1N, 0.0E'))
+                    print(movement.go_to('0.0N, 0.0E', { timeout = 0.5 }))
+                    print(pcall(movement.go_to, 'Holtburg'))
+                    print(pcall(movement.go_to, { north = 42 }))");
+
+                await script.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = log.Entries.Skip(1).Select(entry => entry.Replace("[script] Information: ", string.Empty)).ToList();
+                Assert.AreEqual("true", printed[0]);
+                Assert.AreEqual("true\ttrue", printed[1]);
+                Assert.AreEqual("true", printed[2]);
+                Assert.AreEqual("true", printed[3]);
+                Assert.AreEqual("true", printed[4]);
+                Assert.AreEqual("false\tthe place can't be walked to from here", printed[5]);
+                Assert.AreEqual("false\tthe place can't be walked to from here", printed[6]);
+                Assert.AreEqual("false\ttimed out", printed[7]);
+                StringAssert.Contains(printed[8], "an object, a position, or coordinates such as '42.1N, 33.5E' expected");
+                StringAssert.Contains(printed[9], "an object, or an object's ID expected");
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task AScript_ChoosesHowAWayIsLookedFor()
         {
             using (var server = new ScriptedServer())

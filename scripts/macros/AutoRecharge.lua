@@ -11,9 +11,6 @@
 --
 -- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --script scripts/macros/AutoRecharge.lua
 -- Or from a script of your own in the scripts folder:  require("macros.AutoRecharge")
--- A script has one handler for chat. One that needs chat for itself keeps what require gives back, and passes each message on:
---     local recharger = require("macros.AutoRecharge")
---     on("chat", function(message) ... recharger.heard(message) end)
 --
 -- From Mag-Tools: Macros/AutoRecharge.cs and Macros/ManaRecharger.cs. Three things differ:
 --   - Mag-Tools doesn't know infinite stones from others. Step 1 is this macro's own.
@@ -129,6 +126,3 @@ local function heard(message)
 end
 
 on("chat", heard)
-
--- What require gives the script that loaded this file.
-return { heard = heard }

@@ -57,7 +57,7 @@ namespace Mag_ACClient.Core.Scripting
 
         private readonly Channel<PendingEvent> events;
         private readonly Lock sync = new Lock();
-        private readonly Dictionary<string, LuaFunction> handlers = new Dictionary<string, LuaFunction>();
+        private readonly List<Handler> handlers = new List<Handler>();
         private readonly List<Waiter> waiters = new List<Waiter>();
 
         private readonly long startTimestamp;
@@ -203,7 +203,7 @@ namespace Mag_ACClient.Core.Scripting
                     return false;
 
                 hearsChat = Listens(ChatEvent);
-                answers = handlers.ContainsKey(ConfirmationEvent);
+                answers = HasHandler(ConfirmationEvent);
                 hearsQuestions = answers || Listens(ConfirmationEvent);
                 hearsDeath = Listens(DeathEvent);
                 hearsKill = Listens(KillEvent);
@@ -328,17 +328,29 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// Sets, or with null takes away, what the script does about an event.
+        /// Adds a function for an event to those the script has for it, and returns what takes it away again.
         /// </summary>
-        internal void SetHandler(string eventName, LuaFunction handler)
+        internal Action AddHandler(string eventName, LuaFunction function)
+        {
+            var handler = new Handler(eventName, function);
+
+            lock (sync)
+                handlers.Add(handler);
+
+            return () =>
+            {
+                lock (sync)
+                    handlers.Remove(handler);
+            };
+        }
+
+        /// <summary>
+        /// Takes away every function the script has for an event.
+        /// </summary>
+        internal void RemoveHandlers(string eventName)
         {
             lock (sync)
-            {
-                if (handler == null)
-                    handlers.Remove(eventName);
-                else
-                    handlers[eventName] = handler;
-            }
+                handlers.RemoveAll(handler => handler.EventName == eventName);
         }
 
         /// <summary>
@@ -451,7 +463,8 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// Hands each event to whoever in the script is waiting for it, and then to the script's handler, one event at a time and in order.
+        /// Hands each event to whoever in the script is waiting for it, and then to each of the script's handlers for it in the order they were
+        /// added. It is one event at a time, one handler at a time.
         /// </summary>
         private async Task DispatchAsync()
         {
@@ -459,46 +472,35 @@ namespace Mag_ACClient.Core.Scripting
             {
                 await foreach (var pending in events.Reader.ReadAllAsync(stop.Token).ConfigureAwait(false))
                 {
-                    // A timer's turn names its function; an event's is whatever the script has set for it by now.
-                    var handler = pending.Function;
+                    var isAnswered = false;
 
-                    if (handler == null)
+                    if (pending.Function != null)
                     {
-                        lock (sync)
+                        if (!pending.Withdrawn.IsCancellationRequested)
+                            await CallAsync(pending.Function, pending.Arguments).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        foreach (var handler in TellWaiters(pending))
                         {
-                            foreach (var waiter in waiters)
-                            {
-                                if (waiter.EventName == pending.Name)
-                                    waiter.Arrived.TrySetResult(pending.Arguments);
-                            }
+                            // One that ran before it may have taken it away.
+                            if (!IsSet(handler))
+                                continue;
 
-                            handlers.TryGetValue(pending.Name, out handler);
+                            var results = await CallAsync(handler.Function, pending.Arguments).ConfigureAwait(false);
+
+                            // The first that returns something has answered for the script. The rest still hear of the event.
+                            if (!isAnswered && results.Length > 0 && results[0].Type != LuaValueType.Nil)
+                            {
+                                isAnswered = true;
+                                pending.Answered?.Invoke(results);
+                            }
                         }
                     }
 
-                    if (handler == null || pending.Withdrawn.IsCancellationRequested)
-                    {
+                    if (!isAnswered)
                         pending.Answered?.Invoke(null);
-                        continue;
-                    }
 
-                    LuaValue[] results;
-                    await turn.WaitAsync(stop.Token).ConfigureAwait(false);
-
-                    try
-                    {
-                        // A handler has a thread of its own, since the script's main part may be in the middle of a wait.
-                        var arguments = pending.Arguments == null ? Array.Empty<LuaValue>() : new LuaValue[] { pending.Arguments };
-
-                        using (var thread = state.CreateThread())
-                            results = await thread.CallAsync(handler, arguments, stop.Token).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        turn.Release();
-                    }
-
-                    pending.Answered?.Invoke(results);
                     EndIfIdle();
                 }
             }
@@ -508,6 +510,46 @@ namespace Mag_ACClient.Core.Scripting
             catch (Exception e)
             {
                 End(ScriptStatus.Failed, Describe(e));
+            }
+        }
+
+        /// <summary>
+        /// Gives an event to the calls that wait for one of its kind, and returns the handlers the script has for it by now.
+        /// </summary>
+        private List<Handler> TellWaiters(in PendingEvent pending)
+        {
+            var eventName = pending.Name;
+
+            lock (sync)
+            {
+                foreach (var waiter in waiters)
+                {
+                    if (waiter.EventName == eventName)
+                        waiter.Arrived.TrySetResult(pending.Arguments);
+                }
+
+                return handlers.FindAll(handler => handler.EventName == eventName);
+            }
+        }
+
+        /// <summary>
+        /// Calls a function of the script's in its turn, and returns what it returned.
+        /// </summary>
+        private async Task<LuaValue[]> CallAsync(LuaFunction function, LuaTable argument)
+        {
+            await turn.WaitAsync(stop.Token).ConfigureAwait(false);
+
+            try
+            {
+                var arguments = argument == null ? Array.Empty<LuaValue>() : new LuaValue[] { argument };
+
+                // It has a thread of its own, since the script's main part may be in the middle of a wait.
+                using (var thread = state.CreateThread())
+                    return await thread.CallAsync(function, arguments, stop.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                turn.Release();
             }
         }
 
@@ -539,12 +581,13 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// Sends the script's answer to one of the server's questions: yes if its handler returned something true, and no if something false.
-        /// A handler that returned nothing, or wasn't called, has left the question to whoever runs the script.
+        /// Sends the script's answer to one of the server's questions: yes if a handler returned something true, and no if something false.
+        /// When none returned anything, or none was called, the question is left to whoever runs the script.
         /// </summary>
+        /// <param name="results">What the first handler to answer returned, or null when none did.</param>
         private void Answer(GameEventCharacterConfirmationRequest request, LuaValue[] results)
         {
-            var left = results == null || results.Length == 0 || results[0].Type == LuaValueType.Nil;
+            var left = results == null;
 
             if (left && QuestionLeft is Action<GameEventCharacterConfirmationRequest> hand)
             {
@@ -571,16 +614,18 @@ namespace Mag_ACClient.Core.Scripting
 
         private bool Listens(string eventName)
         {
-            if (handlers.ContainsKey(eventName))
-                return true;
+            return HasHandler(eventName) || waiters.Exists(waiter => waiter.EventName == eventName);
+        }
 
-            foreach (var waiter in waiters)
-            {
-                if (waiter.EventName == eventName)
-                    return true;
-            }
+        private bool HasHandler(string eventName)
+        {
+            return handlers.Exists(handler => handler.EventName == eventName);
+        }
 
-            return false;
+        private bool IsSet(Handler handler)
+        {
+            lock (sync)
+                return handlers.Contains(handler);
         }
 
         /// <summary>
@@ -631,10 +676,26 @@ namespace Mag_ACClient.Core.Scripting
             }
         }
 
-        /// <param name="Function">What to call, for a timer's turn, or null for an event: the script's handler for it is called.</param>
-        /// <param name="Answered">Told what the call returned, or null if nothing was called.</param>
+        /// <param name="Function">What to call, for a timer's turn, or null for an event: the script's handlers for it are called.</param>
+        /// <param name="Answered">Told what the first handler to return something returned, or null once all are done and none has.</param>
         /// <param name="Withdrawn">Cancelled when the call is no longer wanted.</param>
         private readonly record struct PendingEvent(string Name, LuaTable Arguments, LuaFunction Function, Action<LuaValue[]> Answered, CancellationToken Withdrawn);
+
+        /// <summary>
+        /// A function the script has set for an event. The same function may be set twice, and each is taken away on its own.
+        /// </summary>
+        private sealed class Handler
+        {
+            public Handler(string eventName, LuaFunction function)
+            {
+                EventName = eventName;
+                Function = function;
+            }
+
+            public string EventName { get; }
+
+            public LuaFunction Function { get; }
+        }
 
         private sealed class Waiter
         {

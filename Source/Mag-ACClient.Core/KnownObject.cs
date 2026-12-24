@@ -149,6 +149,21 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Something in a vendor's shop, which is told of in the vendor's list and has no place in the world.
+        /// </summary>
+        internal static KnownObject InShop(uint id, in WeenieDescription weenie, uint vendorId)
+        {
+            return new KnownObject
+            {
+                Id = id,
+                Weenie = weenie,
+                ContainerId = vendorId,
+                StackSize = weenie.StackSize ?? 0,
+                Value = weenie.Value ?? 0,
+            };
+        }
+
+        /// <summary>
         /// The same object, where a position update puts it.
         /// An object that is given a place of its own is no longer attached to another.
         /// retail: CPhysicsObj::unset_parent, in SmartBox::HandleReceivedPosition and SmartBox::DoPickupEvent

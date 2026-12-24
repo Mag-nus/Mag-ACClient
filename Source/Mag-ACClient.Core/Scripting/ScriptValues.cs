@@ -34,6 +34,9 @@ namespace Mag_ACClient.Core.Scripting
             if (distance is float meters)
                 table["distance"] = meters;
 
+            if (known.Weenie.UseRadius is float useRadius)
+                table["use_radius"] = useRadius;
+
             if (known.ContainerId != 0)
                 table["container"] = known.ContainerId;
 
@@ -42,6 +45,20 @@ namespace Mag_ACClient.Core.Scripting
                 table["wielder"] = known.WielderId;
                 table["slot"] = known.WieldLocation.ToString();
             }
+
+            return table;
+        }
+
+        /// <summary>
+        /// Something a vendor has for sale: an object, with what one costs and how many there are.
+        /// </summary>
+        public static LuaTable FromShopItem(ShopItem item)
+        {
+            var table = FromObject(item.Object, null);
+            table["cost"] = item.Cost;
+
+            if (item.Amount is int amount)
+                table["amount"] = amount;
 
             return table;
         }

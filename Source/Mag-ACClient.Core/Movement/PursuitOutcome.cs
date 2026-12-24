@@ -23,6 +23,11 @@ namespace Mag_ACClient.Core.Movement
         NoObject,
 
         /// <summary>
+        /// The place can't be walked to from where the character is: it isn't on the map, or one of the two is in a dungeon and the other isn't in it.
+        /// </summary>
+        OutOfReach,
+
+        /// <summary>
         /// Something is in the way: no way around it was found, or the character was held up on every way it tried.
         /// A character that only goes straight ends so when it came no nearer for some seconds, as it also does when the object is the faster of
         /// the two.

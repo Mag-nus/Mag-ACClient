@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,8 +9,10 @@ using Lua;
 using Microsoft.Extensions.Logging;
 
 using ACE.DatLoader.Entity;
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Movement;
 
 namespace Mag_ACClient.Core.Scripting
@@ -37,12 +40,14 @@ namespace Mag_ACClient.Core.Scripting
         private const double DefaultGiveTimeout = 30;
         private const double DefaultPickUpTimeout = 30;
         private const double DefaultContainerTimeout = 30;
+        private const double DefaultShopTimeout = 30;
 
         // How near the character comes to an object it goes to, how near it keeps to one it follows, and how long the way to one may take,
         // unless the script says.
         private const double DefaultGoToDistance = 2;
         private const double DefaultFollowDistance = 3;
         private const double DefaultGoToTimeout = 60;
+        private const double DefaultGoToPlaceTimeout = 600;
 
         private readonly Script script;
         private readonly GameClient client;
@@ -143,6 +148,16 @@ namespace Mag_ACClient.Core.Scripting
             container["close"] = new LuaFunction("container.close", ContainerClose);
             globals["container"] = container;
 
+            var vendor = new LuaTable();
+            vendor["open"] = new LuaFunction("vendor.open", VendorOpen);
+            vendor["current"] = new LuaFunction("vendor.current", VendorCurrent);
+            vendor["items"] = new LuaFunction("vendor.items", VendorItems);
+            vendor["price"] = new LuaFunction("vendor.price", VendorPrice);
+            vendor["buy"] = new LuaFunction("vendor.buy", VendorBuy);
+            vendor["sell"] = new LuaFunction("vendor.sell", VendorSell);
+            vendor["close"] = new LuaFunction("vendor.close", VendorClose);
+            globals["vendor"] = vendor;
+
             var combat = new LuaTable();
             combat["mode"] = new LuaFunction("combat.mode", CombatModeFunction);
             combat["attack"] = new LuaFunction("combat.attack", CombatAttack);
@@ -200,19 +215,25 @@ namespace Mag_ACClient.Core.Scripting
             return context.Return();
         }
 
+        /// <summary>
+        /// on(event, function) has the function called at each event of a kind, beside any others the script has for it, and returns a function
+        /// that stops that. on(event, nil) stops all of them.
+        /// </summary>
         private ValueTask<int> On(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var eventName = EventName(context, 0, "on");
             var handler = context.HasArgument(1) ? context.GetArgument(1) : LuaValue.Nil;
 
             if (handler.Type == LuaValueType.Nil)
-                script.SetHandler(eventName, null);
-            else if (handler.TryRead<LuaFunction>(out var function))
-                script.SetHandler(eventName, function);
-            else
+            {
+                script.RemoveHandlers(eventName);
+                return Done(context.Return());
+            }
+
+            if (!handler.TryRead<LuaFunction>(out var function))
                 throw Bad(context, 1, "on", "a function, or nil to stop hearing of the event");
 
-            return Done(context.Return());
+            return Done(context.Return(Stopper(script.AddHandler(eventName, function))));
         }
 
         private async ValueTask<int> WaitFor(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -251,13 +272,19 @@ namespace Mag_ACClient.Core.Scripting
             if (!context.HasArgument(1) || !context.GetArgument(1).TryRead<LuaFunction>(out var function))
                 throw Bad(context, 1, "every", "a function");
 
-            var stop = script.StartTimer(TimeSpan.FromSeconds(seconds), function);
+            return Done(context.Return(Stopper(script.StartTimer(TimeSpan.FromSeconds(seconds), function))));
+        }
 
-            return Done(context.Return(new LuaFunction("stop", (inner, _) =>
+        /// <summary>
+        /// What a script calls to stop something it began.
+        /// </summary>
+        private static LuaFunction Stopper(Action stop)
+        {
+            return new LuaFunction("stop", (context, _) =>
             {
                 stop();
-                return Done(inner.Return());
-            })));
+                return Done(context.Return());
+            });
         }
 
         /// <summary>
@@ -811,16 +838,7 @@ namespace Mag_ACClient.Core.Scripting
         private async ValueTask<int> Give(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var timeout = Timeout(context, 2, "give", DefaultGiveTimeout);
-            var options = Options(context, 2, "give");
-            int? amount = null;
-
-            if (options != null && options["amount"].Type != LuaValueType.Nil)
-            {
-                if (!options["amount"].TryRead<double>(out var wanted) || !(wanted >= 1 && wanted <= int.MaxValue) || wanted != Math.Floor(wanted))
-                    throw Bad(context, 2, "give", "amount as a whole number from 1");
-
-                amount = (int)wanted;
-            }
+            var amount = Amount(context, 2, "give");
 
             if (!TryGetItem(context, 0, "give", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem))
                 return context.Return(false, problem);
@@ -912,10 +930,17 @@ namespace Mag_ACClient.Core.Scripting
             if (!client.Objects.TryGet(client.Container.OpenId, out var open))
                 return Done(context.Return(LuaValue.Nil));
 
-            var player = client.Objects.Player;
-            float? distance = player != null && player.Position.IsInWorld && open.Position.IsInWorld ? WorldGeometry.GetDistance(player.Position, open.Position) : null;
+            return Done(context.Return(ScriptValues.FromObject(open, DistanceTo(open))));
+        }
 
-            return Done(context.Return(ScriptValues.FromObject(open, distance)));
+        /// <summary>
+        /// How far an object is from the character, or null when one of them has no place in the world.
+        /// </summary>
+        private float? DistanceTo(KnownObject known)
+        {
+            var player = client.Objects.Player;
+
+            return player != null && player.Position.IsInWorld && known.Position.IsInWorld ? WorldGeometry.GetDistance(player.Position, known.Position) : null;
         }
 
         private ValueTask<int> ContainerItems(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -966,6 +991,129 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             return containers;
+        }
+
+        // ---------------------------------------------------------------- a vendor's shop
+
+        /// <summary>
+        /// vendor.open(object, options) opens a vendor's shop, and waits until what it sells is known.
+        /// By name, it is the nearest such vendor.
+        /// </summary>
+        private async ValueTask<int> VendorOpen(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "vendor.open", DefaultShopTimeout);
+
+            if (!TryGetItem(context, 0, "vendor.open", NearbyVendors, "no vendor nearby", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Shop.OpenAsync(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// vendor.current() is the vendor whose shop is open, with what the character can spend there, or nil.
+        /// </summary>
+        private ValueTask<int> VendorCurrent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (client.Shop.Profile is not VendorProfile profile || !client.Objects.TryGet(client.Shop.VendorId, out var open))
+                return Done(context.Return(LuaValue.Nil));
+
+            var table = ScriptValues.FromObject(open, DistanceTo(open));
+            table["money"] = client.Shop.Money;
+
+            if (profile.CurrencyClassId != 0)
+            {
+                table["currency"] = profile.CurrencyName ?? string.Empty;
+                table["currency_wcid"] = profile.CurrencyClassId;
+            }
+
+            return Done(context.Return(table));
+        }
+
+        private ValueTask<int> VendorItems(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(ScriptValues.FromObjects(client.Shop.Items, ScriptValues.FromShopItem)));
+        }
+
+        /// <summary>
+        /// vendor.price(item) is what the vendor would pay for something the character carries, or nil and why it wouldn't buy it.
+        /// </summary>
+        private ValueTask<int> VendorPrice(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetItem(context, 0, "vendor.price", () => ObjectSearch.GetCarried(client.Objects), "nothing the character carries", out var id, out var problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            if (!client.Objects.TryGet(id, out var item))
+                return Done(context.Return(LuaValue.Nil, "The client doesn't know of that object."));
+
+            var payment = client.Shop.GetPayment(item, out problem);
+            return Done(problem == null ? context.Return(payment) : context.Return(LuaValue.Nil, problem));
+        }
+
+        /// <summary>
+        /// vendor.buy(item, options) buys something from the vendor whose shop is open: one of it, or the options' amount.
+        /// </summary>
+        private async ValueTask<int> VendorBuy(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "vendor.buy", DefaultShopTimeout);
+            var amount = Amount(context, 1, "vendor.buy") ?? 1;
+
+            if (!TryGetItem(context, 0, "vendor.buy", ShopObjects, "nothing in the shop", out var id, out var problem))
+                return context.Return(false, client.Shop.VendorId == 0 ? "No shop is open" : problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Shop.BuyAsync(new[] { new ItemProfile(amount, id) }, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// vendor.sell(item, options) sells something the character carries to the vendor whose shop is open, or each thing in a list in one sale.
+        /// </summary>
+        private async ValueTask<int> VendorSell(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "vendor.sell", DefaultShopTimeout);
+            var ids = new List<uint>();
+
+            if (context.HasArgument(0) && context.GetArgument(0).TryRead<LuaTable>(out var list) && list["id"].Type == LuaValueType.Nil)
+            {
+                for (var i = 1; list[i].Type != LuaValueType.Nil; i++)
+                    ids.Add(ObjectId(list[i]) ?? throw Bad(context, 0, "vendor.sell", "an item, or a list of items"));
+            }
+            else if (TryGetItem(context, 0, "vendor.sell", () => ObjectSearch.GetCarried(client.Objects), "nothing the character carries", out var id, out var problem))
+                ids.Add(id);
+            else
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Shop.SellAsync(ids, token)).ConfigureAwait(false);
+        }
+
+        private ValueTask<int> VendorClose(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            client.Shop.Close();
+            return Done(context.Return(true));
+        }
+
+        private List<KnownObject> ShopObjects()
+        {
+            var things = new List<KnownObject>();
+
+            foreach (var item in client.Shop.Items)
+                things.Add(item.Object);
+
+            return things;
+        }
+
+        /// <summary>
+        /// The vendors around the character, nearest first.
+        /// </summary>
+        private List<KnownObject> NearbyVendors()
+        {
+            var vendors = new List<KnownObject>();
+
+            foreach (var entry in ObjectSearch.GetNearby(client.Objects))
+            {
+                if (ObjectClasses.Of(entry.Object) == ObjectClass.Vendor)
+                    vendors.Add(entry.Object);
+            }
+
+            return vendors;
         }
 
         // ---------------------------------------------------------------- moving about
@@ -1041,23 +1189,62 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// movement.go_to(object, options) takes the character to an object, straight at it, and waits until it is there or can't get there.
+        /// movement.go_to(object, options) takes the character to an object or a place, and waits until it is there or can't get there.
+        /// A place is a position as character.position() gives it, or the map's coordinates: a table with north and east, or "42.1N, 33.5E".
         /// </summary>
         private async ValueTask<int> MovementGoTo(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            var id = ObjectId(context, 0, "movement.go_to");
+            var isPlace = TryGetPlace(context, 0, "movement.go_to", out var place, out var isHeightKnown);
+            var id = isPlace ? 0 : ObjectId(context, 0, "movement.go_to");
             var options = Options(context, 1, "movement.go_to");
             var within = Within(context, options, "movement.go_to", DefaultGoToDistance);
             var finding = Finding(context, options, "movement.go_to");
-            var timeout = DefaultGoToTimeout;
+            var timeout = isPlace ? DefaultGoToPlaceTimeout : DefaultGoToTimeout;
 
             if (options != null && options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
                 throw Bad(context, 1, "movement.go_to", "timeout as a number of seconds");
 
             await script.PaceAsync().ConfigureAwait(false);
 
-            return Return(context, await script.WaitOutOfTurnAsync(token => client.Motion.GoToAsync(id, within, TimeSpan.FromSeconds(timeout), finding, token))
-                .ConfigureAwait(false));
+            return Return(context, await script.WaitOutOfTurnAsync(token => isPlace
+                ? client.Motion.GoToPlaceAsync(place, isHeightKnown, within, TimeSpan.FromSeconds(timeout), finding, token)
+                : client.Motion.GoToAsync(id, within, TimeSpan.FromSeconds(timeout), finding, token)).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Reads a place, or returns false for what may be an object.
+        /// </summary>
+        /// <param name="isHeightKnown">Whether it says how high it is. The map's coordinates don't.</param>
+        private static bool TryGetPlace(LuaFunctionExecutionContext context, int index, string function, out WorldPosition place, out bool isHeightKnown)
+        {
+            place = default;
+            isHeightKnown = false;
+
+            var value = context.HasArgument(index) ? context.GetArgument(index) : LuaValue.Nil;
+            double north;
+            double east;
+
+            if (value.TryRead<LuaTable>(out var table))
+            {
+                if (table["cell"].TryRead<double>(out var cell) && table["x"].TryRead<double>(out var x) && table["y"].TryRead<double>(out var y)
+                    && table["z"].TryRead<double>(out var z) && cell >= 1 && cell <= uint.MaxValue && double.IsFinite(x + y + z))
+                {
+                    place = new WorldPosition((uint)cell, new Vector3((float)x, (float)y, (float)z), Quaternion.Identity);
+                    isHeightKnown = true;
+                    return true;
+                }
+
+                if (!table["north"].TryRead(out north) || !table["east"].TryRead(out east))
+                    return false;
+            }
+            else if (value.Type != LuaValueType.String)
+                return false;
+            else if (!WorldGeometry.TryParseMapCoordinates(value.Read<string>(), out north, out east))
+                throw Bad(context, index, function, "an object, a position, or coordinates such as '42.1N, 33.5E'");
+
+            // Off the map it stays a place in no landblock, which can't be walked to.
+            WorldGeometry.TryGetPlace(north, east, out place);
+            return true;
         }
 
         /// <summary>
@@ -1125,6 +1312,9 @@ namespace Mag_ACClient.Core.Scripting
 
                 case PursuitOutcome.NoObject:
                     return context.Return(false, "the object isn't in the world around the character");
+
+                case PursuitOutcome.OutOfReach:
+                    return context.Return(false, "the place can't be walked to from here");
 
                 case PursuitOutcome.Blocked:
                     return context.Return(false, "something is in the way");
@@ -1494,19 +1684,37 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// The "amount" of a table of options: how many of something, or null without one.
+        /// </summary>
+        private static int? Amount(LuaFunctionExecutionContext context, int index, string function)
+        {
+            var options = Options(context, index, function);
+
+            if (options == null || options["amount"].Type == LuaValueType.Nil)
+                return null;
+
+            if (options["amount"].TryRead<double>(out var wanted) && wanted >= 1 && wanted <= int.MaxValue && wanted == Math.Floor(wanted))
+                return (int)wanted;
+
+            throw Bad(context, index, function, "amount as a whole number from 1");
+        }
+
+        /// <summary>
         /// An object as a script names it: by the table one of these functions returned for it, or by its ID.
         /// </summary>
         private static uint ObjectId(LuaFunctionExecutionContext context, int index, string function)
         {
             var value = context.HasArgument(index) ? context.GetArgument(index) : LuaValue.Nil;
 
+            return ObjectId(value) ?? throw Bad(context, index, function, "an object, or an object's ID");
+        }
+
+        private static uint? ObjectId(LuaValue value)
+        {
             if (value.TryRead<LuaTable>(out var table))
                 value = table["id"];
 
-            if (value.Type == LuaValueType.Number && value.TryRead<double>(out var id) && id >= 0 && id <= uint.MaxValue)
-                return (uint)id;
-
-            throw Bad(context, index, function, "an object, or an object's ID");
+            return value.Type == LuaValueType.Number && value.TryRead<double>(out var id) && id >= 0 && id <= uint.MaxValue ? (uint)id : null;
         }
 
         private static string EventName(LuaFunctionExecutionContext context, int index, string function)

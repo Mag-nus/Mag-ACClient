@@ -21,20 +21,14 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class GroundContainer
     {
-        // retail: gmExternalContainerUI::SetGroundObject has the range looked at once a second.
-        private static readonly TimeSpan rangeInterval = TimeSpan.FromSeconds(1);
-
         // How much later than its answer to the use the server may still list or close a container.
         // In the retail captures it lists before it answers in all but 1 of 150, and most of the rest come within this.
         // ACE answers at once, and closes a chest when its lid is half down.
         private static readonly TimeSpan afterAnswer = TimeSpan.FromSeconds(1);
 
-        // Without the dat files the client doesn't know how thick things are, which counts: this much is allowed for both, in meters.
-        private const float UnknownRadii = 2f;
-
         private readonly ClientSession session;
         private readonly ObjectTable objects;
-        private readonly CharacterWorld world;
+        private readonly ObjectRangeWatch range;
         private readonly TimeProvider timeProvider;
         private readonly Lock gate = new Lock();
 
@@ -43,8 +37,6 @@ namespace Mag_ACClient.Core
 
         // What the server has listed, or null until it does.
         private uint[] listed;
-
-        private ITimer rangeCheck;
 
         // For whoever waits for the container to open: set when it has, and everything listed has been described.
         private TaskCompletionSource<bool> opened;
@@ -60,14 +52,19 @@ namespace Mag_ACClient.Core
         {
             this.session = session;
             this.objects = objects;
-            this.world = world;
             this.timeProvider = timeProvider;
+            range = new ObjectRangeWatch(objects, world, timeProvider, OnOutOfReach);
         }
 
         /// <summary>
         /// Uses something: <see cref="ItemUse.UseAsync(uint, CancellationToken)"/>, which tells this of it in turn.
         /// </summary>
         internal Func<uint, CancellationToken, Task<UseResult>> Use { get; set; }
+
+        /// <summary>
+        /// Told when another container is the character's, or none is any more.
+        /// </summary>
+        internal Action Changed { get; set; }
 
         /// <summary>
         /// The container that is open, or 0.
@@ -172,7 +169,7 @@ namespace Mag_ACClient.Core
                 closed = waiting;
 
                 // It isn't closed a second time if the character walks away meanwhile: that would open it again.
-                StopRangeCheck();
+                range.Stop();
             }
 
             var result = await Use(containerId, cancellationToken).ConfigureAwait(false);
@@ -185,7 +182,7 @@ namespace Mag_ACClient.Core
                 if (listed == null || groundId != containerId)
                     return UseResult.Done;
 
-                StartRangeCheck();
+                range.Start(groundId);
             }
 
             return result.Succeeded ? UseResult.Refused("The server didn't close it") : result;
@@ -319,7 +316,7 @@ namespace Mag_ACClient.Core
                     return;
 
                 listed = ids;
-                StartRangeCheck();
+                range.Start(groundId);
             }
 
             CheckDescribed();
@@ -360,11 +357,13 @@ namespace Mag_ACClient.Core
                 left = groundId;
                 groundId = containerId;
                 listed = null;
-                StopRangeCheck();
+                range.Stop();
 
                 closed?.TrySetResult(true);
                 closed = null;
             }
+
+            Changed?.Invoke();
 
             if (left == 0)
                 return;
@@ -375,48 +374,14 @@ namespace Mag_ACClient.Core
                 session.SendAction(new GameActionNoLongerViewingContents(left));
         }
 
-        private void StartRangeCheck()
-        {
-            rangeCheck?.Dispose();
-            rangeCheck = timeProvider.CreateTimer(CheckRange, null, rangeInterval, rangeInterval);
-        }
-
-        private void StopRangeCheck()
-        {
-            rangeCheck?.Dispose();
-            rangeCheck = null;
-        }
-
         /// <summary>
         /// Closes the container when the character has gone out of reach of it.
-        /// retail: CPlayerSystem::CalculateObjectRangeChecks, gmExternalContainerUI::OnObjectRangeExit
+        /// retail: gmExternalContainerUI::OnObjectRangeExit
         /// </summary>
-        private void CheckRange(object state)
+        private void OnOutOfReach(uint containerId)
         {
-            uint containerId;
-
-            lock (gate)
-            {
-                if (rangeCheck == null)
-                    return;
-
-                containerId = groundId;
-            }
-
-            if (IsOutOfReach(containerId))
+            if (OpenId == containerId)
                 _ = CloseUnansweredAsync();
-        }
-
-        private bool IsOutOfReach(uint containerId)
-        {
-            var player = objects.Player;
-
-            if (player == null || !player.Position.IsInWorld || !objects.TryGet(containerId, out var container) || !container.Position.IsInWorld)
-                return false;
-
-            // retail: ACCWeenieObject::ObjectsInRange, which goes by the gap between the two and not by their middles.
-            var gap = world?.GetGapTo(containerId) ?? WorldGeometry.GetDistance(player.Position, container.Position) - UnknownRadii;
-            return gap > (container.Weenie.UseRadius ?? 0);
         }
 
         private async Task CloseUnansweredAsync()

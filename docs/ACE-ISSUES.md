@@ -127,6 +127,15 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Here:** nothing to fix. A script's `give` times out, and later item requests are declined as busy.
 - **Fix and ease:** easy: send `GameEventInventoryServerSaveFailed` for the deed when the house wasn't abandoned.
 
+## 26. Several of an unstackable thing cost more than the retail client says
+
+- **Status:** Candidate. ACE's side is confirmed, by reading its `origin/master` at `08cb94bf6` and by buying from a running server on 2026-12-24. What a retail server charged isn't known: in 368 captures no purchase tells the two apart.
+- **ACE:** `Vendor.BuyItems_ValidateTransaction` makes an object of each one bought and adds up `GetSellCost(item)`, which rounds every object's price up.
+- **Retail:** the client works out one price for all of them, `ceil(rate * value * number - 0.1)` (`VendorProfile::VendorSellPrice`, acclient.c:503757; `ShopSystem::SellPrice`, acclient.c:711157), shows its player that, and asks for the purchase when the character has as much.
+- **Impact:** up to a pyreal more for each one bought: three books worth 15 at a rate of 1.35 were 61 to the client, and the server took 63. A character with the exact money is refused, and ACE sends no text with that.
+- **Fix:** price each line of the purchase as a whole, by the item's value and the line's amount.
+- **Ease:** easy. `totalPrice` is also what `FinalizeBuyTransaction` takes from the character. Its other uses aren't checked.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

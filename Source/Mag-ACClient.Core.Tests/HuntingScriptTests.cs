@@ -6,10 +6,13 @@ using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Core.Tests.Helpers;
@@ -32,6 +35,10 @@ namespace Mag_ACClient.Core.Tests
         private const uint Kit = 0x80000070;
         private const uint Wand = 0x80000071;
         private const uint Sword = 0x80000072;
+        private const uint Shopkeeper = 0x70000060;
+        private const uint StockedKit = 0x80000090;
+        private const uint Gem = 0x80000062;
+        private const uint Shell = 0x80000063;
 
         private const ushort StrengthSelf = 2;
 
@@ -150,6 +157,117 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public async Task Hunt_SellsWhatItTook_AndRestocks_AndComesBack()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await EnterAsync(server, client);
+                await SetHealthAsync(server, client, 90);
+                await HaveMoneyAsync(server, client, 100);
+                await PutAVendorAsync(server, client);
+
+                var source = ReadScriptWithATrip("{ { name = 'Plain Healing Kit', keep = 4 } }").Replace("local SELL_AT = 20", "local SELL_AT = 2");
+                var log = new NamedLog();
+                var script = Start(client, log, source);
+                await WorldScript.WaitForAsync(() => log.Entries.Any(entry => entry.Contains("Script hunt.lua started")), "the script");
+                await Task.Delay(200);
+
+                // Something it has a name for, and two things worth taking.
+                await SendEventAsync(server, GameEventType.KillerNotification, writer => writer.WriteString16L("You killed Olthoi Soldier!"));
+                await server.SendAsync(Around(Corpse, "Corpse of Olthoi Soldier", 1.5f), GameMessageGroup.SmartboxQueue);
+                await ReceiveAsync(server, GameActionType.Use);
+                await server.SendAsync(TestMessages.ItemCreate(Rock, "Small Mana Stone", Corpse, value: 3000), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Gem, "Gem", Corpse, value: 2500, type: ItemType.Gem), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Shell, "Shell", Corpse, value: 2600), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ViewContents(Character, stamp++, Corpse, Rock, Gem, Shell));
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                foreach (var item in new[] { Rock, Gem, Shell })
+                {
+                    await ReceiveAsync(server, GameActionType.PutItemInContainer);
+                    await server.SendAsync(TestMessages.ItemPutInContainer(Character, stamp++, item, Character));
+                }
+
+                await ReceiveAsync(server, GameActionType.Use);
+                await SendEventAsync(server, GameEventType.CloseGroundContainer, writer => writer.Write(Corpse));
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                // Two things to sell are what a trip takes. The vendor buys gems and nothing else.
+                Assert.AreEqual("60000070", await ReceiveAsync(server, GameActionType.Use));
+                Assert.IsTrue(client.Motion.Position.Value.Frame.Origin.X > TestWorld.OnTheLand.X + 9, "It isn't at the vendor.");
+                await ShowShopAsync(server);
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                Assert.AreEqual("60000070" + "01000000" + "01000000" + "62000080", await ReceiveAsync(server, GameActionType.Sell));
+                await server.SendAsync(TestMessages.ItemRemoved(Gem));
+                await HaveMoneyAsync(server, client, 1350);
+                await ShowShopAsync(server);
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                // It has one kit and is to have four, and there is money for two.
+                Assert.AreEqual("60000070" + "01000000" + "02000000" + "90000080" + "00000000", await ReceiveAsync(server, GameActionType.Buy));
+                await ShowShopAsync(server);
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: back from the vendor"), "the character to come back");
+                Assert.IsTrue(client.Motion.Position.Value.Distance(new WorldPosition(TestWorld.Here, TestWorld.OnTheLand, Quaternion.Identity)) <= 3);
+                Assert.AreEqual(0u, client.Shop.VendorId);
+
+                Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
+                CollectionAssert.AreEqual(new[]
+                {
+                    "You killed Olthoi Soldier!",
+                    "took Small Mana Stone",
+                    "took Gem",
+                    "took Shell",
+                    "going to a vendor",
+                    "kept the Shell: That item cannot be sold here",
+                    "sold 1 thing for 1250",
+                    "bought 2 Plain Healing Kit",
+                    "back from the vendor",
+                }, Printed(log), string.Join("\n", log.Entries));
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task Hunt_GoesToTheVendor_WhenItHasNoneLeft()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await EnterAsync(server, client);
+                await SetHealthAsync(server, client, 90);
+                await PutAVendorAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, ReadScriptWithATrip("{ { name = 'Arrow', keep = 100 } }"));
+
+                // The server takes the character over on its way, as it does for a gesture. It sets off again.
+                await WorldScript.WaitForAsync(() => client.Motion.IsMoving, "the character to set off");
+                await server.SendAsync(RecordingSender.Write(new GameMessageMovementEvent(Character, 100, MovementSequence: 2, ServerControlSequence: 2, IsAutonomous: false,
+                    new MovementData { CurrentStyle = MotionStance.NonCombat, State = new InterpretedMotionState { CurrentStyle = MotionStance.NonCombat } })), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => !client.Motion.IsMoving, "the character to stand");
+
+                Assert.AreEqual("60000070", await ReceiveAsync(server, GameActionType.Use));
+                await ShowShopAsync(server);
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                // It comes back without any, and doesn't set off again at once.
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: back from the vendor"), "the character to come back");
+                Assert.IsTrue(log.Has("[script] Warning: the Shopkeeper doesn't sell Arrow"), string.Join("\n", log.Entries));
+                await Task.Delay(1500);
+                CollectionAssert.AreEqual(new[] { "going to a vendor", "back from the vendor" }, Printed(log), string.Join("\n", log.Entries));
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task AScript_SeesKillsVitalsAndEnchantments()
         {
             using (var server = new ScriptedServer())
@@ -250,6 +368,43 @@ namespace Mag_ACClient.Core.Tests
             }));
 
             await WorldScript.WaitForAsync(() => client.Character.Health?.Current == health, "the character's health");
+        }
+
+        private async Task HaveMoneyAsync(ScriptedServer server, GameClient client, int pyreals)
+        {
+            await server.SendAsync(TestMessages.PrivateUpdate((uint)GameMessageOpcode.PrivateUpdatePropertyInt, (byte)stamp, (uint)PropertyInt.CoinValue, writer => writer.Write(pyreals)));
+            await WorldScript.WaitForAsync(() => client.Character.GetInt(PropertyInt.CoinValue) == pyreals, "the character's money");
+        }
+
+        /// <summary>
+        /// A vendor stands 12 m to the east of the character. The way to it goes by a place 9.6 m to the east.
+        /// </summary>
+        private static async Task PutAVendorAsync(ScriptedServer server, GameClient client)
+        {
+            var vendor = TestWorld.Describe(Shopkeeper, "Shopkeeper", TestWorld.OnTheLand + Vector3.UnitX * 12, ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Vendor, instance: 1);
+
+            await server.SendAsync(RecordingSender.Write(vendor with { Weenie = vendor.Weenie with { UseRadius = 3, Usable = Usable.Remote } }), GameMessageGroup.SmartboxQueue);
+            await WorldScript.WaitForAsync(() => client.Objects.Contains(Shopkeeper), "the vendor");
+        }
+
+        private static string ReadScriptWithATrip(string buy)
+        {
+            return File.ReadAllText(FindScript())
+                .Replace("local MONSTERS = { \"*\" }", "local MONSTERS = {}")
+                .Replace("local VENDOR = nil", "local VENDOR = 'Shop*'")
+                .Replace("local WAY_TO_VENDOR = {}", "local WAY_TO_VENDOR = { '42.08N, 33.64E' }")
+                .Replace("local BUY = {}", "local BUY = " + buy);
+        }
+
+        /// <summary>
+        /// The vendor shows what it has: healing kits at 600 each. It pays half of what a gem is worth.
+        /// </summary>
+        private Task ShowShopAsync(ScriptedServer server)
+        {
+            var profile = new VendorProfile(ItemType.Gem, 0, 100000, DealsMagic: true, BuyPrice: 0.5f, SellPrice: 1.5f, 0, 0, string.Empty);
+            var kit = new WeenieDescription { Name = "Plain Healing Kit", ClassId = 1, IconId = 0x06000001, Type = ItemType.Misc, Value = 400 };
+
+            return server.SendAsync(RecordingSender.WriteEvent(Character, stamp++, new GameEventApproachVendor(Shopkeeper, profile, new[] { new ItemProfile(-1, StockedKit, kit) })));
         }
 
         private static byte[] Around(uint id, string name, float distance)

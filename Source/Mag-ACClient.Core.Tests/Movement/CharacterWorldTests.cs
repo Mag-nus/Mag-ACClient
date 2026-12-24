@@ -509,7 +509,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             var stood = motion.Position.Value;
             var sent = queue.Sent.Count;
             var going = motion.GoToAsync(Third, 0.5f, TimeSpan.FromSeconds(60), finding);
-            clock.Advance(6);
+            clock.Advance(10);
 
             Assert.AreEqual(PursuitOutcome.Blocked, Outcome(going));
             Assert.AreEqual(stood, motion.Position.Value);
@@ -527,14 +527,14 @@ namespace Mag_ACClient.Core.Tests.Movement
 
             Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 0.5f, follows: true, timeout: null, PathFinding.Walk, out var pursuit));
 
-            // A search that finds nothing takes 3 seconds here. The next begins 5 seconds after it, and the one after that 10 seconds later.
-            clock.Advance(7);
+            // A search that finds nothing takes 6 seconds here. The next begins 5 seconds after it, and the one after that 10 seconds later.
+            clock.Advance(10);
             Assert.AreEqual(1, pursuit.Searches);
 
             clock.Advance(3);
             Assert.AreEqual(2, pursuit.Searches);
 
-            clock.Advance(9);
+            clock.Advance(12);
             Assert.AreEqual(2, pursuit.Searches);
 
             clock.Advance(4);
@@ -726,6 +726,123 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void ThePlaceItIsSentTo_IsWhereTheCharacterGoes()
+        {
+            var going = motion.GoToPlaceAsync(At(96, 20), isHeightKnown: true, 1, TimeSpan.FromSeconds(30));
+            WaitFor(() => going.IsCompleted, seconds: 10);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(motion.Position.Value.Distance(At(96, 20)) <= 1);
+
+            // As near as can be is half a meter: a frame may take the character past anything less.
+            going = motion.GoToPlaceAsync(start, isHeightKnown: true, 0, TimeSpan.FromSeconds(30));
+            WaitFor(() => going.IsCompleted, seconds: 10);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(motion.Position.Value.Distance(start) <= 0.5f);
+
+            // A house is in between.
+            going = motion.GoToPlaceAsync(At(84, 45), isHeightKnown: true, 2, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 30);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+
+            going = motion.GoToPlaceAsync(start, isHeightKnown: true, 2, TimeSpan.FromSeconds(2));
+            clock.Advance(3);
+            Assert.AreEqual(PursuitOutcome.TimedOut, Outcome(going));
+            Assert.IsFalse(motion.IsMoving);
+        }
+
+        [TestMethod]
+        [DataRow(0x2581u, 30, DisplayName = "Over an edge that holds a frame's stride and not a longer one")]
+        [DataRow(0xE64Eu, 0, DisplayName = "From Hebian-to, along the edge of deep water")]
+        [DataRow(0xDA55u, 270, DisplayName = "From Shoushi, along a face too steep to climb")]
+        public void AFarPlaceOnTheMap_IsGoneToInLegs(uint landblock, int heading)
+        {
+            TeleportTo(landblock, 2);
+            var place = OnTheMapFrom(motion.Position.Value, units: 8, heading);
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(place, isHeightKnown: false, 2, 1200, PathFinding.Walk, out var pursuit));
+            TravelUntil(() => pursuit.Completion.IsCompleted, seconds: 600);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(pursuit.Completion));
+
+            var left = motion.Position.Value.GetOffset(place);
+            Assert.IsTrue(new Vector2(left.X, left.Y).Length() <= 2, $"{left} is left.");
+            Assert.IsFalse(motion.IsMoving);
+        }
+
+        [TestMethod]
+        public void APlaceBeyondTheSea_IsGivenUp()
+        {
+            TeleportTo(0x7D64, 2);
+            var place = OnTheMapFrom(motion.Position.Value, units: 8, heading: 180);
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(place, isHeightKnown: false, 2, 1200, PathFinding.Walk, out var pursuit));
+            TravelUntil(() => pursuit.Completion.IsCompleted, seconds: 600);
+
+            Assert.AreEqual(PursuitOutcome.Blocked, Outcome(pursuit.Completion));
+            Assert.IsFalse(motion.IsMoving);
+        }
+
+        [TestMethod]
+        public void InADungeon_APlaceBehindAWall_IsReachedOverTheFloorAbove()
+        {
+            EnterTheWorldAt(inTheDungeon);
+
+            var going = motion.GoToPlaceAsync(behindItsWall, isHeightKnown: true, 1.5f, TimeSpan.FromSeconds(120));
+            var highest = Highest(() => going.IsCompleted, seconds: 60);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(motion.Position.Value.Distance(behindItsWall) <= 1.5f);
+            Assert.IsTrue(highest > FloorAbove - 0.5f, $"It got as high as {highest}.");
+        }
+
+        [TestMethod]
+        public void APlaceThatCantBeWalkedTo_IsOutOfReach()
+        {
+            // A dungeon from outdoors, a place off the map, and none at all.
+            Assert.AreEqual(PursuitOutcome.OutOfReach, GoTo(inTheDungeon));
+            Assert.AreEqual(PursuitOutcome.OutOfReach, GoTo(new WorldPosition(0xFFFF0001, Vector3.One, Quaternion.Identity)));
+            Assert.AreEqual(PursuitOutcome.OutOfReach, GoTo(default));
+
+            // The land and another dungeon from a dungeon.
+            EnterTheWorldAt(inTheDungeon);
+            Assert.AreEqual(PursuitOutcome.OutOfReach, GoTo(start));
+            Assert.AreEqual(PursuitOutcome.OutOfReach, GoTo(new WorldPosition(0x01E50123, new Vector3(30, -40, 0), Quaternion.Identity)));
+            Assert.IsFalse(motion.IsMoving);
+        }
+
+        private PursuitOutcome GoTo(WorldPosition place)
+        {
+            return Outcome(motion.GoToPlaceAsync(place, isHeightKnown: true, 2, TimeSpan.FromSeconds(60)));
+        }
+
+        /// <summary>
+        /// The place so many units of the map's coordinates from another, in a direction.
+        /// </summary>
+        private static WorldPosition OnTheMapFrom(WorldPosition from, double units, int heading)
+        {
+            Assert.IsTrue(WorldGeometry.TryGetMapCoordinates(from, out var north, out var east));
+
+            var angle = heading * Math.PI / 180;
+            Assert.IsTrue(WorldGeometry.TryGetPlace(north + units * Math.Cos(angle), east + units * Math.Sin(angle), out var place));
+
+            return place;
+        }
+
+        /// <summary>
+        /// Lets time pass, and has the server confirm every second where the character is, as a server does.
+        /// Without that a character gets no further than 50 m from the last place that the server had it in.
+        /// </summary>
+        private void TravelUntil(Func<bool> isOver, int seconds)
+        {
+            for (var i = 0; i < seconds && !isOver(); i++)
+            {
+                clock.Advance(1);
+                Send(new GameMessageUpdatePosition(Character, motion.Position.Value, null, null, true, 1, PositionSequence: (ushort)(i + 3), TeleportSequence: 2, ForcePositionSequence: 1));
+            }
+        }
+
+        [TestMethod]
         public void ACreatureInBetween_HidesNothing()
         {
             // Somebody stands halfway to the object, which is 4 m away. Five are asked for.
@@ -891,6 +1008,46 @@ namespace Mag_ACClient.Core.Tests.Movement
 
             Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
             Assert.AreEqual(0, used.Count);
+        }
+
+        /// <summary>
+        /// Whether a walk from square to square goes through a doorway depends on where the squares lie, which is where the character stands.
+        /// Over the first squares of a search no way is found from any of these places.
+        /// </summary>
+        [TestMethod]
+        [DataRow(103.98f, 16.14f)]
+        [DataRow(107.99f, 13.51f)]
+        [DataRow(116.12f, 13.51f)]
+        [DataRow(122.99f, 19.97f)]
+        public void ADoorwayThatNoSquareLiesBefore_IsFound(float x, float y)
+        {
+            EnterTheWorldAt(At(x, y) with { Cell = 0xA9B40001u + (uint)(x / 24) * 8 + (uint)(y / 24) });
+
+            // Holtburg's barkeeper, where a retail server has them: three doorways in.
+            Create(Other, new WorldPosition(0xA9B40155, new Vector3(106.23f, 36.18f, 94.005f), Quaternion.Identity));
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 60);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(motion.Position.Value.IsIndoors);
+        }
+
+        /// <summary>
+        /// Holtburg's shopkeeper stands behind a counter. The server lets the shop be used from 5 m.
+        /// </summary>
+        [TestMethod]
+        public void SomebodyBehindACounter_IsReachedFromWhereTheServerLetsThemBeUsed()
+        {
+            Create(Other, new WorldPosition(0xA9B40141, new Vector3(139.23f, 18.33f, 94.005f), Quaternion.Identity));
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 60);
+            Assert.AreEqual(PursuitOutcome.Blocked, Outcome(going));
+
+            going = motion.GoToAsync(Other, 5, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 60);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
         }
 
         [TestMethod]

@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object and following one, wearing, using and giving items, looting, examining, melee attacks, casting spells, watching the character's health and enchantments, answering the server's questions, and accepting a trade. It can't yet shoot, sell to a vendor, or open a trade or offer items in one. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, wearing, using and giving items, looting, buying and selling, examining, melee attacks, casting spells, watching the character's health and enchantments, answering the server's questions, and accepting a trade. It can't yet shoot, or open a trade or offer items in one. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -87,7 +87,7 @@ end
 | `now()` | Seconds since the script started, with fractions |
 | `every(seconds, function)` | Calls the function again and again, each time that long after its last call ended. Returns a function that stops it |
 | `command_delay(seconds)` | Sets the least time between two things the script sends the server; without a number it returns it. It starts at 0.1 |
-| `on(event, handler)` | Calls `handler` with each event of that kind. `on(event, nil)` stops |
+| `on(event, handler)` | Calls `handler` with each event of that kind, along with the handlers already there. Returns a function that takes this one away. `on(event, nil)` takes them all away |
 | `wait_for(event, seconds)` | Waits for the next event of that kind and returns it, or `nil` when the time is up. Without `seconds` it waits as long as it takes |
 | `logout()` | Takes the character out of the world and ends the script. In the CLI the session ends; in the TUI it goes back to the characters |
 | `require(name)` | Loads `name.lua` from beside the script; `lib.common` is `lib/common.lua` |
@@ -102,7 +102,8 @@ end
 | `kill` | The character killed something. `text`: the server's line for it, which has the creature's name in it. `creature` and `creature_id`, when it was the one the character last attacked or cast on | — |
 | `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player | — |
 
-- A script with a `confirmation` handler gets every question first. One its handler returns nothing for goes on as if there were no handler: the CLI answers no, and the TUI asks the player.
+- **An event goes to its handlers one after another,** in the order they were set. So scripts loaded together with `require` can each listen to `chat`.
+- A script with a `confirmation` handler gets every question first. The first handler that returns something answers it, and the others still hear it. One that no handler returns anything for goes on as if there were no handler: the CLI answers no, and the TUI asks the player.
 - For `Fellowship` and `SwearAllegiance` the text is only the name of whoever asks.
 - **A `trade` event's `kind`:**
   - `opened`: a trade is open with `player`.
@@ -158,7 +159,7 @@ end
 - **Names are matched as Mag-Tools matches them:** the whole name, whatever its case. With `partial = true`, a name that has the text in it will do when no whole name matches.
 - **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
-- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `stack`, `value`, `burden`, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
+- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
 - Wherever a function takes an object, it takes the table or the ID. The `inventory` functions that act on an item also take its name or a pattern.
 
 **What the character carries**
@@ -208,6 +209,39 @@ end
 - A corpse appears a while after the `kill` event, so a script looks for it again for some seconds. `scripts/hunting/hunt.lua` does.
 - A chest that needs a key isn't unlocked. Hooks and a house's storage haven't been looked at.
 
+**Vendors**
+
+| Function | Does |
+|---|---|
+| `vendor.open(object, options)` | Opens a vendor's shop, and waits until what it sells is known: `vendor.open("Shopkeeper*")` |
+| `vendor.items()` | What it sells, each with `cost`, what one costs, and `amount` when it has only so many. Empty when no shop is open |
+| `vendor.buy(item, options)` | Buys one of something, or `{ amount = 5 }` of it: `vendor.buy("Healing Kit", { amount = 5 })` |
+| `vendor.price(item)` | What the vendor would pay for something the character carries, all of the stack, or `nil` and why it wouldn't buy it |
+| `vendor.sell(item, options)` | Sells something the character carries, or each thing in a list of items in one sale |
+| `vendor.current()` | The vendor whose shop is open, or `nil`. Its `money` is what the character can spend there. For a vendor that takes something else than pyreals, `currency` is that thing's name and `currency_wcid` its number |
+| `vendor.close()` | Closes the shop |
+
+```lua
+if vendor.open("Shopkeeper*") then
+    local things = {}
+    for _, item in ipairs(inventory.items()) do
+        if item.type == "Gem" and vendor.price(item) then table.insert(things, item) end
+    end
+    if #things > 0 then vendor.sell(things) end
+    vendor.close()
+end
+```
+
+- By name, `open` takes the nearest such vendor, `buy` the first match in the shop, and `sell` and `price` the first match the character carries. `options` may have `timeout`: 30 s if not given.
+- `open`, `buy` and `sell` return `true`, or `false` and why: the server's line (`"You are too encumbered to sell that!"`), what the retail client says when it won't ask the server (`"You don't have enough money"`), or `"timed out"`.
+- **What is sold is gone.** `sell` takes whatever the vendor buys, worn things too, and asks nothing.
+- **A sale can go through in part.** The server may take some of a list and not the rest. `sell` then returns `false` and the server's line.
+- A stack is sold whole. A pack has to be empty.
+- What was bought goes where the server puts it, and `inventory.items()` has it a moment after `buy` returns. So has `money` what a sale brought.
+- The main pack needs a free place for each thing bought, and one for any number of something that stacks, even when there is room in a side pack. That is the retail client's rule.
+- **One shop is open at a time.** It closes when the character walks away, and when it opens a corpse or a chest.
+- For a vendor out of reach the server walks the character over, in a straight line. From further off go there first, as near as the server asks for: `movement.go_to(who, { within = who.use_radius })`. For most that is 3 m. One behind a counter has more, because the character gets no nearer than some 2 m.
+
 **Giving**
 
 | Function | Does |
@@ -221,7 +255,7 @@ end
 - By name, the item is the first match the character carries, and the target the nearest creature or player that matches.
 - It is one item request like those of `inventory`: one at a time.
 - **To somebody out of reach the server walks the character over,** in a straight line, and gives up after 15 s with `"ActionCancelled"`. It opens no door. So go there first with `movement.go_to`, which does.
-- **Nothing is sent** while an attack is going on, for an item offered in a trade, or for what the retail client does another way: a vendor is sold to, and with the option `DragItemOnPlayerOpensSecureTrade` on, a player is offered a trade. Neither is done yet.
+- **Nothing is sent** while an attack is going on, for an item offered in a trade, or for what the retail client does another way: a vendor is sold to, with `vendor.sell`, and with the option `DragItemOnPlayerOpensSecureTrade` on, a player is offered a trade, which isn't done yet.
 
 **Using things**
 
@@ -271,7 +305,7 @@ end
 | `movement.turn_to(degrees)` | Turns the character to a heading, in degrees from north. It returns at once: `while movement.moving() do sleep(0.05) end` waits for the turn to end |
 | `movement.jump(power)` | Jumps, with a power from 0 to 1; 1 if not given. It leaves the ground after up to a second, as with the key held that long |
 | `movement.face(object)` | Turns the character to an object. It returns at once, as `turn_to` does |
-| `movement.go_to(object, options)` | Goes to an object and waits until the character is there. Returns `true`, or `false` and why |
+| `movement.go_to(object, options)` | Goes to an object, or to a place, and waits until the character is there. Returns `true`, or `false` and why |
 | `movement.follow(object, options)` | Sets the character off after an object, until `movement.stop`. It returns at once |
 | `movement.following()` | Whether the character still follows something |
 | `movement.moving()` | Whether it walks, runs, turns or steps aside |
@@ -290,8 +324,16 @@ end
     - `"sweep"`: every step is tried by sweeping the body in a straight line over the ground. It is quicker and is not how the body moves, so the walk then checks the way found, and looks for one itself when it can't follow it or the sweep found none. Indoors the sweep gets up no ramp, so there the walk does the looking.
     - `"straight"`: no way is looked for. The character goes straight at the object, and what is in the way holds it up.
   - Whether it runs or walks is `movement.run`'s to say.
+- **A place for `go_to`** is one of these:
+  - what `character.position()` returned, to come back to it later: `local camp = character.position()`, and then `movement.go_to(camp)`;
+  - the map's coordinates, as players write them or as numbers: `movement.go_to("42.1N, 33.6E")`, `movement.go_to({ north = 42.13, east = 33.62 })`. 0.1 is 24 m. They don't say how high the place is, so near on the map is there.
+- **To a place that is far off outdoors** the character goes in legs of 40 m, and looks for a way around things as it comes to them. The client has no map of roads, so it gets around a house or a pond, and not around a lake, a range of hills or a town's wall that is wider than a search covers (below). Then `go_to` returns `false, "something is in the way"`. Give it places to go by.
+  - `timeout` is 600 s for a place if not given: over 2 km for a character that runs slowly.
+  - Tried over the dat files' land, 144 trips of 1.9 km straight across country, from twelve places in twelve directions: 87 arrived, all of them from ten of the places. The others came to the sea, a range of hills or something else too wide. So for a trip that a script makes again and again, give it places to go by along a road, and try it once by hand.
+  - It doesn't fight, rest or heal on the way. A timer (`every`) still runs meanwhile.
 - **`go_to` returns `false` and why** when it doesn't get there:
   - `"the object isn't in the world around the character"`: the client doesn't know it, somebody holds it, or it went away.
+  - `"the place can't be walked to from here"`: it isn't on the map, or one of the two is in a dungeon and the other isn't in the same one.
   - `"something is in the way"`: no way around was found, or the character was still held up after 5 searches. With `path = "straight"`: it came no nearer for 3 s, which an object that runs faster does too.
   - `"timed out"`.
   - `"the server moved the character"`: it moved the character itself, as it does to use something out of reach, or it teleported it.
@@ -302,13 +344,12 @@ end
   - A door is used once. When the client can't use it then, because the character attacks or an item is being moved, it counts as one that didn't open.
   - A door that the character is sent to is walked up to and left as it is.
   - No way goes through a portal or over a jump.
-  - The ground is gone over in squares of a meter, as far as some 65 m to every side on open ground. A search that finds nothing takes 3 s.
+  - The ground is gone over in squares of a meter, as far as some 65 m to every side on open ground. When that finds no way it is done once more with the squares half a meter further on, because whether a walk from square to square goes through a doorway depends on where they lie. A search that finds nothing takes 6 s.
   - A character that is held up for 1.5 s on its way stands and looks again.
   - When `follow` finds no way, the character stands and looks again after 5 s, then 10 s, and so on up to a minute, for as long as the object stays where it is.
   - Indoors it is tried in one dungeon of the dat: to somebody 5.8 m away behind a wall the character went 53 m in 17 s, up a ramp, along the floor above and down into the next room.
 - **`follow` goes after the object whenever it is a meter further off than `within`,** and stands while it is near. Once it has been there, near is enough: what comes between the two then doesn't make it go. It ends when the character is told anything else to do with `movement.start`, `stop`, `turn_to`, `face` or `go_to`, when the object goes away, or when the server moves the character. `movement.following()` says whether it still does. Jumping and `movement.run` don't end it.
 - **A movement goes on after its script has ended,** a follow as much as a `movement.start`.
-- **To go to a place that isn't an object,** a script sets a heading, starts, watches `character.position()` and stops.
 - **A character that ran straight into something** stays where it is until it steps aside or turns, even when that thing is gone. The retail client's physics does the same.
 
 **Fighting**
@@ -354,11 +395,9 @@ end
 | `LogOutOnDeath.lua` | Logs the character out when it dies | |
 
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
-- A script has one handler for each event. The four macros each handle a different one, so they load together.
-- A script that handles `chat` itself keeps what `require` gives back for `AutoRecharge`, and passes each message on from its own handler: `recharger.heard(message)`.
-- `loadtest.lua` loads `AutoRecharge.lua` that way, as `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
+- `loadtest.lua` loads `AutoRecharge.lua` with `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
-**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. What to fight, take and cast is at the top of the file. It needs the dat files.
+**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for its worth and to buy what it is to have, and comes back. What to fight, take, cast, sell and buy is at the top of the file. It needs the dat files.
 
 **`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, and `stay-in-world.lua` keeps a character in the world for a load test.
 
@@ -378,7 +417,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt give[p] item to target` | `give(item, target)`, with `*` in a name for a partial match | Done |
 | `/mt cast[p] spell [on target]` | `cast(spell, target)`, with `*` in a name for a partial match | Done |
 | `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within 4 m |
-| `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | `trade.accept()` | Accepting a trade is done. The rest not yet |
+| `/mt vendor ...` | `vendor.open`, `vendor.buy`, `vendor.sell` and `vendor.close` | Done |
+| `/mt fellow ...`, `/mt trade ...` | `trade.accept()` | Accepting a trade is done. The rest not yet |
 | `/mt face`, `/mt jump`, `/mt movement` | `movement.turn_to(degrees)`, `movement.jump(power)`, `movement.start(direction)` and `movement.stop`. `movement.face`, `go_to` and `follow` are this client's own | Done. Tried against a server: `start`, `stop` by a cast, and `go_to` |
 | `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does with `inventory.move` |
 | `/mt send`, `/mt click x y`, `/mt get xy`, `/mt client minimize` | Keys, the mouse and the window | Not applicable: these clients have no window |
@@ -393,17 +433,18 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
 - **`Trade`**, in Core, keeps the character's trade from the server's events as the retail client does (`ClientTradeSystem`, `Trade`), because accepting a trade sends all of it back.
-- **`Motion.GoToAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
+- **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
+- **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
 - **`MaximumVitals`** and **`EnchantmentRules`**, in Core, work out the most health, stamina and mana, and which enchantments work (`CACQualities::InqAttribute2nd`, `CEnchantmentRegistry`). The server sends neither.
 - **`Inventory.GiveAsync`**, in Core, gives an item (`ItemHolder::AttemptPlaceIn3D`, `ACCWeenieObject::UIAttemptGive`).
 - **Memory:** 1,000 states, each with the libraries open and a small script run, took 18.2 MB of managed memory: about 19 KB each.
 
 **Checked:**
 
-- **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions or leave them, hear of a trade and accept it, hear of a death, find and move things, fail with the right file and line, and stop wherever they are.
+- **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions or leave them, hear of a trade and accept it, hear of a death, have several handlers for one event, find and move things, fail with the right file and line, and stop wherever they are.
 - **Trading against retail captures:** `RetailTradeTests` sends a client every trade event of a capture, and has it accept wherever the capture's player did. Over 89 captures, 30 of them with a trade: all 5,794 events read, each as long as its kind is, and all 57 acceptances are byte for byte what the retail client sent. Three more are the retail trade window's notice that its lists are out of step with the trade, which this client never sends. No capture has an item taken back out of a trade (`RemoveFromTrade`): that one is read as the decompilation has it. The low-mana and mana-stone lines are server text in the captures, and the craft question is worded as `AutoPercentConfirmation.lua` expects.
 - **The macros, against the scripted server:** `MacroScriptTests` runs each file in `scripts/macros/` as it is, with shorter waits written over the file's own. The craft question answered only at 100 percent; the logout on death; a trade accepted after a listed player, and not after a second acceptance at once, the character's own, an unlisted player's or an unknown one's; a recharge that examines the stones, uses the one with mana, later uses a charge, uses an infinite stone before anything else, and gives up; and the four loaded together by `require`. It also runs `scripts/loadtest.lua` as it is, with shorter waits: setting up uses nothing, and the stone is used when the server warns, with `LOG_WHAT_IS_HEARD` on and off.
 - **Giving and casting against an ACE server, 2026-12-24,** two accounts, one at a time, in the training academy:
@@ -418,17 +459,25 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Chests:** opened in 0.15 s from beside them. One was closed by the client when the character walked off. A potion from a second chest went on the stack from the first; taking one took 0.75 s.
   - **Times and maximums:** a new spell had an hour left there, and ran down. Health at rest was the client's maximum, for two characters.
   - **A script started the moment another was stopped in the middle of looting** got `"YoureTooBusy"` until the server had finished that.
+- **Vendors, long ways and the trip against an ACE server, 2026-12-24,** one account, Holtburg:
+  - **Buying and selling:** six vendors opened, 13 things bought and 27 sold. The money was right to the pyreal but for one thing: ACE rounds the price of each of several things up, so three books at 21 cost 63 where the client works out 61 ([ACE-ISSUES.md](ACE-ISSUES.md), 26). It refused to buy back water that it had sold: "The Flasks of Water is unsellable."
+  - **A place:** 1 km across country and back in under 100 s each way, from inside a house and into it again.
+  - **`hunt.lua`, with only its settings changed:** ten kills, 35 things taken, 1 km to the shopkeeper, 22 things sold for 30,694, the 12 that this vendor doesn't buy kept, one bought, and back to the hunt.
+  - **What it showed was wrong, and is put right:** doorways that a search missed from some spots, and 1.5 m being nearer than a counter lets anybody come. Nine visits to those vendors after that all came off.
+  - **Not tried there:** a sale taken in part, and a vendor with a currency of its own.
 - **Not run against a server:** trading, the `death` and `trade` events, a locked chest, a corpse the character may not loot, and the macros. Two characters trading, a tinker and a death on ACE are still to try.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **Giving and casting, against the scripted server:** `GiveTests` and `SpellcastingTests` have a script give a stack, part of one and a single item, and cast on itself, on a creature, on an item and without a target, and compare what is sent byte for byte. They have each refusal, the server's reasons as retail servers sent them and as ACE does, a second cast refused as too busy while the first goes on, and a walking character that stops first.
 - **Casts against retail captures:** the client was asked about each of 124,350 casts in 339 captures. It would send 124,129 as retail did, on the same target. It would decline 175 of a spell the character didn't know, which the server refused too, and 46 on something the server had taken away up to 17 ms before. `RetailCastTests` does the same for three captures, or for a folder. Every caster in them had a focus or the augmentation, so **the components of a character without one are by the decompilation only.**
 - **Gives against retail captures:** 2,578 gives in 169 captures all pass the client's checks but two, in which the player gave an NPC the character itself. All but two offered the whole stack.
-- **Looting and hunting, against the scripted server:** `ContainerTests` has a script open a corpse, take a stack and a sword, and close it, and has the ways a container isn't opened, closes or is left. `HuntingScriptTests` runs `hunt.lua` as it is, from its first spell through a fight and a healing kit to a looted corpse and its death.
+- **Looting and hunting, against the scripted server:** `ContainerTests` has a script open a corpse, take a stack and a sword, and close it, and has the ways a container isn't opened, closes or is left. `HuntingScriptTests` runs `hunt.lua` as it is, from its first spell through a fight and a healing kit to a looted corpse and its death, and on a trip to a vendor and back.
+- **Buying and selling, against the scripted server:** `ShopTests` has a script open a shop, buy, and sell two things at once, and compares what is sent byte for byte. It has the refusals, the server's answers in either order, a sale taken in part, a vendor's own currency, and the ways a shop closes.
+- **Buying and selling against retail captures:** 627 purchases and 234 sales in 488 captures are rebuilt byte for byte. All 749 whose price can be checked cost or paid what the client works out. The server refused 19, all or in part. The client wouldn't have asked for four, of things that the vendor doesn't buy, and the server took none of those things. `RetailShopTests` does the same for one capture, or for a folder.
 - **Against 197 retail captures:**
   - **The maximum vitals:** 5,485 times a vital came to rest exactly on the client's number. It went over it 146 times: 127 within 10 s of an enchantment changing, and 19 in one capture, by 3 points, unexplained.
   - **Where a pick-up goes:** of 208 that retail put on a stack, the client finds one for 207, the same one for 197. Of 2,689 put in a pack, it chooses the same one for 2,146. The rest went to a side pack that the player had chosen.
-- **Moving, against the scripted server:** a script runs, turns and jumps its character on the land of the dat files, turns it to somebody, takes it there and has it follow, each way of `path`, and a client without the files says why it can't. `Core.Tests/Movement` compares the movement itself with the retail client's, from captures, and has the ways a `go_to` ends and the ways around: past somebody, around a house, and to an object that others stand around.
+- **Moving, against the scripted server:** a script runs, turns and jumps its character on the land of the dat files, turns it to somebody, takes it there and has it follow, to a place by its position and by the map's coordinates, each way of `path`, and a client without the files says why it can't. `Core.Tests/Movement` compares the movement itself with the retail client's, from captures, and has the ways a `go_to` ends and the ways around: past somebody, around a house, and to an object that others stand around.
 - **In the CLI:** a session's script starts in the world and again after a drop; `logout()` ends the session; `/script` and `/scripts`; a question nobody answers, or that a script leaves, is answered no; the exit code.
 - **In the TUI:** the command line's script, a question answered without a box, one the script leaves put to the player, and `/script` typed.
 - **`loadtest.lua` against an ACE server, 2026-12-01**, one account, runs of four to seven minutes:
@@ -443,12 +492,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 **Not done:**
 
 - **A try of `follow`, jumping and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
-- Going to a place that isn't an object. Ways through portals. Unlocking a door.
-- What is marked "not yet" above: vendors, fellowships, and the rest of trading: opening a trade, offering items, declining.
+- Selling part of a stack: the retail client splits it first. Listing what is in a pack that is sold: its player may drop a full one on the shop.
+- Ways through portals, and a way planned over the whole map. Unlocking a door.
+- What is marked "not yet" above: fellowships, and the rest of trading: opening a trade, offering items, declining.
 - Missile attacks. The spells that a wand or another item casts when it is used.
 - A list of the spells the character knows, and a spell's name from its number.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
-- More than one handler for an event, so that scripts loaded together can each hear `chat`.
 - Equipping jewelry, shields, ammunition and stacks; the retail client's "Cannot hold while in combat" refusal.
 - An event for a blow struck. A script has the count, from `combat.attack`.
 - Attributes and skills with the enchantments on them.

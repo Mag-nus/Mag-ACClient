@@ -96,7 +96,7 @@ namespace Mag_ACClient.Core
             if (player == null)
                 return EquipResult.Declined("The character isn't in the world yet.");
 
-            if (item.WielderId != player.Id && IsCarried(item, player.Id))
+            if (item.WielderId != player.Id && PackRules.IsCarried(objects, item, player.Id))
                 return EquipResult.Declined($"The {item.Name} is in the character's packs already.");
 
             var problem = PackRules.WhyNotPlaced(item, player.Id);
@@ -136,7 +136,7 @@ namespace Mag_ACClient.Core
 
             for (var round = 0; ; round++)
             {
-                if (!objects.TryGet(itemId, out var item) || !IsCarried(item, playerId))
+                if (!objects.TryGet(itemId, out var item) || !PackRules.IsCarried(objects, item, playerId))
                     return EquipResult.Declined("The character doesn't carry that.");
 
                 if (item.WielderId == playerId)
@@ -233,17 +233,6 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Whether the character has the item on it: in its pack or a side pack, or worn.
-        /// </summary>
-        private bool IsCarried(KnownObject item, uint playerId)
-        {
-            if (item.ContainerId == playerId || item.WielderId == playerId)
-                return true;
-
-            return item.ContainerId != 0 && objects.TryGet(item.ContainerId, out var pack) && pack.ContainerId == playerId;
-        }
-
-        /// <summary>
         /// Drops an item on the ground.
         /// retail: ACCWeenieObject::UIAttemptPutIn3D
         /// </summary>
@@ -273,7 +262,7 @@ namespace Mag_ACClient.Core
             if (targetId == playerId)
                 return EquipResult.Declined($"The retail client puts the {item.Name} in the main pack when it is given to the character itself: move it there instead.");
 
-            if (!IsCarried(item, playerId))
+            if (!PackRules.IsCarried(objects, item, playerId))
                 return EquipResult.Declined($"You must first pick up the {item.Name}");
 
             if (Array.IndexOf(trade.GetOwnItems(), itemId) >= 0)
@@ -300,7 +289,7 @@ namespace Mag_ACClient.Core
         private string WhyNotGivenTo(KnownObject item, KnownObject target)
         {
             if ((target.Weenie.ObjectFlags & ObjectDescriptionFlag.Vendor) != 0)
-                return $"The retail client sells the {item.Name} when it is given to a vendor, which this client doesn't do yet.";
+                return $"The retail client sells the {item.Name} when it is given to a vendor: sell it there instead.";
 
             if ((target.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 && character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
                 return $"The retail client offers the {item.Name} in a trade while the option DragItemOnPlayerOpensSecureTrade is on, which this client doesn't do yet.";
@@ -339,6 +328,8 @@ namespace Mag_ACClient.Core
                         Complete(move.ItemId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
                     else if (message.TryReadEvent(out GameEventInventoryServerSaveFailed failed))
                         Fail(failed.Error);
+                    else if (message.EventType() == GameEventType.ApproachVendor)
+                        Complete(message.FirstEventField(), new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
                     else if (message.TryReadEvent(out GameEventWeenieError reported))
                         Note(reported.Error);
                     else if (message.TryReadEvent(out GameEventWeenieErrorWithString reportedWithText))
@@ -346,6 +337,20 @@ namespace Mag_ACClient.Core
 
                     break;
             }
+        }
+
+        /// <summary>
+        /// Counts a purchase or a sale as the one request there can be. The server answers it with what the vendor now has, or refuses it as it
+        /// refuses to move an item.
+        /// retail: ACCWeenieObject::RecordRequest with the vendor and IR_SHOP_EVENT, gmVendorUI::OpenVendor
+        /// </summary>
+        /// <param name="answer">Done when the server has answered.</param>
+        /// <returns>False when another request is waiting for its answer.</returns>
+        internal bool TryBeginShopRequest(uint vendorId, out Task<InventoryResult> answer)
+        {
+            var request = TryBegin(vendorId);
+            answer = request?.Task;
+            return request != null;
         }
 
         /// <summary>
@@ -384,17 +389,9 @@ namespace Mag_ACClient.Core
 
         private Task<InventoryResult> RequestAsync<T>(uint itemId, in T action) where T : IGameAction<T>
         {
-            TaskCompletionSource<InventoryResult> request;
-
-            lock (gate)
-            {
-                if (pending != null)
-                    return Task.FromResult(new InventoryResult(InventoryOutcome.Busy, WeenieError.None));
-
-                request = pending = new TaskCompletionSource<InventoryResult>(async);
-                pendingItem = itemId;
-                reportedError = WeenieError.None;
-            }
+            var request = TryBegin(itemId);
+            if (request == null)
+                return Task.FromResult(new InventoryResult(InventoryOutcome.Busy, WeenieError.None));
 
             try
             {
@@ -407,6 +404,23 @@ namespace Mag_ACClient.Core
             }
 
             return request.Task;
+        }
+
+        /// <summary>
+        /// Begins a request, or returns null when one is waiting for its answer.
+        /// </summary>
+        private TaskCompletionSource<InventoryResult> TryBegin(uint objectId)
+        {
+            lock (gate)
+            {
+                if (pending != null)
+                    return null;
+
+                pending = new TaskCompletionSource<InventoryResult>(async);
+                pendingItem = objectId;
+                reportedError = WeenieError.None;
+                return pending;
+            }
         }
 
         private void Complete(uint itemId, InventoryResult result)

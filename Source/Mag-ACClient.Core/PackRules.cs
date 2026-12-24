@@ -75,21 +75,39 @@ namespace Mag_ACClient.Core
                 if (pack.Id != player.Id && (pack.Weenie.ObjectFlags & ObjectDescriptionFlag.Openable) == 0)
                     continue;
 
-                // The packs in a pack are counted apart from the rest.
-                var capacity = (item.IsContainer ? pack.Weenie.ContainersCapacity : pack.Weenie.ItemsCapacity) ?? 0;
-                var held = 0;
-
-                foreach (var other in objects.GetContents(pack.Id))
-                {
-                    if (other.IsContainer == item.IsContainer)
-                        held++;
-                }
-
-                if (held < capacity)
+                if (GetFreeSlots(objects, pack, item.IsContainer) > 0)
                     return pack;
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// How many more things a pack can hold. The packs in a pack are counted apart from the rest.
+        /// retail: ACCWeenieObject::GetNumContainedItems, ACCWeenieObject::GetNumContainedContainers
+        /// </summary>
+        public static int GetFreeSlots(ObjectTable objects, KnownObject pack, bool forContainers)
+        {
+            var free = (int)((forContainers ? pack.Weenie.ContainersCapacity : pack.Weenie.ItemsCapacity) ?? 0);
+
+            foreach (var held in objects.GetContents(pack.Id))
+            {
+                if (held.IsContainer == forContainers)
+                    free--;
+            }
+
+            return Math.Max(0, free);
+        }
+
+        /// <summary>
+        /// Whether the character has an item on it: in its pack or a side pack, or worn.
+        /// </summary>
+        public static bool IsCarried(ObjectTable objects, KnownObject item, uint playerId)
+        {
+            if (item.ContainerId == playerId || item.WielderId == playerId)
+                return true;
+
+            return item.ContainerId != 0 && objects.TryGet(item.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
         private static List<KnownObject> GetPacks(ObjectTable objects, KnownObject player)

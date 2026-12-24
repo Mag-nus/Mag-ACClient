@@ -215,7 +215,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 | `CharacterList` | Which character | The one `--character`, `--character-index` or the accounts file names; without one, the session ends with an error | `CharacterEnterWorldRequest` |
 | `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes or no | No, and the log says so | `ConfirmationResponse` |
 | `CharacterError`, `PopupString` | None; it is logged | — | — |
-| Trade, vendor, books | Later | — | — |
+| Trade, books | Later | — | — |
 
 ## Scripting
 
@@ -284,9 +284,9 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 
 1. **Done.** Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
 2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with a hundred sessions against an ACE server.
-3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#mag-tools-commands): use, give, cast, missile attacks, trade.
-4. Movement, for scripts. **Done.** Of it `go_to` has been tried against a server, with a door on the way.
-5. Remaining slash commands, then trade and vendors.
+3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#mag-tools-commands): missile attacks, fellowships, opening a trade.
+4. Movement, for scripts. **Done.** Of it `go_to` has been tried against a server, through doors and over 1 km.
+5. Remaining slash commands, then trade. Vendors are done, for scripts.
 
 **Checked in milestones 1 and 2:**
 

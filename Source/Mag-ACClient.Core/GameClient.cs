@@ -76,6 +76,10 @@ namespace Mag_ACClient.Core
             Container = new GroundContainer(Session, Objects, world, this.timeProvider);
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, this.timeProvider);
             Container.Use = ItemUse.UseAsync;
+            Shop = new Shop(Objects, Character, Inventory, ItemUse, world, this.timeProvider);
+
+            // retail: ClientUISystem::SetGroundObject
+            Container.Changed = () => Shop.Close();
             Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells);
 
             if (world != null)
@@ -119,6 +123,11 @@ namespace Mag_ACClient.Core
         /// The container in the world that the character has open.
         /// </summary>
         public GroundContainer Container { get; }
+
+        /// <summary>
+        /// The vendor's shop that the character has open.
+        /// </summary>
+        public Shop Shop { get; }
 
         /// <summary>
         /// The character's combat mode and its attacks.
@@ -237,6 +246,7 @@ namespace Mag_ACClient.Core
                 CharacterChoice.DescribePlaces(characters.Characters));
 
             Container.LeaveWorld();
+            Shop.Close();
 
             // What the client knew of the world was about that world session.
             Objects.Reset(0);
@@ -280,8 +290,11 @@ namespace Mag_ACClient.Core
             Objects.Process(message, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
             Character.Process(message);
             Chat.Process(message);
-            Inventory.Process(message);
             Container.Process(message);
+            Shop.Process(message);
+
+            // After the shop: whoever waits for a purchase finds the shop as it is after it.
+            Inventory.Process(message);
             Combat.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
@@ -354,6 +367,7 @@ namespace Mag_ACClient.Core
         {
             Inventory.Reset();
             Container.Reset();
+            Shop.Reset();
             Combat.Reset();
             ItemUse.Reset();
             Trade.Reset();
