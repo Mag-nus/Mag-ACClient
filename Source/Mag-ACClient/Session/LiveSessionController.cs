@@ -85,7 +85,6 @@ namespace Mag_ACClient
         private uint lastSelectedCharacterId;
         private string lastPregamePopupString;
         private double lastLoginProgressSeconds;
-        private uint drainedOpcode;
         private ClientPhysics clientPhysics;
         private uint lastHoveredWorldObjectId;
         private string enteringCharacterName;

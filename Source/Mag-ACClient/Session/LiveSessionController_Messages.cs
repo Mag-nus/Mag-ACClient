@@ -17,6 +17,7 @@ using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Mods;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
+using Microsoft.Extensions.Logging;
 
 namespace Mag_ACClient
 {
@@ -843,5 +844,31 @@ namespace Mag_ACClient
 
         private void AddFellowshipChat(string text) =>
             hud?.AddChatMessage(text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+
+        private uint drainedOpcode;
+
+        private void DrainPregameMessages(GameWindowContext ctx) => Drain(ctx, ReadPregameMessages);
+
+        private void DrainInboundMessages(GameWindowContext ctx) => Drain(ctx, ReadInboundMessages);
+
+        // A message that fails is logged and passed over, so that one bad message from the server cannot end the client.
+        private void Drain(GameWindowContext ctx, Action<GameWindowContext> read)
+        {
+            var startPhase = phase;
+            while (true)
+            {
+                try
+                {
+                    read(ctx);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    log.LogError(ex, "Message 0x{Opcode:X4} from the server was not handled", drainedOpcode);
+                    if (client == null || phase != startPhase)
+                        return;
+                }
+            }
+        }
     }
 }

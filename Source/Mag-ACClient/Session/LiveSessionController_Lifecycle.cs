@@ -387,30 +387,6 @@ namespace Mag_ACClient
             pregame?.ShowDialog("Character Error", error);
         }
 
-        private void DrainPregameMessages(GameWindowContext ctx) => Drain(ctx, ReadPregameMessages);
-
-        private void DrainInboundMessages(GameWindowContext ctx) => Drain(ctx, ReadInboundMessages);
-
-        // A message that fails is logged and passed over, so that one bad message from the server cannot end the client.
-        private void Drain(GameWindowContext ctx, Action<GameWindowContext> read)
-        {
-            var startPhase = phase;
-            while (true)
-            {
-                try
-                {
-                    read(ctx);
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    log.LogError(ex, "Message 0x{Opcode:X4} from the server was not handled", drainedOpcode);
-                    if (client == null || phase != startPhase)
-                        return;
-                }
-            }
-        }
-
         private void ReadPregameMessages(GameWindowContext ctx)
         {
             while (client != null && client.Messages.TryRead(out var msg))
