@@ -107,6 +107,11 @@ namespace Mag_ACClient.Core.Movement
         private WalkProbe walk;
         private SweepProbe sweep;
 
+        // Where the two were when it was last asked whether the character is at the object, and the answer. It is asked again when one has moved.
+        private WorldPosition askedFrom;
+        private WorldPosition askedOf;
+        private bool wasThere;
+
         /// <param name="within">How near the object the character is to come, in meters from the one's middle to the other's.</param>
         /// <param name="follows">Whether it goes on after the character has come near, for as long as the object is there.</param>
         /// <param name="deadline">The time of the world by which the character has to be there, or null for no limit.</param>
@@ -154,9 +159,8 @@ namespace Mag_ACClient.Core.Movement
             var place = player.Position;
             var goal = target.Position;
             var distance = place.Distance(goal);
-            var gap = WorldPosition.CylinderDistance(player.GetRadius(), player.GetHeight(), place, target.GetRadius(), target.GetHeight(), goal);
 
-            if (distance <= within || gap <= Touching)
+            if (IsThereNow(player, target))
             {
                 LetGo(commands);
                 isNear = true;
@@ -324,8 +328,46 @@ namespace Mag_ACClient.Core.Movement
             var line = from.To(target.Position);
             var length = line.Length();
             var near = Near(player, target);
+            var end = from;
 
-            return length <= near || walk.TryWalk(from, line * ((length - near) / length), out _);
+            if (length > near && !walk.TryWalk(from, line * ((length - near) / length), out end))
+                return false;
+
+            // Near enough on the map, the object may still be on another floor or behind a wall.
+            return IsThere(end.Position, end.Cell, player, target);
+        }
+
+        /// <summary>
+        /// Whether the character is at the object where it now stands.
+        /// </summary>
+        private bool IsThereNow(PhysicsObj player, PhysicsObj target)
+        {
+            var place = player.Position;
+            var goal = target.Position;
+
+            if (place != askedFrom || goal != askedOf)
+            {
+                askedFrom = place;
+                askedOf = goal;
+                wasThere = IsThere(place, player.CurCell, player, target);
+            }
+
+            return wasThere;
+        }
+
+        /// <summary>
+        /// Whether the character would be at the object if it stood at a place: the two touch, or it is as near as was asked for and nothing
+        /// but creatures is in between.
+        /// A distance alone would have the character there with a wall between the two, or on the floor below the object.
+        /// </summary>
+        private bool IsThere(in WorldPosition place, ObjCell cell, PhysicsObj player, PhysicsObj target)
+        {
+            var goal = target.Position;
+
+            if (WorldPosition.CylinderDistance(player.GetRadius(), player.GetHeight(), place, target.GetRadius(), target.GetHeight(), goal) <= Touching)
+                return true;
+
+            return place.Distance(goal) <= within && (walk ??= new WalkProbe(player)).Sees(place, cell, target);
         }
 
         /// <summary>
@@ -370,10 +412,7 @@ namespace Mag_ACClient.Core.Movement
                 searchSweeps = sweeps;
                 searches++;
 
-                if (searchSweeps)
-                    search = new PathSearch(sweep ??= new SweepProbe(player), from, target.Position, Near(player, target));
-                else
-                    search = new PathSearch(walk, from, target.Position, Near(player, target));
+                search = SearchWith(searchSweeps ? sweep ??= new SweepProbe(player) : walk, from, player, target);
             }
 
             var found = search.Advance(MetersAFrame);
@@ -383,13 +422,14 @@ namespace Mag_ACClient.Core.Movement
             var done = search;
             search = null;
 
-            // The body's own walk has the last word on what a sweep found. When it can't follow that, it searches itself, from now on.
-            if (found == true && searchSweeps && !CanWalk(done))
+            // The body's own walk has the last word on a sweep's search.
+            // When the sweep found no way, or one that the walk can't follow, the walk searches itself, from now on.
+            if (searchSweeps && (found == false || !CanWalk(done)))
             {
                 sweeps = false;
                 searchSweeps = false;
                 searches++;
-                search = new PathSearch(walk, done.Start, done.Goal, done.Near);
+                search = SearchWith(walk, done.Start, player, target);
 
                 return null;
             }
@@ -434,11 +474,20 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
-        /// How near the object a way has to lead, on the map, for the character to be there.
+        /// How near the object a walk is tried and a way is looked for, on the map.
+        /// It is the distance asked for as it shows on the map of the steepest ground a body can stand on, so that the character is within
+        /// that distance there whatever the slope, and no nearer than two that touch.
         /// </summary>
         private float Near(PhysicsObj player, PhysicsObj target)
         {
-            return Math.Max(0, Math.Max(within, player.GetRadius() + target.GetRadius() + (float)Touching) - PlaceReached / 2);
+            var near = Math.Max(within * PhysicsGlobals.FloorZ, player.GetRadius() + target.GetRadius() + (float)Touching);
+
+            return Math.Max(0, near - PlaceReached / 2);
+        }
+
+        private PathSearch SearchWith(PathProbe probe, in Footing from, PhysicsObj player, PhysicsObj target)
+        {
+            return new PathSearch(probe, from, target.Position, Near(player, target), place => IsThere(place.Position, place.Cell, player, target));
         }
 
         private bool HasReached(in WorldPosition place, in WorldPosition reached)

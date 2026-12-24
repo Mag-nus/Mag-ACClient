@@ -40,6 +40,14 @@ namespace Mag_ACClient.Core.Tests.Movement
 
         private static readonly WorldPosition start = new WorldPosition(Holtburg, new Vector3(84, 7.1f, 94.005f), Quaternion.Identity);
 
+        // A dungeon of two floors. A ramp goes up from its first room, and the room behind that one's wall is reached over the floor above.
+        private const float FloorAbove = -24;
+        private static readonly WorldPosition inTheDungeon = new WorldPosition(0x00150100, new Vector3(14, -11, -29.995f), Quaternion.Identity);
+        private static readonly WorldPosition behindItsWall = new WorldPosition(0x00150102, new Vector3(19, -14, -29.995f), Quaternion.Identity);
+        private static readonly WorldPosition besideTheRamp = new WorldPosition(0x00150100, new Vector3(9, -10, -29.995f), Quaternion.Identity);
+        private static readonly WorldPosition beforeTheRamp = new WorldPosition(0x00150100, new Vector3(14, -9, -29.995f), Quaternion.Identity);
+        private static readonly WorldPosition onTheRamp = new WorldPosition(0x00150100, new Vector3(9.03f, -9, -26.89f), Quaternion.Identity);
+
         private readonly ManualTimeProvider clock = new ManualTimeProvider();
         private readonly RecordingQueue queue = new RecordingQueue(new ListLogger());
         private readonly ObjectTable table = new ObjectTable(ObjectTracking.All);
@@ -543,7 +551,8 @@ namespace Mag_ACClient.Core.Tests.Movement
             {
                 Assert.IsTrue(Footing.TryStand(body, out var from));
 
-                var search = new PathSearch(new SweepProbe(body), from, world.PositionOf(Other).Value, 1.3f);
+                var goal = world.PositionOf(Other).Value;
+                var search = new PathSearch(new SweepProbe(body), from, goal, 1.3f, place => place.To(goal).Length() <= 1.31f);
                 Assert.AreEqual(true, search.Advance(float.MaxValue));
 
                 var walk = new WalkProbe(body);
@@ -623,6 +632,119 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.IsTrue(DistanceTo(Other) <= 3, $"{DistanceTo(Other)} m");
             Assert.IsFalse(motion.IsMoving);
             Assert.AreEqual(1, pursuit.Searches, "From where it was, the house is in the way: it would have had to stand and look again.");
+        }
+
+        [TestMethod]
+        [DataRow(PathFinding.Walk, 1)]
+        [DataRow(PathFinding.Sweep, 2)]
+        public void InADungeon_SomebodyBehindAWall_IsReachedOverTheFloorAbove(PathFinding finding, int searches)
+        {
+            // The two stand 5.8 m apart with a wall between. The way is 53 m: up a ramp, along the floor above and down into the next room.
+            EnterTheWorldAt(inTheDungeon);
+            Create(Other, behindItsWall);
+            clock.Advance(1);
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 1.5f, follows: false, timeout: 120, finding, out var pursuit));
+            var highest = Highest(() => pursuit.Completion.IsCompleted, seconds: 60);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(pursuit.Completion));
+            Assert.IsTrue(DistanceTo(Other) <= 1.5f, $"{DistanceTo(Other)} m");
+            Assert.IsTrue(highest > FloorAbove - 0.5f, $"It got as high as {highest}.");
+
+            // Indoors a sweep goes level, so it gets up no ramp and finds no way. Then the walk looks.
+            Assert.AreEqual(searches, pursuit.Searches);
+        }
+
+        [TestMethod]
+        public void WithAWallBetween_BeingNearIsNotBeingThere()
+        {
+            // Six meters are asked for, and the two stand 5.8 m apart, but with a wall between.
+            EnterTheWorldAt(inTheDungeon);
+            Create(Other, behindItsWall);
+            clock.Advance(1);
+
+            var stood = motion.Position.Value;
+            var going = motion.GoToAsync(Other, 6, TimeSpan.FromSeconds(120));
+            var highest = Highest(() => going.IsCompleted, seconds: 60);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(DistanceTo(Other) <= 6, $"{DistanceTo(Other)} m");
+            Assert.IsTrue(highest > FloorAbove - 0.5f, $"It got as high as {highest}.");
+            Assert.IsTrue(stood.Distance(motion.Position.Value) > 3, $"It ended {stood.Distance(motion.Position.Value)} m from where it stood.");
+        }
+
+        [TestMethod]
+        public void SomebodyOnTheRampAbove_IsGoneUpTo()
+        {
+            // The other stands on the ramp, 3.1 m above the floor that the character is on and 1 m from it on the map.
+            EnterTheWorldAt(besideTheRamp);
+            Create(Other, onTheRamp);
+            clock.Advance(1);
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 2, follows: false, timeout: 120, PathFinding.Walk, out var pursuit));
+            clock.Advance(0.5);
+
+            // On the map the other is as near as the character has to come. It isn't there, so it looks for a way before it takes a step.
+            Assert.AreEqual(1, pursuit.Searches);
+
+            Highest(() => pursuit.Completion.IsCompleted, seconds: 60);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(pursuit.Completion));
+            Assert.IsTrue(DistanceTo(Other) <= 2, $"{DistanceTo(Other)} m");
+            Assert.IsTrue(motion.Position.Value.Frame.Origin.Z > besideTheRamp.Frame.Origin.Z + 1, "It is still on the floor below.");
+        }
+
+        [TestMethod]
+        public void SomebodyUpARamp_IsGoneStraightTo()
+        {
+            // The character stands before the foot of the ramp and the other 5 m up it. Three meters are asked for.
+            // Where a straight walk gets within those on the map, it is 3.5 m from the other, who is 2 m higher up. It has to be tried further.
+            EnterTheWorldAt(beforeTheRamp);
+            Create(Other, onTheRamp);
+            clock.Advance(1);
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 3, follows: false, timeout: 60, PathFinding.Walk, out var pursuit));
+            Highest(() => pursuit.Completion.IsCompleted, seconds: 30);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(pursuit.Completion));
+            Assert.IsTrue(DistanceTo(Other) <= 3, $"{DistanceTo(Other)} m");
+            Assert.AreEqual(0, pursuit.Searches);
+        }
+
+        [TestMethod]
+        public void ACreatureInBetween_HidesNothing()
+        {
+            // Somebody stands halfway to the object, which is 4 m away. Five are asked for.
+            Create(Third, At(84, 9.1f));
+            Create(Other, At(84, 11.1f));
+
+            var sent = queue.Sent.Count;
+            var going = motion.GoToAsync(Other, 5, TimeSpan.FromSeconds(30));
+            clock.Advance(0.2);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.AreEqual(sent, queue.Sent.Count, "It pressed a key.");
+        }
+
+        [TestMethod]
+        public void AThingInBetween_Hides()
+        {
+            // What stands halfway to the object is no creature. The character goes aside until it has the object in a free line.
+            Create(Third, At(84, 9.1f), type: ItemType.Misc);
+            Create(Other, At(84, 11.1f));
+
+            var going = motion.GoToAsync(Other, 5, TimeSpan.FromSeconds(30));
+            var aside = 0f;
+
+            for (var i = 0; i < 150 && !going.IsCompleted; i++)
+            {
+                clock.Advance(0.1);
+                aside = Math.Max(aside, Math.Abs(motion.Position.Value.Frame.Origin.X - 84));
+            }
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(DistanceTo(Other) <= 5, $"{DistanceTo(Other)} m");
+            Assert.IsTrue(aside > 0.2f, $"{aside} m to one side");
         }
 
         [TestMethod]
@@ -804,6 +926,7 @@ namespace Mag_ACClient.Core.Tests.Movement
         /// <summary>
         /// A place on the ground of Holtburg, by its distance from the landblock's west and south edges.
         /// </summary>
+
         private static WorldPosition At(float x, float y)
         {
             return start with { Frame = new WorldFrame(new Vector3(x, y, 94.005f), Quaternion.Identity) };
@@ -837,6 +960,22 @@ namespace Mag_ACClient.Core.Tests.Movement
             return aside;
         }
 
+        /// <summary>
+        /// Lets time pass, and says how high the character got.
+        /// </summary>
+        private float Highest(Func<bool> isOver, double seconds)
+        {
+            var highest = motion.Position.Value.Frame.Origin.Z;
+
+            for (var i = 0; i < seconds * 10 && !isOver(); i++)
+            {
+                clock.Advance(0.1);
+                highest = Math.Max(highest, motion.Position.Value.Frame.Origin.Z);
+            }
+
+            return highest;
+        }
+
         private float DistanceTo(uint objectId)
         {
             return motion.Position.Value.Distance(world.PositionOf(objectId).Value);
@@ -856,7 +995,8 @@ namespace Mag_ACClient.Core.Tests.Movement
             return going.Result;
         }
 
-        private void Create(uint id, WorldPosition? place, ushort position = 1, ushort instance = 1, uint holder = 0, uint motions = HumanMotions, uint setup = Human)
+        private void Create(uint id, WorldPosition? place, ushort position = 1, ushort instance = 1, uint holder = 0, uint motions = HumanMotions, uint setup = Human,
+            ItemType type = ItemType.Creature)
         {
             Send(new GameMessageObjectCreate
             {
@@ -874,7 +1014,7 @@ namespace Mag_ACClient.Core.Tests.Movement
                 Weenie = new WeenieDescription
                 {
                     Name = "Someone",
-                    Type = ItemType.Creature,
+                    Type = type,
                     ObjectFlags = id == Character ? ObjectDescriptionFlag.Player : ObjectDescriptionFlag.None,
                     WielderId = holder != 0 ? holder : null,
                 },
