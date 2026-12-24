@@ -613,7 +613,7 @@ namespace Mag_ACClient.Core.Movement
                     }
                     else if (turning)
                         // retail: CameraSet::Rotate, in first person without mouse turning
-                        commands.TurnToHeading((player.GetHeading() + (turnCommand == MotionCommand.TurnRight ? 8f : 352f)) % 360f, run: false);
+                        StepHeading(turnCommand == MotionCommand.TurnRight);
                 }
 
                 changed = true;
@@ -622,6 +622,26 @@ namespace Mag_ACClient.Core.Movement
             FlushUnlessClosed();
             return changed;
         }
+
+        // retail: CameraSet::Rotate, the camera keys in first person
+        public bool TurnInHead(bool right)
+        {
+            lock (gate)
+            {
+                if (player == null || commands == null)
+                    return false;
+
+                EndPursuit(PursuitOutcome.Stopped);
+                StepHeading(right);
+            }
+
+            FlushUnlessClosed();
+            return true;
+        }
+
+        // retail: TurnToHeading 8 degrees on from where the character faces, at walking speed
+        private void StepHeading(bool right) =>
+            commands.TurnToHeading((player.GetHeading() + (right ? 8f : 352f)) % 360f, run: false);
 
         public bool SweepViewer(Vector3 pivotWorld, Vector3 soughtWorld, Quaternion soughtOrientation, float radius, out Vector3 realizedWorld, out uint realizedCellId)
         {

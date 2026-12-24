@@ -354,6 +354,7 @@ namespace Mag_ACClient.UI
         private const uint MapPageId = 0x100001F6u;
         private const uint HousePageId = 0x100001F7u;
         private const uint HouseTextListBoxId = 0x100001E6u;
+        private const uint HouseTextRowId = 0x100001E7u;
         private const uint BarberRootId = 0x10000599u;
         private const uint BarberColorWheelId = 0x1000059Cu;
         private const uint BarberHairSpinId = 0x1000059Eu;
@@ -501,6 +502,43 @@ namespace Mag_ACClient.UI
         private const uint QuestPageListPageId = 0x10000564u;
         private const uint ContractSortNameBtnId = 0x100005CEu;
         private const uint ContractSortStatusBtnId = 0x100005D6u;
+        // row templates of the panels' lists and their parts
+        private const uint LayoutFellowRows = 0x21000030u;
+        private const uint FellowRowId = 0x10000281u;
+        private const uint FellowRowNameId = 0x10000283u;
+        private const uint FellowRowStatsId = 0x10000284u;
+        private const uint FellowRowHealthId = 0x10000285u;
+        private const uint FellowRowHealthTextId = 0x10000286u;
+        private const uint FellowRowStaminaId = 0x10000287u;
+        private const uint FellowRowStaminaTextId = 0x10000288u;
+        private const uint FellowRowManaId = 0x10000289u;
+        private const uint FellowRowManaTextId = 0x1000028Au;
+        private const uint LayoutVassalRows = 0x2100002Fu;
+        private const uint VassalRowId = 0x10000266u;
+        private const uint VassalRowNameId = 0x10000268u;
+        private const uint VassalRowXpId = 0x10000269u;
+        private const uint VassalRowOfflineId = 0x100004AAu;
+        private const uint LayoutFriendRows = 0x2100005Du;
+        private const uint FriendRowId = 0x10000519u;
+        private const uint FriendRowNameId = 0x1000051Au;
+        private const uint FriendOnlineState = 0x10000014u;
+        private const uint FriendOfflineState = 0x10000015u;
+        private const uint LayoutSquelchRows = 0x21000060u;
+        private const uint SquelchRowId = 0x10000541u;
+        private const uint SquelchRowNameId = 0x10000542u;
+        private const uint SquelchCharacterState = 0x10000016u;
+        private const uint SquelchAccountState = 0x10000017u;
+        private const uint LayoutContractRows = 0x21000069u;
+        private const uint ContractRowId = 0x100005D7u;
+        private const uint ContractRowNameId = 0x100005D1u;
+        private const uint ContractRowStatusId = 0x100005D2u;
+        private const uint LayoutPageListRows = 0x21000067u;
+        private const uint PageListRowId = 0x10000589u;
+        private const uint PageListRowNumberId = 0x1000058Au;
+        private const uint PageListRowTitleId = 0x1000058Bu;
+        private const uint PageListRowTimerId = 0x1000058Cu;
+        private const uint PageListRowLabelId = 0x1000058Du;
+
         private const uint ContractListId = 0x100005CFu;
         private const uint ContractScrollId = 0x100005D0u;
         private const uint ContractStatusTextId = 0x100005DFu;
@@ -689,12 +727,6 @@ namespace Mag_ACClient.UI
         private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
         private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
         private readonly List<(UiRect Rect, uint TitleId)> visibleCharTitleRows = new List<(UiRect, uint)>();
-        private readonly List<(UiRect Rect, uint VassalId)> visibleSocialVassalRows = new List<(UiRect, uint)>();
-        private readonly List<(UiRect Rect, uint FellowId)> visibleSocialFellowRows = new List<(UiRect, uint)>();
-        private readonly List<(UiRect Rect, uint FriendId)> visibleSocialFriendRows = new List<(UiRect, uint)>();
-        private readonly List<(UiRect Rect, int SquelchIndex)> visibleSocialSquelchRows = new List<(UiRect, int)>();
-        private readonly List<(UiRect Rect, uint ContractId)> visibleContractRows = new List<(UiRect, uint)>();
-        private readonly List<(UiRect Rect, int PageNumber)> visibleJournalListRows = new List<(UiRect, int)>();
         private readonly List<(int ScreenX, int ScreenY, uint ObjectId, string Name)> visibleRadarBlips = new List<(int, int, uint, string)>();
         private readonly List<(UiRect Rect, CharacterOption Option)> visibleCharOptionRows = new List<(UiRect, CharacterOption)>();
         private readonly List<(UiRect Rect, UiRect SliderRect, int RowIndex)> visibleChatOptionRows = new List<(UiRect, UiRect, int)>();
@@ -1075,6 +1107,7 @@ namespace Mag_ACClient.UI
         private UiElement housePageEl;
         private UiElement houseTextListEl;
         private readonly ScrollState houseScroll = new ScrollState();
+        private List<HudHouseLine> shownHouseLines = new List<HudHouseLine>();
         private bool wasHousePageVisible;
         private UiElement slumlordPage;
         private bool slumlordHostedInEnvPanel;
@@ -1284,6 +1317,7 @@ namespace Mag_ACClient.UI
         public UiRect BarberViewportRect => IsBarberViewportActive ? barberViewportEl.Bounds : default;
         public Action<HudItemDragPayload> ItemDroppedOnSalvage { get; set; }
         public Func<uint, bool> SalvageAccepts { get; set; }
+        public Func<uint, bool> SlumlordAccepts { get; set; }
         public Action<uint, IReadOnlyList<uint>> SalvageRequested { get; set; }
         public Action SalvageClosed { get; set; }
         public Action HouseTabOpened { get; set; }
@@ -2631,10 +2665,7 @@ namespace Mag_ACClient.UI
         public void CloseDockOrRestorePrevious()
         {
             if (ActiveTab == HudPanelTab.Book)
-            {
-                CommitBookPageIfDirty();
-                Book.Clear();
-            }
+                CloseBook();
 
             if (IsTransientDockTab(ActiveTab) && previouslyShownPanelTab is HudPanelTab prev && prev != ActiveTab)
             {
@@ -2651,10 +2682,7 @@ namespace Mag_ACClient.UI
         public void SelectTab(HudPanelTab tab)
         {
             if (ActiveTab == HudPanelTab.Book && tab != HudPanelTab.Book)
-            {
-                CommitBookPageIfDirty();
-                Book.Clear();
-            }
+                CloseBook();
 
             // retail: gmPanelUI::RecvNotice_SetPanelVisibility remembers the showing panel only when a transient one replaces a non-transient one.
             // So a caller opens the dock after this, not before.
@@ -3214,12 +3242,6 @@ namespace Mag_ACClient.UI
             visibleCharAttrRows.Clear();
             visibleCharSkillRows.Clear();
             visibleCharTitleRows.Clear();
-            visibleSocialVassalRows.Clear();
-            visibleSocialFellowRows.Clear();
-            visibleSocialFriendRows.Clear();
-            visibleSocialSquelchRows.Clear();
-            visibleContractRows.Clear();
-            visibleJournalListRows.Clear();
             visibleRadarBlips.Clear();
             visibleCharOptionRows.Clear();
             visibleChatOptionRows.Clear();
@@ -3523,7 +3545,7 @@ namespace Mag_ACClient.UI
             if (dockPanel != null && RetailLayoutsLoaded)
             {
                 if (!ShowPanelsDock && ActiveTab == HudPanelTab.Book)
-                    CommitBookPageIfDirty();
+                    CloseBook();
                 dockPanel.Visible = ShowPanelsDock;
                 if (ShowPanelsDock)
                 {
@@ -3652,6 +3674,47 @@ namespace Mag_ACClient.UI
         {
             scroll.Measure(contentSize, step, viewSize);
             scrollEl?.SyncScrollbar(scroll);
+        }
+
+        // retail: UIElement_ListBox, a copy of the dat's row template per entry and the selected one in state 6
+        private static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
+            uint layoutId, uint rowId, Predicate<T> isSelected, Action<UiElement, T> fill)
+        {
+            if (listEl == null)
+                return;
+
+            if (listEl.Children.Count > entries.Count)
+                listEl.Children.RemoveRange(entries.Count, listEl.Children.Count - entries.Count);
+            while (listEl.Children.Count < entries.Count)
+            {
+                var row = UiElement.FromLayoutElement(layoutId, rowId);
+                if (row == null)
+                    return;
+                row.LeftEdge = row.TopEdge = row.RightEdge = row.BottomEdge = 0;
+                listEl.AddChild(row);
+            }
+
+            var rowHeight = entries.Count > 0 ? listEl.Children[0].AuthoredHeight : 0;
+            SyncScroll(scroll, scrollEl, entries.Count * rowHeight, rowHeight, listEl.AuthoredHeight);
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var row = listEl.Children[i];
+                row.AuthoredY = i * rowHeight - scroll.Offset;
+                // clipped rows are filled when they scroll into view
+                if (row.AuthoredY + rowHeight <= 0 || row.AuthoredY >= listEl.AuthoredHeight)
+                    continue;
+                row.SetState(isSelected(entries[i]) ? UiElement.StateSelected : 0u);
+                fill(row, entries[i]);
+            }
+        }
+
+        private static int ListRowAt(UiElement listEl, int x, int y)
+            => listEl != null && listEl.Bounds.Contains(x, y) ? listEl.Children.FindIndex(r => r.Bounds.Contains(x, y)) : -1;
+
+        private static void SetChildText(UiElement row, uint elementId, string text)
+        {
+            if (row.FindById(elementId) is { } child)
+                child.Text = text;
         }
 
         private void SyncButtonEnabled(UiElement btn, bool enabled)

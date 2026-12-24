@@ -104,7 +104,6 @@ namespace Mag_ACClient.UI
             if (houseTextListEl != null)
             {
                 houseTextListEl.ClipChildren = true;
-                houseTextListEl.CustomDraw = DrawHouseSummaryList;
                 BindScroll(houseTextListEl, null, houseScroll);
             }
         }
@@ -118,6 +117,8 @@ namespace Mag_ACClient.UI
                 HouseTabOpened?.Invoke();
             }
             wasHousePageVisible = isHouseVisible;
+            if (isHouseVisible)
+                SyncHouseText();
 
             if (!ShowPanelsDock || ActiveTab != HudPanelTab.Map)
                 return;
@@ -169,36 +170,15 @@ namespace Mag_ACClient.UI
                 contractAbandonBtn = questContractsPageEl.FindById(ContractAbandonBtnId);
 
                 if (contractListEl != null)
-                {
                     contractListEl.ClipChildren = true;
-                    contractListEl.CustomDraw = DrawContractsList;
-                }
                 BindScroll(contractListEl, contractScrollEl, contractScroll);
 
                 var sortNameBtn = questContractsPageEl.FindById(ContractSortNameBtnId);
                 if (sortNameBtn != null)
-                    sortNameBtn.Clicked = _ =>
-                    {
-                        if (Contracts.SortMode == 0)
-                            Contracts.SortDescending = !Contracts.SortDescending;
-                        else
-                        {
-                            Contracts.SortMode = 0;
-                            Contracts.SortDescending = false;
-                        }
-                    };
+                    sortNameBtn.Clicked = _ => SortContracts(0);
                 var sortStatusBtn = questContractsPageEl.FindById(ContractSortStatusBtnId);
                 if (sortStatusBtn != null)
-                    sortStatusBtn.Clicked = _ =>
-                    {
-                        if (Contracts.SortMode == 1)
-                            Contracts.SortDescending = !Contracts.SortDescending;
-                        else
-                        {
-                            Contracts.SortMode = 1;
-                            Contracts.SortDescending = false;
-                        }
-                    };
+                    sortStatusBtn.Clicked = _ => SortContracts(1);
                 if (contractAbandonBtn != null)
                     contractAbandonBtn.Clicked = _ => TriggerAbandonContract();
             }
@@ -212,8 +192,8 @@ namespace Mag_ACClient.UI
                 journalLabelEntryEl = questJournalPageEl.FindById(JournalLabelEntryId);
                 journalTitleEntryEl = questJournalPageEl.FindById(JournalTitleEntryId);
                 journalNotesEntryEl = questJournalPageEl.FindById(JournalNotesEntryId);
-                BindScroll(journalNotesEntryEl, null, journalNotesEntryEl?.TextScroll);
                 journalNotesScrollEl = questJournalPageEl.FindById(JournalNotesScrollId);
+                BindScroll(journalNotesEntryEl, journalNotesScrollEl, journalNotesEntryEl?.TextScroll);
                 journalFirstBtnEl = questJournalPageEl.FindById(JournalFirstBtnId);
                 journalPageNumEl = questJournalPageEl.FindById(JournalPageNumLabelId);
                 journalLastBtnEl = questJournalPageEl.FindById(JournalLastBtnId);
@@ -285,10 +265,7 @@ namespace Mag_ACClient.UI
                 var resetBtn = questPageListPageEl.FindById(PageListResetBtnId);
 
                 if (pageListBoxEl != null)
-                {
                     pageListBoxEl.ClipChildren = true;
-                    pageListBoxEl.CustomDraw = DrawPageList;
-                }
                 BindScroll(pageListBoxEl, pageListScrollEl, pageListScroll);
 
                 BindPageListSort(questPageListPageEl.FindById(PageListSortNumBtnId), 0);
@@ -300,20 +277,32 @@ namespace Mag_ACClient.UI
                     searchBtn.Clicked = _ =>
                     {
                         BlurTextInputs();
-                        Journal.AppliedSearchFilter = Journal.SearchQuery.Trim();
-                        pageListScroll.Offset = 0;
+                        RebuildPageList(Journal.SearchQuery);
                     };
                 if (resetBtn != null)
                     resetBtn.Clicked = _ =>
                     {
                         BlurTextInputs();
                         Journal.SearchQuery = string.Empty;
-                        Journal.AppliedSearchFilter = string.Empty;
-                        pageListScroll.Offset = 0;
+                        RebuildPageList(string.Empty);
                     };
                 if (pageListDeleteBtnEl != null)
                     pageListDeleteBtnEl.Clicked = _ => TriggerDeleteJournalPage();
             }
+        }
+
+        private void SortContracts(int mode) => Contracts.Rebuild(() =>
+        {
+            Contracts.SortDescending = Contracts.SortMode == mode && !Contracts.SortDescending;
+            Contracts.SortMode = mode;
+        });
+
+        // retail: gmPageListUI::RebuildPageList, no row stays selected
+        private void RebuildPageList(string search)
+        {
+            Journal.AppliedSearchFilter = search;
+            Journal.SelectedListPageNumber = 0;
+            pageListScroll.Offset = 0;
         }
 
         private void BindPageListSort(UiElement btn, int col)
@@ -329,6 +318,7 @@ namespace Mag_ACClient.UI
                     Journal.SortColumn = col;
                     Journal.SortDescending = false;
                 }
+                RebuildPageList(Journal.AppliedSearchFilter);
             };
         }
 
@@ -360,8 +350,6 @@ namespace Mag_ACClient.UI
             else
             {
                 var totalSec = page.Days * 86400.0 + page.Hours * 3600.0 + page.Minutes * 60.0;
-                if (totalSec <= 0.0)
-                    return;
                 page.TimerRunning = true;
                 page.TimerEndUnixSeconds = JournalClockSeconds + totalSec;
             }
@@ -412,15 +400,16 @@ namespace Mag_ACClient.UI
 
         private void SyncContractsPage()
         {
+            SyncListRows(contractListEl, contractScrollEl, contractScroll, Contracts.GetSortedContracts(), LayoutContractRows, ContractRowId,
+                c => c.ContractId == Contracts.SelectedContractId, (row, c) =>
+                {
+                    SetChildText(row, ContractRowNameId, c.Name);
+                    SetChildText(row, ContractRowStatusId, Contracts.FormatStatus(c));
+                });
+
             var idx = Contracts.SelectedContractId != 0
                 ? Contracts.Contracts.FindIndex(c => c.ContractId == Contracts.SelectedContractId)
                 : -1;
-            if (idx < 0 && Contracts.Contracts.Count > 0)
-            {
-                idx = 0;
-                Contracts.SelectedContractId = Contracts.Contracts[0].ContractId;
-            }
-
             var hasSelection = idx >= 0;
             if (hasSelection)
             {
@@ -468,8 +457,8 @@ namespace Mag_ACClient.UI
             SyncTextField(HudTextField.JournalLabel, page.Label);
             SyncTextField(HudTextField.JournalTitle, page.Title);
             SyncTextField(HudTextField.JournalNotes, page.Notes);
-            if (journalNotesScrollEl != null)
-                journalNotesScrollEl.Visible = false;
+            if (journalNotesEntryEl != null)
+                journalNotesScrollEl?.SyncScrollbar(journalNotesEntryEl.TextScroll);
             if (journalLocationEntryEl != null)
                 journalLocationEntryEl.Text = page.HasLocation
                     ? HudMapState.FormatCoordinates(page.LocX, page.LocY, spaceAfterComma: true)
@@ -499,98 +488,27 @@ namespace Mag_ACClient.UI
             if (journalTimerBtnEl != null)
                 journalTimerBtnEl.Text = running ? "Reset" : "Start";
 
-            var atFirst = Journal.CurrentPageIndex <= 0;
-            var atLast = Journal.CurrentPageIndex >= Journal.Pages.Count - 1;
-            // Retail leaves First/Last text links in StateNormal (#00FF7F) and only disables Prev/Next arrows at bounds.
-            if (journalFirstBtnEl != null && journalFirstBtnEl.HasState(UiElement.StateNormal))
-                journalFirstBtnEl.SetState(UiElement.StateNormal);
-            if (journalPrevBtnEl != null && journalPrevBtnEl.HasState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal))
-                journalPrevBtnEl.SetState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal);
-            if (journalNextBtnEl != null && journalNextBtnEl.HasState(atLast ? UiElement.StateDisabled : UiElement.StateNormal))
-                journalNextBtnEl.SetState(atLast ? UiElement.StateDisabled : UiElement.StateNormal);
-            if (journalLastBtnEl != null && journalLastBtnEl.HasState(UiElement.StateNormal))
-                journalLastBtnEl.SetState(UiElement.StateNormal);
+            // retail: the page arrows and the First and Last links are never disabled
+            foreach (var button in new[] { journalFirstBtnEl, journalPrevBtnEl, journalNextBtnEl, journalLastBtnEl })
+                if (button != null && button.HasState(UiElement.StateNormal))
+                    button.SetState(UiElement.StateNormal);
         }
 
         private void SyncPageListPage()
         {
             SyncTextField(HudTextField.JournalSearch, Journal.SearchQuery);
+            var nowClock = JournalClockSeconds;
+            SyncListRows(pageListBoxEl, pageListScrollEl, pageListScroll, Journal.GetFilteredSortedPages(nowClock), LayoutPageListRows, PageListRowId,
+                p => p.PageNumber == Journal.SelectedListPageNumber, (row, p) =>
+                {
+                    SetChildText(row, PageListRowNumberId, p.PageNumber.ToString(CultureInfo.InvariantCulture));
+                    SetChildText(row, PageListRowTitleId, p.Title);
+                    SetChildText(row, PageListRowTimerId, p.FormatTimerStatus(nowClock));
+                    SetChildText(row, PageListRowLabelId, p.Label);
+                });
             // Retail keeps Page List Delete text link in StateNormal (#00FF7F); click handler guards on selection.
             if (pageListDeleteBtnEl != null && pageListDeleteBtnEl.HasState(UiElement.StateNormal))
                 pageListDeleteBtnEl.SetState(UiElement.StateNormal);
-        }
-
-        private void DrawContractsList(UiElement el, UiDrawList list, UiRect clip)
-        {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var sorted = Contracts.GetSortedContracts();
-            const int RowH = 20;
-            SyncScroll(contractScroll, contractScrollEl, sorted.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || sorted.Count == 0)
-                return;
-
-            var y = el.Bounds.Y - contractScroll.Offset % RowH;
-            var statusW = Math.Min(92, Math.Max(48, el.Bounds.Width / 3));
-            var nameW = Math.Max(20, el.Bounds.Width - statusW - 10);
-            for (var i = contractScroll.Offset / RowH; i < sorted.Count && y < el.Bounds.Bottom; i++)
-            {
-                var c = sorted[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                var selected = Contracts.SelectedContractId == c.ContractId;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
-
-                var status = Contracts.FormatStatus(c);
-                var nameColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
-                var statusColor = c.Stage == 3u
-                    ? new UiColor(135, 235, 145, 255)
-                    : c.Stage == 1u ? new UiColor(235, 225, 145, 255) : new UiColor(170, 210, 255, 255);
-                font.EmitText(list, c.Name, rowRect.X + 3, y + 2, nameW, nameColor, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, status, rowRect.Right - statusW - 2, y + 2, statusW, statusColor, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleContractRows.Add((clipped, c.ContractId));
-                y += RowH;
-            }
-        }
-
-        private void DrawPageList(UiElement el, UiDrawList list, UiRect clip)
-        {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var nowClock = JournalClockSeconds;
-            var pages = Journal.GetFilteredSortedPages(nowClock);
-            const int RowH = 20;
-            SyncScroll(pageListScroll, pageListScrollEl, pages.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || pages.Count == 0)
-                return;
-
-            var y = el.Bounds.Y - pageListScroll.Offset % RowH;
-            const int NumW = 24;
-            const int TimerW = 58;
-            const int LabelW = 56;
-            var titleW = Math.Max(20, el.Bounds.Width - NumW - TimerW - LabelW - 12);
-            for (var i = pageListScroll.Offset / RowH; i < pages.Count && y < el.Bounds.Bottom; i++)
-            {
-                var p = pages[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                var selected = Journal.SelectedListPageNumber == p.PageNumber;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
-
-                var fg = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
-                var title = string.IsNullOrEmpty(p.Title) ? "(Untitled)" : p.Title;
-                var timer = p.FormatTimerStatus(nowClock);
-                font.EmitText(list, p.PageNumber.ToString(CultureInfo.InvariantCulture), rowRect.X + 2, y + 2, NumW, fg, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, title, rowRect.X + NumW + 4, y + 2, titleW, fg, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, timer, rowRect.X + NumW + titleW + 6, y + 2, TimerW, new UiColor(185, 215, 245, 255), UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, p.Label, rowRect.Right - LabelW - 2, y + 2, LabelW, new UiColor(215, 200, 155, 255), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleJournalListRows.Add((clipped, p.PageNumber));
-                y += RowH;
-            }
         }
 
         private void DrawRadarBlips(UiElement el, UiDrawList list, UiRect clip)

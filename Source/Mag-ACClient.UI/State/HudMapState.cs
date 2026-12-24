@@ -97,8 +97,8 @@ namespace Mag_ACClient.UI
 
         public static string FormatCoordinates(double coordX, double coordY, bool spaceAfterComma = true)
         {
-            var ns = coordY > 0.05 ? "N" : coordY < -0.05 ? "S" : string.Empty;
-            var ew = coordX > 0.05 ? "E" : coordX < -0.05 ? "W" : string.Empty;
+            var ns = coordY > 0 ? "N" : coordY < 0 ? "S" : string.Empty;
+            var ew = coordX > 0 ? "E" : coordX < 0 ? "W" : string.Empty;
             var sep = spaceAfterComma ? ", " : ",";
             return string.Create(CultureInfo.InvariantCulture, $"{Math.Abs(coordY):0.0}{ns}{sep}{Math.Abs(coordX):0.0}{ew}");
         }

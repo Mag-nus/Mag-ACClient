@@ -15,27 +15,22 @@ namespace Mag_ACClient.UI
             ShowExaminePanel = false;
         }
 
-        public void OpenBook(uint bookId, string title, int maxPages, int maxCharsPerPage, uint playerId, IEnumerable<BookPageEntry> pages)
+        // retail: gmBookUI::OpenBook, the same book again stays on its page
+        public void OpenBook(uint bookId, string title, int maxPages, int maxCharsPerPage, uint playerId, IEnumerable<BookPageEntry> pages, string objectName = null)
         {
-            CommitBookPageIfDirty();
-            Book.Clear();
+            var previous = Book.BookId == bookId ? Book.CurrentPageIndex : 0;
+            CloseBook();
             Book.BookId = bookId;
             Book.Title = title ?? string.Empty;
+            Book.ObjectName = objectName ?? Book.Title;
             Book.MaxPages = maxPages;
             Book.MaxCharactersPerPage = maxCharsPerPage > 0 ? maxCharsPerPage : 1000;
             Book.PlayerId = playerId;
             if (pages != null)
                 Book.Pages.AddRange(pages);
-            Book.CurrentPageIndex = 0;
-            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
-            Book.Dirty = false;
-            ScrollBookToTop();
             SelectTab(HudPanelTab.Book);
             ShowPanelsDock = true;
-            if (Book.Pages.Count == 0 && Book.MaxPages > 0)
-                BookPageAddRequested?.Invoke(Book.BookId);
-            else if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
-                BookPageRequested?.Invoke(Book.BookId, 0);
+            SetBookPage(Math.Clamp(previous, 0, Math.Max(0, Book.Pages.Count - 1)));
         }
 
         public void ApplyBookPageData(uint bookId, int pageIndex, BookPageEntry data)
@@ -46,109 +41,102 @@ namespace Mag_ACClient.UI
                 Book.Pages.Add(new BookPageEntry());
             Book.Pages[pageIndex] = data;
             if (Book.CurrentPageIndex == pageIndex)
-            {
-                Book.EditText = data.Text ?? string.Empty;
-                Book.Dirty = false;
-                ScrollBookToTop();
-            }
+                ShowBookPage();
+            Book.RequestPending = false;
         }
 
+        // retail: gmBookUI::BookAddPageResponseEvent
         public void ApplyBookPageAdded(uint bookId, int pageIndex, bool success)
         {
             if (Book.BookId != bookId)
                 return;
-            if (!success)
+            if (!success || pageIndex != Book.CurrentPageIndex)
             {
+                Book.CurrentPageIndex = success ? pageIndex : Book.CurrentPageIndex;
                 BookDataRequested?.Invoke(bookId);
                 return;
             }
-            while (Book.Pages.Count <= pageIndex)
-                Book.Pages.Add(new BookPageEntry { AuthorId = Book.PlayerId, AuthorName = CharacterName ?? string.Empty, Loaded = true, Text = string.Empty });
+            Book.Pages.Insert(Math.Min(pageIndex, Book.Pages.Count),
+                new BookPageEntry { AuthorId = Book.PlayerId, AuthorName = CharacterName ?? string.Empty, Loaded = true, Text = string.Empty });
+            ShowBookPage();
+            Book.RequestPending = false;
+        }
+
+        public void ApplyBookPageDeleted(uint bookId, bool success)
+        {
+            // The page left the list when the delete was sent.
+            if (success || Book.BookId != bookId)
+                return;
+
+            // the page numbers here are one off the server's, so nothing is written back before the book is read again
+            Book.RequestPending = true;
+            BookDataRequested?.Invoke(bookId);
+        }
+
+        public void TurnBookPage(int delta) => SetBookPage(Book.CurrentPageIndex + delta);
+
+        // retail: gmBookUI::SetCurPage
+        public void SetBookPage(int pageIndex)
+        {
+            if (!Book.IsOpen || Book.RequestPending || pageIndex < 0 || pageIndex >= Book.MaxPages || pageIndex == Book.CurrentPageIndex)
+                return;
+
+            var leavingBlankEnd = Book.CurrentPageIndex == Book.Pages.Count - 1 && pageIndex > Book.CurrentPageIndex && Book.IsOwnBlankPage;
+            if (pageIndex > Book.Pages.Count || leavingBlankEnd)
+            {
+                AddChatMessage($"The {Book.ObjectName} is already open to a blank page", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return;
+            }
+
+            if (CloseBookPage() && pageIndex > Book.CurrentPageIndex)
+                pageIndex--;
             Book.CurrentPageIndex = pageIndex;
-            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
-            Book.Dirty = false;
-            Book.IsCurrentPageNewlyAddedBlank = string.IsNullOrWhiteSpace(Book.EditText);
-            ScrollBookToTop();
-        }
+            ShowBookPage();
 
-        public void ApplyBookPageDeleted(uint bookId, int pageIndex, bool success)
-        {
-            if (!success || Book.BookId != bookId || pageIndex < 0 || pageIndex >= Book.Pages.Count)
-                return;
-            Book.Pages.RemoveAt(pageIndex);
-            Book.CurrentPageIndex = Math.Clamp(Book.CurrentPageIndex, 0, Math.Max(0, Book.Pages.Count - 1));
-            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
-            Book.Dirty = false;
-            ScrollBookToTop();
-            if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
-                BookPageRequested?.Invoke(Book.BookId, Book.CurrentPageIndex);
-        }
-
-        public void TurnBookPage(int delta)
-        {
-            if (!Book.IsOpen || delta == 0)
-                return;
-
-            var deletedCurrent = CommitBookPageIfDirty();
-            if (deletedCurrent)
+            if (Book.CurrentPage == null)
             {
-                if (delta < 0 && Book.CurrentPageIndex > 0)
-                    Book.CurrentPageIndex--;
-                return;
+                Book.RequestPending = true;
+                BookPageAddRequested?.Invoke(Book.BookId);
             }
-
-            var next = Book.CurrentPageIndex + delta;
-            if (next < 0)
-                return;
-
-            if (next >= Book.Pages.Count)
+            else if (!Book.CurrentPage.Loaded)
             {
-                if (delta > 0)
-                {
-                    if (Book.CanAddPage)
-                        BookPageAddRequested?.Invoke(Book.BookId);
-                    else if (Book.MaxPages > 0 && Book.Pages.Count < Book.MaxPages
-                        && Book.CurrentPage != null
-                        && Book.CurrentPage.AuthorId == Book.PlayerId
-                        && string.IsNullOrWhiteSpace(Book.EditText))
-                    {
-                        var title = string.IsNullOrWhiteSpace(Book.Title) ? "book" : Book.Title;
-                        AddChatMessage($"The {title} is already open to a blank page", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                    }
-                }
-                return;
-            }
-
-            Book.CurrentPageIndex = next;
-            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
-            Book.Dirty = false;
-            ScrollBookToTop();
-            if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
-                BookPageRequested?.Invoke(Book.BookId, next);
-        }
-
-        public void JumpToBookPage(int pageIndex)
-        {
-            if (!Book.IsOpen || pageIndex < 0)
-                return;
-
-            var deletedCurrent = CommitBookPageIfDirty();
-            if (pageIndex >= Book.Pages.Count)
-            {
-                if (Book.CanAddPage)
-                    BookPageAddRequested?.Invoke(Book.BookId);
-                return;
-            }
-            if (deletedCurrent && pageIndex >= Book.Pages.Count)
-                pageIndex = Math.Max(0, Book.Pages.Count - 1);
-
-            Book.CurrentPageIndex = pageIndex;
-            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
-            Book.Dirty = false;
-            Book.IsCurrentPageNewlyAddedBlank = false;
-            ScrollBookToTop();
-            if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
+                Book.RequestPending = true;
                 BookPageRequested?.Invoke(Book.BookId, pageIndex);
+            }
+        }
+
+        private void ShowBookPage()
+        {
+            // cut here too, so that closing the page writes it back as retail does
+            Book.EditText = CutToLimit(bookTextEl, Book.CurrentPage?.Text ?? string.Empty);
+            if (focusedField == HudTextField.Book)
+                BlurTextInputs();
+            ScrollBookToTop();
+        }
+
+        public void CloseBook()
+        {
+            CloseBookPage();
+            Book.Clear();
+        }
+
+        // retail: gmBookUI::CloseCurPage, an own page is always sent back, or deleted when blank; true when it was deleted
+        public bool CloseBookPage()
+        {
+            if (!Book.IsOpen || Book.RequestPending || !Book.CanEditCurrentPage)
+                return false;
+
+            var page = Book.CurrentPage;
+            if (Book.IsOwnBlankPage)
+            {
+                BookPageDeleteRequested?.Invoke(Book.BookId, Book.CurrentPageIndex);
+                Book.Pages.RemoveAt(Book.CurrentPageIndex);
+                return true;
+            }
+
+            page.Text = Book.EditText;
+            BookPageModifyRequested?.Invoke(Book.BookId, Book.CurrentPageIndex, page.Text);
+            return false;
         }
 
         public void ToggleBookPageDropdown()
@@ -169,9 +157,7 @@ namespace Mag_ACClient.UI
                 if (i < Book.Pages.Count)
                 {
                     var p = Book.Pages[i];
-                    var secondary = !p.IgnoreAuthor && !string.IsNullOrWhiteSpace(p.AuthorName)
-                        ? $"- {p.AuthorName}"
-                        : p.Loaded && string.IsNullOrWhiteSpace(p.Text) ? "(blank)" : string.Empty;
+                    var secondary = !string.IsNullOrWhiteSpace(p.AuthorName) ? $"- {p.AuthorName}" : string.Empty;
                     entries.Add(new DropdownEntry($"Page {i + 1}", secondary, i, i == Book.CurrentPageIndex));
                 }
                 else
@@ -184,40 +170,8 @@ namespace Mag_ACClient.UI
             {
                 Anchor = bookPageMenuEl,
                 Entries = entries,
-                OnSelected = JumpToBookPage
+                OnSelected = SetBookPage
             });
-        }
-
-        public bool CommitBookPageIfDirty()
-        {
-            if (!Book.IsOpen || !Book.CanEditCurrentPage)
-                return false;
-
-            var page = Book.CurrentPage;
-            var text = Book.EditText ?? string.Empty;
-            if (!Book.Dirty)
-            {
-                // Retail gmBookUI::CloseCurPage deletes untouched newly-added blank pages authored by the player.
-                if (Book.IsCurrentPageNewlyAddedBlank && string.IsNullOrWhiteSpace(text) && page.AuthorId == Book.PlayerId)
-                {
-                    Book.IsCurrentPageNewlyAddedBlank = false;
-                    BookPageDeleteRequested?.Invoke(Book.BookId, Book.CurrentPageIndex);
-                    return true;
-                }
-                return false;
-            }
-
-            Book.Dirty = false;
-            Book.IsCurrentPageNewlyAddedBlank = false;
-            page.Text = text;
-            if (string.IsNullOrWhiteSpace(text) && page.AuthorId == Book.PlayerId)
-            {
-                BookPageDeleteRequested?.Invoke(Book.BookId, Book.CurrentPageIndex);
-                return true;
-            }
-
-            BookPageModifyRequested?.Invoke(Book.BookId, Book.CurrentPageIndex, text);
-            return false;
         }
 
         // retail: ItemExamineUI::HandleInscriptionMousePresses
@@ -346,13 +300,13 @@ namespace Mag_ACClient.UI
         {
             if (bookTitleEl != null)
                 bookTitleEl.Text = Book.Title;
-            SyncTextField(HudTextField.Book, Book.CurrentPage == null ? string.Empty : Book.CurrentPage.Loaded ? Book.EditText : "Loading page...");
+            SyncTextField(HudTextField.Book, Book.CurrentPage == null ? string.Empty : Book.CurrentPage.Loaded ? Book.EditText : string.Empty);
             if (bookPageNumEl != null)
                 bookPageNumEl.Text = Book.Pages.Count > 0 ? $"Page {Book.CurrentPageIndex + 1}" : "Page 1";
             if (bookAuthorEl != null)
             {
                 var page = Book.CurrentPage;
-                bookAuthorEl.Text = page != null && !page.IgnoreAuthor && !string.IsNullOrWhiteSpace(page.AuthorName)
+                bookAuthorEl.Text = page != null && !string.IsNullOrWhiteSpace(page.AuthorName)
                     ? $"- {page.AuthorName}"
                     : string.Empty;
             }
@@ -364,8 +318,7 @@ namespace Mag_ACClient.UI
             }
             if (bookNextBtn != null && !ReferenceEquals(pressedElement, bookNextBtn))
             {
-                var canAdvance = Book.IsOpen && (Book.CurrentPageIndex + 1 < Book.Pages.Count || Book.CanAddPage
-                    || (Book.MaxPages > 0 && Book.Pages.Count < Book.MaxPages && Book.CurrentPage != null && Book.CurrentPage.AuthorId == Book.PlayerId));
+                var canAdvance = Book.IsOpen && Book.CurrentPageIndex < Book.MaxPages - 1;
                 var state = canAdvance ? UiElement.StateNormal : UiElement.StateDisabled;
                 if (bookNextBtn.HasState(state))
                     bookNextBtn.SetState(state);

@@ -76,14 +76,12 @@ namespace Mag_ACClient.UI
                 }
                 if (barberRotateCwBtn != null && barberRotateCwBtn.Visible && barberRotateCwBtn.Bounds.Contains(x, y))
                 {
-                    barberRotateDir = 1;
-                    Barber.HeadingDegrees = (Barber.HeadingDegrees + 15f) % 360f;
+                    ToggleBarberRotation(1);
                     return true;
                 }
                 if (barberRotateCcwBtn != null && barberRotateCcwBtn.Visible && barberRotateCcwBtn.Bounds.Contains(x, y))
                 {
-                    barberRotateDir = -1;
-                    Barber.HeadingDegrees = (Barber.HeadingDegrees - 15f + 360f) % 360f;
+                    ToggleBarberRotation(-1);
                     return true;
                 }
 
@@ -326,69 +324,69 @@ namespace Mag_ACClient.UI
                 }
                 else if (ActiveTab == HudPanelTab.Social)
                 {
-                    if (socialAllegiancePageEl != null && socialAllegiancePageEl.Visible)
-                        foreach (var (rect, vassalId) in visibleSocialVassalRows)
-                            if (rect.Contains(x, y))
-                            {
-                                BlurTextInputs();
-                                Social.SelectedVassalId = vassalId;
-                                return true;
-                            }
-                    if (socialFellowshipPageEl != null && socialFellowshipPageEl.Visible)
-                        foreach (var (rect, fellowId) in visibleSocialFellowRows)
-                            if (rect.Contains(x, y))
-                            {
-                                BlurTextInputs();
-                                // Retail gmFellowshipUI.c:1735-1748: clicking a fellow while in UseTargetMode executes target-use on that fellow.
-                                if (IsUseTargetMode)
-                                {
-                                    DispatchUseTargetSelection(fellowId);
-                                    return true;
-                                }
-                                Social.SelectedFellowId = fellowId;
-                                SelectWorldObjectRequested?.Invoke(fellowId);
-                                return true;
-                            }
-                    if (socialFriendsPageEl != null && socialFriendsPageEl.Visible)
-                        foreach (var (rect, friendId) in visibleSocialFriendRows)
-                            if (rect.Contains(x, y))
-                            {
-                                BlurTextInputs();
-                                Social.SelectedFriendId = friendId;
-                                return true;
-                            }
-                    if (socialSquelchPageEl != null && socialSquelchPageEl.Visible)
-                        foreach (var (rect, sqIdx) in visibleSocialSquelchRows)
-                            if (rect.Contains(x, y))
-                            {
-                                BlurTextInputs();
-                                Social.SelectedSquelchIndex = sqIdx;
-                                return true;
-                            }
+                    if (socialAllegiancePageEl != null && socialAllegiancePageEl.Visible
+                        && ListRowAt(allegVassalsListEl, x, y) is var vassalRow && vassalRow >= 0 && vassalRow < Social.Vassals.Count)
+                    {
+                        BlurTextInputs();
+                        Social.SelectedVassalId = Social.Vassals[vassalRow].CharacterId;
+                        return true;
+                    }
+                    if (socialFellowshipPageEl != null && socialFellowshipPageEl.Visible
+                        && ListRowAt(fellowListEl, x, y) is var fellowRow && fellowRow >= 0 && fellowRow < Social.Fellows.Count)
+                    {
+                        BlurTextInputs();
+                        // Retail gmFellowshipUI.c:1735-1748: clicking a fellow while in UseTargetMode executes target-use on that fellow.
+                        var fellowId = Social.Fellows[fellowRow].CharacterId;
+                        Social.SelectedFellowId = fellowId;
+                        var useTarget = IsUseTargetMode;
+                        SelectWorldObjectRequested?.Invoke(fellowId);
+                        if (useTarget)
+                            DispatchUseTargetSelection(fellowId);
+                        return true;
+                    }
+                    if (socialFriendsPageEl != null && socialFriendsPageEl.Visible
+                        && ListRowAt(friendsListEl, x, y) is var friendRow && friendRow >= 0 && friendRow < Social.Friends.Count)
+                    {
+                        BlurTextInputs();
+                        Social.SelectedFriendId = Social.Friends[friendRow].CharacterId;
+                        return true;
+                    }
+                    if (socialSquelchPageEl != null && socialSquelchPageEl.Visible
+                        && ListRowAt(squelchListEl, x, y) is var squelchRow && squelchRow >= 0 && squelchRow < Social.Squelches.Count)
+                    {
+                        BlurTextInputs();
+                        Social.SelectedSquelchIndex = squelchRow;
+                        return true;
+                    }
                 }
                 else if (ActiveTab == HudPanelTab.Journal)
                 {
-                    if (questContractsPageEl != null && questContractsPageEl.Visible)
-                        foreach (var (rect, contractId) in visibleContractRows)
-                            if (rect.Contains(x, y))
-                            {
-                                BlurTextInputs();
-                                Contracts.SelectedContractId = contractId;
-                                return true;
-                            }
-                    if (questPageListPageEl != null && questPageListPageEl.Visible)
-                        foreach (var (rect, pageNum) in visibleJournalListRows)
-                            if (rect.Contains(x, y))
-                            {
-                                BlurTextInputs();
-                                Journal.SelectedListPageNumber = pageNum;
-                                var isDouble = hudElapsedSeconds - lastPageListClickTime <= 1.0 && lastPageListClickNum == pageNum;
-                                lastPageListClickTime = isDouble ? -10.0 : hudElapsedSeconds;
-                                lastPageListClickNum = pageNum;
-                                if (isDouble)
-                                    OpenJournalPageInEditor(pageNum);
-                                return true;
-                            }
+                    if (questContractsPageEl != null && questContractsPageEl.Visible && ListRowAt(contractListEl, x, y) is var contractRow && contractRow >= 0)
+                    {
+                        var sorted = Contracts.GetSortedContracts();
+                        if (contractRow < sorted.Count)
+                        {
+                            BlurTextInputs();
+                            Contracts.SelectedContractId = sorted[contractRow].ContractId;
+                            return true;
+                        }
+                    }
+                    if (questPageListPageEl != null && questPageListPageEl.Visible && ListRowAt(pageListBoxEl, x, y) is var pageRow && pageRow >= 0)
+                    {
+                        var pages = Journal.GetFilteredSortedPages(JournalClockSeconds);
+                        if (pageRow < pages.Count)
+                        {
+                            var pageNum = pages[pageRow].PageNumber;
+                            BlurTextInputs();
+                            Journal.SelectedListPageNumber = pageNum;
+                            var isDouble = hudElapsedSeconds - lastPageListClickTime <= 1.0 && lastPageListClickNum == pageNum;
+                            lastPageListClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                            lastPageListClickNum = pageNum;
+                            if (isDouble)
+                                OpenJournalPageInEditor(pageNum);
+                            return true;
+                        }
+                    }
                 }
                 else if (ActiveTab == HudPanelTab.Options && HandleOptionsListClick(x, y))
                     return true;
@@ -860,8 +858,6 @@ namespace Mag_ACClient.UI
                 }
                 return;
             }
-
-            barberRotateDir = 0;
 
             if (resizingHandle != null)
             {

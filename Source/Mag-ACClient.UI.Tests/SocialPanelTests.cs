@@ -107,6 +107,21 @@ namespace Mag_ACClient.UI.Tests
             Click(0x1000027Du);
             Assert.AreEqual(true, openSent);
 
+            // The lists are rows of the dat's templates: a click on a row selects its entry.
+            Sync();
+            var rows = hud.FindElement(0x10000279u).Children;
+            Assert.AreEqual(2, rows.Count);
+            Assert.AreEqual("Bryn", rows[1].FindById(0x10000283u).Text);
+            Assert.AreEqual("210/210", rows[1].FindById(0x10000286u).Text);
+            hud.HandleMouseMove(rows[1].Bounds.X + 4, rows[1].Bounds.Y + 4);
+            hud.HandleMouseDown(rows[1].Bounds.X + 4, rows[1].Bounds.Y + 4);
+            hud.HandleMouseUp();
+            Sync();
+            Assert.AreEqual(0x50000002u, s.SelectedFellowId);
+            Assert.AreEqual(UiElement.StateSelected, rows[1].StateId);
+            Assert.AreEqual(rows[0].Bounds.Bottom, rows[1].Bounds.Y);
+            s.SelectedFellowId = 0;
+
             uint handedLeaderId = 0;
             bool? quitDisband = null;
             hud.AssignFellowshipLeaderRequested = id => handedLeaderId = id;

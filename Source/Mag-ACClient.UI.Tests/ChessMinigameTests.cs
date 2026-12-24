@@ -32,21 +32,23 @@ namespace Mag_ACClient.UI.Tests
             chess.HandleStartGame(BoardId, ChessColor.White);
             Assert.AreEqual(HudChessPhase.MyTurn, chess.Phase);
 
-            // Select e2 pawn (4, 1) and attempt move to (4, 5), then server rejects -> rollback restores pawn at (4, 1).
-            Assert.IsNull(chess.ClickSquare(4, 1));
+            // Move e2 pawn (4, 1) to (4, 3), then server rejects -> rollback restores pawn at (4, 1).
+            Assert.IsNull(chess.ClickSquare(4, 1, out _));
             Assert.AreEqual((4, 1), chess.SelectedSquare);
-            var badMove = chess.ClickSquare(4, 5);
-            Assert.AreEqual((4, 1, 4, 5), badMove);
+            Assert.AreEqual((4, 1, 4, 3), chess.ClickSquare(4, 3, out var sent));
+            Assert.AreEqual("Move in progress.", sent);
+            Assert.AreEqual((4, 3), chess.SelectedSquare);
             Assert.AreEqual(HudChessPhase.AwaitingMoveResponse, chess.Phase);
             var errMsg = chess.HandleMoveResponse(BoardId, (ChessMoveResult)(-101));
             Assert.IsTrue(errMsg.Contains("cannot move that far", StringComparison.OrdinalIgnoreCase));
             Assert.AreEqual(HudChessPhase.MyTurn, chess.Phase);
             Assert.AreEqual(HudChessPieceKind.Pawn, chess.GetPiece(4, 1).Kind);
-            Assert.AreEqual(HudChessPieceKind.None, chess.GetPiece(4, 5).Kind);
+            Assert.AreEqual(HudChessPieceKind.None, chess.GetPiece(4, 3).Kind);
 
             // Valid e2 -> e4 accepted by server.
-            chess.ClickSquare(4, 1);
-            var okMove = chess.ClickSquare(4, 3);
+            chess.ClickSquare(4, 3, out _); // the refused move left the frame on e4
+            chess.ClickSquare(4, 1, out _);
+            var okMove = chess.ClickSquare(4, 3, out _);
             Assert.AreEqual((4, 1, 4, 3), okMove);
             chess.HandleMoveResponse(BoardId, ChessMoveResult.OKMoveToEmptySquare);
             Assert.AreEqual(HudChessPhase.OpponentTurn, chess.Phase);
@@ -66,10 +68,91 @@ namespace Mag_ACClient.UI.Tests
 
             // Victory resets to Idle.
             var endMsg = chess.HandleGameOver(BoardId, winner: 0);
-            Assert.IsTrue(endMsg.Contains("victorious", StringComparison.OrdinalIgnoreCase));
+            Assert.AreEqual("You are victorious!  To join a game, select and use the game board.", endMsg);
             Assert.AreEqual(HudChessPhase.Idle, chess.Phase);
             Assert.IsFalse(chess.IsActive);
         }
+
+        [TestMethod]
+        public void HudChessState_RefusesIllegalMovesAndReportsCheckAndMate()
+        {
+            var chess = Start(ChessColor.White);
+            chess.ClickSquare(3, 0, out _);
+            Assert.IsNull(chess.ClickSquare(3, 3, out var refused)); // queen through its own pawn
+            Assert.AreEqual("You can only move through empty squares, try again.  It is your turn to move.", refused);
+            Assert.IsNull(chess.SelectedSquare);
+
+            // Fool's mate against us.
+            Assert.IsNotNull(Play(chess, 5, 1, 5, 2));
+            Reply(chess, 4, 6, 4, 4);
+            Assert.IsNotNull(Play(chess, 6, 1, 6, 3));
+            Assert.AreEqual("You have been checkmated!", Reply(chess, 3, 7, 7, 3));
+            Assert.IsNull(Play(chess, 0, 1, 0, 2)); // does not answer the check
+
+            // The same as Black.
+            chess = Start(ChessColor.Black);
+            Reply(chess, 5, 1, 5, 2);
+            Play(chess, 4, 6, 4, 4);
+            chess.HandleMoveResponse(BoardId, ChessMoveResult.OKMoveToEmptySquare);
+            Reply(chess, 6, 1, 6, 3);
+            chess.ClickSquare(3, 7, out _);
+            Assert.IsNotNull(chess.ClickSquare(7, 3, out var mate));
+            Assert.AreEqual("You have checkmated your opponent!", mate);
+        }
+
+        [TestMethod]
+        public void HudChessState_EnPassantOnlyRightAfterTheDoubleStep()
+        {
+            var chess = Start(ChessColor.White);
+            Play(chess, 4, 1, 4, 3);
+            Reply(chess, 0, 6, 0, 5);
+            Play(chess, 4, 3, 4, 4);
+            Reply(chess, 3, 6, 3, 4);
+            Assert.IsNotNull(Play(chess, 4, 4, 3, 5));
+            Assert.AreEqual(HudChessPieceKind.None, chess.GetPiece(3, 4).Kind);
+        }
+
+        [TestMethod]
+        public void HudChessState_RefusedCaptureAndGameOverKeepTheBoardsSides()
+        {
+            var chess = Start(ChessColor.White);
+            Play(chess, 4, 1, 4, 3);
+            Reply(chess, 3, 6, 3, 4);
+            chess.ClickSquare(4, 3, out _);
+            Assert.IsNotNull(chess.ClickSquare(3, 4, out _));
+            chess.HandleMoveResponse(BoardId, ChessMoveResult.BadMoveInvalidCommand);
+            Assert.IsNull(chess.ClickSquare(3, 3, out var refused)); // the frame is on their restored pawn
+            Assert.AreEqual("The selected piece is not yours, try again.  It is your turn to move.", refused);
+
+            chess = Start(ChessColor.Black);
+            chess.HandleGameOver(BoardId, -1);
+            Assert.AreEqual((7, 0), chess.ScreenToBoard(0, 0));
+        }
+
+        private const uint BoardId = 0x70003333u;
+
+        private static HudChessState Start(ChessColor team)
+        {
+            var chess = new HudChessState();
+            chess.BeginJoin(BoardId);
+            chess.HandleJoinResponse(BoardId, team);
+            chess.HandleStartGame(BoardId, ChessColor.White);
+            return chess;
+        }
+
+        // our move, accepted by the server when the client's own rules let it out
+        private static (int, int, int, int)? Play(HudChessState chess, int fromX, int fromY, int toX, int toY)
+        {
+            chess.ClickSquare(fromX, fromY, out _);
+            var move = chess.ClickSquare(toX, toY, out _);
+            if (move != null)
+                chess.HandleMoveResponse(BoardId, ChessMoveResult.OKMoveToEmptySquare);
+            return move;
+        }
+
+        private static string Reply(HudChessState chess, int fromX, int fromY, int toX, int toY)
+            => chess.HandleOpponentTurn(BoardId, chess.Team == 0 ? ChessColor.Black : ChessColor.White,
+                new GameMoveData(ChessMoveType.FromTo, 0u, fromX, fromY, toX, toY, 0u));
 
         [TestMethod]
         public void HudController_MountsRetailMiniGamePanelAndDispatchesBoardAndButtons()
@@ -133,6 +216,20 @@ namespace Mag_ACClient.UI.Tests
             hud.RespondToConfirmation(true);
             Assert.AreEqual(1, quitCount);
             Assert.IsFalse(hud.MiniGameActive);
+
+            // A normal end leaves the panel and indicator, and Resign then only sends the quit; an aborted game closes both.
+            hud.BeginChessGame(0x70002222u);
+            hud.ApplyChessGameOver(0x70002222u, -1);
+            Assert.IsTrue(hud.MiniGameActive);
+            resignBtn.Clicked?.Invoke(resignBtn);
+            hud.RespondToConfirmation(true);
+            Assert.AreEqual(2, quitCount);
+            Assert.IsTrue(hud.MiniGameActive);
+            Assert.AreEqual(HudPanelTab.MiniGame, hud.ActiveTab);
+            hud.BeginChessGame(0x70002222u);
+            hud.ApplyChessGameOver(0x70002222u, -2);
+            Assert.IsFalse(hud.MiniGameActive);
+            Assert.IsFalse(hud.ShowPanelsDock);
         }
     }
 }

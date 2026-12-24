@@ -33,7 +33,7 @@ namespace Mag_ACClient.UI
     /// Manages the 8x8 board, team orientation, optimistic moves with rollback on server rejection,
     /// castling/en-passant/promotion, stalemate offers, and retail status messages.
     /// </summary>
-    public sealed class HudChessState
+    public sealed partial class HudChessState
     {
         // Retail piece icons from LayoutDesc 0x2100001F property 0x10000021 (gmMiniGameUI.c:1190-1201).
         public const uint IconWhitePawn = 0x06004CFDu;
@@ -49,9 +49,15 @@ namespace Mag_ACClient.UI
         public const uint IconBlackQueen = 0x06004D07u;
         public const uint IconBlackKing = 0x06004D08u;
 
+        private const string JoinPrompt = "To join a game, select and use the game board.";
+
         private readonly HudChessPiece[,] board = new HudChessPiece[8, 8];
         private readonly HudChessPiece[,] previousBoard = new HudChessPiece[8, 8];
+        private (int X, int Y)? previousEnPassantSite;
         private bool hasPreviousSnapshot;
+
+        // outlives Team, so that the last position stays the way it was seen
+        private int boardSide;
 
         public uint BoardId { get; private set; }
         public int Team { get; private set; } = -1;
@@ -59,7 +65,7 @@ namespace Mag_ACClient.UI
         public bool IsActive => BoardId != 0 && Phase != HudChessPhase.Idle;
         public bool StalemateOffered { get; private set; }
         public bool OpponentOfferedStalemate { get; private set; }
-        public string StatusText { get; private set; } = "To join a game, select and use the game board.";
+        public string StatusText { get; private set; } = JoinPrompt;
         public (int X, int Y)? SelectedSquare { get; private set; }
 
         public HudChessPiece GetPiece(int x, int y) =>
@@ -90,10 +96,10 @@ namespace Mag_ACClient.UI
         /// White (team 0) sees White at bottom; Black (team 1) sees Black at bottom.
         /// </summary>
         public (int X, int Y) ScreenToBoard(int col, int row) =>
-            Team == 1 ? (7 - col, row) : (col, 7 - row);
+            boardSide == 1 ? (7 - col, row) : (col, 7 - row);
 
         public (int Col, int Row) BoardToScreen(int x, int y) =>
-            Team == 1 ? (7 - x, y) : (x, 7 - y);
+            boardSide == 1 ? (7 - x, y) : (x, 7 - y);
 
         public string BeginJoin(uint boardId)
         {
@@ -129,7 +135,7 @@ namespace Mag_ACClient.UI
                 return StatusText;
             }
 
-            Team = (int)color;
+            Team = boardSide = (int)color;
             Phase = HudChessPhase.WaitingForPlayers;
             StalemateOffered = false;
             OpponentOfferedStalemate = false;
@@ -158,10 +164,12 @@ namespace Mag_ACClient.UI
 
         /// <summary>
         /// Handles clicking board square (<paramref name="boardX"/>, <paramref name="boardY"/>).
-        /// Returns the (FromX, FromY, ToX, ToY) coordinates to transmit via <c>GameActionChessMove</c> when a move is issued.
+        /// Returns the (FromX, FromY, ToX, ToY) coordinates to transmit via <c>GameActionChessMove</c> when a move is issued,
+        /// and the chat line retail prints for it or for a refused move.
         /// </summary>
-        public (int FromX, int FromY, int ToX, int ToY)? ClickSquare(int boardX, int boardY)
+        public (int FromX, int FromY, int ToX, int ToY)? ClickSquare(int boardX, int boardY, out string message)
         {
+            message = null;
             if (Phase != HudChessPhase.MyTurn || !IsValidSquare(boardX, boardY))
                 return null;
 
@@ -173,18 +181,25 @@ namespace Mag_ACClient.UI
                     return null;
                 }
 
-                // Retail gmMiniGameUI always switches selection when clicking any friendly piece; castling moves the King 2 files.
-                var target = board[boardX, boardY];
-                if (target.Kind != HudChessPieceKind.None && target.Team == Team)
+                SnapshotBoard();
+                var result = TryMove(sx, sy, boardX, boardY);
+                if (result <= 0)
                 {
-                    SelectedSquare = (boardX, boardY);
+                    SelectedSquare = null;
+                    StatusText = message = FormatMoveError((int)result);
                     return null;
                 }
 
-                SnapshotBoard();
-                ApplyMoveInternal(sx, sy, boardX, boardY);
-                SelectedSquare = null;
+                // retail: the frame stays on the moved piece until the server answers
+                SelectedSquare = (boardX, boardY);
                 Phase = HudChessPhase.AwaitingMoveResponse;
+                if ((result & ChessMoveResult.OKMoveCheckmate) != 0)
+                    message = "You have checkmated your opponent!";
+                else if ((result & ChessMoveResult.OKMoveCheck) != 0)
+                    message = "Move in progress.  Your opponent is in Check.";
+                else
+                    message = "Move in progress.";
+                StatusText = message;
                 return (sx, sy, boardX, boardY);
             }
 
@@ -209,13 +224,9 @@ namespace Mag_ACClient.UI
             }
 
             hasPreviousSnapshot = false;
+            SelectedSquare = null;
             Phase = HudChessPhase.OpponentTurn;
-            if ((result & ChessMoveResult.OKMoveCheckmate) != 0)
-                StatusText = "Checkmate! Waiting for game result.";
-            else if ((result & ChessMoveResult.OKMoveCheck) != 0)
-                StatusText = "Check! Waiting for your opponent to move.";
-            else
-                StatusText = "Waiting for your opponent to move.";
+            StatusText = "Waiting for your opponent to move.";
             return StatusText;
         }
 
@@ -224,23 +235,23 @@ namespace Mag_ACClient.UI
             if (boardId != BoardId || Phase != HudChessPhase.OpponentTurn)
                 return null;
 
+            Phase = HudChessPhase.MyTurn;
+            SelectedSquare = null;
+            StatusText = "It is your turn to move.";
             if (move.Type == ChessMoveType.FromTo)
             {
                 ApplyMoveInternal(move.FromX, move.FromY, move.ToX, move.ToY);
-                Phase = HudChessPhase.MyTurn;
-                StatusText = "It is your turn to move.";
-                return StatusText;
+                var check = CheckResult(Team);
+                if (check == ChessMoveResult.OKMoveCheckmate)
+                    StatusText = "You have been checkmated!";
+                else if (check == ChessMoveResult.OKMoveCheck)
+                    StatusText = "You are in check!  It is your turn to move.";
             }
-
-            if (move.Type == ChessMoveType.Pass)
+            else if (move.Type == ChessMoveType.Pass)
             {
-                Phase = HudChessPhase.MyTurn;
+                enPassantSite = null;
                 StatusText = "Your opponent passed. It is your turn to move.";
-                return StatusText;
             }
-
-            Phase = HudChessPhase.MyTurn;
-            StatusText = "It is your turn to move.";
             return StatusText;
         }
 
@@ -251,8 +262,8 @@ namespace Mag_ACClient.UI
 
             OpponentOfferedStalemate = offered;
             StatusText = offered
-                ? "Your opponent has offered a stalemate."
-                : "Your opponent has withdrawn the stalemate offer.";
+                ? "Your opponent has declared a stalemate.  To agree, press your stalemate button."
+                : "Your opponent has retracted their offer of stalemate.";
             return StatusText;
         }
 
@@ -261,18 +272,23 @@ namespace Mag_ACClient.UI
             if (boardId != BoardId)
                 return null;
 
-            string msg;
+            // retail: an aborted game ends without a line
             if (winner == -2)
-                msg = "The game has ended.";
-            else if (winner == -1)
+            {
+                ResetToIdle();
+                return null;
+            }
+
+            string msg;
+            if (winner == -1)
                 msg = "The game has ended in a stalemate.";
             else if (winner == Team)
                 msg = "You are victorious!";
             else
                 msg = "You have been defeated!";
 
-            ResetToIdle(msg);
-            return msg;
+            ResetToIdle(msg + "  " + JoinPrompt);
+            return StatusText;
         }
 
         public bool ToggleStalemateOffer()
@@ -284,9 +300,10 @@ namespace Mag_ACClient.UI
             return StalemateOffered;
         }
 
-        public void Resign()
+        public string Resign()
         {
-            ResetToIdle("You have resigned the game.");
+            ResetToIdle();
+            return StatusText;
         }
 
         public void ResetToIdle(string message = null)
@@ -298,9 +315,7 @@ namespace Mag_ACClient.UI
             OpponentOfferedStalemate = false;
             SelectedSquare = null;
             hasPreviousSnapshot = false;
-            Array.Clear(board);
-            Array.Clear(previousBoard);
-            StatusText = message ?? "To join a game, select and use the game board.";
+            StatusText = message ?? JoinPrompt;
         }
 
         public void ResetBoard()
@@ -309,6 +324,7 @@ namespace Mag_ACClient.UI
             Array.Clear(previousBoard);
             hasPreviousSnapshot = false;
             SelectedSquare = null;
+            enPassantSite = null;
 
             // Retail GameBoardGrid::Reset (gmMiniGameUI.c:1524-1665): White (team 0) on ranks y=0..1, Black (team 1) on y=6..7.
             HudChessPieceKind[] backRank =
@@ -331,33 +347,43 @@ namespace Mag_ACClient.UI
             }
         }
 
-        public static string FormatMoveError(int code) => code switch
+        public static string FormatMoveError(int code)
         {
-            -3 => "It's not your turn, please wait for your opponent's move.",
-            -100 => "The selected piece cannot move that direction, try again.",
-            -101 => "The selected piece cannot move that far, try again.",
-            -102 => "You tried to move an empty square, try again.",
-            -103 => "The selected piece is not yours, try again.",
-            -104 => "You cannot move off the board, try again.",
-            -105 => "You cannot attack your own pieces, try again.",
-            -106 => "That move would put you in check, try again.",
-            -107 => "You can only move through empty squares, try again.",
-            -108 => "You cannot castle out of check, try again.",
-            -109 => "You cannot castle through check, try again.",
-            -110 => "You cannot castle after moving the King or Rook, try again.",
-            _ => "That move is invalid, try again."
-        };
+            if (code == -3)
+                return "Its not your turn, please wait for your opponents move.";
+
+            var reason = code switch
+            {
+                -100 => "The selected piece cannot move that direction",
+                -101 => "The selected piece cannot move that far",
+                -102 => "You tried to move an empty square",
+                -103 => "The selected piece is not yours",
+                -104 => "You cannot move off the board",
+                -105 => "You cannot attack your own pieces",
+                -106 => "That move would put you in check",
+                -107 => "You can only move through empty squares",
+                -108 => "You cannot castle out of check",
+                -109 => "You cannot castle through check",
+                -110 => "You cannot castle after moving the King or Rook",
+                _ => "That move is invalid"
+            };
+            return reason + ", try again.  It is your turn to move.";
+        }
 
         private void SnapshotBoard()
         {
             Array.Copy(board, previousBoard, board.Length);
+            previousEnPassantSite = enPassantSite;
             hasPreviousSnapshot = true;
         }
 
         private void RestoreSnapshot()
         {
             if (hasPreviousSnapshot)
+            {
                 Array.Copy(previousBoard, board, board.Length);
+                enPassantSite = previousEnPassantSite;
+            }
             hasPreviousSnapshot = false;
         }
 
@@ -369,6 +395,10 @@ namespace Mag_ACClient.UI
             var moving = board[fromX, fromY];
             if (moving.Kind == HudChessPieceKind.None)
                 return;
+
+            enPassantSite = moving.Kind == HudChessPieceKind.Pawn && Math.Abs(toY - fromY) == 2
+                ? (fromX, (fromY + toY) / 2)
+                : null;
 
             // Castling: King moves exactly 2 squares horizontally on its back rank.
             if (moving.Kind == HudChessPieceKind.King && fromY == toY && Math.Abs(toX - fromX) == 2)

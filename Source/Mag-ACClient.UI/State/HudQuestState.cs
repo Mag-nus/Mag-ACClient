@@ -40,18 +40,17 @@ namespace Mag_ACClient.UI
             var minutes = secs / 60L;
             secs %= 60L;
 
-            var parts = new List<string>(5);
+            // retail: ClientUISystem::DeltaTimeToString, always with the seconds and a space after them
+            var text = string.Empty;
             if (months > 0)
-                parts.Add($"{months}mo");
+                text += $"{months}mo ";
             if (days > 0)
-                parts.Add($"{days}d");
+                text += $"{days}d ";
             if (hours > 0)
-                parts.Add($"{hours}h");
+                text += $"{hours}h ";
             if (minutes > 0)
-                parts.Add($"{minutes}m");
-            if (secs > 0 || parts.Count == 0)
-                parts.Add($"{secs}s");
-            return string.Join(' ', parts);
+                text += $"{minutes}m ";
+            return $"{text}{secs}s ";
         }
 
         public string FormatStatus(HudContractEntry entry)
@@ -91,14 +90,24 @@ namespace Mag_ACClient.UI
             return remaining <= 0.0 ? "Finished" : FormatDeltaTime(remaining);
         }
 
+        // retail: gmContractsUI::RebuildContractListbox keeps the selected row's place in the list, not its contract
+        public void Rebuild(Action change)
+        {
+            var row = GetSortedContracts().FindIndex(c => c.ContractId == SelectedContractId);
+            change();
+            var sorted = GetSortedContracts();
+            SelectedContractId = row >= 0 && row < sorted.Count ? sorted[row].ContractId : 0u;
+        }
+
         public List<HudContractEntry> GetSortedContracts()
         {
             var sorted = new List<HudContractEntry>(Contracts);
             sorted.Sort((a, b) =>
             {
-                var cmp = SortMode == 1
-                    ? string.Compare(FormatStatus(a), FormatStatus(b), StringComparison.OrdinalIgnoreCase)
-                    : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                // retail: ContractInfoSortStatus, two finished ones by the time left until they repeat
+                var cmp = SortMode != 1 ? string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase)
+                    : a.Stage == 3u && b.Stage == 3u ? (a.ReceivedAtSeconds + a.TimeWhenRepeats).CompareTo(b.ReceivedAtSeconds + b.TimeWhenRepeats)
+                    : string.Compare(FormatStatus(a), FormatStatus(b), StringComparison.OrdinalIgnoreCase);
                 if (cmp == 0)
                     cmp = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
                 return SortDescending ? -cmp : cmp;
@@ -174,7 +183,8 @@ namespace Mag_ACClient.UI
                 Pages.Add(new HudJournalPage { PageNumber = 1 });
             for (var i = 0; i < Pages.Count; i++)
                 Pages[i].PageNumber = i + 1;
-            CurrentPageIndex = Math.Clamp(CurrentPageIndex, 0, Pages.Count - 1);
+            CurrentPageIndex = 0;
+            AppliedSearchFilter = string.Empty;
             SelectedListPageNumber = 0;
             Dirty = true;
             return true;

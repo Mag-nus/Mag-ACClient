@@ -28,6 +28,21 @@ namespace Mag_ACClient.UI
             return null;
         }
 
+        // retail: UIElement_Scrollbar::PointToPosition and PositionToWidgetX0Y0, the thumb's centre over the height without the thumb
+        public float VerticalSliderPosition(int y)
+        {
+            var thumbHeight = ScrollbarThumb?.Bounds.Height ?? 0;
+            return Math.Clamp((y - Bounds.Y - thumbHeight * 0.5f) / Math.Max(1, Bounds.Height - thumbHeight), 0f, 1f);
+        }
+
+        public void PlaceVerticalSliderThumb(double position)
+        {
+            if (ScrollbarThumb is not { } thumb)
+                return;
+            thumb.AuthoredX = 0;
+            thumb.AuthoredY = (int)(Math.Max(0, AuthoredHeight - thumb.AuthoredHeight) * Math.Clamp(position, 0.0, 1.0));
+        }
+
         /// <summary>
         /// The arrows in the order they are on screen, which varies between layouts.
         /// </summary>

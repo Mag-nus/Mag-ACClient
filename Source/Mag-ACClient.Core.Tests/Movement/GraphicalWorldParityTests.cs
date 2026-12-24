@@ -191,6 +191,37 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void TurnInHead_TurnsAtWalkingSpeedWhileCalled()
+        {
+            var physics = RequirePhysics();
+            var clock = new ManualTimeProvider();
+            var queue = new RecordingQueue(new ListLogger());
+            var table = new ObjectTable(ObjectTracking.All);
+            using var world = new CharacterWorld(queue, physics, new CharacterState(), table, clock, manualTick: true);
+            var motion = new Motion(world);
+            var snapshots = new Dictionary<uint, WorldObjectSnapshot>();
+
+            table.Reset(Character);
+            world.EnterWorld(Character);
+            SendBoth(table, world, CreateMessage(Character, new WorldPosition(0xA9B40024u, new Vector3(96f, 96f, 80.005f), Quaternion.Identity)));
+            clock.Advance(0.05);
+            motion.Tick();
+
+            var before = motion.Position.Value.Frame.Orientation;
+            for (var i = 0; i < 10; i++)
+            {
+                Assert.IsTrue(motion.TurnInHead(true));
+                clock.Advance(0.04);
+                motion.Tick();
+            }
+
+            motion.CopySnapshots(snapshots);
+            Assert.AreEqual(MotionCommand.TurnRight, snapshots[Character].TurnCommand);
+            Assert.AreEqual(1f, snapshots[Character].TurnSpeed);
+            Assert.AreNotEqual(before, motion.Position.Value.Frame.Orientation);
+        }
+
+        [TestMethod]
         public void SweepViewer_ResolvesOutdoorCellCrossingAndClipsDungeonWalls()
         {
             var physics = RequirePhysics();

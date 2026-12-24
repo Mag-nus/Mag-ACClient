@@ -202,7 +202,10 @@ namespace Mag_ACClient
                 SetFellowshipOpenRequested = open =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    {
                         client.SetFellowshipOpen(open);
+                        client.Social.SetFellowshipOpen(open);
+                    }
                 },
                 FellowshipPanelVisibilityChanged = open =>
                 {
@@ -246,8 +249,8 @@ namespace Mag_ACClient
                 },
                 SelectWorldObjectRequested = id =>
                 {
-                    if (client != null && client.Objects.TryGet(id, out var known))
-                        SelectTarget(id, known);
+                    if (client != null)
+                        SelectObjectOrFellow(id);
                 },
                 AbandonContractRequested = contractId =>
                 {
@@ -433,6 +436,7 @@ namespace Mag_ACClient
                     client.QueryHouse();
             };
             controller.ItemDroppedOnSlumlord = OnItemDroppedOnSlumlord;
+            controller.SlumlordAccepts = IsAcceptedForSlumlord;
             controller.SlumlordBuyRequested = (slumlordId, items) =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
@@ -1204,46 +1208,40 @@ namespace Mag_ACClient
 
             var tracked = client.Character.GetContracts();
             var table = DatManager.PortalDat?.ContractTable?.Contracts;
-            var list = hud.Contracts.Contracts;
-            list.Clear();
-            for (var i = 0; i < tracked.Length; i++)
+            hud.Contracts.Rebuild(() =>
             {
-                var tc = tracked[i];
-                var tr = tc.Tracker;
-                ACE.DatLoader.Entity.Contract dat = null;
-                table?.TryGetValue(tr.ContractId, out dat);
+                var list = hud.Contracts.Contracts;
+                list.Clear();
+                for (var i = 0; i < tracked.Length; i++)
+                {
+                    var tc = tracked[i];
+                    var tr = tc.Tracker;
+                    ACE.DatLoader.Entity.Contract dat = null;
+                    table?.TryGetValue(tr.ContractId, out dat);
 
-                var inProgressOrCounted = tr.Stage == ContractStage.InProgress || (uint)tr.Stage >= 4u;
-                var useEndNpc = (inProgressOrCounted || string.IsNullOrEmpty(dat?.NameNPCStart)) && !string.IsNullOrEmpty(dat?.NameNPCEnd);
-                var contactName = useEndNpc ? dat.NameNPCEnd : dat?.NameNPCStart ?? string.Empty;
-                var contactPos = (inProgressOrCounted || dat?.LocationNPCStart == null || dat.LocationNPCStart.ObjCellID == 0)
-                    && dat?.LocationNPCEnd != null && dat.LocationNPCEnd.ObjCellID != 0
-                    ? dat.LocationNPCEnd
-                    : dat?.LocationNPCStart;
-                var hasTimer = !string.IsNullOrEmpty(dat?.QuestflagTimer) || tr.TimeWhenDone > 0.0;
-                var hasRepeat = !string.IsNullOrEmpty(dat?.QuestflagRepeatTime) || tr.TimeWhenRepeats > 0.0;
+                    var inProgressOrCounted = tr.Stage == ContractStage.InProgress || (uint)tr.Stage >= 4u;
+                    var useEndNpc = (inProgressOrCounted || string.IsNullOrEmpty(dat?.NameNPCStart)) && !string.IsNullOrEmpty(dat?.NameNPCEnd);
+                    var contactName = useEndNpc ? dat.NameNPCEnd : dat?.NameNPCStart ?? string.Empty;
+                    var contactPos = useEndNpc ? dat.LocationNPCEnd : dat?.LocationNPCStart;
+                    var hasTimer = !string.IsNullOrEmpty(dat?.QuestflagTimer);
+                    var hasRepeat = !string.IsNullOrEmpty(dat?.QuestflagRepeatTime) || tr.TimeWhenRepeats > 0.0;
 
-                list.Add(new HudContractEntry(
-                    tr.ContractId,
-                    !string.IsNullOrEmpty(dat?.ContractName) ? dat.ContractName : $"Contract #{tr.ContractId}",
-                    (uint)tr.Stage,
-                    tr.TimeWhenDone,
-                    tr.TimeWhenRepeats,
-                    tc.ReceivedAtSeconds,
-                    dat?.Description ?? string.Empty,
-                    dat?.DescriptionProgress ?? string.Empty,
-                    contactName,
-                    FormatDatPosition(contactPos),
-                    FormatDatPosition(dat?.LocationQuestArea),
-                    hasTimer,
-                    hasRepeat));
-            }
-
-            var displayId = client.Character.DisplayContractId;
-            if (displayId != 0 && hud.Contracts.SelectedContractId == 0 && list.Exists(c => c.ContractId == displayId))
-                hud.Contracts.SelectedContractId = displayId;
-            else if (hud.Contracts.SelectedContractId != 0 && !list.Exists(c => c.ContractId == hud.Contracts.SelectedContractId))
-                hud.Contracts.SelectedContractId = list.Count > 0 ? list[0].ContractId : 0u;
+                    list.Add(new HudContractEntry(
+                        tr.ContractId,
+                        !string.IsNullOrEmpty(dat?.ContractName) ? dat.ContractName : $"Contract #{tr.ContractId}",
+                        (uint)tr.Stage,
+                        tr.TimeWhenDone,
+                        tr.TimeWhenRepeats,
+                        tc.ReceivedAtSeconds,
+                        dat?.Description ?? string.Empty,
+                        dat?.DescriptionProgress ?? string.Empty,
+                        contactName,
+                        FormatDatPosition(contactPos),
+                        FormatDatPosition(dat?.LocationQuestArea),
+                        hasTimer,
+                        hasRepeat));
+                }
+            });
         }
 
         // retail: a range handler with the object's own use radius, between the two bodies and not their centres

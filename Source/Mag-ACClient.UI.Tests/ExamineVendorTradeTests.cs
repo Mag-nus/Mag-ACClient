@@ -197,12 +197,13 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Day 1!", modText);
             Assert.AreEqual(0x80003001u, addBook);
 
-            // Whitespace-only author-owned page sends BookDeletePage even on a 1-page book.
+            // A blank own page is deleted when it is left, and leaves the list at once.
+            hud.ApplyBookPageAdded(0x80003001u, 1, success: true);
             hud.Book.EditText = "   ";
-            hud.Book.Dirty = true;
-            hud.CommitBookPageIfDirty();
+            hud.TurnBookPage(-1);
             Assert.AreEqual(0x80003001u, delBook);
-            Assert.AreEqual(0, delPage);
+            Assert.AreEqual(1, delPage);
+            Assert.AreEqual(1, hud.Book.Pages.Count);
 
             // 3. Vendor Panel (0x10000062 inside <ENVP> 0x100005FD).
             hud.Vendor.VendorId = 0x70001234u;
@@ -716,10 +717,6 @@ namespace Mag_ACClient.UI.Tests
                 ownerId: 0,
                 ownerName: null,
                 houseTypeId: 1,
-                minLevel: 0,
-                maxLevel: 0,
-                minAllegianceRank: 0,
-                maxAllegianceRank: 0,
                 maintenanceFree: false,
                 buyPayments: new[] { new HudHousePaymentEntry(500000, 0, HudSlumlordState.CoinstackWcid, "Pyreal", "Pyreals") },
                 rentPayments: Array.Empty<HudHousePaymentEntry>());
@@ -728,18 +725,18 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(slumlord.IsBuyEnabled(), "2x MMDs (500,000 pyreals) must satisfy a 500,000 pyreal purchase.");
             Assert.IsFalse(slumlord.TryStageItem(new HudItemEntry { ObjectId = 0x80001002u, WeenieClassId = 20630u, StackCount = 1, Name = "Extra MMD" }), "Overpaying with another Trade Note must be rejected.");
 
-            // 2. Book multi-author CanAddPage: allows adding a page after another author's page, blocks only on blank self-authored last page.
+            // 2. Book multi-author: another author's page is read only, and an own blank page is what blocks a further one.
             var book = new BookState { BookId = 0x80002000u, MaxPages = 5, PlayerId = 100u };
             book.Pages.Add(new BookPageEntry { AuthorId = 200u, AuthorName = "Other", Text = "Hello guestbook", Loaded = true });
             book.CurrentPageIndex = 0;
             book.EditText = "Hello guestbook";
             Assert.IsFalse(book.CanEditCurrentPage);
-            Assert.IsTrue(book.CanAddPage, "Guestbooks must allow adding a new page when the last page was written by another player.");
+            Assert.IsFalse(book.IsOwnBlankPage);
 
             book.Pages.Add(new BookPageEntry { AuthorId = 100u, AuthorName = "Me", Text = string.Empty, Loaded = true });
             book.CurrentPageIndex = 1;
             book.EditText = string.Empty;
-            Assert.IsFalse(book.CanAddPage, "Blank self-authored last page must not allow adding another blank page.");
+            Assert.IsTrue(book.IsOwnBlankPage);
 
             // 4. Panel dock restores previously shown primary panel when closing a transient panel (Book/Vitae/Buffs).
             var hud = new HudController(loadRetailLayouts: false);
@@ -766,7 +763,6 @@ namespace Mag_ACClient.UI.Tests
 
             // 2. EoR 11.6096 Friend & Squelch list caps raised from 50 to 100.
             Assert.AreEqual(100, HudSocialState.MaxFriends);
-            Assert.AreEqual(100, HudSocialState.MaxSquelches);
 
             // 3. EoR 11.6096 ClientCommunicationSystem::IsMessageSafe rejects >256 chars, newlines, and <tell: markup.
             Assert.IsTrue(Mag_ACClient.Core.Chat.IsMessageSafe(new string('a', 256)));

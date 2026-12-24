@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
+using System.Text;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -137,10 +139,6 @@ namespace Mag_ACClient
                         hp.Profile.OwnerId,
                         hp.Profile.OwnerName,
                         (int)hp.Profile.Type,
-                        hp.Profile.MinLevel,
-                        hp.Profile.MaxLevel,
-                        hp.Profile.MinAllegianceRank,
-                        hp.Profile.MaxAllegianceRank,
                         hp.Profile.MaintenanceFree,
                         buy,
                         rent);
@@ -262,60 +260,61 @@ namespace Mag_ACClient
             return id is not (3 or 9 or 56 or 65 or 72);
         }
 
+        // retail: HAR::Dump
         private void DisplayHouseAccessRestrictions(HouseAccess access)
         {
             if (hud == null)
                 return;
 
-            var color = ChatManager.GetChannelColor(ChatMessageType.System);
-            var openText = (access.Flags & HARBitfield.OpenHouse) != 0 ? "open to the public" : "closed to the public";
-            hud.AddChatMessage($"Your house is currently {openText}.", color, ChatMessageType.System);
-            if ((access.Flags & HARBitfield.AllegianceGuests) != 0)
-                hud.AddChatMessage("Your allegiance has guest access.", color, ChatMessageType.System);
-            if ((access.Flags & HARBitfield.AllegianceStorage) != 0)
-                hud.AddChatMessage("Your allegiance has storage access.", color, ChatMessageType.System);
-
+            var text = new StringBuilder("Guests:\n");
             if (access.Guests == null || access.Guests.Count == 0)
-            {
-                hud.AddChatMessage("Guest list is empty.", color, ChatMessageType.System);
-                return;
-            }
+                text.Append("  None\n");
+            else
+                foreach (var guest in access.Guests)
+                    text.Append("  ").Append(guest.Name).Append(guest.HasStorageAccess ? " *" : string.Empty).Append('\n');
 
-            var names = new List<string>(access.Guests.Count);
-            foreach (var g in access.Guests)
+            if ((access.Flags & (HARBitfield.AllegianceGuests | HARBitfield.AllegianceStorage)) != 0)
             {
-                var label = !string.IsNullOrWhiteSpace(g.Name) ? g.Name : $"0x{g.CharacterId:X8}";
-                if (g.HasStorageAccess)
-                    label += " (storage)";
-                names.Add(label);
+                text.Append("Allegiance Permissions: ");
+                if ((access.Flags & HARBitfield.AllegianceGuests) != 0)
+                    text.Append("guest access");
+                if ((access.Flags & HARBitfield.AllegianceStorage) != 0)
+                    text.Append("storage access");
+                text.Append('\n');
             }
-            hud.AddChatMessage($"Guests ({names.Count}): {string.Join(", ", names)}", color, ChatMessageType.System);
+            if ((access.Flags & HARBitfield.OpenHouse) != 0)
+                text.Append("[ open house ]");
+
+            AddHousingText(text.ToString().TrimEnd('\n'));
         }
 
+        // retail: ClientHousingSystem::Handle_House__Recv_AvailableHouses
         private void DisplayAvailableHouses(GameEventAvailableHouses ev)
         {
             if (hud == null)
                 return;
 
-            var color = ChatManager.GetChannelColor(ChatMessageType.System);
-            var typeName = HudHouseState.FormatHouseTypeName((int)ev.Type);
-            if (ev.TotalAvailable <= 0)
+            var kind = ev.Type switch
             {
-                hud.AddChatMessage($"There are no {typeName} dwellings currently available.", color, ChatMessageType.System);
+                HouseType.Cottage => "cottages",
+                HouseType.Villa => "villas",
+                HouseType.Mansion => "mansions",
+                _ => "apartments"
+            };
+            AddHousingText(string.Create(CultureInfo.InvariantCulture, $"There are {ev.TotalAvailable} {kind} available."));
+            if (ev.Type == HouseType.Apartment)
                 return;
-            }
 
-            hud.AddChatMessage($"Available {typeName} dwellings: {ev.TotalAvailable}", color, ChatMessageType.System);
-            if (ev.Locations != null && ev.Locations.Count > 0)
-            {
-                var coords = new List<string>(ev.Locations.Count);
+            if (ev.Locations != null)
                 foreach (var cellId in ev.Locations)
-                    if (HudMapState.TryCellIdToCoords(cellId, out var cx, out var cy))
-                        coords.Add(HudMapState.FormatCoordinates(cx, cy));
-                if (coords.Count > 0)
-                    hud.AddChatMessage($"Locations: {string.Join(", ", coords)}", color, ChatMessageType.System);
-            }
+                    if (HudMapState.TryCellIdToCoords(cellId, out var x, out var y))
+                        AddHousingText("     " + HudHouseState.FormatLocation(x, y));
+            if (ev.TotalAvailable > 400)
+                AddHousingText("There were too many houses to display all the locations. Only the first 400 locations are displayed here.");
         }
+
+        private void AddHousingText(string text) =>
+            hud.AddChatMessage(text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
 
         private void TryStageSalvageObject(KnownObject obj)
         {
@@ -344,41 +343,43 @@ namespace Mag_ACClient
             if (client == null || hud == null || !hud.Slumlord.IsOpen)
                 return;
 
+            // retail: gmSlumlordUI::DragItemAcceptable and AcceptDragObject; an unsuitable item is refused without a text
             var objectId = payload.Item.ObjectId;
             if (!IsObjectOwnedByPlayer(objectId) || !client.Objects.TryGet(objectId, out var obj))
             {
-                EnqueueFeedback("You must own that item to pay for housing.");
+                EnqueueFeedback("You can only trade items you are carrying");
                 return;
             }
 
-            if (ObjectTable.IsContainerObject(obj))
+            if (ObjectTable.IsContainerObject(obj) && client.Objects.GetContainerItems(objectId).Count > 0)
             {
-                var added = StageSlumlordContainerRecursive(objectId);
-                if (added == 0)
-                    EnqueueFeedback($"No required payment items found in {obj.Name}.");
+                StageSlumlordContainerRecursive(objectId);
                 return;
             }
 
             var stack = Math.Max(1, (int)obj.StackSize);
             if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
             {
-                RequestSplitAndStage(obj, payload.SplitAmount, PendingSplitTarget.Slumlord);
+                if (hud.Slumlord.NeedsMore(obj.Weenie.ClassId))
+                    RequestSplitAndStage(obj, payload.SplitAmount, PendingSplitTarget.Slumlord);
                 return;
             }
 
-            if (!hud.Slumlord.TryStageItem(ToHudItemEntry(obj, selected: false)))
-                EnqueueFeedback($"The {obj.Name} is not required for this payment.");
+            hud.Slumlord.TryStageItem(ToHudItemEntry(obj, selected: false));
         }
 
-        private int StageSlumlordContainerRecursive(uint containerId)
+        private void StageSlumlordContainerRecursive(uint containerId)
         {
-            var added = 0;
             foreach (var child in client.Objects.GetContainerItems(containerId))
                 if (ObjectTable.IsContainerObject(child))
-                    added += StageSlumlordContainerRecursive(child.Id);
-                else if (hud.Slumlord.TryStageItem(ToHudItemEntry(child, selected: false)))
-                    added++;
-            return added;
+                    StageSlumlordContainerRecursive(child.Id);
+                else
+                    hud.Slumlord.TryStageItem(ToHudItemEntry(child, selected: false));
         }
+
+        private bool IsAcceptedForSlumlord(uint objectId) =>
+            client != null && hud != null && IsObjectOwnedByPlayer(objectId) && client.Objects.TryGet(objectId, out var obj)
+            && !hud.Slumlord.ContainsStaged(objectId)
+            && (client.Objects.GetContainerItems(objectId).Count > 0 || hud.Slumlord.NeedsMore(obj.Weenie.ClassId));
     }
 }

@@ -20,8 +20,9 @@ namespace Mag_ACClient.UI
         public int CurrentPageIndex { get; set; }
         public List<BookPageEntry> Pages { get; } = new List<BookPageEntry>();
         public string EditText { get; set; } = string.Empty;
-        public bool Dirty { get; set; }
-        public bool IsCurrentPageNewlyAddedBlank { get; set; }
+        public bool RequestPending { get; set; }
+        /// <summary>The book object's name, which the title isn't when someone inscribed it.</summary>
+        public string ObjectName { get; set; } = string.Empty;
         public uint PlayerId { get; set; }
         public bool IsOpen => BookId != 0;
 
@@ -32,28 +33,22 @@ namespace Mag_ACClient.UI
             get
             {
                 var page = CurrentPage;
-                return page != null && (page.IgnoreAuthor || (PlayerId != 0 && page.AuthorId == PlayerId));
+                return page != null && page.Loaded && (page.IgnoreAuthor || (PlayerId != 0 && page.AuthorId == PlayerId));
             }
         }
 
-        // Retail gmBookUI::SetCurPage only blocks adding past the last page when the current last page is blank and authored by the player.
-        public bool CanAddPage => MaxPages > 0
-            && Pages.Count < MaxPages
-            && !(CurrentPage != null
-                && CurrentPageIndex == Pages.Count - 1
-                && CurrentPage.AuthorId == PlayerId
-                && string.IsNullOrWhiteSpace(EditText));
+        public bool IsOwnBlankPage => CurrentPage is { } page && page.AuthorId == PlayerId && string.IsNullOrWhiteSpace(EditText);
 
         public void Clear()
         {
             BookId = 0;
             Title = string.Empty;
             MaxPages = 0;
-            CurrentPageIndex = 0;
+            CurrentPageIndex = -1;
+            ObjectName = string.Empty;
             Pages.Clear();
             EditText = string.Empty;
-            Dirty = false;
-            IsCurrentPageNewlyAddedBlank = false;
+            RequestPending = false;
         }
     }
 }

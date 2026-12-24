@@ -21,7 +21,8 @@ namespace Mag_ACClient.Core
         bool IsLocked,
         Fellow[] Fellows);
 
-    public readonly record struct AllegianceSnapshot(uint Rank, AllegianceProfile? Profile);
+    /// <param name="Updates">Counts the server's allegiance updates.</param>
+    public readonly record struct AllegianceSnapshot(uint Rank, AllegianceProfile? Profile, int Updates);
 
     /// <summary>
     /// Tracks the character's fellowship, allegiance, friends, and squelch lists from server events.
@@ -42,6 +43,7 @@ namespace Mag_ACClient.Core
         private readonly List<Fellow> fellows = new List<Fellow>();
 
         private uint allegianceRank;
+        private int allegianceUpdates;
         private AllegianceProfile? allegianceProfile;
 
         private readonly List<FriendData> friends = new List<FriendData>();
@@ -67,7 +69,7 @@ namespace Mag_ACClient.Core
         public AllegianceSnapshot GetAllegiance()
         {
             lock (gate)
-                return new AllegianceSnapshot(allegianceRank, allegianceProfile);
+                return new AllegianceSnapshot(allegianceRank, allegianceProfile, allegianceUpdates);
         }
 
         public FriendData[] GetFriends()
@@ -148,7 +150,8 @@ namespace Mag_ACClient.Core
                             fellowshipIsLocked = fullFellow.IsLocked;
                             fellows.Clear();
                             if (fullFellow.Fellows != null)
-                                fellows.AddRange(fullFellow.Fellows);
+                                foreach (var fellow in fullFellow.Fellows)
+                                    AddFellowLocked(fellow);
                         }
                         Interlocked.Increment(ref version);
                     }
@@ -163,35 +166,13 @@ namespace Mag_ACClient.Core
                             if (inFellowship)
                             {
                                 var incoming = upd.Fellow;
+                                // retail: Fellowship::UpdateFellow replaces the whole record, whatever the update is for
                                 var idx = fellows.FindIndex(f => f.CharacterId == incoming.CharacterId);
                                 if (idx < 0)
-                                    fellows.Add(incoming);
+                                    AddFellowLocked(incoming);
                                 else
-                                {
-                                    var cur = fellows[idx];
-                                    fellows[idx] = upd.UpdateType switch
-                                    {
-                                        FellowUpdateType.Stats => cur with
-                                        {
-                                            CpCached = incoming.CpCached,
-                                            LumCached = incoming.LumCached,
-                                            Level = incoming.Level,
-                                            ShareLoot = incoming.ShareLoot
-                                        },
-                                        FellowUpdateType.Vitals => cur with
-                                        {
-                                            MaxHealth = incoming.MaxHealth,
-                                            MaxStamina = incoming.MaxStamina,
-                                            MaxMana = incoming.MaxMana,
-                                            Health = incoming.Health,
-                                            Stamina = incoming.Stamina,
-                                            Mana = incoming.Mana
-                                        },
-                                        _ => incoming
-                                    };
-                                }
-                                if (upd.UpdateType != FellowUpdateType.Vitals)
-                                    RecalculateEvenShareLocked();
+                                    fellows[idx] = incoming;
+                                RecalculateEvenShareLocked();
                                 updated = true;
                             }
                         }
@@ -223,6 +204,7 @@ namespace Mag_ACClient.Core
                         {
                             allegianceRank = alleg.Rank;
                             allegianceProfile = alleg.Profile;
+                            allegianceUpdates++;
                         }
                         Interlocked.Increment(ref version);
                     }
@@ -275,6 +257,33 @@ namespace Mag_ACClient.Core
                 }
             }
 
+            Interlocked.Increment(ref version);
+        }
+
+        // retail: the order of Fellowship's hash table of 16 buckets, the newest first in each
+        private void AddFellowLocked(Fellow fellow)
+        {
+            var index = fellows.FindIndex(f => f.CharacterId % 16 >= fellow.CharacterId % 16);
+            fellows.Insert(index < 0 ? fellows.Count : index, fellow);
+        }
+
+        /// <summary>
+        /// Empties the friends list before the server says so. retail: gmFriendsUI::RecvNotice_ChatCommand_ClearFriends
+        /// </summary>
+        public void ClearFriends()
+        {
+            lock (gate)
+                friends.Clear();
+            Interlocked.Increment(ref version);
+        }
+
+        /// <summary>
+        /// Shows the fellowship as open or closed before the server says so. retail: gmFellowshipUI::ListenToElementMessage
+        /// </summary>
+        public void SetFellowshipOpen(bool open)
+        {
+            lock (gate)
+                fellowshipIsOpen = open;
             Interlocked.Increment(ref version);
         }
 

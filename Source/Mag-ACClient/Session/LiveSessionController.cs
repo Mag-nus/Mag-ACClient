@@ -101,6 +101,8 @@ namespace Mag_ACClient
         private AnimatedObject attachedPlayerVisual;
         private uint selectedTargetId;
         private uint previousSelectedTargetId;
+        // the selection, when it is a fellow who had no object as it was made
+        private uint absentFellowId;
         private uint lastQueriedHealthTargetId;
         private uint lastQueriedManaTargetId;
         private uint openGroundContainerId;
@@ -167,9 +169,12 @@ namespace Mag_ACClient
         private bool houseTransactionPending;
         private long lastBarberVersion;
         private long lastAllegianceRefreshVersion;
+        private int shownAllegianceUpdates;
         private int lastEncumbranceTier = -1;
         private bool wasInFellowship;
         private readonly Dictionary<uint, string> knownFellowNames = new Dictionary<uint, string>();
+        private string fellowshipName = string.Empty;
+        private uint fellowshipLeaderId;
         private double lastContractSyncTime = -10.0;
         private double lastPingRequestTime = -1.0;
         private float? measuredPingRttMs;
@@ -523,7 +528,10 @@ namespace Mag_ACClient
                 SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
 
             // A vendor's goods can be selected, though they are not objects of the world.
-            if (selectedTargetId != 0 && !client.Objects.TryGet(selectedTargetId, out _) && hud?.Vendor.FindStock(selectedTargetId) == null)
+            if (selectedTargetId != 0 && selectedTargetId == absentFellowId && hud != null && client.Objects.TryGet(absentFellowId, out var arrived))
+                SelectTarget(absentFellowId, arrived);
+            else if (selectedTargetId != 0 && !client.Objects.TryGet(selectedTargetId, out _) && hud?.Vendor.FindStock(selectedTargetId) == null
+                && !(selectedTargetId == absentFellowId && IsFellow(selectedTargetId)))
                 ClearSelection(willinglyLost: false);
 
             if (hud != null && inWorldSeconds - lastSpeakTargetCheck >= 1.0)

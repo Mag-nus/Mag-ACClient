@@ -575,6 +575,9 @@ namespace Mag_ACClient.UI
                     target.FontId = fontDid;
             }
 
+            if (state.Properties.TryGetValue(0x1Eu, out var pMaxLength))
+                target.MaxTextLength = pMaxLength.ValueInt;
+
             if (state.Properties.TryGetValue(0x1Bu, out var pColor))
             {
                 var argb = pColor.PropertyType == BasePropertyType.Array && pColor.ValueArray?.Count > 0
@@ -582,6 +585,8 @@ namespace Mag_ACClient.UI
                     : pColor.ValueColor;
                 if (argb != 0)
                     target.TextColor = FromArgb(argb);
+                if (pColor.ValueArray?.Count > 1)
+                    target.FontColors = pColor.ValueArray.Select(c => FromArgb(c.ValueColor)).ToArray();
             }
 
             if (state.Properties.TryGetValue(0x21u, out var pOutline))
@@ -750,6 +755,10 @@ namespace Mag_ACClient.UI
                 FontId = sv.FontId.Value;
             if (sv.TextColor.HasValue)
                 TextColor = sv.TextColor.Value;
+            if (sv.FontColors != null)
+                FontColors = sv.FontColors;
+            if (sv.MaxTextLength.HasValue)
+                MaxTextLength = sv.MaxTextLength.Value;
             if (sv.TextOneLine.HasValue)
                 TextOneLine = sv.TextOneLine.Value;
             if (sv.TextEditable.HasValue)

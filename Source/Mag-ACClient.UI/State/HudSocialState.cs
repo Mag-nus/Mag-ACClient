@@ -32,7 +32,6 @@ namespace Mag_ACClient.UI
     {
         // Retail EoR 11.6096 gmFriendsUI / gmSquelchUI raised both caps from 50 (0x32) to 100 (0x64).
         public const int MaxFriends = 100;
-        public const int MaxSquelches = 100;
         public const int MaxFellows = 9;
 
         private static readonly int[] EvenSplitXpTable = { 100, 100, 75, 60, 55, 50, 45, 40, 35, 31, 28 };

@@ -36,9 +36,9 @@ namespace Mag_ACClient.UI.Tests
         public void ContractsState_FormatsStatusTimersAndSorts()
         {
             var state = new HudContractsState { CurrentClockSeconds = 100.0 };
-            Assert.AreEqual("1d 2h 3m 4s", HudContractsState.FormatDeltaTime(86400 + 7200 + 180 + 4));
-            Assert.AreEqual("1d 5s", HudContractsState.FormatDeltaTime(86405));
-            Assert.AreEqual("45s", HudContractsState.FormatDeltaTime(45));
+            Assert.AreEqual("1d 2h 3m 4s ", HudContractsState.FormatDeltaTime(86400 + 7200 + 180 + 4));
+            Assert.AreEqual("1d 5s ", HudContractsState.FormatDeltaTime(86405));
+            Assert.AreEqual("45s ", HudContractsState.FormatDeltaTime(45));
 
             var cAvail = new HudContractEntry(1, "B Quest", 1, 0, 0, 50, "Desc", "", "NPC", "", "", false, false);
             var cProg = new HudContractEntry(2, "A Quest", 2, 120, 0, 50, "Desc", "", "NPC", "", "", true, false);
@@ -48,9 +48,9 @@ namespace Mag_ACClient.UI.Tests
 
             Assert.AreEqual("Available", state.FormatStatus(cAvail));
             Assert.AreEqual("In Progress", state.FormatStatus(cProg));
-            Assert.AreEqual("1m 10s", state.FormatTimer(cProg));
+            Assert.AreEqual("1m 10s ", state.FormatTimer(cProg));
             Assert.AreEqual("Finished", state.FormatTimer(cTimedDone));
-            Assert.AreEqual("Done (1m 10s to Repeat)", state.FormatStatus(cRepeat));
+            Assert.AreEqual("Done (1m 10s  to Repeat)", state.FormatStatus(cRepeat));
             Assert.AreEqual("3 of 10 killed", state.FormatStatus(cCount));
 
             state.Contracts.AddRange(new[] { cAvail, cProg, cRepeat, cCount });

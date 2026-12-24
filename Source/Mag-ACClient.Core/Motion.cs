@@ -310,6 +310,11 @@ namespace Mag_ACClient.Core
         public bool SetMouseLook(bool active, MotionCommand turnCommand, float speed, bool run) =>
             world != null && world.SetMouseLook(active, turnCommand, speed, run);
 
+        /// <summary>
+        /// One step of the first person camera keys, to be called each frame a key is held.
+        /// </summary>
+        public bool TurnInHead(bool right) => world != null && world.TurnInHead(right);
+
         public bool SetMouseLeft(bool pressed) =>
             world != null && world.Do(commands => commands.HandleSelectLeft(pressed));
 

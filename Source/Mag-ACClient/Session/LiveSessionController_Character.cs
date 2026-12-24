@@ -505,6 +505,12 @@ namespace Mag_ACClient
             }
 
             var allegSnap = client.Social.GetAllegiance();
+            // retail: gmAllegianceUI rebuilds the vassal list on an update with nothing selected
+            if (allegSnap.Updates != shownAllegianceUpdates)
+            {
+                shownAllegianceUpdates = allegSnap.Updates;
+                s.SelectedVassalId = 0;
+            }
             s.Vassals.Clear();
             s.Monarch = null;
             s.Patron = null;
@@ -554,14 +560,17 @@ namespace Mag_ACClient
                     }
                 }
 
-                s.Vassals.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                // retail: AllegianceHierarchy puts each new vassal first
+                s.Vassals.Reverse();
                 var rawRank = foundSelf ? selfData.Rank : (ushort)allegSnap.Rank;
-                var buffedRank = (ushort)Math.Max(rawRank, ch.GetInt(PropertyInt.AllegianceRank) ?? rawRank);
+                // retail: gmAllegianceUI shows the buffed line whenever the property differs from the real rank and isn't -1
+                var rankProperty = ch.GetInt(PropertyInt.AllegianceRank) ?? rawRank;
+                var buffedRank = rankProperty == -1 ? rawRank : (ushort)rankProperty;
                 var heritage = foundSelf ? selfData.Heritage : (HeritageGroup)(ch.GetInt(PropertyInt.HeritageGroup) ?? 1);
                 var gender = foundSelf ? selfData.Gender : (Gender)(ch.GetInt(PropertyInt.Gender) ?? 1);
                 s.PlayerRank = rawRank;
                 s.PlayerBuffedRank = buffedRank;
-                s.PlayerRankTitle = HudSocialState.ResolveAllegianceRankTitle(heritage, gender, buffedRank);
+                s.PlayerRankTitle = HudSocialState.ResolveAllegianceRankTitle(heritage, gender, rawRank);
                 s.PlayerCpTithed = foundSelf ? selfData.CpTithed : 0u;
             }
             else
@@ -586,7 +595,7 @@ namespace Mag_ACClient
             s.Friends.Sort((a, b) =>
             {
                 var onlineCmp = b.IsOnline.CompareTo(a.IsOnline);
-                return onlineCmp != 0 ? onlineCmp : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                return onlineCmp != 0 ? onlineCmp : string.CompareOrdinal(a.Name, b.Name);
             });
 
             s.Squelches.Clear();
@@ -596,7 +605,7 @@ namespace Mag_ACClient
                 var sq = rawSquelches[i];
                 s.Squelches.Add(new HudSquelchEntry(sq.CharacterId, sq.Info.Name ?? string.Empty, sq.Info.IsAccount));
             }
-            s.Squelches.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            s.Squelches.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         }
 
         private static double LevelXpDelta(List<ulong> xpList, int level)

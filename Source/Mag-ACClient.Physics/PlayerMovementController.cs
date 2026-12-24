@@ -26,6 +26,8 @@ namespace Mag_ACClient.Physics
         public bool WalkBackwards;
         public bool TurnLeft;
         public bool TurnRight;
+        public bool CameraTurnLeft;
+        public bool CameraTurnRight;
         public bool SideStepLeft;
         public bool SideStepRight;
         public bool HoldRun;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -52,7 +53,8 @@ namespace Mag_ACClient.UI.Tests
         {
             var house = new HudHouseState();
             var unownedLines = house.BuildSummaryLines(1_700_000_000L);
-            Assert.IsTrue(unownedLines.Exists(l => l.Contains("do not currently own", StringComparison.OrdinalIgnoreCase)));
+            Assert.AreEqual("You do not currently own a house.", unownedLines[0].Text);
+            Assert.AreEqual("You may buy another house immediately.", unownedLines[1].Text);
 
             house.HasHouse = true;
             house.HouseTypeId = 1; // Cottage
@@ -66,10 +68,11 @@ namespace Mag_ACClient.UI.Tests
             house.RentCosts.Add(new HudHousePaymentEntry(100_000, 50_000, 273u, "Pyreal", "Pyreals"));
 
             var ownedLines = house.BuildSummaryLines(1_700_000_000L);
-            Assert.IsTrue(ownedLines.Exists(l => l.Contains("Cottage")));
-            Assert.IsTrue(ownedLines.Exists(l => l.Contains("Payment due")));
-            Assert.IsTrue(ownedLines.Exists(l => l.Contains("50,000 / 100,000 Pyreals")));
-            Assert.IsTrue(ownedLines.Exists(l => l.Contains("cooldown")));
+            Assert.AreEqual("The purchase price for this dwelling is:\n300000 Pyreals", ownedLines[0].Text);
+            Assert.AreEqual("Rent:\n50000/100000 Pyreals", ownedLines[1].Text);
+            Assert.IsTrue(ownedLines.Exists(l => l.Text == "Location: 42.1N, 33.8E"));
+            Assert.IsTrue(ownedLines.Exists(l => l.ColorIndex == HudHouseLine.UnpaidColor && l.Text.Contains("for the last 30 day maintenance period.")));
+            Assert.IsTrue(ownedLines.Exists(l => l.Text.StartsWith("You may buy another landscape house at ", StringComparison.Ordinal)));
 
             // Slumlord Buy + Maintenance staging rules.
             var slumlord = new HudSlumlordState();
@@ -79,10 +82,6 @@ namespace Mag_ACClient.UI.Tests
                 0u,
                 string.Empty,
                 1,
-                20,
-                -1,
-                -1,
-                -1,
                 false,
                 new[] { new HudHousePaymentEntry(300_000, 0, 273u, "Pyreal", "Pyreals") },
                 new[] { new HudHousePaymentEntry(100_000, 0, 273u, "Pyreal", "Pyreals") });
@@ -95,22 +94,20 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(slumlord.TryStageItem(new HudItemEntry { ObjectId = 3u, WeenieClassId = 273u, StackCount = 100_000 }));
             Assert.IsTrue(slumlord.IsBuyEnabled());
 
-            // Owned house switches to Maintenance tab and enables Rent with partial payment.
+            // The maintenance tab of an owned house takes a partial payment.
             slumlord.Open(
                 0x70001000u,
                 101u,
                 0x50000001u,
                 "OtherPlayer",
                 1,
-                20,
-                -1,
-                -1,
-                -1,
                 false,
                 Array.Empty<HudHousePaymentEntry>(),
                 new[] { new HudHousePaymentEntry(100_000, 0, 273u, "Pyreal", "Pyreals") });
 
-            Assert.AreEqual(1, slumlord.ActiveTab);
+            slumlord.ActiveTab = 1;
+            Assert.AreEqual("Owner: OtherPlayer", slumlord.FormatOwnerText());
+            Assert.AreEqual("0/100000 Pyreals", slumlord.FormatRequirementsText(buyTab: false));
             Assert.IsFalse(slumlord.IsBuyEnabled());
             Assert.IsFalse(slumlord.IsRentEnabled());
             Assert.IsTrue(slumlord.TryStageItem(new HudItemEntry { ObjectId = 4u, WeenieClassId = 273u, StackCount = 25_000 }));
@@ -155,11 +152,27 @@ namespace Mag_ACClient.UI.Tests
             hud.BuildDrawList(new UiDrawList(), _ => (16, 16), null);
             Assert.AreEqual(1, houseOpenedCount);
 
+            // Each paragraph is a row of the dat's template, as high as its text, with its warning in the template's third colour.
+            hud.House.HasHouse = true;
+            hud.House.HouseTypeId = 1;
+            hud.House.RentCosts.Add(new HudHousePaymentEntry(100_000, 0, 273u, "Pyreal", "Pyreals"));
+            UiFont font = null;
+            hud.BuildDrawList(new UiDrawList(), _ => (16, 16), id => font ??= UiFont.LoadFromDat(id, _ => (256, 256)));
+            var rows = hud.FindElement(0x100001E6u).Children;
+            Assert.IsTrue(rows.Count > 2);
+            for (var i = 1; i < rows.Count; i++)
+                Assert.AreEqual(rows[i - 1].AuthoredY + rows[i - 1].AuthoredHeight, rows[i].AuthoredY);
+            var warning = rows.Single(r => r.Text.StartsWith("Warning!", StringComparison.Ordinal));
+            Assert.AreEqual(1u, warning.HorizontalJustification);
+            Assert.AreEqual(new UiColor(255, 255, 0, 255), warning.TextColor);
+            Assert.IsTrue(warning.AuthoredHeight > rows[0].AuthoredHeight, "the long warning wraps");
+            hud.House.Clear();
+
             // 3. Slumlord non-apartment Buy shows confirmation dialog before firing SlumlordBuyRequested.
             uint boughtLord = 0;
             hud.SlumlordBuyRequested = (lord, _) => boughtLord = lord;
             hud.Slumlord.Open(
-                0x70001234u, 101u, 0u, string.Empty, 1, 10, -1, -1, -1, false,
+                0x70001234u, 101u, 0u, string.Empty, 1, false,
                 new[] { new HudHousePaymentEntry(1000, 0, 273u, "Pyreal", "Pyreals") },
                 Array.Empty<HudHousePaymentEntry>());
             hud.Slumlord.TryStageItem(new HudItemEntry { ObjectId = 0x50000030u, WeenieClassId = 273u, StackCount = 1000 });

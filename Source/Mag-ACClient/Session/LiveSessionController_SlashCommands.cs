@@ -22,6 +22,7 @@ namespace Mag_ACClient
         private const uint OnlyPlayerKillersCode = 0x55F;
         private const uint OnlyPlayerKillerLiteCode = 0x560;
         private const uint NotOnFriendsListCode = 0x563;
+        private const uint MaxFriendsExceededCode = 0x561;
 
         private int loadFileDepth;
 
@@ -1053,6 +1054,8 @@ namespace Mag_ACClient
                 case "add":
                     if (target.Length == 0)
                         ShowNotice("You must specify the name of the friend you wish to add.");
+                    else if (client.Social.GetFriends().Length >= HudSocialState.MaxFriends)
+                        ShowFailure(MaxFriendsExceededCode);
                     else
                         client.AddFriend(target);
                     break;
@@ -1060,7 +1063,11 @@ namespace Mag_ACClient
                     if (target.Length == 0)
                         ShowNotice("You must specify the name of the friend you wish to remove.");
                     else if (target.Equals("-all", StringComparison.OrdinalIgnoreCase))
+                    {
                         client.Session.SendAction(new GameActionRemoveAllFriends());
+                        client.Social.ClearFriends();
+                        ShowInfo("Your friends list has been cleared.");
+                    }
                     else
                     {
                         var found = Array.Find(client.Social.GetFriends(), f => string.Equals(f.Name, target, StringComparison.OrdinalIgnoreCase));
@@ -1087,20 +1094,14 @@ namespace Mag_ACClient
                 return;
             }
 
-            ShowInfo("Your friends:");
-            var anyShown = false;
-            foreach (var friend in friends)
-            {
-                var online = friend.IsOnline && !friend.AppearsOffline;
-                if (!online && onlineOnly)
-                    continue;
-
-                ShowInfo($"  {friend.Name}{(online ? " (Online)" : string.Empty)}");
-                anyShown = true;
-            }
-
-            if (!anyShown)
-                ShowInfo("  You have no friends that are online.");
+            // retail: gmFriendsUI::RecvNotice_ChatCommand_DisplayFriends, one text in the panel's order
+            var lines = friends
+                .Select(f => (f.Name, Online: f.IsOnline && !f.AppearsOffline))
+                .Where(f => f.Online || !onlineOnly)
+                .OrderByDescending(f => f.Online).ThenBy(f => f.Name, StringComparer.Ordinal)
+                .Select(f => $"  {f.Name}{(f.Online ? " (Online)" : string.Empty)}")
+                .DefaultIfEmpty("  You have no friends that are online.");
+            ShowInfo("Your friends:\n" + string.Join('\n', lines));
         }
 
         private bool HandleTitleSlashCommand(HudController controller, string[] parts)

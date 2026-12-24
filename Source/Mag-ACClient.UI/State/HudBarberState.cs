@@ -187,43 +187,15 @@ namespace Mag_ACClient.UI
             if (sexData == null || spotIndex < 0)
                 return UiColor.Transparent;
 
-            var paletteId = 0u;
-            if (ActiveCategory == CategoryHair && spotIndex < sexData.HairColorList.Count)
-                paletteId = sexData.HairColorList[spotIndex];
-            else if (ActiveCategory == CategoryEyes && spotIndex < sexData.EyeColorList.Count)
-                paletteId = sexData.EyeColorList[spotIndex];
-            else if ((ActiveCategory == CategorySkin || ActiveCategory == CategoryNose || ActiveCategory == CategoryMouth) && spotIndex == 0)
-                paletteId = sexData.SkinPalSet;
-
-            if (paletteId == 0 || DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
-                return UiColor.Transparent;
-
-            if ((paletteId >> 24) == 0x0Fu)
+            // retail: gmBarberUI::SetSelection, the entry of the set averaged over its palettes
+            var (paletteId, entry) = ActiveCategory switch
             {
-                var set = loadPaletteSet(paletteId);
-                if (set?.PaletteList == null || set.PaletteList.Count == 0)
-                    return UiColor.Transparent;
-                var palIdx = ActiveCategory is CategorySkin or CategoryNose or CategoryMouth
-                    ? Math.Clamp((int)Math.Round(SkinShade * (set.PaletteList.Count - 1)), 0, set.PaletteList.Count - 1)
-                    : set.PaletteList.Count / 2;
-                paletteId = set.PaletteList[palIdx];
-            }
-
-            if ((paletteId >> 24) != 0x04u || !DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
-                return UiColor.Transparent;
-
-            var pal = DatManager.PortalDat.ReadFromDat<Palette>(paletteId);
-            if (pal?.Colors == null || pal.Colors.Count == 0)
-                return UiColor.Transparent;
-
-            // Hair subpalettes occupy 0xC0..0xFF, eye subpalettes 0x100..0x13F (iris 0x108), skin 0x00..0x3F.
-            var sampleIdx = ActiveCategory == CategoryHair
-                ? (pal.Colors.Count > 0xE0 ? 0xE0 : pal.Colors.Count / 2)
-                : ActiveCategory == CategoryEyes
-                    ? (pal.Colors.Count > 0x108 ? 0x108 : pal.Colors.Count / 2)
-                    : (pal.Colors.Count > 0x18 ? 0x18 : pal.Colors.Count / 2);
-            var sample = pal.Colors[sampleIdx];
-            return new UiColor((byte)(sample >> 16), (byte)(sample >> 8), (byte)sample, 255);
+                CategoryHair when spotIndex < sexData.HairColorList.Count => (sexData.HairColorList[spotIndex], 0xD0),
+                CategoryEyes when spotIndex < sexData.EyeColorList.Count => (sexData.EyeColorList[spotIndex], 0x103),
+                CategorySkin or CategoryNose or CategoryMouth when spotIndex == 0 => (sexData.SkinPalSet, 0xB0),
+                _ => (0u, 0)
+            };
+            return CharGenController.TrySamplePaletteColor(paletteId, entry, out var color) ? color : UiColor.Transparent;
         }
 
         public void Open(

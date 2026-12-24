@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace Mag_ACClient.UI
 {
@@ -9,14 +10,24 @@ namespace Mag_ACClient.UI
         public int Remaining => Math.Max(0, Amount - Paid);
         public bool IsPaid => Paid >= Amount;
 
+        // retail: HousePayment::GetName
         public string DisplayName(int quantity) =>
-            quantity == 1 ? Name : (string.IsNullOrEmpty(PluralName) ? Name : PluralName);
+            quantity == 1 ? Name
+            : !string.IsNullOrEmpty(PluralName) ? PluralName
+            : Name + (Name.EndsWith('s') || Name.EndsWith('x') ? "es" : "s");
 
         public string FormatRequired() =>
-            $"{Amount.ToString("N0", CultureInfo.InvariantCulture)} {DisplayName(Amount)}";
+            string.Create(CultureInfo.InvariantCulture, $"{Amount} {DisplayName(Amount)}");
 
         public string FormatProgress() =>
-            $"{Paid.ToString("N0", CultureInfo.InvariantCulture)} / {Amount.ToString("N0", CultureInfo.InvariantCulture)} {DisplayName(Amount)}";
+            string.Create(CultureInfo.InvariantCulture, $"{Paid}/{Amount} {DisplayName(Amount)}");
+    }
+
+    public readonly record struct HudHouseLine(string Text, int ColorIndex = 0)
+    {
+        // Positions in the colour list of the row template.
+        public const int PaidColor = 1;
+        public const int UnpaidColor = 2;
     }
 
     public sealed class HudHouseState
@@ -51,98 +62,52 @@ namespace Mag_ACClient.UI
             RentCosts.Clear();
         }
 
-        public static string FormatHouseTypeName(int houseTypeId) => houseTypeId switch
-        {
-            1 => "Cottage",
-            2 => "Villa",
-            3 => "Mansion",
-            4 => "Apartment",
-            _ => "Dwelling"
-        };
+        // retail: gmHouseUI::DisplayLocation, ClientHousingSystem::DisplayListOfCoords; the letters go by which half of the map the land cell is in
+        public static string FormatLocation(double coordX, double coordY) =>
+            string.Create(CultureInfo.InvariantCulture,
+                $"{Math.Abs(coordY):0.0}{(coordY < 0.45 ? "S" : "N")}, {Math.Abs(coordX):0.0}{(coordX < 0.45 ? "W" : "E")}");
 
-        public List<string> BuildSummaryLines(long nowUnixSeconds)
+        // retail: gmHouseUI::DisplayHouseData, one paragraph per row of the list
+        public List<HudHouseLine> BuildSummaryLines(long nowUnixSeconds)
         {
-            var lines = new List<string>();
+            var lines = new List<HudHouseLine>();
             if (!HasHouse)
-            {
-                lines.Add("You do not currently own a house.");
-                var before = lines.Count;
-                AppendCooldownLine(lines, nowUnixSeconds);
-                if (lines.Count == before)
-                {
-                    lines.Add(string.Empty);
-                    lines.Add("You may buy another house immediately.");
-                }
-                return lines;
-            }
-
-            lines.Add($"Dwelling Type: {FormatHouseTypeName(HouseTypeId)}");
-            if (HouseTypeId == 4)
-                lines.Add("Location: Apartment");
-            else if (HasCoordinates)
-                lines.Add($"Location: {HudMapState.FormatCoordinates(CoordX, CoordY)}");
-
-            if (BuyTime > 0)
-                lines.Add($"Purchased: {FormatUnixDate(BuyTime)}");
-
-            var periodSeconds = HouseTypeId == 4 ? ApartmentRentPeriodSeconds : HouseRentPeriodSeconds;
-            var allPaid = true;
-            for (var i = 0; i < RentCosts.Count; i++)
-                if (!RentCosts[i].IsPaid)
-                    allPaid = false;
-
-            if (MaintenanceFree)
-                lines.Add("Maintenance: Free (no rent due this period)");
+                lines.Add(new HudHouseLine("You do not currently own a house."));
             else
-                lines.Add(allPaid ? "Maintenance Status: Paid in full" : "Maintenance Status: Payment due");
-
-            // retail: gmHouseUI::DisplayRentTimes treats RentTime as the start of the current rent period.
-            if (RentTime > 0)
             {
-                var currentPeriodEnd = (long)RentTime + periodSeconds;
-                var nextDue = (MaintenanceFree || allPaid) ? (long)RentTime + periodSeconds * 2L : currentPeriodEnd;
-                lines.Add($"Current Period Ends: {FormatUnixDate(currentPeriodEnd)}");
-                lines.Add($"Maintenance Next Due: {FormatUnixDate(nextDue)}");
+                lines.Add(new HudHouseLine($"The purchase price for this dwelling is:\n{string.Join(", ", BuyCosts.Select(c => c.FormatRequired()))}"));
+                lines.Add(new HudHouseLine($"Rent:\n{string.Join(", ", RentCosts.Select(c => c.FormatProgress()))}"));
+                lines.Add(new HudHouseLine($"Bought: {FormatTime(BuyTime)}"));
+
+                var period = HouseTypeId == 4 ? ApartmentRentPeriodSeconds : HouseRentPeriodSeconds;
+                var paid = MaintenanceFree || RentCosts.All(c => c.IsPaid);
+                lines.Add(new HudHouseLine($"This maintenance period ends: {FormatTime((long)RentTime + period)}"));
+                lines.Add(new HudHouseLine($"Maintenance is next due: {FormatTime((long)RentTime + (paid ? 2L * period : period))}"));
+
+                if (HouseTypeId != 4 && HasCoordinates)
+                    lines.Add(new HudHouseLine($"Location: {FormatLocation(CoordX, CoordY)}"));
+
+                if (paid)
+                    lines.Add(new HudHouseLine("The maintenance has already been paid for this period. You may not prepay next period's maintenance.", HudHouseLine.PaidColor));
+                else
+                    lines.Add(new HudHouseLine(
+                        $"Warning!  You have not paid your maintenance costs for the last {period / 86400} day maintenance period.  " +
+                        "Please pay these costs by this deadline or you will lose your house, and all your items within it.", HudHouseLine.UnpaidColor));
             }
 
-            if (BuyCosts.Count > 0)
-            {
-                lines.Add(string.Empty);
-                lines.Add("Purchase Cost:");
-                for (var i = 0; i < BuyCosts.Count; i++)
-                    lines.Add($"  {BuyCosts[i].FormatRequired()}");
-            }
-
-            if (RentCosts.Count > 0)
-            {
-                lines.Add(string.Empty);
-                lines.Add("Maintenance Payment:");
-                for (var i = 0; i < RentCosts.Count; i++)
-                    lines.Add($"  {RentCosts[i].FormatProgress()}");
-            }
-
-            AppendCooldownLine(lines, nowUnixSeconds);
+            if (nowUnixSeconds - PurchaseCooldownTimestamp > HouseBuyCooldownSeconds)
+                lines.Add(new HudHouseLine(HasHouse
+                    ? "You may buy another house immediately after you abandon this one."
+                    : "You may buy another house immediately."));
+            else
+                lines.Add(new HudHouseLine(
+                    $"You may buy another landscape house at {FormatTime((long)PurchaseCooldownTimestamp + HouseBuyCooldownSeconds)}. This restriction does not apply to apartments."));
             return lines;
         }
 
-        private void AppendCooldownLine(List<string> lines, long nowUnixSeconds)
-        {
-            if (PurchaseCooldownTimestamp == 0)
-                return;
-
-            var remaining = (long)PurchaseCooldownTimestamp + HouseBuyCooldownSeconds - nowUnixSeconds;
-            if (remaining <= 0)
-                return;
-
-            var days = remaining / 86400;
-            var hours = (remaining % 86400) / 3600;
-            var mins = (remaining % 3600) / 60;
-            lines.Add(string.Empty);
-            lines.Add($"Landscape purchase cooldown: {days.ToString(CultureInfo.InvariantCulture)}d {hours.ToString(CultureInfo.InvariantCulture)}h {mins.ToString(CultureInfo.InvariantCulture)}m");
-        }
-
-        private static string FormatUnixDate(long unixSeconds) =>
-            DateTimeOffset.FromUnixTimeSeconds(unixSeconds).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        // retail: HouseSystem::ConvertTime, strftime "%c" with the English locale that gmClient sets
+        private static string FormatTime(long unixSeconds) =>
+            unixSeconds == 0 ? "N/A" : DateTimeOffset.FromUnixTimeSeconds(unixSeconds).ToLocalTime().ToString("M/d/yyyy h:mm:ss tt", CultureInfo.InvariantCulture);
     }
 
     public sealed class HudSlumlordState
@@ -153,12 +118,8 @@ namespace Mag_ACClient.UI
         public uint OwnerId { get; private set; }
         public string OwnerName { get; private set; } = string.Empty;
         public int HouseTypeId { get; private set; }
-        public int MinLevel { get; private set; } = -1;
-        public int MaxLevel { get; private set; } = -1;
-        public int MinAllegianceRank { get; private set; } = -1;
-        public int MaxAllegianceRank { get; private set; } = -1;
         public bool MaintenanceFree { get; private set; }
-        public int ActiveTab { get; set; } // 0 = Buy, 1 = Maintenance
+        public int ActiveTab { get; set; } // 0 = Buy, 1 = Maintenance; kept from one slumlord to the next
         public ScrollState BuyScroll { get; } = new ScrollState();
         public ScrollState RentScroll { get; } = new ScrollState();
 
@@ -176,10 +137,6 @@ namespace Mag_ACClient.UI
             uint ownerId,
             string ownerName,
             int houseTypeId,
-            int minLevel,
-            int maxLevel,
-            int minAllegianceRank,
-            int maxAllegianceRank,
             bool maintenanceFree,
             IReadOnlyList<HudHousePaymentEntry> buyPayments,
             IReadOnlyList<HudHousePaymentEntry> rentPayments)
@@ -190,12 +147,7 @@ namespace Mag_ACClient.UI
             OwnerId = ownerId;
             OwnerName = ownerName ?? string.Empty;
             HouseTypeId = houseTypeId;
-            MinLevel = minLevel;
-            MaxLevel = maxLevel;
-            MinAllegianceRank = minAllegianceRank;
-            MaxAllegianceRank = maxAllegianceRank;
             MaintenanceFree = maintenanceFree;
-            ActiveTab = ownerId == 0 ? 0 : 1;
             BuyScroll.Offset = 0;
             RentScroll.Offset = 0;
 
@@ -281,30 +233,27 @@ namespace Mag_ACClient.UI
             return pyrealValue > 0;
         }
 
-        public bool TryStageItem(HudItemEntry item)
+        // retail: gmSlumlordUI::IsPaymentAllowed and NeedsMore; a trade note pays for pyreals
+        public bool NeedsMore(uint classId)
         {
-            if (!IsOpen || item == null || item.ObjectId == 0 || ContainsStaged(item.ObjectId))
+            if (!IsOpen || (ActiveTab == 0 ? IsOwned : !IsOwned || MaintenanceFree))
                 return false;
 
             var payments = ActiveTab == 0 ? BuyPayments : RentPayments;
-            var staged = ActiveTab == 0 ? BuyStagedItems : RentStagedItems;
-            if (ActiveTab == 0 && IsOwned)
-                return false;
-            if (ActiveTab == 1 && (!IsOwned || MaintenanceFree))
+            var staged = ActiveStagedItems;
+            if (GetRemainingNeedForClass(payments, staged, classId) > 0)
+                return true;
+
+            // retail: HousePayment::PayWithTradeNote
+            return TryGetTradeNoteValue(classId, out var noteValue) && GetRemainingNeedForClass(payments, staged, CoinstackWcid) >= noteValue;
+        }
+
+        public bool TryStageItem(HudItemEntry item)
+        {
+            if (item == null || item.ObjectId == 0 || ContainsStaged(item.ObjectId) || !NeedsMore(item.WeenieClassId))
                 return false;
 
-            var needed = GetRemainingNeedForClass(payments, staged, item.WeenieClassId);
-            if (needed <= 0)
-            {
-                // Retail HousePayment::PayWithTradeNote lets Trade Notes satisfy Coinstack (273) requirements when remaining >= faceValue.
-                if (!TryGetTradeNoteValue(item.WeenieClassId, out var noteValue))
-                    return false;
-                var pyrealsNeeded = GetRemainingNeedForClass(payments, staged, CoinstackWcid);
-                if (pyrealsNeeded < noteValue)
-                    return false;
-            }
-
-            staged.Add(item);
+            ActiveStagedItems.Add(item);
             return true;
         }
 
@@ -348,35 +297,12 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        public string FormatOwnerText() => IsOwned
-            ? $"Owner: {(string.IsNullOrWhiteSpace(OwnerName) ? "Unknown" : OwnerName)}"
-            : $"Unowned {HudHouseState.FormatHouseTypeName(HouseTypeId)}";
+        // retail: gmSlumlordUI::RefreshHouse, the texts of the profile, which staging does not change
+        public string FormatOwnerText() => "Owner: " + (OwnerName.Length > 0 ? OwnerName : "None");
 
-        public string FormatRequirementsText(bool buyTab)
-        {
-            var payments = buyTab ? BuyPayments : RentPayments;
-            var staged = buyTab ? BuyStagedItems : RentStagedItems;
-            var parts = new List<string>();
-            if (buyTab)
-            {
-                if (MinLevel > 0)
-                    parts.Add($"Min Lvl {MinLevel.ToString(CultureInfo.InvariantCulture)}");
-                if (MaxLevel > 0)
-                    parts.Add($"Max Lvl {MaxLevel.ToString(CultureInfo.InvariantCulture)}");
-                if (MinAllegianceRank > 0)
-                    parts.Add($"Rank {MinAllegianceRank.ToString(CultureInfo.InvariantCulture)}+");
-            }
-            else if (MaintenanceFree)
-                return "Maintenance Free";
-
-            for (var i = 0; i < payments.Count; i++)
-            {
-                var p = payments[i];
-                var effectivePaid = Math.Min(p.Amount, p.Paid + GetStagedCountForClass(staged, p.ClassId));
-                parts.Add($"{effectivePaid.ToString("N0", CultureInfo.InvariantCulture)}/{p.Amount.ToString("N0", CultureInfo.InvariantCulture)} {p.DisplayName(p.Amount)}");
-            }
-            return parts.Count > 0 ? string.Join(" | ", parts) : (buyTab ? "No purchase cost" : "Paid in full");
-        }
+        public string FormatRequirementsText(bool buyTab) => buyTab
+            ? string.Join(", ", BuyPayments.Select(p => p.FormatRequired()))
+            : string.Join(", ", RentPayments.Select(p => p.FormatProgress()));
 
         private static int GetStagedCountForClass(List<HudItemEntry> staged, uint classId)
         {

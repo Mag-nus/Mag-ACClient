@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 using ACE.Entity.Enum;
@@ -7,6 +8,9 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
+        private uint fellowSelectionTarget;
+        private readonly Dictionary<string, Action<bool>> openQuestions = new Dictionary<string, Action<bool>>();
+
         private void BindSocialPanelElements(UiElement socialPage)
         {
             var closeBtn = socialPage.FindById(SocialCloseBtnId);
@@ -23,10 +27,7 @@ namespace Mag_ACClient.UI
                 allegBreakBtn = socialAllegiancePageEl.FindById(AllegBreakBtnId);
                 allegKickBtn = socialAllegiancePageEl.FindById(AllegKickBtnId);
                 if (allegVassalsListEl != null)
-                {
                     allegVassalsListEl.ClipChildren = true;
-                    allegVassalsListEl.CustomDraw = DrawSocialVassalsList;
-                }
                 BindScroll(allegVassalsListEl, allegVassalsScrollEl, socialVassalScroll);
                 if (allegIgnoreOptEl != null)
                 {
@@ -113,10 +114,7 @@ namespace Mag_ACClient.UI
                 if (fellowCreateBtn != null)
                     fellowCreateBtn.Clicked = _ => TriggerCreateFellowship();
                 if (fellowListEl != null)
-                {
                     fellowListEl.ClipChildren = true;
-                    fellowListEl.CustomDraw = DrawSocialFellowsList;
-                }
                 BindScroll(fellowListEl, fellowScrollEl, socialFellowScroll);
                 if (fellowLeaderBtn != null)
                     fellowLeaderBtn.Clicked = _ => TriggerAssignFellowLeader();
@@ -151,10 +149,7 @@ namespace Mag_ACClient.UI
                 friendsNameEntryEl = socialFriendsPageEl.FindById(FriendsNameEntryId);
                 friendsAddBtn = socialFriendsPageEl.FindById(FriendsAddBtnId);
                 if (friendsListEl != null)
-                {
                     friendsListEl.ClipChildren = true;
-                    friendsListEl.CustomDraw = DrawSocialFriendsList;
-                }
                 BindScroll(friendsListEl, friendsScrollEl, socialFriendScroll);
                 if (friendsAppearOfflineEl != null)
                     friendsAppearOfflineEl.Clicked = _ =>
@@ -189,10 +184,7 @@ namespace Mag_ACClient.UI
                 squelchCharBtn = socialSquelchPageEl.FindById(SquelchCharBtnId);
                 squelchAccountBtn = socialSquelchPageEl.FindById(SquelchAccountBtnId);
                 if (squelchListEl != null)
-                {
                     squelchListEl.ClipChildren = true;
-                    squelchListEl.CustomDraw = DrawSocialSquelchList;
-                }
                 BindScroll(squelchListEl, squelchScrollEl, socialSquelchScroll);
                 if (squelchRemoveBtn != null)
                     squelchRemoveBtn.Clicked = _ => TriggerRemoveSquelch();
@@ -247,18 +239,18 @@ namespace Mag_ACClient.UI
 
             var followersEl = socialAllegiancePageEl.FindById(AllegPlayerFollowersId);
             if (followersEl != null)
-                followersEl.Text = $"Followers: {(s.HasAllegiance ? s.TotalVassals : 0u)}";
+                followersEl.Text = string.Create(CultureInfo.InvariantCulture, $"Followers: {(s.HasAllegiance ? s.TotalVassals : 0u):N0}");
 
             var rankEl = socialAllegiancePageEl.FindById(AllegPlayerRankId);
             if (rankEl != null)
             {
                 if (!s.HasAllegiance)
                 {
-                    rankEl.Text = "Rank: [0]";
+                    rankEl.Text = "Rank:  [0]";
                     if (rankEl.HasState(UiElement.StateNormal))
                         rankEl.SetState(UiElement.StateNormal);
                 }
-                else if (s.PlayerBuffedRank > s.PlayerRank)
+                else if (s.PlayerBuffedRank != s.PlayerRank)
                 {
                     var diff = s.PlayerBuffedRank - s.PlayerRank;
                     rankEl.Text = $"Rank: {s.PlayerRankTitle} [{s.PlayerBuffedRank} (+{diff})]";
@@ -294,7 +286,7 @@ namespace Mag_ACClient.UI
                         mName.Text = string.IsNullOrEmpty(m.RankTitle) ? m.Name : $"{m.RankTitle} {m.Name}";
                     var mFol = monarchField.FindById(AllegMonarchFollowersId);
                     if (mFol != null)
-                        mFol.Text = $"Followers: {(s.TotalMembers > 0 ? s.TotalMembers - 1 : 0)}";
+                        mFol.Text = string.Create(CultureInfo.InvariantCulture, $"Followers: {(s.TotalMembers > 0 ? s.TotalMembers - 1 : 0):N0}");
                     var xpFrame = monarchField.FindById(AllegXpFrameId);
                     if (xpFrame != null)
                     {
@@ -338,10 +330,20 @@ namespace Mag_ACClient.UI
 
             SyncButtonSelected(allegIgnoreOptEl, s.IgnoreAllegianceRequests);
 
-            // Retail keeps Allegiance Swear/Break/Kick buttons in normal crimson state even without a target or patron.
-            allegSwearBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, allegSwearBtn), ReferenceEquals(pressedElement, allegSwearBtn));
-            allegBreakBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, allegBreakBtn), ReferenceEquals(pressedElement, allegBreakBtn));
-            allegKickBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, allegKickBtn), ReferenceEquals(pressedElement, allegKickBtn));
+            // retail: gmAllegianceUI::UpdateSwearButton, UpdateBreakButton and the kick button's selection
+            allegSwearBtn?.SyncButtonState(CanSwear(), ReferenceEquals(hoveredElement, allegSwearBtn), ReferenceEquals(pressedElement, allegSwearBtn));
+            allegBreakBtn?.SyncButtonState(s.Patron.HasValue, ReferenceEquals(hoveredElement, allegBreakBtn), ReferenceEquals(pressedElement, allegBreakBtn));
+            SyncListRows(allegVassalsListEl, allegVassalsScrollEl, socialVassalScroll, s.Vassals, LayoutVassalRows, VassalRowId,
+                v => v.CharacterId == s.SelectedVassalId, (row, v) =>
+                {
+                    SetChildText(row, VassalRowNameId, string.IsNullOrEmpty(v.RankTitle) ? v.Name : $"{v.RankTitle} {v.Name}");
+                    SetChildText(row, VassalRowXpId, v.CpTithed.ToString("N0", CultureInfo.InvariantCulture));
+                    if (row.FindById(VassalRowOfflineId) is { } offline)
+                        offline.Visible = !v.IsOnline;
+                });
+
+            var canKick = s.Vassals.Exists(v => v.CharacterId == s.SelectedVassalId);
+            allegKickBtn?.SyncButtonState(canKick, ReferenceEquals(hoveredElement, allegKickBtn), ReferenceEquals(pressedElement, allegKickBtn));
         }
 
         private void SyncFellowshipPage()
@@ -359,7 +361,8 @@ namespace Mag_ACClient.UI
                 SyncButtonSelected(fellowOptAutoAcceptEl, s.AutoAcceptFellowship);
                 SyncButtonSelected(fellowOptShareXpEl, s.ShareFellowshipXpOption);
                 SyncButtonSelected(fellowOptShareLootEl, s.ShareFellowshipLootOption);
-                fellowCreateBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, fellowCreateBtn), ReferenceEquals(pressedElement, fellowCreateBtn));
+                var canCreate = s.FellowshipNameInput.Length > 0;
+                fellowCreateBtn?.SyncButtonState(canCreate, ReferenceEquals(hoveredElement, fellowCreateBtn), ReferenceEquals(pressedElement, fellowCreateBtn));
                 return;
             }
 
@@ -367,11 +370,22 @@ namespace Mag_ACClient.UI
             if (titleEl != null)
                 titleEl.Text = s.FellowshipName;
 
-            // Retail gmFellowshipUI.c:796-848: world selection syncs SelectedFellowId when selecting a fellow.
-            if (s.WorldTargetId != 0 && s.Fellows.Exists(f => f.CharacterId == s.WorldTargetId))
+            // retail: gmFellowshipUI::RecvNotice_SelectionChanged, a newly selected fellow is the panel's one too
+            if (s.WorldTargetId != fellowSelectionTarget && s.Fellows.Exists(f => f.CharacterId == s.WorldTargetId))
                 s.SelectedFellowId = s.WorldTargetId;
             else if (s.SelectedFellowId != 0 && !s.Fellows.Exists(f => f.CharacterId == s.SelectedFellowId))
                 s.SelectedFellowId = 0;
+            fellowSelectionTarget = s.WorldTargetId;
+
+            SyncListRows(fellowListEl, fellowScrollEl, socialFellowScroll, s.Fellows, LayoutFellowRows, FellowRowId,
+                f => f.CharacterId == s.SelectedFellowId, (row, f) =>
+                {
+                    SetChildText(row, FellowRowNameId, f.Name);
+                    SetChildText(row, FellowRowStatsId, $"{f.Level}/{f.XpPercent}%");
+                    SetFellowVital(row, FellowRowHealthId, FellowRowHealthTextId, f.Health, f.MaxHealth);
+                    SetFellowVital(row, FellowRowStaminaId, FellowRowStaminaTextId, f.Stamina, f.MaxStamina);
+                    SetFellowVital(row, FellowRowManaId, FellowRowManaTextId, f.Mana, f.MaxMana);
+                });
 
             var isLeader = s.FellowshipLeaderId != 0 && s.FellowshipLeaderId == s.SelfId;
             var hasOtherSelected = s.SelectedFellowId != 0 && s.SelectedFellowId != s.SelfId;
@@ -396,6 +410,15 @@ namespace Mag_ACClient.UI
             if (s.SelectedFriendId != 0 && !s.Friends.Exists(f => f.CharacterId == s.SelectedFriendId))
                 s.SelectedFriendId = 0;
 
+            SyncListRows(friendsListEl, friendsScrollEl, socialFriendScroll, s.Friends, LayoutFriendRows, FriendRowId,
+                f => f.CharacterId == s.SelectedFriendId, (row, f) =>
+                {
+                    if (row.FindById(FriendRowNameId) is not { } name)
+                        return;
+                    name.Text = f.Name;
+                    name.SetState(f.IsOnline ? FriendOnlineState : FriendOfflineState);
+                });
+
             SyncTextField(HudTextField.FriendName, s.FriendNameInput);
             SyncButtonSelected(friendsAppearOfflineEl, s.AppearOffline);
 
@@ -404,7 +427,7 @@ namespace Mag_ACClient.UI
             var canRemove = selIdx >= 0;
             friendsTellBtn?.SyncButtonState(canTell, ReferenceEquals(hoveredElement, friendsTellBtn), ReferenceEquals(pressedElement, friendsTellBtn));
             friendsRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, friendsRemoveBtn), ReferenceEquals(pressedElement, friendsRemoveBtn));
-            friendsAddBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, friendsAddBtn), ReferenceEquals(pressedElement, friendsAddBtn));
+            friendsAddBtn?.SyncButtonState(CanAddFriend(), ReferenceEquals(hoveredElement, friendsAddBtn), ReferenceEquals(pressedElement, friendsAddBtn));
         }
 
         private void SyncSquelchPage()
@@ -412,24 +435,32 @@ namespace Mag_ACClient.UI
             var s = Social;
             if (s.SelectedSquelchIndex < 0 || s.SelectedSquelchIndex >= s.Squelches.Count)
                 s.SelectedSquelchIndex = -1;
+            SyncListRows(squelchListEl, squelchScrollEl, socialSquelchScroll, s.Squelches, LayoutSquelchRows, SquelchRowId,
+                sq => s.SelectedSquelchIndex >= 0 && s.Squelches[s.SelectedSquelchIndex].Equals(sq), (row, sq) =>
+                {
+                    if (row.FindById(SquelchRowNameId) is not { } name)
+                        return;
+                    name.Text = sq.Name;
+                    name.SetState(sq.IsAccount ? SquelchAccountState : SquelchCharacterState);
+                });
 
             SyncTextField(HudTextField.SquelchName, s.SquelchNameInput);
 
             var canRemove = s.SelectedSquelchIndex >= 0;
             squelchRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, squelchRemoveBtn), ReferenceEquals(pressedElement, squelchRemoveBtn));
-            squelchCharBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, squelchCharBtn), ReferenceEquals(pressedElement, squelchCharBtn));
-            squelchAccountBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, squelchAccountBtn), ReferenceEquals(pressedElement, squelchAccountBtn));
+            var canSquelch = s.SquelchNameInput.Trim().Length > 0;
+            squelchCharBtn?.SyncButtonState(canSquelch, ReferenceEquals(hoveredElement, squelchCharBtn), ReferenceEquals(pressedElement, squelchCharBtn));
+            squelchAccountBtn?.SyncButtonState(canSquelch, ReferenceEquals(hoveredElement, squelchAccountBtn), ReferenceEquals(pressedElement, squelchAccountBtn));
         }
 
         private void TriggerSwearAllegiance()
         {
             var s = Social;
-            if (s.Patron.HasValue || !s.IsWorldTargetPlayer || s.WorldTargetId == 0 || s.WorldTargetId == s.SelfId || s.WorldTargetInAllegiance)
+            if (!CanSwear())
                 return;
 
             var targetId = s.WorldTargetId;
-            var targetName = string.IsNullOrEmpty(s.WorldTargetName) ? "this player" : s.WorldTargetName;
-            ShowLocalConfirmation($"Are you sure you want to swear allegiance to {targetName}?", accepted =>
+            AskOnce("swear", $"Do you wish to swear to {s.WorldTargetName}?", accepted =>
             {
                 if (accepted)
                     SwearAllegianceRequested?.Invoke(targetId);
@@ -442,7 +473,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var patron = Social.Patron.Value;
-            ShowLocalConfirmation($"Are you sure you want to break allegiance from {patron.Name}?", accepted =>
+            AskOnce("break", $"Are you sure you wish to break from {patron.Name}?", accepted =>
             {
                 if (accepted)
                     BreakAllegianceRequested?.Invoke(patron.CharacterId);
@@ -456,21 +487,20 @@ namespace Mag_ACClient.UI
                 return;
 
             var vassal = Social.Vassals[idx];
-            ShowLocalConfirmation($"Are you sure you wish to kick {vassal.Name} from your allegiance?", accepted =>
+            AskOnce("kick", $"Are you sure you wish to kick {vassal.Name} from your allegiance?", accepted =>
             {
                 if (accepted)
                     BreakAllegianceRequested?.Invoke(vassal.CharacterId);
             });
         }
 
+        // retail: gmFellowshipUI::CreateFellowship, which leaves the formatted name in the box
         private void TriggerCreateFellowship()
         {
-            var name = Social.FellowshipNameInput.Trim();
-            if (string.IsNullOrEmpty(name))
-                return;
-
-            CreateFellowshipRequested?.Invoke(name, Social.ShareFellowshipXpOption);
-            Social.FellowshipNameInput = string.Empty;
+            var name = CharGenModel.FormatName(Social.FellowshipNameInput);
+            Social.FellowshipNameInput = name;
+            if (name.Length > 0)
+                CreateFellowshipRequested?.Invoke(name, Social.ShareFellowshipXpOption);
         }
 
         private void TriggerAssignFellowLeader()
@@ -533,17 +563,27 @@ namespace Mag_ACClient.UI
             ChatFocused = true;
         }
 
+        private bool CanSwear() =>
+            !Social.Patron.HasValue && Social.IsWorldTargetPlayer && Social.WorldTargetId != 0 && Social.WorldTargetId != Social.SelfId && !Social.WorldTargetInAllegiance;
+
+        // retail: gmAllegianceUI keeps one dialog of each kind, and ignores the button while it is open
+        private void AskOnce(string kind, string text, Action<bool> answer, uint queue = DialogQueueDefault)
+        {
+            if (openQuestions.TryGetValue(kind, out var open)
+                && (openDialogs.Exists(d => d.Request.LocalCallback == open) || waitingDialogs.Exists(r => r.LocalCallback == open)))
+                return;
+            openQuestions[kind] = answer;
+            ShowLocalConfirmation(text, answer, queue: queue);
+        }
+
+        // retail: gmFriendsUI::UpdateAddButton
+        private bool CanAddFriend() => Social.FriendNameInput.Trim().Length > 0 && Social.Friends.Count < HudSocialState.MaxFriends;
+
         private void TriggerAddFriend()
         {
             var name = Social.FriendNameInput.Trim();
-            if (string.IsNullOrEmpty(name))
+            if (!CanAddFriend())
                 return;
-            if (Social.Friends.Count >= HudSocialState.MaxFriends)
-            {
-                // Retail gmFriendsUI::Request_AddFriend emits WeenieError 0x561 when the 100-friend cap is reached.
-                AddChatMessage("Your friends list is full.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
-                return;
-            }
 
             AddFriendRequested?.Invoke(name);
             Social.FriendNameInput = string.Empty;
@@ -552,7 +592,7 @@ namespace Mag_ACClient.UI
         private void TriggerAddSquelch(bool account)
         {
             var name = Social.SquelchNameInput.Trim();
-            if (string.IsNullOrEmpty(name) || Social.Squelches.Count >= HudSocialState.MaxSquelches)
+            if (string.IsNullOrEmpty(name))
                 return;
 
             if (account)
@@ -568,167 +608,18 @@ namespace Mag_ACClient.UI
                 return;
 
             var entry = Social.Squelches[Social.SelectedSquelchIndex];
+            // retail: gmSquelchUI::ListenToElementMessage removes a character by name alone
             if (entry.IsAccount)
                 SetAccountSquelchRequested?.Invoke(false, entry.Name);
             else
-                SetCharacterSquelchRequested?.Invoke(false, entry.CharacterId, entry.Name);
+                SetCharacterSquelchRequested?.Invoke(false, 0u, entry.Name);
         }
 
-        private void DrawSocialVassalsList(UiElement el, UiDrawList list, UiRect clip)
+        private static void SetFellowVital(UiElement row, uint meterId, uint textId, uint current, uint max)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var vassals = Social.Vassals;
-            const int RowH = 26;
-            SyncScroll(socialVassalScroll, allegVassalsScrollEl, vassals.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || vassals.Count == 0)
-                return;
-
-            var y = el.Bounds.Y - socialVassalScroll.Offset % RowH;
-            for (var i = socialVassalScroll.Offset / RowH; i < vassals.Count && y < el.Bounds.Bottom; i++)
-            {
-                var v = vassals[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                var selected = Social.SelectedVassalId == v.CharacterId;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
-
-                var label = string.IsNullOrEmpty(v.RankTitle) ? v.Name : $"{v.RankTitle} {v.Name}";
-                if (!v.IsOnline)
-                    label += " (Offline)";
-                var xpText = v.CpTithed.ToString("N0", CultureInfo.InvariantCulture);
-                var xpW = Math.Max(52, font.Measure(xpText, 96, oneLine: true).Width + 4);
-                var nameW = Math.Max(20, rowRect.Width - xpW - 8);
-                var color = selected ? new UiColor(255, 240, 175, 255) : v.IsOnline ? UiColor.White : new UiColor(160, 160, 165, 255);
-                font.EmitText(list, label, rowRect.X + 4, y + 5, nameW, color, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, xpText, rowRect.Right - xpW - 2, y + 5, xpW, new UiColor(225, 210, 160, 255), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleSocialVassalRows.Add((clipped, v.CharacterId));
-                y += RowH;
-            }
-        }
-
-        private void DrawSocialFellowsList(UiElement el, UiDrawList list, UiRect clip)
-        {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var fellows = Social.Fellows;
-            const int RowH = 34;
-            SyncScroll(socialFellowScroll, fellowScrollEl, fellows.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || fellows.Count == 0)
-                return;
-
-            var y = el.Bounds.Y - socialFellowScroll.Offset % RowH;
-            for (var i = socialFellowScroll.Offset / RowH; i < fellows.Count && y < el.Bounds.Bottom; i++)
-            {
-                var f = fellows[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                var selected = Social.SelectedFellowId == f.CharacterId;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
-
-                var isLeader = f.CharacterId == Social.FellowshipLeaderId;
-                var nameText = isLeader ? $"* {f.Name}" : f.Name;
-                var statsText = $"{f.Level}/{f.XpPercent}%";
-                var statsW = Math.Max(54, font.Measure(statsText, 84, oneLine: true).Width + 4);
-                var nameW = Math.Max(20, rowRect.Width - statsW - 8);
-                var nameColor = selected ? new UiColor(255, 240, 175, 255) : isLeader ? new UiColor(255, 225, 130, 255) : UiColor.White;
-                font.EmitText(list, nameText, rowRect.X + 4, y + 2, nameW, nameColor, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, statsText, rowRect.Right - statsW - 2, y + 2, statsW, new UiColor(215, 225, 240, 255), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-
-                var barY = y + 19;
-                var barGap = 4;
-                var barW = Math.Max(24, (rowRect.Width - 8 - barGap * 2) / 3);
-                DrawFellowVitalBar(list, font, new UiRect(rowRect.X + 4, barY, barW, 12), f.Health, f.MaxHealth, new UiColor(180, 32, 32, 235), clip);
-                DrawFellowVitalBar(list, font, new UiRect(rowRect.X + 4 + barW + barGap, barY, barW, 12), f.Stamina, f.MaxStamina, new UiColor(185, 145, 28, 235), clip);
-                DrawFellowVitalBar(list, font, new UiRect(rowRect.X + 4 + (barW + barGap) * 2, barY, barW, 12), f.Mana, f.MaxMana, new UiColor(36, 95, 195, 235), clip);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleSocialFellowRows.Add((clipped, f.CharacterId));
-                y += RowH;
-            }
-        }
-
-        private static void DrawFellowVitalBar(UiDrawList list, UiFont font, UiRect rect, uint current, uint max, UiColor fill, UiRect clip)
-        {
-            list.AddSolid(rect, new UiColor(24, 24, 28, 220), clip);
-            if (max > 0 && current > 0)
-            {
-                var frac = Math.Clamp(current / (float)max, 0f, 1f);
-                var w = (int)MathF.Round(rect.Width * frac);
-                if (w > 0)
-                    list.AddSolid(new UiRect(rect.X, rect.Y, w, rect.Height), fill, clip);
-            }
-            // Retail gmFellowshipUI.c:617-794: vital bars display cur/max text overlay.
-            if (font != null && max > 0)
-                font.EmitText(list, $"{current}/{max}", rect.X + 2, rect.Y - 1, Math.Max(0, rect.Width - 4), UiColor.White, UiColor.Black, clip, horizontalJustification: 2u, oneLine: true);
-        }
-
-        private void DrawSocialFriendsList(UiElement el, UiDrawList list, UiRect clip)
-        {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var friends = Social.Friends;
-            const int RowH = 22;
-            SyncScroll(socialFriendScroll, friendsScrollEl, friends.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || friends.Count == 0)
-                return;
-
-            var y = el.Bounds.Y - socialFriendScroll.Offset % RowH;
-            for (var i = socialFriendScroll.Offset / RowH; i < friends.Count && y < el.Bounds.Bottom; i++)
-            {
-                var f = friends[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                var selected = Social.SelectedFriendId == f.CharacterId;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
-
-                var statusText = f.IsOnline ? "Online" : "Offline";
-                var statusColor = f.IsOnline ? new UiColor(125, 235, 130, 255) : new UiColor(150, 150, 155, 255);
-                var statusW = 56;
-                var nameW = Math.Max(20, rowRect.Width - statusW - 8);
-                var nameColor = selected ? new UiColor(255, 240, 175, 255) : f.IsOnline ? UiColor.White : new UiColor(165, 165, 170, 255);
-                font.EmitText(list, f.Name, rowRect.X + 4, y + 3, nameW, nameColor, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, statusText, rowRect.Right - statusW - 2, y + 3, statusW, statusColor, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleSocialFriendRows.Add((clipped, f.CharacterId));
-                y += RowH;
-            }
-        }
-
-        private void DrawSocialSquelchList(UiElement el, UiDrawList list, UiRect clip)
-        {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var squelches = Social.Squelches;
-            const int RowH = 22;
-            SyncScroll(socialSquelchScroll, squelchScrollEl, squelches.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || squelches.Count == 0)
-                return;
-
-            var y = el.Bounds.Y - socialSquelchScroll.Offset % RowH;
-            for (var i = socialSquelchScroll.Offset / RowH; i < squelches.Count && y < el.Bounds.Bottom; i++)
-            {
-                var sq = squelches[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                var selected = Social.SelectedSquelchIndex == i;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
-
-                var tag = sq.IsAccount ? "Account" : "Character";
-                var tagColor = sq.IsAccount ? new UiColor(255, 180, 120, 255) : new UiColor(195, 205, 220, 255);
-                var tagW = 68;
-                var nameW = Math.Max(20, rowRect.Width - tagW - 8);
-                var nameColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
-                font.EmitText(list, sq.Name, rowRect.X + 4, y + 3, nameW, nameColor, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, tag, rowRect.Right - tagW - 2, y + 3, tagW, tagColor, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleSocialSquelchRows.Add((clipped, i));
-                y += RowH;
-            }
+            if (row.FindById(meterId) is { } meter)
+                meter.FillFraction = max > 0 ? Math.Clamp(current / (float)max, 0f, 1f) : 0f;
+            SetChildText(row, textId, string.Create(CultureInfo.InvariantCulture, $"{current:N0}/{max:N0}"));
         }
     }
 }

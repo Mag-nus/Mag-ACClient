@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using ACE.Entity.Enum;
@@ -108,13 +109,13 @@ namespace Mag_ACClient.UI
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(item.Icon),
-                            dragAcceptState: SalvageDragState(slot),
+                            dragAcceptState: StagingDragState(slot, HudItemDragSource.Salvage, SalvageAccepts),
                             tooltip: item.Name);
                     }
                     else
                     {
                         UiElement.ResetItemSlotEmpty(slot);
-                        var dragState = SalvageDragState(slot);
+                        var dragState = StagingDragState(slot, HudItemDragSource.Salvage, SalvageAccepts);
                         if (dragState != 0u)
                             ShowEmptySlotDragAccept(slot, dragState);
                     }
@@ -122,47 +123,59 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private uint SalvageDragState(UiElement slot)
+        // retail: the OnItemListDragOver of gmSalvageUI and gmSlumlordUI
+        private uint StagingDragState(UiElement slot, HudItemDragSource? own, Func<uint, bool> accepts)
         {
-            if (!activeItemDrag.HasValue || activeItemDrag.Value.Source == HudItemDragSource.Salvage || activeItemDrag.Value.Item == null
+            if (!activeItemDrag.HasValue || activeItemDrag.Value.Source == own || activeItemDrag.Value.Item == null
                 || !slot.Visible || !slot.Bounds.Contains(lastMouseX, lastMouseY))
                 return 0u;
-            return SalvageAccepts?.Invoke(activeItemDrag.Value.Item.ObjectId) != false
+            return accepts?.Invoke(activeItemDrag.Value.Item.ObjectId) != false
                 ? UiElement.DragAcceptStateAccept
                 : UiElement.DragAcceptStateRefuse;
         }
 
-        private void DrawHouseSummaryList(UiElement el, UiDrawList list, UiRect clip)
+        // retail: gmHouseUI::AddHousePanelText, a row of the dat's template per paragraph, as high as its text
+        private void SyncHouseText()
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
+            if (houseTextListEl == null)
                 return;
 
             var nowUnix = CurrentUnixSeconds > 0 ? CurrentUnixSeconds : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var lines = House.BuildSummaryLines(nowUnix);
-            var lineH = Math.Max(14, font.LineHeight + 2);
-            var maxW = Math.Max(40, el.Bounds.Width - 12);
-            var top = el.Bounds.Y + 4 - houseScroll.Offset;
-            var y = top;
-            for (var i = 0; i < lines.Count; i++)
+            if (!lines.SequenceEqual(shownHouseLines))
             {
-                var text = lines[i];
-                if (string.IsNullOrEmpty(text))
+                shownHouseLines = lines;
+                houseTextListEl.Children.Clear();
+                foreach (var line in lines)
                 {
-                    y += lineH / 2;
-                    continue;
+                    var row = UiElement.FromLayoutElement(LayoutHouse, HouseTextRowId);
+                    if (row == null)
+                        return;
+
+                    row.Text = line.Text;
+                    if (row.FontColors != null && line.ColorIndex < row.FontColors.Count)
+                        row.TextColor = row.FontColors[line.ColorIndex];
+                    row.LeftEdge = row.TopEdge = row.RightEdge = row.BottomEdge = 0;
+                    row.MouseVisible = false;
+                    houseTextListEl.AddChild(row);
                 }
-                var color = text.StartsWith("Maintenance Status: Payment due", StringComparison.Ordinal)
-                    ? new UiColor(255, 130, 110, 255)
-                    : text.EndsWith(':')
-                        ? new UiColor(245, 220, 145, 255)
-                        : UiColor.White;
-                var h = Math.Max(lineH, font.Measure(text, maxW).Height + 2);
-                if (y + h > el.Bounds.Y && y < el.Bounds.Bottom)
-                    font.EmitText(list, text, el.Bounds.X + 6, y, maxW, color, UiColor.Black, clip);
-                y += h;
             }
-            houseScroll.Measure(y - top + 8, lineH, el.Bounds.Height);
+
+            var y = 0;
+            var lineHeight = 0;
+            foreach (var row in houseTextListEl.Children)
+            {
+                var font = ResolveFontCached(row.FontId);
+                if (font == null)
+                    return;
+
+                var textHeight = font.Measure(row.Text, row.AuthoredWidth - row.MarginLeft - row.MarginRight).Height;
+                row.ResizeAuthored(row.AuthoredWidth, row.MarginTop + textHeight + row.MarginBottom);
+                row.AuthoredY = y - houseScroll.Offset;
+                y += row.AuthoredHeight;
+                lineHeight = font.LineHeight;
+            }
+            houseScroll.Measure(y, lineHeight, houseTextListEl.AuthoredHeight);
         }
 
         private void BindSlumlordElements(UiElement page)
@@ -211,7 +224,7 @@ namespace Mag_ACClient.UI
             if (!Slumlord.IsApartment)
             {
                 ShowLocalConfirmation(
-                    "Purchasing this house starts a 30-day cooldown before you can purchase another landscape dwelling. Continue?",
+                    "When you buy a landscape house like this one, you are restricted from buying another for 30 days. Are you sure you want to buy this house?",
                     accepted =>
                     {
                         if (!accepted)
@@ -244,9 +257,8 @@ namespace Mag_ACClient.UI
             var isProxyRent = Slumlord.OwnerId != 0 && MainPackId != 0 && Slumlord.OwnerId != MainPackId;
             if (isProxyRent)
             {
-                var owner = string.IsNullOrWhiteSpace(Slumlord.OwnerName) ? "another player" : Slumlord.OwnerName;
                 ShowLocalConfirmation(
-                    $"You are about to pay maintenance for {owner}'s house. Continue?",
+                    "You are paying maintenance on someone else's house. Are you sure you wish to continue?",
                     accepted =>
                     {
                         if (!accepted)
@@ -323,10 +335,16 @@ namespace Mag_ACClient.UI
                 if (idx < items.Count)
                 {
                     var item = items[idx];
-                    UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon), tooltip: item.Name);
+                    UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon),
+                        dragAcceptState: StagingDragState(slot, null, SlumlordAccepts), tooltip: item.Name);
                 }
                 else
+                {
                     UiElement.ResetItemSlotEmpty(slot);
+                    var dragState = StagingDragState(slot, null, SlumlordAccepts);
+                    if (dragState != 0u)
+                        ShowEmptySlotDragAccept(slot, dragState);
+                }
             }
         }
 
@@ -458,9 +476,12 @@ namespace Mag_ACClient.UI
             if (barberShadeScrollEl == null || barberShadeScrollEl.Bounds.Height <= 0)
                 return;
 
-            var frac = 1.0 - Math.Clamp((y - barberShadeScrollEl.Bounds.Y) / (double)barberShadeScrollEl.Bounds.Height, 0.0, 1.0);
-            Barber.SetShade(frac);
+            Barber.SetShade(barberShadeScrollEl.VerticalSliderPosition(y));
         }
+
+        // retail: gmBarberUI::Rotate, a second click on the same button stops the turn
+        private void ToggleBarberRotation(int direction)
+            => barberRotateDir = barberRotateDir == direction ? 0 : direction;
 
         private void SyncBarberModal()
         {
@@ -469,7 +490,13 @@ namespace Mag_ACClient.UI
 
             barberModalPanel.Visible = Barber.IsOpen;
             if (!Barber.IsOpen)
+            {
+                barberRotateDir = 0;
                 return;
+            }
+
+            SyncButtonSelected(barberRotateCwBtn, barberRotateDir == 1);
+            SyncButtonSelected(barberRotateCcwBtn, barberRotateDir == -1);
 
             if (barberSpinners[HudBarberState.CategoryHair] != null)
                 barberSpinners[HudBarberState.CategoryHair].Text = Barber.HairLabel;
@@ -489,10 +516,8 @@ namespace Mag_ACClient.UI
             {
                 var left = eyesSpin.FindById(BarberSpinLeftId);
                 var right = eyesSpin.FindById(BarberSpinRightId);
-                if (left != null)
-                    left.Visible = Barber.ShowEyesArrows;
-                if (right != null)
-                    right.Visible = Barber.ShowEyesArrows;
+                SyncButtonEnabled(left, Barber.ShowEyesArrows);
+                SyncButtonEnabled(right, Barber.ShowEyesArrows);
             }
 
             for (var i = 0; i < barberSpinners.Length; i++)
@@ -512,14 +537,7 @@ namespace Mag_ACClient.UI
             if (barberShadeScrollEl != null)
             {
                 barberShadeScrollEl.Visible = Barber.ShowShadeSlider;
-                var thumb = barberShadeScrollEl.FindById(0x00000001u);
-                if (thumb != null)
-                {
-                    var frac = (float)Math.Clamp(1.0 - Barber.ActiveShade, 0.0, 1.0);
-                    var travel = Math.Max(0, barberShadeScrollEl.AuthoredHeight - thumb.AuthoredHeight);
-                    thumb.AuthoredX = 0;
-                    thumb.AuthoredY = (int)MathF.Round(travel * frac);
-                }
+                barberShadeScrollEl.PlaceVerticalSliderThumb(Barber.ActiveShade);
             }
 
             if (barberOption1Btn != null)
@@ -575,23 +593,19 @@ namespace Mag_ACClient.UI
             }
 
             if (chessResignBtnEl != null)
-                chessResignBtnEl.Clicked = _ =>
-                {
-                    if (!Chess.IsActive)
-                        return;
-                    ShowLocalConfirmation(
-                        "If a game is in progress, resigning will be recorded as your loss. Are you sure you want to resign?",
-                        accepted =>
-                        {
-                            if (!accepted)
-                                return;
-                            Chess.Resign();
-                            MiniGameActive = false;
-                            ChessQuitRequested?.Invoke();
-                            if (ActiveTab == HudPanelTab.MiniGame)
-                                CloseDockOrRestorePrevious();
-                        }, queue: DialogQueueNone);
-                };
+                chessResignBtnEl.Clicked = _ => AskOnce("resign",
+                    "If a game is in progress, resigning will be recorded as your loss. Are you sure you want to resign?",
+                    accepted =>
+                    {
+                        if (!accepted)
+                            return;
+                        ChessQuitRequested?.Invoke();
+                        // retail: without a game the quit is sent and the panel stays
+                        if (!Chess.IsActive)
+                            return;
+                        AddChatMessage(Chess.Resign());
+                        CloseMiniGame();
+                    }, queue: DialogQueueNone);
 
             if (chessPassBtnEl != null)
             {
@@ -621,6 +635,24 @@ namespace Mag_ACClient.UI
                 };
         }
 
+        private void CloseMiniGame()
+        {
+            MiniGameActive = false;
+            if (ActiveTab == HudPanelTab.MiniGame)
+                CloseDockOrRestorePrevious();
+        }
+
+        public void ApplyChessGameOver(uint boardId, int winner)
+        {
+            if (boardId != Chess.BoardId)
+                return;
+
+            AddChatMessage(Chess.HandleGameOver(boardId, winner));
+            // retail: only an aborted game closes the panel and puts out the indicator
+            if (winner == -2)
+                CloseMiniGame();
+        }
+
         private void HandleChessBoardClick(UiElement gridEl, int mouseX, int mouseY)
         {
             if (gridEl == null || gridEl.Bounds.Width <= 0 || gridEl.Bounds.Height <= 0)
@@ -629,9 +661,14 @@ namespace Mag_ACClient.UI
             var col = Math.Clamp((mouseX - gridEl.Bounds.X) * 8 / gridEl.Bounds.Width, 0, 7);
             var row = Math.Clamp((mouseY - gridEl.Bounds.Y) * 8 / gridEl.Bounds.Height, 0, 7);
             var (bx, by) = Chess.ScreenToBoard(col, row);
-            if (Chess.ClickSquare(bx, by) is var (fx, fy, tx, ty))
+            var move = Chess.ClickSquare(bx, by, out var message);
+            AddChatMessage(message);
+            if (move is var (fx, fy, tx, ty))
                 ChessMoveRequested?.Invoke(fx, fy, tx, ty);
         }
+
+        // the square template's selection child, 0x10000179 in layout 0x2100001E
+        private const uint ChessSelectedSquareImage = 0x06004D09u;
 
         private void DrawChessBoardGrid(UiElement el, UiDrawList list, UiRect clip)
         {
@@ -641,7 +678,6 @@ namespace Mag_ACClient.UI
 
             var cellW = bounds.Width / 8f;
             var cellH = bounds.Height / 8f;
-            var selColor = new UiColor(255, 224, 64, 240);
 
             for (var row = 0; row < 8; row++)
                 for (var col = 0; col < 8; col++)
@@ -662,12 +698,7 @@ namespace Mag_ACClient.UI
                     }
 
                     if (Chess.SelectedSquare is var (sx, sy) && sx == bx && sy == by)
-                    {
-                        list.AddSolid(new UiRect(cellRect.X, cellRect.Y, cellRect.Width, 2), selColor, clip);
-                        list.AddSolid(new UiRect(cellRect.X, cellRect.Bottom - 2, cellRect.Width, 2), selColor, clip);
-                        list.AddSolid(new UiRect(cellRect.X, cellRect.Y, 2, cellRect.Height), selColor, clip);
-                        list.AddSolid(new UiRect(cellRect.Right - 2, cellRect.Y, 2, cellRect.Height), selColor, clip);
-                    }
+                        list.AddImage(ChessSelectedSquareImage, cellRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 }
         }
     }

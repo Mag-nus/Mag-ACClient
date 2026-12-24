@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.UI
 {
@@ -93,12 +94,13 @@ namespace Mag_ACClient.UI
                 HudTextField.Book => (Book.MaxCharactersPerPage, false, false),
                 HudTextField.StackSplit => (7, true, true),
                 HudTextField.ComponentKeep => (5, true, true),
-                HudTextField.JournalLabel => (32, true, false),
-                HudTextField.JournalTitle or HudTextField.JournalSearch => (48, true, false),
                 HudTextField.JournalNotes => (1000, false, false),
                 HudTextField.JournalDays or HudTextField.JournalHours or HudTextField.JournalMinutes => (2, true, true),
                 _ => (40, true, false)
             };
+            // retail: UIElement_Text's longest text, as the layout gives it
+            if (GetFieldElement(field)?.MaxTextLength is int datLength and > 0)
+                fieldEditor.MaxLength = datLength;
             fieldEditor.Edited = StoreFieldText;
             fieldEditor.SetText(GetFieldText(field) ?? field switch
             {
@@ -140,9 +142,6 @@ namespace Mag_ACClient.UI
             {
                 case HudTextField.Inscription:
                     CommitInscriptionIfChanged();
-                    break;
-                case HudTextField.Book:
-                    CommitBookPageIfDirty();
                     break;
                 case HudTextField.StackSplit:
                     if (SelectedItemStackCount > 1 && int.TryParse(fieldEditor.Text, out var amount) && amount >= 1)
@@ -190,7 +189,6 @@ namespace Mag_ACClient.UI
                     return;
                 case HudTextField.Book:
                     Book.EditText = text;
-                    Book.Dirty = true;
                     return;
                 case HudTextField.FellowshipName:
                     Social.FellowshipNameInput = text;
@@ -240,7 +238,8 @@ namespace Mag_ACClient.UI
             }
 
             var stored = GetFieldText(focusedField);
-            if (stored != null && !string.Equals(stored, fieldEditor.Text, StringComparison.Ordinal))
+            // SetText cuts what is over the field's limit
+            if (stored != null && !stored.AsSpan(0, Math.Min(stored.Length, fieldEditor.MaxLength)).SequenceEqual(fieldEditor.Text))
                 fieldEditor.SetText(stored);
         }
 
@@ -314,6 +313,13 @@ namespace Mag_ACClient.UI
         {
             if (!CanFocusField(field))
             {
+                if (field == HudTextField.Book && Book.CurrentPage is { Loaded: true } page)
+                {
+                    // retail: gmBookUI::ListenToElementMessage, a click on a page of someone else
+                    AddChatMessage(string.IsNullOrWhiteSpace(page.AuthorName) ? "You cannot change this page" : $"Only {page.AuthorName} can change this page",
+                        null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
                 if (field != HudTextField.Inscription || CurrentExamine == null)
                     return false;
                 ExplainLockedInscription();
@@ -353,7 +359,7 @@ namespace Mag_ACClient.UI
                 el.ShowEditor(ActiveEditor, IsCaretBlinkedOn);
             else
             {
-                el.Text = text;
+                el.Text = CutToLimit(el, text);
                 el.HideEditor();
             }
 
@@ -362,6 +368,10 @@ namespace Mag_ACClient.UI
             else if (!focused && el.StateId == UiElement.StateFocused)
                 el.SetState(UiElement.StateNormal);
         }
+
+        // retail: GlyphList::AddText cuts what is over the box's limit, however the text got there
+        private static string CutToLimit(UiElement el, string text)
+            => el?.MaxTextLength is int max and > 0 && text?.Length > max ? text[..max] : text;
 
         // retail: UIElement_Text::Global_Loop blinks at the Windows caret rate, and starts over at each edit or move
         private bool IsCaretBlinkedOn => InputSettings.CaretBlinkSeconds <= 0.0 || ((int)(caretBlinkElapsed / InputSettings.CaretBlinkSeconds) & 1) == 0;
@@ -536,18 +546,8 @@ namespace Mag_ACClient.UI
                 case HudTextField.JournalNotes:
                     fieldEditor.InsertChar('\n');
                     return;
-                case HudTextField.FellowshipName:
-                    TriggerCreateFellowship();
-                    break;
-                case HudTextField.FriendName:
-                    TriggerAddFriend();
-                    break;
-                case HudTextField.SquelchName:
-                    TriggerAddSquelch(account: false);
-                    break;
                 case HudTextField.JournalSearch:
-                    Journal.AppliedSearchFilter = Journal.SearchQuery.Trim();
-                    pageListScroll.Offset = 0;
+                    RebuildPageList(Journal.SearchQuery);
                     break;
             }
             BlurTextInputs();

@@ -431,9 +431,7 @@ namespace Mag_ACClient
                                     HandleFellowshipLeaveChat(fellowDismiss.PlayerId, dismissed: true);
                                 break;
                             case GameEventType.FellowshipDisband:
-                                wasInFellowship = false;
-                                knownFellowNames.Clear();
-                                hud?.AddChatMessage("Your fellowship has been disbanded.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                HandleFellowshipDisbandChat();
                                 break;
                             // retail: ClientCommunicationSystem's portal storm handlers
                             case GameEventType.MiscPortalStormBrewing:
@@ -496,7 +494,7 @@ namespace Mag_ACClient
                                 break;
                             case GameEventType.BookDeletePageResponse:
                                 if (msg.TryReadEvent(out GameEventBookDeletePageResponse delPage))
-                                    hud?.ApplyBookPageDeleted(delPage.BookId, delPage.Page, delPage.Success);
+                                    hud?.ApplyBookPageDeleted(delPage.BookId, delPage.Success);
                                 break;
                             case GameEventType.JoinGameResponse:
                                 if (msg.TryReadEvent(out GameEventJoinGameResponse joinChess) && hud != null)
@@ -541,12 +539,7 @@ namespace Mag_ACClient
                                 break;
                             case GameEventType.GameOver:
                                 if (msg.TryReadEvent(out GameEventGameOver chessOver) && hud != null)
-                                {
-                                    var status = hud.Chess.HandleGameOver(chessOver.BoardId, chessOver.Winner);
-                                    hud.MiniGameActive = hud.Chess.IsActive;
-                                    if (!string.IsNullOrEmpty(status))
-                                        hud.AddChatMessage(status, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-                                }
+                                    hud.ApplyChessGameOver(chessOver.BoardId, chessOver.Winner);
                                 break;
                             default:
                                 if (data.Length >= 16)
@@ -719,9 +712,9 @@ namespace Mag_ACClient
             if (hud == null)
                 return;
 
-            var title = !string.IsNullOrWhiteSpace(ev.Inscription)
-                ? ev.Inscription
-                : client.Objects.TryGet(ev.BookId, out var obj) ? obj.Name : "Book";
+            // retail: the title is the inscription only when someone signed it
+            var name = client.Objects.TryGet(ev.BookId, out var obj) ? obj.Name : "Book";
+            var title = ev.ScribeId != 0 ? ev.Inscription : name;
             var pages = new List<BookPageEntry>(ev.Pages?.Count ?? 0);
             foreach (var p in ev.Pages ?? [])
             {
@@ -734,7 +727,7 @@ namespace Mag_ACClient
                     Loaded = p.Text != null
                 });
             }
-            hud.OpenBook(ev.BookId, title, ev.MaxPages, ev.MaxCharactersPerPage, client.Objects.PlayerId, pages);
+            hud.OpenBook(ev.BookId, title, ev.MaxPages, ev.MaxCharactersPerPage, client.Objects.PlayerId, pages, name);
         }
 
         private void DisplayAllegianceInfoResponse(GameEventAllegianceInfoResponse info)
@@ -742,64 +735,113 @@ namespace Mag_ACClient
             if (hud == null)
                 return;
 
-            var color = ChatManager.GetChannelColor(ChatMessageType.Allegiance);
-            var h = info.Profile.Hierarchy;
-            var allegName = !string.IsNullOrWhiteSpace(h.AllegianceName) ? h.AllegianceName : "(Unnamed Allegiance)";
-            var monarchName = h.Monarch is AllegianceData m ? m.Name : "None";
-            hud.AddChatMessage($"Allegiance Info — {allegName} | Monarch: {monarchName} | Members: {info.Profile.TotalMembers}, Vassals: {info.Profile.TotalVassals}", color, ChatMessageType.Allegiance);
+            // retail: ClientAllegianceSystem::Handle_Allegiance__AllegianceInfoResponseEvent
+            var hierarchy = info.Profile.Hierarchy;
+            var members = new List<(AllegianceData Data, uint Patron)>();
+            if (hierarchy.Monarch is AllegianceData monarch)
+                members.Add((monarch, 0u));
+            if (hierarchy.Records != null)
+                foreach (var record in hierarchy.Records)
+                    members.Add((record.Data, record.TreeParentId));
+
+            var found = members.FindIndex(m => m.Data.CharacterId == info.CharacterId);
+            if (found < 0)
+                return;
+
+            static string Describe(AllegianceData data)
+            {
+                var title = HudSocialState.ResolveAllegianceRankTitle(data.Heritage, data.Gender, data.Rank);
+                return (title.Length > 0 ? title + " " : string.Empty) + data.Name + (data.Flags.HasFlag(AllegianceIndex.LoggedIn) ? " *" : string.Empty);
+            }
+
+            void Add(string text) => hud.AddChatMessage(text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+
+            Add("Note: An asterisk (*) indicates that the character is currently online.");
+            Add($"Allegiance information for {Describe(members[found].Data)}:");
+            var patron = members.FindIndex(m => m.Data.CharacterId == members[found].Patron);
+            if (patron >= 0)
+                Add($"   Patron: {Describe(members[patron].Data)}");
+
+            var vassals = members.FindAll(m => m.Patron == info.CharacterId);
+            if (vassals.Count == 0)
+                return;
+            Add("   Vassals: ");
+            for (var i = vassals.Count - 1; i >= 0; i--)
+                Add($"      {Describe(vassals[i].Data)}");
         }
 
+        // retail: gmFellowshipUI::RecvNotice_FellowshipUpdate
         private void HandleFellowshipFullUpdateChat(GameEventFellowshipFullUpdate full)
         {
             var wasIn = wasInFellowship;
             wasInFellowship = true;
+            fellowshipName = full.Name ?? string.Empty;
+            fellowshipLeaderId = full.LeaderId;
             knownFellowNames.Clear();
             if (full.Fellows != null)
                 for (var i = 0; i < full.Fellows.Count; i++)
                     knownFellowNames[full.Fellows[i].CharacterId] = full.Fellows[i].Name;
 
-            if (!wasIn && !string.IsNullOrWhiteSpace(full.Name))
-            {
-                var selfId = client?.Objects.PlayerId ?? 0u;
-                var msg = full.LeaderId == selfId
-                    ? $"You have created the fellowship of {full.Name}."
-                    : $"You have joined the fellowship of {full.Name}.";
-                hud?.AddChatMessage(msg, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-            }
+            if (!wasIn)
+                AddFellowshipChat(full.LeaderId == client?.Objects.PlayerId
+                    ? $"You have created the Fellowship of {fellowshipName}."
+                    : $"You have been recruited into the {fellowshipName} fellowship, {(full.IsOpen ? "an open" : "a closed")} fellowship led by {FellowName(full.LeaderId)}.");
         }
 
+        // retail: gmFellowshipUI::FellowAdded, for any update of someone not yet in the table
         private void HandleFellowshipMemberUpdateChat(GameEventFellowshipUpdateFellow upd)
         {
             var id = upd.Fellow.CharacterId;
-            var name = upd.Fellow.Name;
-            var isNew = id != 0 && !knownFellowNames.ContainsKey(id);
-            if (id != 0 && !string.IsNullOrEmpty(name))
-                knownFellowNames[id] = name;
+            if (!wasInFellowship || id == 0)
+                return;
 
-            if (isNew && upd.UpdateType == FellowUpdateType.Full && id != (client?.Objects.PlayerId ?? 0u) && !string.IsNullOrEmpty(name))
-                hud?.AddChatMessage($"{name} has joined your fellowship.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+            var isNew = !knownFellowNames.ContainsKey(id);
+            knownFellowNames[id] = upd.Fellow.Name;
+            if (isNew && id != client?.Objects.PlayerId)
+                AddFellowshipChat($"{upd.Fellow.Name} is now a member of your Fellowship.");
         }
 
+        // retail: gmFellowshipUI::FellowQuit, FellowDismissed
         private void HandleFellowshipLeaveChat(uint playerId, bool dismissed)
         {
-            var selfId = client?.Objects.PlayerId ?? 0u;
-            knownFellowNames.TryGetValue(playerId, out var name);
-            knownFellowNames.Remove(playerId);
+            if (!wasInFellowship)
+                return;
 
+            var selfId = client?.Objects.PlayerId ?? 0u;
             if (playerId == selfId)
             {
+                AddFellowshipChat(dismissed
+                    ? $"{FellowName(fellowshipLeaderId)} has dismissed you from the Fellowship."
+                    : $"You are no longer a member of the {fellowshipName} Fellowship.");
                 wasInFellowship = false;
                 knownFellowNames.Clear();
-                var selfMsg = dismissed ? "You have been dismissed from your fellowship." : "You have left your fellowship.";
-                hud?.AddChatMessage(selfMsg, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                 return;
             }
 
-            if (!string.IsNullOrEmpty(name))
-            {
-                var otherMsg = dismissed ? $"{name} has been dismissed from your fellowship." : $"{name} has left your fellowship.";
-                hud?.AddChatMessage(otherMsg, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-            }
+            if (!knownFellowNames.Remove(playerId, out var name))
+                return;
+
+            AddFellowshipChat(!dismissed ? $"{name} has left your Fellowship."
+                : fellowshipLeaderId == selfId ? $"You dismiss {name} from your Fellowship."
+                : $"{name} has been dismissed from the Fellowship.");
         }
+
+        // retail: gmFellowshipUI::FellowshipDisbanded
+        private void HandleFellowshipDisbandChat()
+        {
+            if (!wasInFellowship)
+                return;
+
+            AddFellowshipChat(fellowshipLeaderId == client?.Objects.PlayerId
+                ? "You have disbanded your Fellowship."
+                : $"{FellowName(fellowshipLeaderId)} has disbanded your Fellowship.");
+            wasInFellowship = false;
+            knownFellowNames.Clear();
+        }
+
+        private string FellowName(uint id) => knownFellowNames.TryGetValue(id, out var name) ? name : string.Empty;
+
+        private void AddFellowshipChat(string text) =>
+            hud?.AddChatMessage(text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
     }
 }

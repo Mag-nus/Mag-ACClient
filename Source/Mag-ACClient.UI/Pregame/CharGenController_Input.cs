@@ -397,11 +397,7 @@ namespace Mag_ACClient.UI
             if (appShadeSliderEl == null || appShadeSliderEl.Bounds.Height <= 0)
                 return;
 
-            var thumb = appShadeSliderEl.FindById(0x00000001u);
-            var thumbH = thumb != null ? thumb.Bounds.Height : 0;
-            var activeH = Math.Max(1, appShadeSliderEl.Bounds.Height - thumbH);
-            var frac = Math.Clamp((y - appShadeSliderEl.Bounds.Y - thumbH * 0.5f) / activeH, 0f, 1f);
-            ApplyShadeFraction(frac);
+            ApplyShadeFraction(appShadeSliderEl.VerticalSliderPosition(y));
         }
 
         private UiElement GetActiveScrollbar() => CurrentPage switch

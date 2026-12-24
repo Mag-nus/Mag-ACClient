@@ -98,6 +98,8 @@ namespace Mag_ACClient.UI
             public string Text;
             public uint? FontId;
             public UiColor? TextColor;
+            public IReadOnlyList<UiColor> FontColors;
+            public int? MaxTextLength;
             public bool? TextOneLine;
             public bool? TextEditable;
             public bool? TextSelectable;
@@ -211,6 +213,12 @@ namespace Mag_ACClient.UI
         public IReadOnlyList<(int Start, int Length, UiColor Color)> TextColorRuns { get; set; }
         public uint FontId { get; set; } = 0x40000000u;
         public UiColor TextColor { get; set; } = UiColor.White;
+
+        /// <summary>
+        /// The colours the dat gives this text, of which <see cref="TextColor"/> starts as the first.
+        /// </summary>
+        public IReadOnlyList<UiColor> FontColors { get; private set; }
+        public int MaxTextLength { get; private set; }
         public bool TextOneLine { get; set; }
         public bool TextEditable { get; set; }
         public bool TextSelectable { get; set; }

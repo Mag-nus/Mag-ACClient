@@ -93,6 +93,8 @@ namespace Mag_ACClient
                 client.Motion.SetKey(MotionCommand.TurnLeft, input.TurnLeft);
             if (input.TurnRight != lastHostInput.TurnRight)
                 client.Motion.SetKey(MotionCommand.TurnRight, input.TurnRight);
+            if (input.CameraTurnLeft != input.CameraTurnRight)
+                client.Motion.TurnInHead(input.CameraTurnRight);
             if (input.SideStepLeft != lastHostInput.SideStepLeft)
                 client.Motion.SetKey(MotionCommand.SideStepLeft, input.SideStepLeft);
             if (input.SideStepRight != lastHostInput.SideStepRight)
@@ -347,6 +349,7 @@ namespace Mag_ACClient
             if (targetChanged)
                 previousSelectedTargetId = selectedTargetId;
             selectedTargetId = objectId;
+            absentFellowId = 0;
             lastSelectionRangeCheck = inWorldSeconds;
             hud.TargetName = SelectionName(known);
             hud.SelectedItemWeenieClassId = known.Weenie.ClassId;
@@ -451,26 +454,38 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null)
                 return;
 
-            var fellowSnap = client.Social.GetFellowship();
-            if (!fellowSnap.InFellowship || fellowSnap.Fellows.Length == 0)
+            // retail: ClientFellowshipSystem::SelectNextFellow and SelectPreviousFellow, through all of the table, me included
+            var fellows = client.Social.GetFellowship().Fellows;
+            if (fellows.Length == 0)
                 return;
 
-            var candidates = new List<KnownObject>(fellowSnap.Fellows.Length);
-            for (var i = 0; i < fellowSnap.Fellows.Length; i++)
+            var current = -1;
+            for (var i = 0; i < fellows.Length; i++)
+                if (fellows[i].CharacterId == selectedTargetId)
+                    current = i;
+            var next = forward ? (current + 1) % fellows.Length : current > 0 ? current - 1 : fellows.Length - 1;
+            SelectObjectOrFellow(fellows[next].CharacterId);
+        }
+
+        private bool IsFellow(uint id)
+        {
+            foreach (var fellow in client.Social.GetFellowship().Fellows)
+                if (fellow.CharacterId == id)
+                    return true;
+            return false;
+        }
+
+        // retail: ACCWeenieObject::SetSelectedObject needs no object, so a fellow out of range can be the selection
+        private void SelectObjectOrFellow(uint id)
+        {
+            if (client.Objects.TryGet(id, out var known))
+                SelectTarget(id, known);
+            else if (IsFellow(id))
             {
-                var id = fellowSnap.Fellows[i].CharacterId;
-                if (id != 0 && client.Objects.TryGet(id, out var known))
-                    candidates.Add(known);
+                ClearSelection();
+                selectedTargetId = id;
+                absentFellowId = id;
             }
-            if (candidates.Count == 0)
-                return;
-
-            var curIdx = candidates.FindIndex(c => c.Id == selectedTargetId);
-            var nextIdx = curIdx < 0
-                ? (forward ? 0 : candidates.Count - 1)
-                : (curIdx + (forward ? 1 : candidates.Count - 1)) % candidates.Count;
-            var chosen = candidates[nextIdx];
-            SelectTarget(chosen.Id, chosen);
         }
 
         // retail: ACCmdInterp::OnAction only sets the motion for an emote key, with no emote text.

@@ -1122,21 +1122,25 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(expectedY, cancelBtn.AuthoredY);
             hud.CloseBarberModal();
 
-            // S6-05: Chess castling triggers by clicking 2 squares horizontally from King, while clicking friendly Rook switches selection.
+            // S6-05: Chess castling triggers by clicking 2 squares horizontally from King, while clicking a friendly Rook is refused.
             var chess = new HudChessState();
             chess.BeginJoin(42u);
             chess.HandleJoinResponse(42u, ChessColor.White);
             chess.HandleStartGame(42u, ChessColor.White);
-            // Clear g1 (knight) so King can move to g1 (6, 0).
-            Assert.IsNull(chess.ClickSquare(6, 0));
-            Assert.IsNotNull(chess.ClickSquare(5, 2));
-            chess.HandleMoveResponse(42u, ChessMoveResult.OKMoveToEmptySquare);
-            chess.HandleOpponentTurn(42u, ChessColor.Black, new ACE.Networking.Common.Messages.Structures.GameMoveData(ChessMoveType.Pass, (uint)ChessColor.Black, 0, 0, 0, 0, 0));
-            Assert.IsNull(chess.ClickSquare(4, 0)); // select King
-            Assert.IsNull(chess.ClickSquare(7, 0)); // clicking friendly Rook switches selection, never transmits (4,0)->(7,0)
-            Assert.AreEqual((7, 0), chess.SelectedSquare);
-            Assert.IsNull(chess.ClickSquare(4, 0)); // re-select King
-            var castleMove = chess.ClickSquare(6, 0); // click g1 (2 files right)
+            // Clear f1 and g1 so the King can castle to g1 (6, 0).
+            foreach (var (fx, fy, tx, ty) in new[] { (6, 0, 5, 2), (4, 1, 4, 2), (5, 0, 4, 1) })
+            {
+                Assert.IsNull(chess.ClickSquare(fx, fy, out _));
+                Assert.IsNotNull(chess.ClickSquare(tx, ty, out _));
+                chess.HandleMoveResponse(42u, ChessMoveResult.OKMoveToEmptySquare);
+                chess.HandleOpponentTurn(42u, ChessColor.Black, new ACE.Networking.Common.Messages.Structures.GameMoveData(ChessMoveType.Pass, (uint)ChessColor.Black, 0, 0, 0, 0, 0));
+            }
+            Assert.IsNull(chess.ClickSquare(4, 0, out _)); // select King
+            Assert.IsNull(chess.ClickSquare(7, 0, out var refused)); // never transmits (4,0)->(7,0)
+            Assert.AreEqual("You cannot attack your own pieces, try again.  It is your turn to move.", refused);
+            Assert.IsNull(chess.SelectedSquare);
+            Assert.IsNull(chess.ClickSquare(4, 0, out _)); // re-select King
+            var castleMove = chess.ClickSquare(6, 0, out _); // click g1 (2 files right)
             Assert.IsNotNull(castleMove);
             Assert.AreEqual((4, 0, 6, 0), castleMove.Value);
             Assert.AreEqual(HudChessPieceKind.King, chess.GetPiece(6, 0).Kind);
@@ -1153,6 +1157,17 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNotNull(bookNext);
             bookNext.Clicked?.Invoke(bookNext);
             Assert.IsTrue(hud.ScreenNotices.Count > 0 && hud.ScreenNotices[0].Text == "The My Journal is already open to a blank page");
+
+            // The page box takes 999 characters: a longer page is cut as it is shown, and written back cut.
+            string written = null;
+            hud.BookPageModifyRequested = (_, _, text) => written = text;
+            hud.OpenBook(100u, "Long Page", maxPages: 10, maxCharsPerPage: 1000, playerId: 1u, pages: new[]
+            {
+                new BookPageEntry { AuthorId = 1u, AuthorName = "Me", Loaded = true, Text = new string('a', 1000) }
+            });
+            Assert.AreEqual(999, hud.Book.EditText.Length);
+            hud.CloseBook();
+            Assert.AreEqual(999, written?.Length);
         }
 
         [TestMethod]
@@ -1433,17 +1448,17 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Chat Window 3: Fellowship", hud.Chat.Tabs[3].Name);
             Assert.AreEqual("Chat Window 4: Channels", hud.Chat.Tabs[4].Name);
 
-            // 7. Social action buttons stay enabled crimson (UI-G5-03).
+            // 7. Swear, Break and Kick are ghosted while there is nothing for them to do.
             hud.SelectTab(HudPanelTab.Social);
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
-            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x10000263u)?.StateId);
-            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x10000264u)?.StateId);
-            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x10000265u)?.StateId);
+            Assert.AreEqual(UiElement.StateDisabled, hud.FindElement(0x10000263u)?.StateId);
+            Assert.AreEqual(UiElement.StateDisabled, hud.FindElement(0x10000264u)?.StateId);
+            Assert.AreEqual(UiElement.StateDisabled, hud.FindElement(0x10000265u)?.StateId);
             var friendsPage = hud.FindElement(0x10000513u);
             Assert.IsNotNull(friendsPage);
             friendsPage.Visible = true;
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
-            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x10000514u)?.StateId);
+            Assert.AreEqual(UiElement.StateDisabled, hud.FindElement(0x10000514u)?.StateId);
 
             // 8. CharGen entering Appearance from Skills snaps zoomed in on Face (UI-G2-01).
             var model = CharGenModel.FromDats();
@@ -1512,7 +1527,7 @@ namespace Mag_ACClient.UI.Tests
 
             // 5. House UI has no extra custom slash-command help when unowned.
             var houseLines = hud.House.BuildSummaryLines(1_700_000_000L);
-            Assert.IsFalse(houseLines.Exists(l => l.Contains("/house recall", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsFalse(houseLines.Exists(l => l.Text.Contains("/house recall", StringComparison.OrdinalIgnoreCase)));
 
             // 6. Hotbarred items carry their shortcut numeral overlay inside inventory, and clicking Main Pack clears side-pack selection.
             var shield = new HudItemEntry { ObjectId = 0x50000055u, Name = "Round Shield", Icon = new ItemIconSpec(0x06001100u) };

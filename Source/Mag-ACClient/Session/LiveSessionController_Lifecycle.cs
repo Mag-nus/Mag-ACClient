@@ -926,6 +926,9 @@ namespace Mag_ACClient
                 enabled => client?.Motion.Start(enabled ? MotionCommand.AutoRun : MotionCommand.Ready));
             ModRuntimeBridge.NotifyLoginComplete();
 
+            // retail: CPlayerSystem::InitializePlayer, the map's house icon needs the position before the House tab is opened
+            client.QueryHouse();
+
             hud.Journal.LoadFromFile(BuildJournalFilePath(charName));
             if (preferences != null)
             {

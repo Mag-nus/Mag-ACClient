@@ -877,15 +877,8 @@ namespace Mag_ACClient.UI
 
             if (CurrentPage == CharGenPage.Appearance && appShadeSliderEl != null)
             {
-                var thumb = appShadeSliderEl.FindById(0x00000001u);
-                if (thumb != null)
-                {
-                    // Retail gmCGAppearancePage shade slider maps 0.0 (dark) at top to 1.0 (bright) at bottom without inversion.
-                    var frac = (float)Math.Clamp(GetActiveShadeFraction(), 0.0, 1.0);
-                    var travel = Math.Max(0, appShadeSliderEl.AuthoredHeight - thumb.AuthoredHeight);
-                    thumb.AuthoredX = 0;
-                    thumb.AuthoredY = (int)(travel * frac);
-                }
+                // Retail gmCGAppearancePage shade slider maps 0.0 (dark) at top to 1.0 (bright) at bottom without inversion.
+                appShadeSliderEl.PlaceVerticalSliderThumb(GetActiveShadeFraction());
             }
         }
 
@@ -1004,7 +997,7 @@ namespace Mag_ACClient.UI
         }
 
         // Retail gmCGAppearancePage::SetSelection averages the target entry across all palettes in a PaletteSet.
-        private static bool TrySamplePaletteColor(uint paletteOrSetId, int sampleIdx, out UiColor color)
+        internal static bool TrySamplePaletteColor(uint paletteOrSetId, int sampleIdx, out UiColor color)
         {
             color = UiColor.Transparent;
             if (paletteOrSetId == 0 || DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(paletteOrSetId))

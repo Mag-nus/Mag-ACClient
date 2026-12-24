@@ -416,10 +416,6 @@ namespace Mag_ACClient.UI.Tests
                 ownerId: 0u,
                 ownerName: string.Empty,
                 houseTypeId: 1,
-                minLevel: 10,
-                maxLevel: -1,
-                minAllegianceRank: -1,
-                maxAllegianceRank: -1,
                 maintenanceFree: false,
                 buyPayments: new[] { new HudHousePaymentEntry(300_000, 0, 273u, "Pyreal", "Pyreals") },
                 rentPayments: new[] { new HudHousePaymentEntry(100_000, 0, 273u, "Pyreal", "Pyreals") });
