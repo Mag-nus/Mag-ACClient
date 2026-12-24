@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace Mag_ACClient.UI
 {
@@ -50,6 +51,7 @@ namespace Mag_ACClient.UI
                     {
                         summaryNameFocused = true;
                         summaryNamePromptPending = false;
+                        SyncedNameEditor().MoveCaret(summaryNameEl.GetTextIndexAt(x, y));
                         return true;
                     }
                     summaryNameFocused = false;
@@ -67,8 +69,8 @@ namespace Mag_ACClient.UI
                             {
                                 CommitFocusedAttrInput();
                                 focusedAttrInput = attr;
-                                attrInputDraft = Model.GetAttribute(attr).ToString();
-                                attrInputSelectAll = true;
+                                attrEditor.SetText(Model.GetAttribute(attr).ToString());
+                                attrEditor.SelectAll();
                             }
                             return true;
                         }
@@ -245,27 +247,9 @@ namespace Mag_ACClient.UI
                     return true;
                 }
                 if (c == '\b')
-                {
-                    if (attrInputSelectAll)
-                    {
-                        attrInputDraft = string.Empty;
-                        attrInputSelectAll = false;
-                    }
-                    else if (attrInputDraft.Length > 0)
-                        attrInputDraft = attrInputDraft.Substring(0, attrInputDraft.Length - 1);
-                    return true;
-                }
-                if (c >= '0' && c <= '9')
-                {
-                    if (attrInputSelectAll)
-                    {
-                        attrInputDraft = string.Empty;
-                        attrInputSelectAll = false;
-                    }
-                    if (attrInputDraft.Length < 3)
-                        attrInputDraft += c;
-                    return true;
-                }
+                    attrEditor.Backspace();
+                else if (char.IsAsciiDigit(c))
+                    attrEditor.InsertChar(c);
                 return true;
             }
 
@@ -273,11 +257,9 @@ namespace Mag_ACClient.UI
             {
                 if (c == '\r' || c == '\n')
                 {
-                    // Retail gmCGSummaryPage validates and commits the name on Enter instead of triggering Finish.
+                    // retail: gmCGSummaryPage only stores the name on Enter, and says nothing about an empty one until Finish
                     var formatted = CharGenModel.FormatName(Model.Name);
-                    if (string.IsNullOrEmpty(formatted))
-                        ShowError("Name Required", PregameController.GetRetailString(StrCharGenNoNameWarning, "You must enter a name for this character!"));
-                    else
+                    if (!string.IsNullOrEmpty(formatted))
                     {
                         Model.TrySetName(formatted);
                         summaryNameFocused = false;
@@ -288,26 +270,90 @@ namespace Mag_ACClient.UI
                 {
                     summaryNameFocused = true;
                     summaryNamePromptPending = false;
-                    if (Model.Name.Length > 0)
-                        Model.SetRawNameDraft(Model.Name.Substring(0, Model.Name.Length - 1));
+                    SyncedNameEditor().Backspace();
                     return true;
                 }
                 // Retail NameInputFilter accepts ASCII letters, space, hyphen, and apostrophe; >32 chars triggers ID_CharGen_NameTooLong.
-                if ((c < 128 && char.IsAsciiLetter(c)) || c == ' ' || c == '-' || c == '\'')
+                if (IsNameCharacter(c))
                 {
                     summaryNameFocused = true;
                     summaryNamePromptPending = false;
-                    if (Model.Name.Length >= MaxCharacterNameLength)
+                    var editor = SyncedNameEditor();
+                    if (editor.Length >= MaxCharacterNameLength && !editor.HasSelection)
                     {
                         ShowError("Name Too Long", PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NameTooLong"), "Character names cannot exceed 32 characters."));
                         return true;
                     }
-                    Model.SetRawNameDraft(Model.Name + c);
+                    editor.InsertChar(c);
                     return true;
                 }
             }
 
             return false;
+        }
+
+        private static bool IsNameCharacter(char c) => char.IsAsciiLetter(c) || c is ' ' or '-' or '\'';
+
+        // The name editor holds the model's name, which randomizing and formatting change behind its back.
+        private TextEditor SyncedNameEditor()
+        {
+            if (nameEditor.Text != Model.Name)
+                nameEditor.SetText(Model.Name);
+            return nameEditor;
+        }
+
+        private TextEditor ActiveEditor => HasActiveModal ? null
+            : CurrentPage == CharGenPage.Profession && focusedAttrInput != null ? attrEditor
+            : CurrentPage == CharGenPage.Summary && summaryNameFocused ? SyncedNameEditor()
+            : null;
+
+        public bool HandleChatKey(ChatEditKey key, bool extendSelection = false)
+        {
+            if (key is ChatEditKey.Enter or ChatEditKey.Escape or ChatEditKey.Backspace)
+                return HandleChar(key == ChatEditKey.Enter ? '\r' : key == ChatEditKey.Escape ? '\x1B' : '\b');
+
+            var editor = ActiveEditor;
+            if (editor == null)
+                return false;
+
+            switch (key)
+            {
+                case ChatEditKey.Delete:
+                    editor.Delete();
+                    break;
+                case ChatEditKey.Left:
+                    editor.MoveLeft(extendSelection);
+                    break;
+                case ChatEditKey.Right:
+                    editor.MoveRight(extendSelection);
+                    break;
+                case ChatEditKey.WordLeft:
+                    editor.MoveWordLeft(extendSelection);
+                    break;
+                case ChatEditKey.WordRight:
+                    editor.MoveWordRight(extendSelection);
+                    break;
+                case ChatEditKey.Home or ChatEditKey.TextStart:
+                    editor.MoveCaret(0, extendSelection);
+                    break;
+                case ChatEditKey.End or ChatEditKey.TextEnd:
+                    editor.MoveCaret(editor.Length, extendSelection);
+                    break;
+                default:
+                    return false;
+            }
+            return true;
+        }
+
+        public string CopySelectedText(bool cut) => ActiveEditor is { } editor ? cut ? editor.CutSelection() : editor.SelectedText : null;
+
+        public void PasteText(string text)
+        {
+            var editor = ActiveEditor;
+            if (editor == null || text == null)
+                return;
+
+            editor.InsertText(editor == nameEditor ? string.Concat(text.Where(IsNameCharacter)) : text);
         }
 
         private void CommitFocusedAttrInput()
@@ -316,8 +362,7 @@ namespace Mag_ACClient.UI
                 return;
 
             focusedAttrInput = null;
-            attrInputSelectAll = false;
-            if (!Model.IsLocked(attr) && int.TryParse(attrInputDraft, out var parsed))
+            if (!Model.IsLocked(attr) && int.TryParse(attrEditor.Text, out var parsed))
             {
                 Model.SetAttribute(attr, Math.Clamp(parsed, CharGenModel.AttrMin, CharGenModel.AttrMax));
                 Model.FitTemplateToCharacter();

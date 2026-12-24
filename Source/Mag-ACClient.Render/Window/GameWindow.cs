@@ -387,6 +387,8 @@ void main()
             set => uiHidden = value;
         }
         internal double ElapsedSeconds => elapsedSeconds;
+        // When a key or the mouse was last used
+        internal double LastInputSeconds { get; private set; }
         internal bool IsFirstPerson => followCamera != null && followCamera.FirstPerson;
         internal bool InPortalSpace => inPortalSpace;
         internal uint PortalAnimFrame => portalTunnel != null ? (uint)portalTunnel.Sequencer.CurrentFrameIndex + 1u : 1u;
@@ -657,6 +659,7 @@ void main()
                 {
                     mouse.MouseDown += (m, button) =>
                     {
+                        LastInputSeconds = elapsedSeconds;
                         lastMouse = m.Position;
                         var (mx, my) = ToFramebufferPoint(m.Position);
                         var mods = GetCurrentKeyModifiers();
@@ -721,6 +724,7 @@ void main()
                     };
                     mouse.MouseUp += (m, button) =>
                     {
+                        LastInputSeconds = elapsedSeconds;
                         var (mx, my) = ToFramebufferPoint(m.Position);
                         var mods = GetCurrentKeyModifiers();
                         if (options.Hud != null)
@@ -757,6 +761,7 @@ void main()
                     mouse.MouseMove += OnMouseMove;
                     mouse.Scroll += (m, scroll) =>
                     {
+                        LastInputSeconds = elapsedSeconds;
                         var (mx, my) = ToFramebufferPoint(m.Position);
                         var mods = GetCurrentKeyModifiers();
                         var delta = (int)MathF.Sign(scroll.Y);
@@ -807,8 +812,16 @@ void main()
                             return;
                         ActiveScreen?.HandleChar(c);
                     };
-                    kb.KeyDown += (_, key, _) => OnKeyDown(key);
-                    kb.KeyUp += (_, key, _) => OnKeyUp(key);
+                    kb.KeyDown += (_, key, _) =>
+                    {
+                        LastInputSeconds = elapsedSeconds;
+                        OnKeyDown(key);
+                    };
+                    kb.KeyUp += (_, key, _) =>
+                    {
+                        LastInputSeconds = elapsedSeconds;
+                        OnKeyUp(key);
+                    };
                 }
             }
         }

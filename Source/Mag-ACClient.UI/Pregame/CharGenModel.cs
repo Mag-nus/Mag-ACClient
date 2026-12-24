@@ -1115,9 +1115,7 @@ namespace Mag_ACClient.UI
             if (pool.Count == 0)
                 return;
 
-            var curIdx = pool.IndexOf(HeritageGroup);
-            var pick = pool[NextExcluding(rng, pool.Count, curIdx)];
-            SetHeritage(pick, rng);
+            SetHeritage(pool[rng.Next(pool.Count)], rng);
         }
 
         public void RandomizeTemplate(Random rng)
@@ -1245,7 +1243,7 @@ namespace Mag_ACClient.UI
                 for (var i = 0; i < charGen.StarterAreas.Count; i++)
                     pool.Add(i);
             if (pool.Count > 0)
-                StartArea = (uint)pool[NextExcluding(rng, pool.Count, pool.IndexOf((int)StartArea))];
+                StartArea = (uint)pool[rng.Next(pool.Count)];
         }
 
         public void RandomizePage(CharGenPage page, Random rng, bool clothesTab = false)
@@ -1268,22 +1266,11 @@ namespace Mag_ACClient.UI
                     else
                         RandomizeAppearance(rng);
                     break;
+                // retail: gmCharGenMainUI::DoRandom picks among the four towns, whatever the heritage
                 case CharGenPage.Town:
-                {
-                    var towns = GetAvailableStartAreas();
-                    if (towns.Count > 0)
-                    {
-                        var curIdx = -1;
-                        for (var i = 0; i < towns.Count; i++)
-                            if (towns[i] == (int)StartArea)
-                            {
-                                curIdx = i;
-                                break;
-                            }
-                        StartArea = (uint)towns[NextExcluding(rng, towns.Count, curIdx)];
-                    }
+                    if (charGen.StarterAreas.Count > 0)
+                        StartArea = (uint)rng.Next(Math.Min(4, charGen.StarterAreas.Count));
                     break;
-                }
                 case CharGenPage.Summary:
                     RandomizeAll(rng);
                     break;

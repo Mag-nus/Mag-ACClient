@@ -1207,7 +1207,7 @@ namespace Mag_ACClient.UI.Tests
             cg.RequestFinish();
             Assert.IsTrue(submitted, "Finish with 0 attribute credits must submit even if skill credits remain.");
 
-            // S1-06 & S1-07a: Credits dismisses on any key; DataPatch formats error detail and patch rate.
+            // S1-06 & S1-07a: Credits dismisses on any key; DataPatch formats error detail.
             var cs = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
             cs.ShowCredits();
             Assert.IsTrue(cs.IsShowingCredits);
@@ -1215,8 +1215,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(cs.IsShowingCredits, "Credits must dismiss on any key.");
 
             var login = new PregameController(PregameScreenMode.Login, loadRetailLayouts: false);
-            login.SetPatchState(DataPatchPhase.Progress, completedBytes: 512 * 1024, totalBytes: 1024 * 1024, bytesPerSecond: 256 * 1024);
-            Assert.IsTrue(login.PatchStatusMessage.Contains("256.0 KB/s", StringComparison.Ordinal));
             login.SetPatchState(DataPatchPhase.Error, errorDetail: "Resource 0x1 ID 0x06000001 (error 0x2)");
             Assert.IsTrue(login.PatchStatusMessage.Contains("0x06000001", StringComparison.Ordinal));
         }

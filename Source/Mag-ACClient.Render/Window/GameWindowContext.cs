@@ -37,6 +37,7 @@ namespace Mag_ACClient.Render
             set => viewer.UiHidden = value;
         }
         public double ElapsedSeconds => viewer.ElapsedSeconds;
+        public double LastInputSeconds => viewer.LastInputSeconds;
         public bool IsFirstPerson => viewer.IsFirstPerson;
         public bool InPortalSpace => viewer.InPortalSpace;
         public bool IsWindowFocused => viewer.IsWindowFocused;

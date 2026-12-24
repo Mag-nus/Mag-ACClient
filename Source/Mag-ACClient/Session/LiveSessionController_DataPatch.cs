@@ -22,7 +22,6 @@ namespace Mag_ACClient
         private readonly DatPatchApplier datPatchApplier = new DatPatchApplier();
         private long dddTotalBytes;
         private long dddReceivedBytes;
-        private long dddStartTicks;
         private long dddLastDiskCheckTicks;
         private bool dataPatchStarted;
         private bool dataCheckDone;
@@ -49,8 +48,7 @@ namespace Mag_ACClient
         {
             ResetDataPatch();
             dataPatchStarted = true;
-            dddStartTicks = Environment.TickCount64;
-            dddLastDiskCheckTicks = dddStartTicks;
+            dddLastDiskCheckTicks = Environment.TickCount64;
             if (!msg.TryRead(out GameMessageDDDBeginDDD beginDdd))
             {
                 FailDataPatch(ctx, "the list of updates could not be read");
@@ -107,9 +105,8 @@ namespace Mag_ACClient
                 return;
             }
 
-            var elapsedSec = Math.Max(0.001, (nowTicks - dddStartTicks) / 1000.0);
             pregame?.SetConnectProgress(1f);
-            pregame?.SetPatchState(DataPatchPhase.Progress, dddReceivedBytes, Math.Max(dddTotalBytes, dddReceivedBytes), bytesPerSecond: dddReceivedBytes / elapsedSec);
+            pregame?.SetPatchState(DataPatchPhase.Progress, dddReceivedBytes, Math.Max(dddTotalBytes, dddReceivedBytes));
             if (datPatchApplier.IsBeginDddComplete)
                 FinishDataPatch(ctx);
         }

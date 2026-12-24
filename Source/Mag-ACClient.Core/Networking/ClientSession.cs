@@ -174,6 +174,9 @@ namespace Mag_ACClient.Core.Networking
         /// </summary>
         public bool IsTeleporting => teleporting;
 
+        // Whether the character has been sent into the world, which is when retail leaves character selection
+        public bool HasSentEnterWorld => State == ClientSessionState.EnteringWorld && serverReady.Task.IsCompletedSuccessfully;
+
         public bool IsReadyForLoginComplete => readyForLoginComplete;
 
         public bool IsReadyForTeleportComplete => readyForTeleportComplete;
@@ -667,6 +670,8 @@ namespace Mag_ACClient.Core.Networking
                 case GameMessageOpcode.CharacterError:
                     var code = message.FirstField();
                     Reject(new LoginRejectedException($"The server reported character error {code}.", code));
+                    // retail: gmUIFlow::RecvNotice_CharacterError leaves for character selection, from the world too
+                    LeaveWorld();
                     break;
 
                 case GameMessageOpcode.AccountBoot:

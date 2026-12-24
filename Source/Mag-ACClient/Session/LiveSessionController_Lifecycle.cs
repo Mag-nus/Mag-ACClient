@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -58,7 +59,7 @@ namespace Mag_ACClient
                 WorldName = "Dereth",
                 ExitRequested = ctx.Close
             };
-            pregame.SetConnectProgress(0.25f);
+            pregame.SetConnectProgress(0f);
             pregame.SetPatchState(DataPatchPhase.Idle);
             ctx.SetScreen(pregame, renderWorld: false);
 
@@ -149,7 +150,7 @@ namespace Mag_ACClient
             {
                 if (loginTask.IsCompleted && client.Session.State == ClientSessionState.Closed)
                 {
-                    ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
+                    ShowConnectionLost(ctx);
                     return;
                 }
 
@@ -161,9 +162,7 @@ namespace Mag_ACClient
 
                 if (pregame != null && !dataPatchStarted)
                 {
-                    if (client.Session.State == ClientSessionState.LoggingIn && pregame.ConnectProgress < 0.75f)
-                        pregame.SetConnectProgress(0.6f);
-                    else if (client.Session.State == ClientSessionState.CharacterSelect)
+                    if (client.Session.State == ClientSessionState.CharacterSelect)
                         pregame.SetConnectProgress(1f);
                     if (!string.IsNullOrEmpty(latestAnnouncement))
                         pregame.WorldAnnouncement = latestAnnouncement;
@@ -206,9 +205,13 @@ namespace Mag_ACClient
             EnterCharacterSelect(ctx, task.Result, allowAutoEnter: true);
         }
 
-        private void EnterCharacterSelect(GameWindowContext ctx, GameMessageCharacterList list, bool allowAutoEnter = false)
+        // With show false the screen that is up stays, for a character that goes straight into the world.
+        private void EnterCharacterSelect(GameWindowContext ctx, GameMessageCharacterList list, bool allowAutoEnter = false, bool show = true)
         {
             phase = Phase.CharacterSelect;
+            // retail: the selection stays when the screen is built again
+            if (pregame?.SelectedCharacter is CharacterSlotInfo selected)
+                lastSelectedCharacterId = selected.CharacterId;
             var worldName = client.Session.Server?.Name;
             if (string.IsNullOrWhiteSpace(worldName))
                 worldName = "Dereth";
@@ -234,10 +237,12 @@ namespace Mag_ACClient
             }
             ModRuntimeBridge.SetServerName(worldName);
             ModRuntimeBridge.SetPregameCharacters(modChars);
-            pregame.SetCharacters(slots, (int)Math.Max(1, list.SlotCount));
+            // retail: CPlayerSystem reads -1 as 20 characters
+            pregame.SetCharacters(slots, list.SlotCount == uint.MaxValue ? 20 : (int)Math.Max(1, list.SlotCount));
             if (lastSelectedCharacterId != 0)
                 pregame.SelectCharacterById(lastSelectedCharacterId);
-            ctx.SetScreen(pregame, renderWorld: false);
+            if (show)
+                ctx.SetScreen(pregame, renderWorld: false);
 
             if (options.Verbose)
                 Console.WriteLine($"Character select on '{worldName}': {slots.Count} character(s).");
@@ -270,7 +275,7 @@ namespace Mag_ACClient
                 return;
 
             if (client == null || client.Session.State == ClientSessionState.Closed)
-                ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
+                ShowConnectionLost(ctx);
         }
 
         private void BeginCharacterCreate(GameWindowContext ctx)
@@ -320,7 +325,7 @@ namespace Mag_ACClient
 
             if (client != null && client.Session.State == ClientSessionState.Closed)
             {
-                ShowDisconnected(ctx, "Disconnected from server.");
+                ShowConnectionLost(ctx);
                 return;
             }
 
@@ -333,9 +338,10 @@ namespace Mag_ACClient
             {
                 var inner = task.Exception?.Flatten().InnerExceptions.FirstOrDefault() ?? (Exception)task.Exception;
                 string errMsg;
+                var characterError = inner is LoginRejectedException refused && refused.Message.Contains("character error", StringComparison.OrdinalIgnoreCase);
                 if (inner is LoginRejectedException rej && rej.ErrorCode is uint code)
-                    errMsg = rej.Message.Contains("character error", StringComparison.OrdinalIgnoreCase)
-                        ? FormatCharacterError((CharacterError)code)
+                    errMsg = characterError
+                        ? FormatCharacterError((CharacterError)code) ?? FormatTaskError("Could not create character", task.Exception)
                         : !string.IsNullOrWhiteSpace(lastPregamePopupString) && (CharacterGenerationVerificationResponse)code == CharacterGenerationVerificationResponse.Pending
                             ? lastPregamePopupString
                             : FormatCharacterCreateResponse((CharacterGenerationVerificationResponse)code);
@@ -345,24 +351,39 @@ namespace Mag_ACClient
 
                 if (client == null || client.Session.State == ClientSessionState.Closed)
                     ShowDisconnected(ctx, errMsg);
+                // retail: gmUIFlow::RecvNotice_CharacterError leaves the creation screen for character selection
+                else if (characterError && client.Session.Characters is GameMessageCharacterList kept)
+                    ReturnToCharacterSelect(ctx, kept, errMsg);
                 else
                     charGen?.ShowError("Character Creation Failed", errMsg);
                 return;
             }
 
             var created = task.Result;
-            ctx.SetCharacterPreview(default);
             charGen = null;
             if (client != null && client.Session.Characters is GameMessageCharacterList updated)
             {
                 lastSelectedCharacterId = created.Id;
-                EnterCharacterSelect(ctx, updated, allowAutoEnter: false);
+                // retail: gmCharGenMainUI logs the new character on from the creation screen, which stays up until the game screen opens
+                pregame = null;
+                EnterCharacterSelect(ctx, updated, allowAutoEnter: false, show: false);
                 pregame?.SelectCharacterById(created.Id);
                 if (pregame?.SelectedCharacter is CharacterSlotInfo newSlot && !newSlot.PendingDelete)
                     BeginEnterWorld(ctx, newSlot);
+                else
+                    ctx.SetScreen(pregame, renderWorld: false);
             }
             else
                 ShowDisconnected(ctx, "Character created, but character list was unavailable.");
+        }
+
+        private void ReturnToCharacterSelect(GameWindowContext ctx, GameMessageCharacterList list, string error)
+        {
+            ctx.SetCharacterPreview(default);
+            charGen = null;
+            createTask = null;
+            EnterCharacterSelect(ctx, list, allowAutoEnter: false);
+            pregame?.ShowDialog("Character Error", error);
         }
 
         private void DrainPregameMessages(GameWindowContext ctx) => Drain(ctx, ReadPregameMessages);
@@ -409,8 +430,8 @@ namespace Mag_ACClient
                             pregame.DismissModal();
                             if (resp.Response == CharacterGenerationVerificationResponse.Ok && resp.Character is CharacterIdentity restored)
                                 pregame.MarkCharacterRestored(restored.Id);
-                            else
-                                pregame.ShowDialog("Restore Failed", FormatCharacterCreateResponse(resp.Response));
+                            else if (FormatCharacterRestoreResponse(resp.Response) is string refusal)
+                                pregame.ShowDialog("Restore Failed", refusal);
                         }
                         break;
 
@@ -446,13 +467,16 @@ namespace Mag_ACClient
                         {
                             var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
                             var msgText = FormatCharacterError(err);
+                            if (msgText == null)
+                                break;
+
                             if (IsFatalCharacterError(err))
                             {
                                 ShowDisconnected(ctx, msgText);
                                 return;
                             }
-                            else if (phase == Phase.CharacterCreate && charGen != null)
-                                charGen.ShowError("Character Error", msgText);
+                            else if (phase == Phase.CharacterCreate && client.Session.Characters is GameMessageCharacterList kept)
+                                ReturnToCharacterSelect(ctx, kept, msgText);
                             else
                                 pregame?.ShowDialog("Character Error", msgText);
                         }
@@ -477,10 +501,8 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.AccountBanned:
-                        if (msg.TryRead(out GameMessageAccountBanned banned))
-                            ShowDisconnected(ctx, FormatAccountBanned(banned));
-                        else
-                            ShowDisconnected(ctx, "This account has been banned from Asheron's Call.");
+                        msg.TryRead(out GameMessageAccountBanned banned);
+                        ShowDisconnected(ctx, FormatAccountBanned(banned));
                         return;
                 }
             }
@@ -501,7 +523,7 @@ namespace Mag_ACClient
             phase = Phase.LoggingOff;
             client.Motion.StopAll();
             logoffFadeStarted = false;
-            var isPk = client.Character.GetInt(PropertyInt.PlayerKillerStatus) == (int)PlayerKillerStatus.PK;
+            var isPk = IsPlayerCurrentlyPk() || IsPlayerCurrentlyPkLite();
             // Retail CPlayerSystem::RequestLogOff waits 3 s (+20 s if PK) so the server's logout animation plays before WorldFadeOut.
             logoffFadeStartAt = ctx.ElapsedSeconds + 3.0 + (isPk ? 20.0 : 0.0);
             hud?.Chat.StopLogging();
@@ -542,7 +564,13 @@ namespace Mag_ACClient
 
             if (task.IsFaulted || task.IsCanceled)
             {
-                ShowDisconnected(ctx, FormatLoginRejection("Logoff failed", task.Exception));
+                var rejected = task.Exception?.Flatten().InnerExceptions.FirstOrDefault() as LoginRejectedException;
+                if (rejected?.ErrorCode is uint code && !IsFatalCharacterError((CharacterError)code) && client.Session.Characters is GameMessageCharacterList kept)
+                    ReturnToCharacterSelect(ctx, kept, FormatLoginRejection("Logoff failed", task.Exception));
+                else if (rejected != null)
+                    ShowDisconnected(ctx, FormatLoginRejection("Logoff failed", task.Exception));
+                else
+                    ShowConnectionLost(ctx);
                 return;
             }
 
@@ -660,60 +688,72 @@ namespace Mag_ACClient
             localDayOverride = null;
         }
 
-        public static string FormatCharacterError(CharacterError error) => error switch
+        // retail: gmUIFlow::RecvNotice_CharacterError, which says nothing for a code it does not know (null here)
+        public static string FormatCharacterError(CharacterError error)
         {
-            CharacterError.Logon => "Cannot have two accounts logged on at the same time.",
-            CharacterError.AccountLogin => "Server could not access your account information. Please try again in a few minutes.",
-            CharacterError.ServerCrash1 or CharacterError.ServerCrash2 => "The server has disconnected. Please try again in a few minutes.",
-            CharacterError.Logoff => "Server could not log off your character.",
-            CharacterError.Delete => "Server could not delete your character.",
-            CharacterError.AccountInvalid => "The account name you specified was not valid.",
-            CharacterError.AccountDoesntExist => "The account you specified doesn't exist.",
-            CharacterError.EnterGameGeneric => "Could not enter the game with this character.",
-            CharacterError.EnterGameStressAccount => "Cannot enter the game with a stress account.",
-            CharacterError.EnterGameCharacterInWorld => "One of your characters is still in the world. Please try again in a moment.",
-            CharacterError.EnterGamePlayerAccountMissing => "Server could not locate your account.",
-            CharacterError.EnterGameCharacterNotOwned => "You do not own that character.",
-            CharacterError.EnterGameCharacterInWorldServer => "That character is currently in the world.",
-            CharacterError.EnterGameOldCharacter => "That character is incompatible with this server.",
-            CharacterError.EnterGameCorruptCharacter => "That character appears to be corrupt.",
-            CharacterError.EnterGameStartServerDown => "The starting server is currently unavailable.",
-            CharacterError.EnterGameCouldntPlaceCharacter => "Could not place your character in the world.",
-            CharacterError.LogonServerFull => "The server is currently full. Please try again later.",
-            CharacterError.EnterGameCharacterLocked => "That character is currently locked and cannot enter the game.",
-            CharacterError.SubscriptionExpired => "Your subscription has expired.",
-            _ => $"Character error ({error})."
-        };
+            var (key, fallback) = error switch
+            {
+                CharacterError.Logon => ("ID_CHAR_ERROR_LOGON", "Cannot have two accounts logged on at the same time."),
+                CharacterError.AccountLogin => ("ID_CHAR_ERROR_ACCOUNT_LOGON", "Server could not access your account information. Please try again in a few minutes."),
+                CharacterError.ServerCrash1 or CharacterError.ServerCrash2 => ("ID_CHAR_ERROR_SERVER_CRASH", "The server has disconnected. Please try again in a few minutes."),
+                CharacterError.Logoff => ("ID_CHAR_ERROR_LOGOFF", "Server could not log off your character."),
+                CharacterError.Delete => ("ID_CHAR_ERROR_DELETE", "Server could not delete your character."),
+                CharacterError.AccountInvalid => ("ID_CHAR_ERROR_ACCOUNT_INVALID", "The account name you specified was not valid."),
+                CharacterError.AccountDoesntExist => ("ID_CHAR_ERROR_ACCOUNT_DOESNT_EXIST", "The account you specified doesn't exist."),
+                // The dat's text for this one is another error's identifier (docs/RETAIL-BUGS.md)
+                CharacterError.EnterGameGeneric => (null, "Could not enter the game with this character."),
+                CharacterError.EnterGameStressAccount => ("ID_CHAR_ERROR_ENTER_GAME_STRESS_ACCOUNT", "You cannot enter the game with a stress creating character."),
+                CharacterError.EnterGameCharacterInWorld => ("ID_CHAR_ERROR_ENTER_GAME_CHARACTER_IN_WORLD", "One of your characters is still in the world. Please try again in a few minutes."),
+                CharacterError.EnterGamePlayerAccountMissing => ("ID_CHAR_ERROR_ENTER_GAME_PLAYER_ACCOUNT_MISSING", "Server unable to find player account. Please try again later."),
+                CharacterError.EnterGameCharacterNotOwned => ("ID_CHAR_ERROR_ENTER_GAME_CHARACTER_NOT_OWNED", "You do not own this character."),
+                CharacterError.EnterGameCharacterInWorldServer => ("ID_CHAR_ERROR_ENTER_GAME_CHARACTER_IN_WORLD_SERVER", "One of your characters is currently in the world. Please try again later. This is likely an internal server error."),
+                CharacterError.EnterGameOldCharacter => ("ID_CHAR_ERROR_ENTER_GAME_OLD_CHARACTER", "That character is incompatible with this server."),
+                CharacterError.EnterGameCorruptCharacter => ("ID_CHAR_ERROR_ENTER_GAME_CORRUPT_CHARACTER", "This character's data has been corrupted. Please delete it and create a new character."),
+                CharacterError.EnterGameStartServerDown => ("ID_CHAR_ERROR_ENTER_GAME_START_SERVER_DOWN", "This character's starting server is experiencing difficulties.  Please try again in a few minutes."),
+                CharacterError.EnterGameCouldntPlaceCharacter => ("ID_CHAR_ERROR_ENTER_GAME_COULDNT_PLACE_CHARACTER", "This character couldn't be placed in the world right now. Please try again in a few minutes."),
+                CharacterError.LogonServerFull => ("ID_CHAR_ERROR_LOGON_SERVER_FULL", "Sorry, but the Asheron's Call server is full currently. Please try again later."),
+                CharacterError.EnterGameCharacterLocked => ("ID_CHAR_ERROR_ENTER_GAME_CHARACTER_LOCKED", "A save of this character is still in progress, please try again later."),
+                CharacterError.SubscriptionExpired => ("ID_CHAR_ERROR_SUBSCRIPTION_EXPIRED", "Your subscription to this game has expired."),
+                _ => default
+            };
+            return key == null ? fallback : PregameString(key, fallback);
+        }
 
+        private static string PregameString(string key, string fallback) =>
+            PregameController.GetRetailString(CharGenController.ComputeRetailStringHash(key), fallback);
+
+        // retail: gmCharGenMainUI's answer to a refused creation
         public static string FormatCharacterCreateResponse(CharacterGenerationVerificationResponse response) => response switch
         {
-            CharacterGenerationVerificationResponse.NameInUse =>
-                PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_Character_Err_NameReserved"), "That character name is already in use."),
-            CharacterGenerationVerificationResponse.NameBanned =>
-                PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_Character_Err_NameBanned"), "That character name is not allowed."),
-            CharacterGenerationVerificationResponse.Corrupt => "Character data was rejected by the server.",
-            CharacterGenerationVerificationResponse.DatabaseDown =>
-                PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_Character_Err_NameDBDown"), "The character database is currently unavailable."),
-            CharacterGenerationVerificationResponse.AdminPrivilegeDenied =>
-                PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_Character_Err_NameAdminDenied"), "Administrative privileges are required for that character."),
-            _ => $"The server rejected the character request ({response})."
+            CharacterGenerationVerificationResponse.NameInUse => PregameString("ID_Character_Err_NameReserved", "That character name is already in use."),
+            CharacterGenerationVerificationResponse.NameBanned => PregameString("ID_Character_Err_NameBanned", "That character name is not allowed."),
+            CharacterGenerationVerificationResponse.AdminPrivilegeDenied => PregameString("ID_Character_Err_NameAdminDenied", "Administrative privileges are required for that character."),
+            _ => PregameString("ID_Character_Err_NameDBDown", "The server cannot create your new character at this time. Please try again later.")
         };
 
-        public static string FormatAccountBoot(GameMessageAccountBoot boot)
+        // retail: gmCharacterManagementUI::RecvNotice_CharGenVerificationResponse, which shows nothing for another answer (null here)
+        public static string FormatCharacterRestoreResponse(CharacterGenerationVerificationResponse response) => response switch
         {
-            var reason = boot.Reason?.Trim();
-            if (string.IsNullOrEmpty(reason))
-                return "You have been booted from Asheron's Call.";
-            return reason.EndsWith(".", StringComparison.Ordinal)
-                ? $"You have been booted from Asheron's Call{boot.Reason}"
-                : $"You have been booted from Asheron's Call{boot.Reason}.";
-        }
+            CharacterGenerationVerificationResponse.NameInUse => PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_NAME_IN_USE",
+                "Sorry, another character already exists by that name. Your character can not be restored."),
+            CharacterGenerationVerificationResponse.Corrupt or CharacterGenerationVerificationResponse.DatabaseDown =>
+                PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_CORRUPT", "Sorry, that character can not be restored."),
+            _ => null
+        };
+
+        public static string FormatAccountBoot(GameMessageAccountBoot boot) =>
+            $"You have been booted from Asheron's Call{(string.IsNullOrEmpty(boot.Reason) ? " for Code of Conduct Violations" : boot.Reason)}.";
 
         public static string FormatAccountBanned(GameMessageAccountBanned banned)
         {
-            var duration = banned.SecondsLeft > 0 ? $" Time remaining: {PregameController.FormatDeleteCountdown(banned.SecondsLeft)}." : string.Empty;
-            var reason = string.IsNullOrWhiteSpace(banned.Reason) ? string.Empty : $" {banned.Reason.Trim()}";
-            return $"This account has been banned from Asheron's Call.{duration}{reason}";
+            if (banned.SecondsLeft == 0)
+                return $"You have been banned from Asheron's Call{banned.Reason}.";
+
+            // retail: CPlayerSystem::Handle_AccountBanned counts from the next whole minute and writes the date as asctime does
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var until = DateTimeOffset.FromUnixTimeSeconds((now + 59) / 60 * 60 + banned.SecondsLeft).LocalDateTime;
+            var date = string.Create(CultureInfo.InvariantCulture, $"{until:ddd MMM} {until.Day,2} {until:HH:mm:ss yyyy}");
+            return $"You have been banned until {date}{banned.Reason}. For ban appeals, please visit support.turbine.com";
         }
 
         /// <summary>
@@ -760,9 +800,11 @@ namespace Mag_ACClient
 
         private void UpdateEnteringWorld(double dt, GameWindowContext ctx)
         {
-            if (!enterSwitchedToPortal && client != null && (client.Objects.Player != null || client.Session.IsTeleporting || client.Session.State == ClientSessionState.InWorld))
+            if (!enterSwitchedToPortal && client != null && (client.Session.HasSentEnterWorld || client.Objects.Player != null
+                || client.Session.IsTeleporting || client.Session.State == ClientSessionState.InWorld))
             {
                 enterSwitchedToPortal = true;
+                ctx.SetCharacterPreview(default);
                 hud = CreateHudController(enteringCharacterName ?? "Character");
                 hud.PreferencesDirectory = !string.IsNullOrWhiteSpace(options.PreferencesPath)
                     ? System.IO.Path.GetDirectoryName(options.PreferencesPath)
@@ -839,20 +881,18 @@ namespace Mag_ACClient
                 if (phase == Phase.Disconnected)
                     return;
 
+                // retail: CPlayerSystem::UseTime, which gives the server up when the character does not arrive
+                if (task.Exception?.Flatten().InnerExceptions.FirstOrDefault() is TimeoutException)
+                {
+                    ShowConnectionLost(ctx);
+                    return;
+                }
+
                 var message = FormatLoginRejection("Enter world failed", task.Exception);
                 if (client != null && client.Session.State == ClientSessionState.CharacterSelect && client.Session.Characters is GameMessageCharacterList charList)
                 {
-                    if (!enterSwitchedToPortal && pregame != null)
-                    {
-                        phase = Phase.CharacterSelect;
-                        pregame.DismissModal();
-                        pregame.ShowDialog("Character Error", message);
-                    }
-                    else
-                    {
-                        EnterCharacterSelect(ctx, charList, allowAutoEnter: false);
-                        pregame?.ShowDialog("Character Error", message);
-                    }
+                    EnterCharacterSelect(ctx, charList, allowAutoEnter: false);
+                    pregame?.ShowDialog("Character Error", message);
                     return;
                 }
                 ShowDisconnected(ctx, message);
@@ -917,6 +957,9 @@ namespace Mag_ACClient
                 Console.WriteLine($"Entered world as '{hud.CharacterName}' at cell 0x{playerBody.CellId:X8}.");
         }
 
+        private void ShowConnectionLost(GameWindowContext ctx) =>
+            ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
+
         private void ShowDisconnected(GameWindowContext ctx, string message)
         {
             TeardownWorldState(ctx);
@@ -953,22 +996,8 @@ namespace Mag_ACClient
         {
             SaveCurrentPreferences();
             shutdownCts.Cancel();
-            if (client == null)
-                return;
 
-            try
-            {
-                if (client.Session.State == ClientSessionState.InWorld)
-                {
-                    using var leaveCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    client.LeaveWorldAsync(leaveCts.Token).GetAwaiter().GetResult();
-                }
-            }
-            catch
-            {
-                // Best-effort clean logoff during window close.
-            }
-
+            // retail: gmEpilogueUI closes the connection at once, with no log off request to wait for
             var old = client;
             client = null;
             if (old != null)
@@ -1014,8 +1043,8 @@ namespace Mag_ACClient
         private static string FormatLoginRejection(string prefix, AggregateException ex)
         {
             var inner = ex?.Flatten().InnerExceptions.FirstOrDefault() ?? (Exception)ex;
-            if (inner is LoginRejectedException rejected && rejected.ErrorCode is uint code)
-                return FormatCharacterError((CharacterError)code);
+            if (inner is LoginRejectedException rejected && rejected.ErrorCode is uint code && FormatCharacterError((CharacterError)code) is string refusal)
+                return refusal;
             // Retail gmDisconnectedUI.c:49-57 resolves NetError (ErrorTableId / ErrorStringId) from DAT StringTable.
             if (inner is ClientConnectionException connEx && connEx.Closed.ErrorStringId != 0)
             {

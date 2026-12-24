@@ -228,7 +228,8 @@ namespace Mag_ACClient.Render
             {
                 AmbientLevel = 0.3f,
                 AmbientColor = Vector3.One,
-                SunVector = Vector3.Normalize(new Vector3(0.30f, -1.90f, 0.65f)) * 2f,
+                // retail: gmCG3DView and gmPaperDollUI light along (0.3, 1.9, 0.65), so this is the way back to it
+                SunVector = Vector3.Normalize(new Vector3(-0.3f, -1.9f, -0.65f)) * 2f,
                 SunColor = Vector3.One,
                 FogStart = 0f,
                 FogEnd = 0f,
@@ -271,7 +272,8 @@ namespace Mag_ACClient.Render
             {
                 AmbientLevel = 0.3f,
                 AmbientColor = Vector3.One,
-                SunVector = Vector3.Normalize(new Vector3(0.3f, -1.9f, 0.65f)) * 2f,
+                // retail: gmSmartBoxUI lights the tunnel along (0.3, -1.9, 0.65), so this is the way back to it
+                SunVector = Vector3.Normalize(new Vector3(-0.3f, 1.9f, -0.65f)) * 2f,
                 SunColor = Vector3.One,
                 FogStart = 0f,
                 FogEnd = 0f,

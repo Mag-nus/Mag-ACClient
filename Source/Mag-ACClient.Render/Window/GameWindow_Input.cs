@@ -60,8 +60,31 @@ namespace Mag_ACClient.Render
                 return;
             }
 
+            var modifiers = GetCurrentKeyModifiers();
+            var shift = modifiers.HasFlag(ModKeyModifiers.Shift);
+            var ctrl = modifiers.HasFlag(ModKeyModifiers.Control);
+            ChatEditKey? editKey = key switch
+            {
+                Key.Enter or Key.KeypadEnter => ChatEditKey.Enter,
+                Key.Escape => ChatEditKey.Escape,
+                Key.Backspace => ChatEditKey.Backspace,
+                Key.Delete => ChatEditKey.Delete,
+                Key.Left => ctrl ? ChatEditKey.WordLeft : ChatEditKey.Left,
+                Key.Right => ctrl ? ChatEditKey.WordRight : ChatEditKey.Right,
+                Key.Home => ctrl ? ChatEditKey.TextStart : ChatEditKey.Home,
+                Key.End => ctrl ? ChatEditKey.TextEnd : ChatEditKey.End,
+                Key.Up => ChatEditKey.Up,
+                Key.Down => ChatEditKey.Down,
+                Key.PageUp => ChatEditKey.PageUp,
+                Key.PageDown => ChatEditKey.PageDown,
+                _ => null
+            };
+
             if (options.SkipWorldRender)
             {
+                if (editKey.HasValue && ActiveScreen?.HandleChatKey(editKey.Value, shift) == true)
+                    return;
+
                 if (key == Key.Enter)
                     ActiveScreen?.HandleChar('\r');
                 else if (key == Key.Backspace)
@@ -84,27 +107,30 @@ namespace Mag_ACClient.Render
                 return;
             }
 
+            if (editKey.HasValue)
+                options.Hud.HandleChatKey(editKey.Value, shift);
+        }
+
+        // Cut, copy and paste in the screen's focused text field. False for any other key.
+        private bool TryClipboardKey(Key key, IUiScreen screen)
+        {
             var modifiers = GetCurrentKeyModifiers();
             var shift = modifiers.HasFlag(ModKeyModifiers.Shift);
             var ctrl = modifiers.HasFlag(ModKeyModifiers.Control);
-            ChatEditKey? editKey = key switch
+            var cut = (ctrl && key == Key.X) || (shift && key == Key.Delete);
+            if (cut || (ctrl && (key == Key.C || key == Key.Insert)))
             {
-                Key.Enter or Key.KeypadEnter => ChatEditKey.Enter,
-                Key.Escape => ChatEditKey.Escape,
-                Key.Backspace => ChatEditKey.Backspace,
-                Key.Delete => ChatEditKey.Delete,
-                Key.Left => ctrl ? ChatEditKey.WordLeft : ChatEditKey.Left,
-                Key.Right => ctrl ? ChatEditKey.WordRight : ChatEditKey.Right,
-                Key.Home => ctrl ? ChatEditKey.TextStart : ChatEditKey.Home,
-                Key.End => ctrl ? ChatEditKey.TextEnd : ChatEditKey.End,
-                Key.Up => ChatEditKey.Up,
-                Key.Down => ChatEditKey.Down,
-                Key.PageUp => ChatEditKey.PageUp,
-                Key.PageDown => ChatEditKey.PageDown,
-                _ => null
-            };
-            if (editKey.HasValue)
-                options.Hud.HandleChatKey(editKey.Value, shift);
+                var copied = screen.CopySelectedText(cut);
+                if (!string.IsNullOrEmpty(copied))
+                    input.Keyboards[0].ClipboardText = copied;
+                return true;
+            }
+            if ((ctrl && key == Key.V) || (shift && key == Key.Insert))
+            {
+                screen.PasteText(input.Keyboards[0].ClipboardText);
+                return true;
+            }
+            return false;
         }
 
         private void OnKeyDown(Key key)
@@ -123,6 +149,9 @@ namespace Mag_ACClient.Render
 
             if (options.SkipWorldRender)
             {
+                if (ActiveScreen != null && TryClipboardKey(key, ActiveScreen))
+                    return;
+
                 BeginEditKeyRepeat(key);
                 DispatchTextEditKey(key);
                 return;
@@ -155,22 +184,8 @@ namespace Mag_ACClient.Render
 
             if (options.Hud != null && options.Hud.AnyTextInputFocused)
             {
-                var modifiers = GetCurrentKeyModifiers();
-                var shift = modifiers.HasFlag(ModKeyModifiers.Shift);
-                var ctrl = modifiers.HasFlag(ModKeyModifiers.Control);
-                var cut = (ctrl && key == Key.X) || (shift && key == Key.Delete);
-                if (cut || (ctrl && (key == Key.C || key == Key.Insert)))
-                {
-                    var copied = options.Hud.CopySelectedText(cut);
-                    if (!string.IsNullOrEmpty(copied))
-                        input.Keyboards[0].ClipboardText = copied;
+                if (TryClipboardKey(key, options.Hud))
                     return;
-                }
-                if ((ctrl && key == Key.V) || (shift && key == Key.Insert))
-                {
-                    options.Hud.PasteText(input.Keyboards[0].ClipboardText);
-                    return;
-                }
 
                 BeginEditKeyRepeat(key);
                 DispatchTextEditKey(key);
@@ -796,6 +811,7 @@ namespace Mag_ACClient.Render
 
         private void OnMouseMove(IMouse mouse, Vector2 point)
         {
+            LastInputSeconds = elapsedSeconds;
             var (mx, my) = ToFramebufferPoint(point);
             var mods = GetCurrentKeyModifiers();
             if (options.Hud != null)

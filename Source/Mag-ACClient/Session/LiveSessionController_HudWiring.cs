@@ -66,8 +66,7 @@ namespace Mag_ACClient
                 MapPressed = (landX, landY) =>
                 {
                     // retail: gmMapUI::ListenToElementMessage, which teleports an admin or a PSR to where they press (PlayerDesc::PlayerIsPSR)
-                    if (client?.Objects.Player is not { } self
-                        || client.Character.GetBool(PropertyBool.IsAdmin) != true && client.Character.GetBool(PropertyBool.IsPsr) != true)
+                    if (client?.Objects.Player is not { } self || !IsPlayerPsr())
                         return;
 
                     var cell = (uint)LandDefs.LcoordToGid(landX, landY);
@@ -803,11 +802,6 @@ namespace Mag_ACClient
                 client.SetAllegiancePanelOpen(true);
             }
             var netStats = client.Session.Connection.GetStatistics();
-            if (netStats.DatagramsReceived != lastTransportDatagramsReceived)
-            {
-                lastTransportDatagramsReceived = netStats.DatagramsReceived;
-                lastServerPacketTime = inWorldSeconds;
-            }
             // retail: CLinkStatusAverages, packets asked for or sent again against all of them, over the last 40 samples two seconds apart
             var totalNetPkts = netStats.DatagramsSent + netStats.DatagramsReceived;
             var lostNetPkts = netStats.PacketsRequested + netStats.PacketsResent;
@@ -821,7 +815,7 @@ namespace Mag_ACClient
                 var (oldTotal, oldLost) = linkSamples.Peek();
                 hud.LinkPacketLoss = totalNetPkts > oldTotal ? 2f * (lostNetPkts - oldLost) / (totalNetPkts - oldTotal) : 0f;
             }
-            hud.SecondsSinceLastServerPacket = Math.Max(0.0, inWorldSeconds - lastServerPacketTime);
+            hud.SecondsSinceLastServerPacket = Math.Max(0.0, now - lastServerPacketTime);
             hud.LinkRoundTripMs = measuredPingRttMs;
             var selUseable = true;
             if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var selObj))

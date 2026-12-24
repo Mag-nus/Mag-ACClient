@@ -27,7 +27,6 @@ namespace Mag_ACClient
             while (client.Messages.TryRead(out var msg))
             {
                 drainedOpcode = msg.Opcode;
-                lastServerPacketTime = inWorldSeconds;
                 ArrivedMessage arrived = msg;
                 if (ChatMessage.TryRead(arrived, out var chat))
                 {
@@ -78,12 +77,22 @@ namespace Mag_ACClient
                         {
                             var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
                             var errText = FormatCharacterError(err);
+                            if (errText == null)
+                                break;
+
                             if (IsFatalCharacterError(err))
                             {
                                 ShowDisconnected(ctx, errText);
                                 return;
                             }
-                            hud?.AddChatMessage(errText, ChatManager.GetChannelColor(ChatMessageType.Combat), ChatMessageType.System);
+
+                            // retail: gmUIFlow::RecvNotice_CharacterError closes the game screen for character selection
+                            if (phase == Phase.InWorld && client.Session.Characters is GameMessageCharacterList kept)
+                            {
+                                TeardownWorldState(ctx);
+                                ReturnToCharacterSelect(ctx, kept, errText);
+                                return;
+                            }
                         }
                         break;
 
@@ -135,19 +144,13 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.AccountBoot:
-                        TeardownWorldState(ctx);
-                        if (msg.TryRead(out GameMessageAccountBoot boot))
-                            ShowDisconnected(ctx, FormatAccountBoot(boot));
-                        else
-                            ShowDisconnected(ctx, "You have been booted from Asheron's Call.");
+                        msg.TryRead(out GameMessageAccountBoot boot);
+                        ShowDisconnected(ctx, FormatAccountBoot(boot));
                         return;
 
                     case GameMessageOpcode.AccountBanned:
-                        TeardownWorldState(ctx);
-                        if (msg.TryRead(out GameMessageAccountBanned banned))
-                            ShowDisconnected(ctx, FormatAccountBanned(banned));
-                        else
-                            ShowDisconnected(ctx, "This account has been banned from Asheron's Call.");
+                        msg.TryRead(out GameMessageAccountBanned banned);
+                        ShowDisconnected(ctx, FormatAccountBanned(banned));
                         return;
 
                     case GameMessageOpcode.CharacterList:

@@ -330,7 +330,7 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// Sets the Login/DataPatch DDD phase and text from retail <c>StringTable 0x23000002</c>.
         /// </summary>
-        public void SetPatchState(DataPatchPhase phase, long completedBytes = 0, long totalBytes = 0, int queuePosition = 0, string errorDetail = null, double bytesPerSecond = 0.0)
+        public void SetPatchState(DataPatchPhase phase, long completedBytes = 0, long totalBytes = 0, int queuePosition = 0, string errorDetail = null)
         {
             switch (phase)
             {
@@ -338,16 +338,14 @@ namespace Mag_ACClient.UI
                     PatchProgress = 0f;
                     PatchStatusMessage = GetRetailString(StrUpdateProgress, "Update progress");
                     break;
+                // retail: gmDataPatchUI::OnDDDEvent, where only received bytes and the end move the meter
                 case DataPatchPhase.LookingForData:
-                    PatchProgress = Math.Max(PatchProgress, 0.15f);
                     PatchStatusMessage = GetRetailString(StrLookingForData, "Looking for data to patch...");
                     break;
                 case DataPatchPhase.Queued:
-                    PatchProgress = Math.Max(PatchProgress, 0.25f);
                     PatchStatusMessage = FormatQueueMessage(queuePosition);
                     break;
                 case DataPatchPhase.Patching:
-                    PatchProgress = totalBytes > 0 ? Math.Clamp((float)completedBytes / totalBytes, 0.25f, 0.99f) : Math.Max(PatchProgress, 0.5f);
                     PatchStatusMessage = GetRetailString(StrPatchingData, "Patching data...");
                     break;
                 case DataPatchPhase.Progress:
@@ -355,10 +353,7 @@ namespace Mag_ACClient.UI
                     var pct = Math.Clamp((int)(lvl * 100f), 0, 100);
                     var totalKb = totalBytes > 0 ? totalBytes >> 10 : 0L;
                     PatchProgress = lvl;
-                    var baseMsg = FormatPatchProgressMessage(pct, totalKb);
-                    PatchStatusMessage = bytesPerSecond > 0.0
-                        ? string.Create(CultureInfo.InvariantCulture, $"{baseMsg} ({bytesPerSecond / 1024.0:0.0} KB/s)")
-                        : baseMsg;
+                    PatchStatusMessage = FormatPatchProgressMessage(pct, totalKb);
                     break;
                 case DataPatchPhase.Done:
                     PatchProgress = 1f;
@@ -554,7 +549,8 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            SelectedRowIndex = sortedCharacters.Count > 0 ? 0 : -1;
+            // retail: the first character in the server's order that can enter, which is the last one played
+            SelectedRowIndex = sortedCharacters.IndexOf(sortedCharacters.OrderBy(c => c.PendingDelete).ThenBy(c => c.WireSlot).FirstOrDefault());
         }
 
         public void SelectCharacterById(uint characterId)
@@ -1353,7 +1349,7 @@ namespace Mag_ACClient.UI
                 textArea = new UiRect(40, 24, Math.Max(0, viewportWidth - 80), Math.Max(0, viewportHeight - 48));
 
             var textClip = textArea;
-            var lineH = Math.Max(20, font.LineHeight + 5);
+            var lineH = font.LineHeight;
             var yCursor = textClip.Bottom - (int)creditsScrollOffset;
             var startY = yCursor;
             var gold = new UiColor(245, 220, 150, 255);
@@ -1368,7 +1364,7 @@ namespace Mag_ACClient.UI
                 }
 
                 var (_, measuredH) = font.Measure(line, textClip.Width, oneLine: false);
-                var rowH = Math.Max(lineH, measuredH + 4);
+                var rowH = Math.Max(lineH, measuredH);
                 if (yCursor + rowH >= textClip.Y && yCursor < textClip.Bottom)
                 {
                     var color = i == 0 || i == 4 ? gold : creditsTextColor;
@@ -1377,10 +1373,10 @@ namespace Mag_ACClient.UI
                 yCursor += rowH;
             }
 
-            // Retail gmCreditsUI::Initialize speed from element property 0x10000004: (contentH / chunks + fieldH) / speedProp.
+            // retail: gmCreditsUI::Initialize, (text height / (entries + 1) + field height) / property 0x10000004
             var contentH = Math.Max(lineH, yCursor - startY);
             if (creditsSpeedProp > 0.01)
-                creditsPixelsPerSecond = Math.Clamp((contentH / (double)Math.Max(1, creditsChunkCount) + textClip.Height) / creditsSpeedProp, 12.0, 200.0);
+                creditsPixelsPerSecond = (contentH / (creditsChunkCount + 1.0) + textClip.Height) / creditsSpeedProp;
 
             // Auto-close once the full credits roll has scrolled past the top (retail gmCreditsUI::ScrollText).
             if (yCursor < textClip.Y - lineH)
@@ -1510,21 +1506,6 @@ namespace Mag_ACClient.UI
                 if (c == '\x1B')
                 {
                     RequestExitConfirmation();
-                    return true;
-                }
-                if (c == '\x1E' && sortedCharacters.Count > 0)
-                {
-                    SelectedRowIndex = SelectedRowIndex <= 0 ? sortedCharacters.Count - 1 : SelectedRowIndex - 1;
-                    return true;
-                }
-                if (c == '\x1F' && sortedCharacters.Count > 0)
-                {
-                    SelectedRowIndex = (SelectedRowIndex + 1) % sortedCharacters.Count;
-                    return true;
-                }
-                if ((c == '\r' || c == '\n') && SelectedCharacter is CharacterSlotInfo sel && !sel.PendingDelete)
-                {
-                    EnterWorldRequested?.Invoke(sel);
                     return true;
                 }
             }

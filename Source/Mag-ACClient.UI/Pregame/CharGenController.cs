@@ -274,8 +274,8 @@ namespace Mag_ACClient.UI
         private bool summaryNameFocused;
         private bool summaryNamePromptPending = true;
         private CharGenAttr? focusedAttrInput;
-        private string attrInputDraft = string.Empty;
-        private bool attrInputSelectAll;
+        private readonly TextEditor attrEditor = new TextEditor { MaxLength = 3, DigitsOnly = true };
+        private readonly TextEditor nameEditor = new TextEditor { MaxLength = CharGenModel.NameMaxChars };
         private uint lastHeritageDescId;
         private uint lastAppearanceHeritageId;
         private uint lastSummaryHowToKey;
@@ -345,6 +345,9 @@ namespace Mag_ACClient.UI
             this.rng = rng ?? Random.Shared;
             dialog = new RetailDialogHost(loadRetailLayouts);
             dialog.UiSoundTriggered = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
+            nameEditor.Edited = () => Model.SetRawNameDraft(nameEditor.Text);
+            // retail: gmCGAppearancePage::InitializePage holds the hat as the screen opens, so a character who never picks one has none
+            HoldHeadgear();
 
             if (loadRetailLayouts)
             {
@@ -430,12 +433,8 @@ namespace Mag_ACClient.UI
             if (page == CharGenPage.Profession || page == CharGenPage.Summary)
                 Model.FitTemplateToCharacter();
 
-            if (page == CharGenPage.Appearance && !appearanceClothesTab && Model.HeadgearStyle >= 0)
-            {
-                // Retail gmCGAppearancePage::SetChoice(FACE) holds headgear and clears Model.HeadgearStyle to -1.
-                heldHeadgearStyle = Model.HeadgearStyle;
-                Model.SetHeadgearStyle(-1);
-            }
+            if (page == CharGenPage.Appearance && !appearanceClothesTab)
+                HoldHeadgear();
 
             if (page == CharGenPage.Summary)
             {
@@ -445,6 +444,16 @@ namespace Mag_ACClient.UI
             }
             else
                 summaryNameFocused = false;
+        }
+
+        // retail: gmCGAppearancePage::SetChoice(FACE) holds the headgear and takes it off the character
+        private void HoldHeadgear()
+        {
+            if (Model.HeadgearStyle < 0)
+                return;
+
+            heldHeadgearStyle = Model.HeadgearStyle;
+            Model.SetHeadgearStyle(-1);
         }
 
         public void RequestExitConfirmation()
@@ -500,9 +509,10 @@ namespace Mag_ACClient.UI
         private void SubmitCreation()
         {
             var result = Model.BuildResult(targetSlot);
-            if (!Model.VerifyResult(result, out var verifyErr))
+            if (!Model.VerifyResult(result, out _))
             {
-                ShowError("Character Creation Error", verifyErr);
+                ShowError("Character Creation Error", PregameController.GetRetailString(ComputeRetailStringHash("ID_Character_Err_NameDBDown"),
+                    "The server cannot create your new character at this time. Please try again later."));
                 return;
             }
             ShowWait(PregameController.GetRetailString(PregameController.StrPleaseWait, "Creating character..."));
@@ -854,7 +864,7 @@ namespace Mag_ACClient.UI
                     // Retail maps attribute slider range over 0..100 (thumb at 10% for attr=10, 100% for attr=100)
                     // and updates thumb position live while typing into the Profession attribute textbox (gmCGProfessionPage.c:668-680).
                     var displayVal = Model.GetAttribute(attr);
-                    if (focusedAttrInput == attr && !Model.IsLocked(attr) && int.TryParse(attrInputDraft, out var typedVal))
+                    if (focusedAttrInput == attr && !Model.IsLocked(attr) && int.TryParse(attrEditor.Text, out var typedVal))
                         displayVal = Math.Clamp(typedVal, CharGenModel.AttrMin, CharGenModel.AttrMax);
                     var frac = Math.Clamp(displayVal / (float)CharGenModel.AttrMax, 0f, 1f);
                     var travel = Math.Max(0, slider.AuthoredWidth - thumb.AuthoredWidth);

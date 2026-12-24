@@ -534,9 +534,12 @@ namespace Mag_ACClient.UI
                 if (valEl != null)
                 {
                     var editing = focusedAttrInput == attr && !locked;
-                    valEl.Text = editing ? attrInputDraft : Model.GetAttribute(attr).ToString();
-                    valEl.SelectionStart = editing && attrInputSelectAll ? 0 : -1;
-                    valEl.SelectionEnd = editing && attrInputSelectAll ? valEl.Text.Length : -1;
+                    valEl.Text = editing ? attrEditor.Text : Model.GetAttribute(attr).ToString();
+                    valEl.CaretVisible = editing;
+                    valEl.CaretIndex = attrEditor.CaretIndex;
+                    var (from, to) = attrEditor.SelectionRange;
+                    valEl.SelectionStart = editing && attrEditor.HasSelection ? from : -1;
+                    valEl.SelectionEnd = editing && attrEditor.HasSelection ? to : -1;
                 }
                 // Retail gmCGProfessionPage::SetLock applies 0x10000018/0x10000019 to both lock button and slider.
                 var state = locked ? AttrLockLockedState : AttrLockUnlockedState;
@@ -605,12 +608,15 @@ namespace Mag_ACClient.UI
                 // Retail gmCGAppearancePage::Update relabels Hair/Eyes/Skin, disables Eyes arrows, and shifts Skin Y=90 for Gear Knight/Olthoi.
                 if (lastAppearanceHeritageId != Model.HeritageGroup)
                 {
+                    // retail: gmCGAppearancePage::Update re-rolls the look on switching to Gear Knight and on leaving it
+                    if (Model.IsGearKnight || lastAppearanceHeritageId == CharGenModel.HeritageGearKnight)
+                    {
+                        Model.RandomizePage(CharGenPage.Appearance, rng, clothesTab: false);
+                        Model.RandomizePage(CharGenPage.Appearance, rng, clothesTab: true);
+                    }
                     lastAppearanceHeritageId = Model.HeritageGroup;
                     if (Model.IsGearKnight)
                     {
-                        // Retail gmCGAppearancePage::Update randomizes Gear Knight appearance & clothing when switching to Heritage 6.
-                        Model.RandomizePage(CharGenPage.Appearance, rng, clothesTab: false);
-                        Model.RandomizePage(CharGenPage.Appearance, rng, clothesTab: true);
                         if (hairEl != null)
                             hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_HairButton"), "Head");
                         if (eyesEl != null)
@@ -765,11 +771,13 @@ namespace Mag_ACClient.UI
                 var prompt = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NamePrompt"), "[ Name ]");
                 summaryNameEl.Text = placeholder ? prompt : Model.Name;
                 summaryNameEl.CaretVisible = summaryNameFocused && !placeholder;
-                summaryNameEl.CaretIndex = Model.Name.Length;
+                var editor = SyncedNameEditor();
+                summaryNameEl.CaretIndex = editor.CaretIndex;
+                var (selectionFrom, selectionTo) = editor.SelectionRange;
                 // Retail selects ID_CharGen_NamePrompt via UIElement_Text selection highlight (inverts RGB over glyph advance span).
                 summaryNameEl.TextColor = UiColor.White;
-                summaryNameEl.SelectionStart = placeholder ? 0 : -1;
-                summaryNameEl.SelectionEnd = placeholder ? summaryNameEl.Text.Length : -1;
+                summaryNameEl.SelectionStart = placeholder ? 0 : editor.HasSelection ? selectionFrom : -1;
+                summaryNameEl.SelectionEnd = placeholder ? summaryNameEl.Text.Length : editor.HasSelection ? selectionTo : -1;
             }
 
             var howToKey = (Model.HeritageGroup << 4) | (Model.Gender & 0xFu);

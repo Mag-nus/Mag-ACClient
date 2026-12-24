@@ -56,6 +56,26 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void SetCharacters_SelectsTheFirstCharacterInServerOrderThatCanEnter()
+        {
+            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
+            pregame.SetCharacters(new[]
+            {
+                new CharacterSlotInfo(1u, "Zed", 0),
+                new CharacterSlotInfo(2u, "Abe", 1)
+            });
+            Assert.AreEqual("Zed", pregame.SelectedCharacter?.Name);
+
+            var gone = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
+            gone.SetCharacters(new[]
+            {
+                new CharacterSlotInfo(1u, "Zed", 0, SecondsGreyedOut: 5),
+                new CharacterSlotInfo(2u, "Abe", 1, SecondsGreyedOut: 5)
+            });
+            Assert.AreEqual("Zed", gone.SelectedCharacter?.Name);
+        }
+
+        [TestMethod]
         public void DeleteConfirmationModal_RequiresTypedDeleteAndAllowsCancelOrBackspace()
         {
             var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
@@ -95,7 +115,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void CharacterSelect_KeyboardNavigationCreditsExitConfirmAndErrorDialogLifecycle()
+        public void CharacterSelect_CreditsExitConfirmAndErrorDialogLifecycle()
         {
             var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
             pregame.SetCharacters(new[]
@@ -104,14 +124,6 @@ namespace Mag_ACClient.UI.Tests
                 new CharacterSlotInfo(2u, "Beta", 1),
                 new CharacterSlotInfo(3u, "Gamma", 2)
             });
-
-            Assert.AreEqual(0, pregame.SelectedRowIndex);
-            pregame.HandleChar('\x1F'); // Down
-            Assert.AreEqual(1, pregame.SelectedRowIndex);
-            pregame.HandleChar('\x1E'); // Up
-            Assert.AreEqual(0, pregame.SelectedRowIndex);
-            pregame.HandleChar('\x1E'); // Wrap to last
-            Assert.AreEqual(2, pregame.SelectedRowIndex);
 
             // Credits overlay opens and dismisses on Escape.
             pregame.ShowCredits();
