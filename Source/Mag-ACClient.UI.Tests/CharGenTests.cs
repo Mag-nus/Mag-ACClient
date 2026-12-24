@@ -343,6 +343,23 @@ namespace Mag_ACClient.UI.Tests
             var infoBody = ctrl.FindElement(0x100003FCu)?.Text ?? string.Empty;
             Assert.IsTrue(infoBody.Contains("Formula : ", StringComparison.Ordinal), "Expected SkillBase description and formula in Skills info body.");
 
+            // A dim arrow still selects its skill; an arrow acts on release.
+            ctrl.GoToPage(CharGenPage.Skills);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var row = skillsList.Children.First(r => r.Visible && r.FindById(0x10000305u)?.StateId == 0x1000001Bu);
+            var name = row.FindById(0x10000301u).Text;
+            var down = row.FindById(0x10000305u);
+            var sounds = 0;
+            ctrl.UiSoundTriggered = (_, _) => sounds++;
+            ctrl.HandleMouseDown(down.Bounds.X + 15, down.Bounds.Y + 13);
+            Assert.AreEqual(1, sounds, "A press on an arrow plays its own sound.");
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var credits = model.RemainingSkillCredits;
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(model.RemainingSkillCredits > credits, "Releasing a lit down arrow refunds its skill.");
+            Assert.IsTrue(ctrl.FindElement(0x100003FBu).Text.StartsWith(name, StringComparison.Ordinal), "The arrow's skill is selected.");
+
             var skillsScroll = ctrl.FindElement(0x100003F8u);
             var skillsThumb = skillsScroll.FindById(0x00000001u);
             var thumbY0 = skillsThumb.Bounds.Y;

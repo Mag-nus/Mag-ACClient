@@ -139,13 +139,18 @@ namespace Mag_ACClient.UI
         private const uint SkillsInfoTitleId = 0x100003FBu;
         private const uint SkillsInfoBodyId = 0x100003FCu;
 
-        private const uint SkillRowIconImg = 0x06004D3Du;
-        private const uint SkillHeaderBgImg = 0x06004D0Bu;
-        private const uint SkillArrowUpActiveImg = 0x06004CB6u;
-        private const uint SkillArrowUpDisabledImg = 0x06004CB7u;
-        private const uint SkillArrowDownActiveImg = 0x06004D3Fu;
-        private const uint SkillArrowDownDisabledImg = 0x06004D3Eu;
-        private const int SkillRowHeight = 26;
+        // the two row templates the skills list names, and their parts
+        private const int SkillHeaderTemplate = 0;
+        private const int SkillRowTemplate = 1;
+        private const uint SkillHeaderTitleId = 0x100002F6u;
+        private const uint SkillNameId = 0x10000301u;
+        private const uint SkillLevelId = 0x10000302u;
+        private const uint SkillUpCostId = 0x10000303u;
+        private const uint SkillUpBtnId = 0x10000304u;
+        private const uint SkillDownBtnId = 0x10000305u;
+        private const uint SkillDownCostId = 0x10000306u;
+        private const uint SkillArrowDimState = 0x1000001Au;
+        private const uint SkillArrowLitState = 0x1000001Bu;
 
         // Page 4 — Appearance (0x21000049:0x100003A6).
         private const uint AppFemaleBtnId = 0x100003A7u;
@@ -190,6 +195,10 @@ namespace Mag_ACClient.UI
         // Page 6 — Summary (0x2100004B:0x100003FE).
         private const uint SummaryListId = 0x10000400u;
         private const uint SummaryScrollId = 0x10000401u;
+        private const uint SummaryLineTextId = 0x100002F9u;
+        private const uint SummaryHeaderTextId = 0x100000FEu;
+        private const uint SummaryLabelId = 0x100002FCu;
+        private const uint SummaryValueId = 0x100002FDu;
         private const uint SummaryNameInputId = 0x10000402u;
         private const uint SummaryHowToId = 0x10000404u;
         private const uint StrSummaryHowTo = 0x03C0369Fu;    // ID_CharGen_SummaryHowTo
@@ -220,7 +229,7 @@ namespace Mag_ACClient.UI
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<ClickRegion> regions = new List<ClickRegion>();
-        private readonly List<(UiRect Rect, string Tooltip)> tooltipRegions = new List<(UiRect, string)>();
+        private List<(bool IsHeader, string HeaderTitle, uint SkillId)> skillRows;
         private readonly List<UiElement> retailButtons = new List<UiElement>();
         private readonly Dictionary<CharGenPage, (UiElement Tab, UiElement Page)> retailPages = new Dictionary<CharGenPage, (UiElement, UiElement)>();
         private readonly List<(CharGenAttr Attr, UiElement Row, UiElement LockBtn, UiElement Slider, UiElement ValueEl)> retailAttrRows = new List<(CharGenAttr, UiElement, UiElement, UiElement, UiElement)>();
@@ -311,7 +320,6 @@ namespace Mag_ACClient.UI
         private int dragStartX;
         private float dragStartHeading;
         private UiRect previewViewportRect;
-        private Func<uint, UiFont> currentFontResolver;
         private double hoverIdleSeconds;
 
         public bool ShowTooltips { get; set; } = true;
@@ -549,13 +557,7 @@ namespace Mag_ACClient.UI
                 if (hoverIdleSeconds >= TooltipDelay)
                 {
                     string tip = null;
-                    for (var i = tooltipRegions.Count - 1; i >= 0; i--)
-                        if (tooltipRegions[i].Rect.Contains(lastMouseX, lastMouseY))
-                        {
-                            tip = tooltipRegions[i].Tooltip;
-                            break;
-                        }
-                    if (tip == null && root != null)
+                    if (root != null)
                     {
                         var hit = root.HitTest(lastMouseX, lastMouseY);
                         for (var cur = hit; cur != null; cur = cur.Parent)

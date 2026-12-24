@@ -98,6 +98,10 @@ namespace Mag_ACClient.UI
                 if (TryBeginScrollbarInteraction(GetActiveScrollbar(), x, y))
                     return true;
 
+                // a press anywhere on a skill's row selects it, a header's clears the info box
+                if (CurrentPage == CharGenPage.Skills && HudController.ListRowAt(skillsListEl, x, y) is var row and >= 0)
+                    selectedSkillId = skillRows[row].SkillId;
+
                 var btn = FindRetailButtonAt(x, y);
                 if (btn != null)
                 {
@@ -417,7 +421,8 @@ namespace Mag_ACClient.UI
         {
             var hit = root?.HitTest(x, y);
             for (var cur = hit; cur != null; cur = cur.Parent)
-                if (retailButtons.Contains(cur))
+                // the skill rows' arrows come and go with the rows, so they aren't registered
+                if (retailButtons.Contains(cur) || cur.Clicked != null && skillsListEl != null && cur.Parent?.Parent == skillsListEl)
                     return cur;
             return null;
         }

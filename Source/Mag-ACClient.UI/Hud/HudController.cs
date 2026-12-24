@@ -785,14 +785,14 @@ namespace Mag_ACClient.UI
         }
 
         // retail: UIElement_ListBox, a copy of the list's row template per entry and the selected one in state 6
-        private static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
+        internal static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
             Predicate<T> isSelected, Action<UiElement, T> fill)
         {
             SyncListRows(listEl, scrollEl, scroll, entries, _ => 0, isSelected, fill);
         }
 
         // For a list whose entries take different templates, all of one height.
-        private static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
+        internal static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
             Func<T, int> templateOf, Predicate<T> isSelected, Action<UiElement, T> fill)
         {
             if (listEl == null)
@@ -830,7 +830,7 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private static int ListRowAt(UiElement listEl, int x, int y)
+        internal static int ListRowAt(UiElement listEl, int x, int y)
             => listEl != null && listEl.Bounds.Contains(x, y) ? listEl.Children.FindIndex(r => r.Visible && r.Bounds.Contains(x, y)) : -1;
 
         // The row under a point of a list on one of the dock's pages, or -1.
@@ -839,7 +839,7 @@ namespace Mag_ACClient.UI
             return ShowPanelsDock && ActiveTab == tab && pageEl?.Visible == true ? ListRowAt(listEl, x, y) : -1;
         }
 
-        private static void SetChildText(UiElement row, uint elementId, string text)
+        internal static void SetChildText(UiElement row, uint elementId, string text)
         {
             if (row.FindById(elementId) is { } child)
                 child.Text = text;

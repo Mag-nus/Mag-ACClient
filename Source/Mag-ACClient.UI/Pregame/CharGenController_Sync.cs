@@ -115,10 +115,7 @@ namespace Mag_ACClient.UI
                 skillsInfoTitleEl = sPair.Page.FindById(SkillsInfoTitleId);
                 skillsInfoBodyEl = sPair.Page.FindById(SkillsInfoBodyId);
                 if (skillsListEl != null)
-                {
                     skillsListEl.ClipChildren = true;
-                    skillsListEl.PostCustomDraw = DrawRetailSkillsList;
-                }
                 BindScrollbar(skillsScrollEl, skillScroll);
             }
 
@@ -257,10 +254,7 @@ namespace Mag_ACClient.UI
                 BindScrollbar(summaryHowToEl?.FindTextScrollbar(), summaryHowToEl?.TextScroll);
                 summaryViewportEl = sumPair.Page.FindById(SummaryViewportElementId);
                 if (summaryListEl != null)
-                {
                     summaryListEl.ClipChildren = true;
-                    summaryListEl.PostCustomDraw = DrawRetailSummaryList;
-                }
                 BindScrollbar(summaryScrollEl, summaryScroll);
                 if (summaryViewportEl != null)
                     summaryViewportEl.CustomDraw = (el, list, clip) =>
@@ -301,12 +295,10 @@ namespace Mag_ACClient.UI
         {
             list.Clear();
             regions.Clear();
-            tooltipRegions.Clear();
             previewViewportRect = default;
 
             var full = new UiRect(0, 0, viewportWidth, viewportHeight);
             UiFont Resolve(uint id) => ResolveFont(id, getTextureSize, fontResolver);
-            currentFontResolver = Resolve;
 
             if (RetailLayoutsLoaded && root != null)
             {
@@ -543,6 +535,12 @@ namespace Mag_ACClient.UI
             if (skillsCreditsValEl != null)
                 skillsCreditsValEl.Text = Model.RemainingSkillCredits.ToString();
 
+            // retail: gmCGSkillsPage::DoSkillRecords, a header row per advancement group and a row per skill
+            skillRows = BuildGroupedSkillRows();
+            HudController.SyncListRows(skillsListEl, skillsScrollEl, skillScroll, skillRows,
+                r => r.IsHeader ? SkillHeaderTemplate : SkillRowTemplate,
+                r => !r.IsHeader && r.SkillId == selectedSkillId, FillSkillRow);
+
             if (selectedSkillId != 0)
             {
                 var level = Model.GetSkillLevel(selectedSkillId);
@@ -753,6 +751,10 @@ namespace Mag_ACClient.UI
 
         private void SyncRetailSummaryPage()
         {
+            // retail: gmCGSummaryPage::SetSummaryText, a template each for a plain line, a group header and a named value
+            HudController.SyncListRows(summaryListEl, summaryScrollEl, summaryScroll, BuildSummaryLines(),
+                l => l.Header ? 1 : l.Right.Length == 0 ? 0 : 2, _ => false, FillSummaryRow);
+
             if (summaryNameEl != null)
             {
                 var placeholder = string.IsNullOrEmpty(Model.Name) && (summaryNamePromptPending || !summaryNameFocused);
@@ -783,140 +785,66 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private void DrawRetailSkillsList(UiElement el, UiDrawList list, UiRect clip)
+        private void FillSkillRow(UiElement row, (bool IsHeader, string HeaderTitle, uint SkillId) item)
         {
-            var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
-            var lineH = font?.LineHeight ?? 14;
-            var sx = el.AuthoredWidth > 0 ? el.Bounds.Width / (float)el.AuthoredWidth : 1f;
-            var sy = el.AuthoredHeight > 0 ? el.Bounds.Height / (float)el.AuthoredHeight : 1f;
-            int SX(int v) => (int)MathF.Round(v * sx);
-            int SY(int v) => Math.Max(1, (int)MathF.Round(v * sy));
-            var rowH = SY(SkillRowHeight);
-            var rows = BuildGroupedSkillRows();
-            skillScroll.Measure(rows.Count * rowH, rowH, el.Bounds.Height);
-            skillsScrollEl?.SyncScrollbar(skillScroll);
-            var firstRow = skillScroll.Offset / rowH;
-            var top = el.Bounds.Y - skillScroll.Offset % rowH;
-            var retailGrey = new UiColor(163, 163, 163, 255);
-
-            for (var r = 0; top + r * rowH < el.Bounds.Bottom && firstRow + r < rows.Count; r++)
+            if (item.IsHeader)
             {
-                var item = rows[firstRow + r];
-                var y = top + r * rowH;
-                var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, rowH);
-                var textY = rowRect.Y + ((rowH >> 1) - (lineH >> 1));
-                if (item.IsHeader)
+                if (row.FindById(SkillHeaderTitleId) is not { } title)
+                    return;
+
+                var key = item.HeaderTitle switch
                 {
-                    list.AddImage(SkillHeaderBgImg, rowRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    font?.EmitText(list, item.HeaderTitle, rowRect.X + SX(7), textY, SX(175), UiColor.White, null, clip, oneLine: true);
-                    font?.EmitText(list, "Skill Level", rowRect.X + SX(232), textY, SX(107), UiColor.White, null, clip, oneLine: true);
-                    // Retail gmCGSkillsPage::ShowSkillsText clears the info box when a section header is clicked,
-                    // and binds ID_CharGen_*_Tooltip on each skill category header.
-                    var hdrClip = rowRect.Intersect(clip);
-                    if (!hdrClip.IsEmpty)
-                    {
-                        regions.Add(new ClickRegion(hdrClip, () => selectedSkillId = 0));
-                        var tipKey = item.HeaderTitle switch
-                        {
-                            "Specialized Skills" => "ID_CharGen_Specialized_Tooltip",
-                            "Trained Skills" => "ID_CharGen_Trained_Tooltip",
-                            "Useable Untrained Skills" => "ID_CharGen_UseableUntrained_Tooltip",
-                            "Unuseable Untrained Skills" => "ID_CharGen_UnuseableUntrained_Tooltip",
-                            _ => null
-                        };
-                        if (tipKey != null)
-                        {
-                            var tipText = PregameController.GetRetailString(ComputeRetailStringHash(tipKey), item.HeaderTitle);
-                            if (!string.IsNullOrEmpty(tipText))
-                                tooltipRegions.Add((hdrClip, tipText));
-                        }
-                    }
-                    continue;
-                }
-
-                var skillId = item.SkillId;
-                var isSelected = selectedSkillId == skillId;
-                var rowClip = rowRect.Intersect(clip);
-                if (!rowClip.IsEmpty)
-                    regions.Add(new ClickRegion(rowClip, () => selectedSkillId = skillId));
-
-                list.AddImage(SkillRowIconImg, new UiRect(rowRect.X, rowRect.Y, SX(26), rowH), new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-
-                var level = Model.GetSkillLevel(skillId);
-                var (tCost, sCost) = Model.GetSkillCosts(skillId);
-                // Retail selected skill row turns text pure white with no background fill bar; unselected rows stay #A3A3A3 grey.
-                var rowColor = isSelected ? UiColor.White : retailGrey;
-                font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + SX(37), textY, SX(200), rowColor, null, clip, oneLine: true);
-                font?.EmitText(list, Model.ComputeSkillScore(skillId).ToString(), rowRect.X + SX(255), textY, SX(34), rowColor, null, clip, oneLine: true);
-
-                var upForbidden = (level == SkillAdvancementClass.Trained && sCost >= 999) || (level == SkillAdvancementClass.Untrained && tCost >= 999);
-                var specDelta = sCost >= 999 || tCost < 0 ? 0 : Math.Max(0, sCost - tCost);
-                var upCost = level == SkillAdvancementClass.Trained ? specDelta : level == SkillAdvancementClass.Untrained && tCost < 999 ? Math.Max(0, tCost) : 0;
-                var downCost = level == SkillAdvancementClass.Specialized ? specDelta : level == SkillAdvancementClass.Trained ? Math.Max(0, tCost) : 0;
-                var canUp = upCost > 0 && Model.RemainingSkillCredits >= upCost;
-                var canDown = downCost > 0;
-
-                if (!upForbidden)
-                    font?.EmitText(list, upCost.ToString(), rowRect.X + SX(325), textY, SX(34), retailGrey, null, clip, oneLine: true);
-                var upRect = new UiRect(rowRect.X + SX(346), rowRect.Y, SX(30), rowH);
-                list.AddImage(canUp ? SkillArrowUpActiveImg : SkillArrowUpDisabledImg, upRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                var upHit = new UiRect(rowRect.X + SX(346), rowRect.Y, SX(27), rowH).Intersect(clip);
-                if (canUp && !upHit.IsEmpty)
-                    regions.Add(new ClickRegion(upHit, () =>
-                    {
-                        selectedSkillId = skillId;
-                        Model.UpgradeSkill(skillId);
-                        UiSoundTriggered?.Invoke(0x2000004Bu, 0x10000001u);
-                    }));
-
-                var downRect = new UiRect(rowRect.X + SX(373), rowRect.Y, SX(30), rowH);
-                list.AddImage(canDown ? SkillArrowDownActiveImg : SkillArrowDownDisabledImg, downRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                var downHit = downRect.Intersect(clip);
-                if (canDown && !downHit.IsEmpty)
-                    regions.Add(new ClickRegion(downHit, () =>
-                    {
-                        selectedSkillId = skillId;
-                        Model.DowngradeSkill(skillId);
-                        UiSoundTriggered?.Invoke(0x2000004Bu, 0x10000001u);
-                    }));
-                font?.EmitText(list, downCost.ToString(), rowRect.X + SX(403), textY, SX(34), retailGrey, null, clip, oneLine: true);
+                    "Specialized Skills" => "ID_CharGen_Specialized",
+                    "Trained Skills" => "ID_CharGen_Trained",
+                    "Useable Untrained Skills" => "ID_CharGen_UseableUntrained",
+                    _ => "ID_CharGen_UnuseableUntrained"
+                };
+                title.Text = PregameController.GetRetailString(ComputeRetailStringHash(key), item.HeaderTitle);
+                title.TooltipText = PregameController.GetRetailString(ComputeRetailStringHash(key + "_Tooltip"), null);
+                title.MouseVisible = true;
+                return;
             }
+
+            // retail: gmCGSkillsPage::SetSkillText
+            var skillId = item.SkillId;
+            var level = Model.GetSkillLevel(skillId);
+            var (tCost, sCost) = Model.GetSkillCosts(skillId);
+            var upForbidden = (level == SkillAdvancementClass.Trained && sCost >= 999) || (level == SkillAdvancementClass.Untrained && tCost >= 999);
+            var specDelta = sCost >= 999 || tCost < 0 ? 0 : Math.Max(0, sCost - tCost);
+            var upCost = level == SkillAdvancementClass.Trained ? specDelta : level == SkillAdvancementClass.Untrained && tCost < 999 ? Math.Max(0, tCost) : 0;
+            var downCost = level == SkillAdvancementClass.Specialized ? specDelta : level == SkillAdvancementClass.Trained ? Math.Max(0, tCost) : 0;
+
+            HudController.SetChildText(row, SkillNameId, Model.GetSkillName(skillId));
+            HudController.SetChildText(row, SkillLevelId, Model.ComputeSkillScore(skillId).ToString());
+            HudController.SetChildText(row, SkillUpCostId, upForbidden ? string.Empty : upCost.ToString());
+            HudController.SetChildText(row, SkillDownCostId, downCost.ToString());
+            SyncSkillArrow(row.FindById(SkillUpBtnId), upCost > 0 && Model.RemainingSkillCredits >= upCost, () =>
+            {
+                selectedSkillId = skillId;
+                Model.UpgradeSkill(skillId);
+            });
+            SyncSkillArrow(row.FindById(SkillDownBtnId), downCost > 0, () =>
+            {
+                selectedSkillId = skillId;
+                Model.DowngradeSkill(skillId);
+            });
         }
 
-        private void DrawRetailSummaryList(UiElement el, UiDrawList list, UiRect clip)
+        // A dim arrow is still a button in retail: it clicks and selects its skill.
+        private void SyncSkillArrow(UiElement arrow, bool lit, Action onClick)
         {
-            var font = currentFontResolver?.Invoke(0x40000009u) ?? currentFontResolver?.Invoke(DefaultFontId);
-            var lineH = font?.LineHeight ?? 16;
-            var sx = el.AuthoredWidth > 0 ? el.Bounds.Width / (float)el.AuthoredWidth : 1f;
-            var sy = el.AuthoredHeight > 0 ? el.Bounds.Height / (float)el.AuthoredHeight : 1f;
-            int SX(int v) => (int)MathF.Round(v * sx);
-            int SY(int v) => Math.Max(1, (int)MathF.Round(v * sy));
-            var lines = BuildSummaryLines();
-            var rowH = SY(20);
-            summaryScroll.Measure(lines.Count * rowH, rowH, el.Bounds.Height);
-            summaryScrollEl?.SyncScrollbar(summaryScroll);
-            var firstRow = summaryScroll.Offset / rowH;
-            var top = el.Bounds.Y - summaryScroll.Offset % rowH;
+            if (arrow == null)
+                return;
 
-            for (var r = 0; top + r * rowH < el.Bounds.Bottom && firstRow + r < lines.Count; r++)
-            {
-                var (header, left, right) = lines[firstRow + r];
-                var y = top + r * rowH;
-                var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, rowH);
-                var textY = rowRect.Y + ((rowH >> 1) - (lineH >> 1));
-                if (header)
-                {
-                    list.AddImage(SkillHeaderBgImg, rowRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    font?.EmitText(list, left, rowRect.X, textY, SX(250), new UiColor(255, 255, 0, 255), null, clip, horizontalJustification: 1u, oneLine: true);
-                }
-                else
-                {
-                    var textColor = string.IsNullOrEmpty(right) ? UiColor.White : new UiColor(163, 163, 163, 255);
-                    font?.EmitText(list, left, rowRect.X + SX(7), textY, SX(175), textColor, null, clip, oneLine: true);
-                    if (!string.IsNullOrEmpty(right))
-                        font?.EmitText(list, right, rowRect.X + SX(150), textY, SX(80), new UiColor(163, 163, 163, 255), null, clip, horizontalJustification: 3u, oneLine: true);
-                }
-            }
+            arrow.MouseVisible = true;
+            arrow.Clicked = _ => onClick();
+            arrow.SetState(pressedBtnEl == arrow && hoveredBtnEl == arrow ? UiElement.StatePressed : lit ? SkillArrowLitState : SkillArrowDimState);
+        }
+
+        private void FillSummaryRow(UiElement row, (bool Header, string Left, string Right) line)
+        {
+            HudController.SetChildText(row, line.Header ? SummaryHeaderTextId : line.Right.Length == 0 ? SummaryLineTextId : SummaryLabelId, line.Left);
+            HudController.SetChildText(row, SummaryValueId, line.Right);
         }
 
         private void BindScrollbar(UiElement scrollEl, ScrollState scroll)
