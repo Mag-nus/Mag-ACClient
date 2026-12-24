@@ -100,12 +100,6 @@ namespace Mag_ACClient.UI
             var closeBtn = page?.FindById(0x100000FCu);
             if (closeBtn == null)
                 return;
-            if (closeBtn.ImageTextureId == 0)
-            {
-                closeBtn.ImageTextureId = 0x06001283u;
-                closeBtn.StateImages[UiElement.StateNormal] = 0x06001283u;
-                closeBtn.StateImages[UiElement.StatePressed] = 0x06001282u;
-            }
             closeBtn.Clicked = _ => CloseDockOrRestorePrevious();
         }
 

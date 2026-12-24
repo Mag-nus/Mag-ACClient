@@ -643,9 +643,6 @@ namespace Mag_ACClient.UI
             visibleSpellbarSlots.Clear();
             visibleComponentRows.Clear();
             visibleEffectRows.Clear();
-            visibleCharAttrRows.Clear();
-            visibleCharSkillRows.Clear();
-            visibleCharTitleRows.Clear();
             visibleRadarBlips.Clear();
             visibleCharOptionRows.Clear();
             visibleChatOptionRows.Clear();
@@ -791,18 +788,31 @@ namespace Mag_ACClient.UI
         private static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
             uint layoutId, uint rowId, Predicate<T> isSelected, Action<UiElement, T> fill)
         {
+            SyncListRows(listEl, scrollEl, scroll, entries, layoutId, _ => rowId, isSelected, fill);
+        }
+
+        // For a list whose entries take different templates, all of one height.
+        private static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
+            uint layoutId, Func<T, uint> rowIdOf, Predicate<T> isSelected, Action<UiElement, T> fill)
+        {
             if (listEl == null)
                 return;
 
             if (listEl.Children.Count > entries.Count)
                 listEl.Children.RemoveRange(entries.Count, listEl.Children.Count - entries.Count);
-            while (listEl.Children.Count < entries.Count)
+            for (var i = 0; i < entries.Count; i++)
             {
+                var rowId = rowIdOf(entries[i]);
+                if (i < listEl.Children.Count && listEl.Children[i].ElementId == rowId)
+                    continue;
                 var row = UiElement.FromLayoutElement(layoutId, rowId);
                 if (row == null)
                     return;
                 row.LeftEdge = row.TopEdge = row.RightEdge = row.BottomEdge = 0;
-                listEl.AddChild(row);
+                if (i < listEl.Children.Count)
+                    listEl.ReplaceChild(i, row);
+                else
+                    listEl.AddChild(row);
             }
 
             var rowHeight = entries.Count > 0 ? listEl.Children[0].AuthoredHeight : 0;
@@ -814,7 +824,7 @@ namespace Mag_ACClient.UI
                 // clipped rows are filled when they scroll into view
                 if (row.AuthoredY + rowHeight <= 0 || row.AuthoredY >= listEl.AuthoredHeight)
                     continue;
-                row.SetState(isSelected(entries[i]) ? UiElement.StateSelected : 0u);
+                row.SetState(isSelected(entries[i]) ? UiElement.StateSelected : row.HasState(UiElement.StateNormal) ? UiElement.StateNormal : 0u);
                 fill(row, entries[i]);
             }
         }

@@ -145,31 +145,17 @@ namespace Mag_ACClient.UI
         // retail: the statistics lists select with either button.
         private bool TrySelectCharacterRow(int x, int y)
         {
-            if (charAttrPageEl != null && charAttrPageEl.Visible)
-                foreach (var (rect, attrIdx) in visibleCharAttrRows)
-                    if (rect.Contains(x, y))
-                    {
-                        ChatFocused = false;
-                        CharacterSheet.SelectedAttributeIndex = CharacterSheet.SelectedAttributeIndex == attrIdx ? -1 : attrIdx;
-                        return true;
-                    }
-            if (charSkillPageEl != null && charSkillPageEl.Visible)
-                foreach (var (rect, skillId) in visibleCharSkillRows)
-                    if (rect.Contains(x, y))
-                    {
-                        ChatFocused = false;
-                        CharacterSheet.SelectedSkillId = CharacterSheet.SelectedSkillId == skillId ? 0u : skillId;
-                        return true;
-                    }
-            if (charTitlePageEl != null && charTitlePageEl.Visible)
-                foreach (var (rect, titleId) in visibleCharTitleRows)
-                    if (rect.Contains(x, y))
-                    {
-                        ChatFocused = false;
-                        CharacterSheet.SelectedTitleId = titleId;
-                        return true;
-                    }
-            return false;
+            if (TryFindAttributeRowAt(x, y, out var attrIdx))
+                CharacterSheet.SelectedAttributeIndex = CharacterSheet.SelectedAttributeIndex == attrIdx ? -1 : attrIdx;
+            else if (TryFindSkillRowAt(x, y, out var skill))
+                CharacterSheet.SelectedSkillId = CharacterSheet.SelectedSkillId == skill.SkillId ? 0u : skill.SkillId;
+            else if (CharacterRowAt(charTitlePageEl, charTitleListEl, x, y) is var titleRow && titleRow >= 0 && titleRow < CharacterSheet.Titles.Count)
+                CharacterSheet.SelectedTitleId = CharacterSheet.Titles[titleRow].TitleId;
+            else
+                return false;
+
+            ChatFocused = false;
+            return true;
         }
 
         public bool HandleRightClick(int x, int y)

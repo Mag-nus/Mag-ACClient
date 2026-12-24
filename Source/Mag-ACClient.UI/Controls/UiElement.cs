@@ -269,6 +269,7 @@ namespace Mag_ACClient.UI
         public Action<UiElement, UiDrawList, UiRect> PostCustomDraw { get; set; }
 
         private readonly StateVisual baseVisual = new StateVisual();
+        private (uint Layout, uint Element) baseRef;
         private readonly record struct AnchoredBox(
             int X, int Y, int Width, int Height, uint LeftEdge, uint TopEdge, uint RightEdge, uint BottomEdge, int ParentWidth, int ParentHeight);
 
@@ -285,6 +286,12 @@ namespace Mag_ACClient.UI
         {
             child.Parent = this;
             Children.Add(child);
+        }
+
+        public void ReplaceChild(int index, UiElement child)
+        {
+            child.Parent = this;
+            Children[index] = child;
         }
 
         public bool HasState(uint stateId) => stateVisuals.ContainsKey(stateId);

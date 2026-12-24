@@ -177,7 +177,7 @@ namespace Mag_ACClient
                 ? hg.Name
                 : ((HeritageGroup)heritageId).ToString();
             // retail: gmStatManagementUI::UpdateCharacterInfo leaves out what the character has no property for.
-            var genderName = genderId == 2 ? "Female" : genderId == 1 ? "Male" : null;
+            var genderName = genderId != 0 ? AppraisalSystem.GenderName(genderId) : null;
             sheet.HeritageGenderText = string.Join(' ', new[] { genderName, heritageId > 0 ? heritageName : null }.Where(part => part != null));
 
             // retail: gmCharacterTitleUI rebuilds its list with nothing selected when the server changes the title.
@@ -186,11 +186,8 @@ namespace Mag_ACClient
             sheet.DisplayTitleId = ch.DisplayTitle;
             sheet.DisplayTitleName = HudCharacterSheetState.ResolveTitleName(ch.DisplayTitle);
             // Retail gmStatManagementUI::UpdatePKStatus checks ACCWeenieObject PK/PKL flags (and PropertyInt.PlayerKillerStatus fallback).
-            sheet.PkStatusText = IsPlayerCurrentlyPk()
-                ? "Player Killer"
-                : IsPlayerCurrentlyPkLite()
-                    ? "Player Killer Lite"
-                    : "Non-Player Killer";
+            sheet.PkStatusText = HudCharacterSheetState.StatManagementText(
+                "Header_PKStatus_" + (IsPlayerCurrentlyPk() ? "PK" : IsPlayerCurrentlyPkLite() ? "PKL" : "NPK"));
 
             sheet.Level = ch.GetInt(PropertyInt.Level) ?? 0;
             sheet.TotalExperience = (ulong)Math.Max(0L, ch.GetInt64(PropertyInt64.TotalExperience) ?? 0L);

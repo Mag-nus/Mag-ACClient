@@ -119,6 +119,8 @@ namespace Mag_ACClient.UI
             var oldH = el.AuthoredHeight;
             var flags = desc.UiIncorporationFlags;
 
+            if (desc.BaseElement != 0)
+                el.baseRef = (desc.BaseLayout, desc.BaseElement);
             if (desc.ElementId != 0 || isFresh)
                 el.ElementId = desc.ElementId;
             el.UiReadOrder = desc.UiReadOrder;
@@ -176,11 +178,11 @@ namespace Mag_ACClient.UI
 
                     if (existing != null)
                     {
-                        if (childDesc.BaseElement != 0 && childDesc.Type == 0)
+                        // retail: ElementDesc::Incorporate keeps what an inherited child was given, so only another base starts it over
+                        if (childDesc.BaseElement != 0 && childDesc.Type == 0 && existing.baseRef != (childDesc.BaseLayout, childDesc.BaseElement))
                         {
                             var replaced = FromElementDesc(childDesc, currentLayout, baseDepth: 0, childDepth: childDepth + 1);
-                            replaced.Parent = el;
-                            el.Children[el.Children.IndexOf(existing)] = replaced;
+                            el.ReplaceChild(el.Children.IndexOf(existing), replaced);
                         }
                         else
                         {

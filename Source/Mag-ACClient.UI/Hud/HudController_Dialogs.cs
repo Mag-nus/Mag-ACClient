@@ -219,25 +219,18 @@ namespace Mag_ACClient.UI
                     }
                 }
 
-            foreach (var (rect, attrIdx) in visibleCharAttrRows)
-                if (rect.Contains(x, y) && attrIdx >= 0 && attrIdx < CharacterSheet.Attributes.Count)
-                {
-                    var attr = CharacterSheet.Attributes[attrIdx];
-                    return string.IsNullOrEmpty(attr.Description) ? attr.Name : attr.Description;
-                }
+            if (TryFindAttributeRowAt(x, y, out var attrIdx))
+            {
+                var attr = CharacterSheet.Attributes[attrIdx];
+                return string.IsNullOrEmpty(attr.Description) ? attr.Name : attr.Description;
+            }
 
-            foreach (var (rect, skillId) in visibleCharSkillRows)
-                if (rect.Contains(x, y))
-                {
-                    var skIdx = CharacterSheet.Skills.FindIndex(s => s.SkillId == skillId);
-                    if (skIdx >= 0)
-                    {
-                        var sk = CharacterSheet.Skills[skIdx];
-                        if (string.IsNullOrEmpty(sk.FormulaText))
-                            return sk.Description;
-                        return string.IsNullOrEmpty(sk.Description) ? sk.FormulaText : $"{sk.FormulaText}\n{sk.Description}";
-                    }
-                }
+            if (TryFindSkillRowAt(x, y, out var sk))
+            {
+                if (string.IsNullOrEmpty(sk.FormulaText))
+                    return sk.Description;
+                return string.IsNullOrEmpty(sk.Description) ? sk.FormulaText : $"{sk.FormulaText}\n{sk.Description}";
+            }
 
             if (IsOnPaperdollModel(x, y) && (!TryFindItemSlotAt(x, y, out var pdTipSlot) || pdTipSlot.IsDropOnlyMask)
                 && TryPickPaperdollModelItem(x, y, out var paperdollTipItem, out _))

@@ -640,7 +640,7 @@ namespace Mag_ACClient.UI.Tests
             var title = footer.FindById(0x1000024Eu);
             Assert.IsNotNull(title);
             Assert.AreEqual("Heavy Weapons: 82 (+5)", title.Text);
-            Assert.IsTrue(title.AuthoredWidth <= 258, "Footer title must stay clear of the +10 raise arrow at X=260.");
+            Assert.AreEqual(300, title.AuthoredWidth, "Retail centres the footer title over the panel's whole width.");
             Assert.IsNotNull(title.TextColorRuns);
             Assert.AreEqual(1, title.TextColorRuns.Count);
             Assert.AreEqual(2u, footer.FindById(0x10000242u)?.HorizontalJustification);
@@ -1556,5 +1556,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.Keyboard.TryResolveAction("NumEnter", false, false, false, out var mapAction));
             Assert.AreEqual("CameraMapMode", mapAction);
         }
+
     }
 }

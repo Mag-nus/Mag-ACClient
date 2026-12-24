@@ -18,19 +18,13 @@ namespace Mag_ACClient.UI
 
         private void BindCharacterPanelElements(UiElement charPage)
         {
-            // retail: InfoRegion, a row of the list's dat template with its value colored by HudStatTone
-            statRowColors = UiElement.FromLayoutElement(LayoutStatRow, StatRowTemplateId)?.FindById(StatRowValueId)?.FontColors;
-
             charAttrPageEl = charPage.FindById(CharAttrPageId);
             if (charAttrPageEl != null)
             {
                 charAttrListEl = charAttrPageEl.FindById(CharStatListId);
                 charAttrScrollEl = charAttrPageEl.FindById(CharStatScrollId);
                 if (charAttrListEl != null)
-                {
                     charAttrListEl.ClipChildren = true;
-                    charAttrListEl.CustomDraw = DrawCharacterAttributesList;
-                }
                 BindScroll(charAttrListEl, charAttrScrollEl, charAttrScroll);
                 BindStatFooterButtons(charAttrPageEl, () => TriggerRaiseSelectedAttribute(raiseTen: false), () => TriggerRaiseSelectedAttribute(raiseTen: true));
             }
@@ -41,10 +35,7 @@ namespace Mag_ACClient.UI
                 charSkillListEl = charSkillPageEl.FindById(CharStatListId);
                 charSkillScrollEl = charSkillPageEl.FindById(CharStatScrollId);
                 if (charSkillListEl != null)
-                {
                     charSkillListEl.ClipChildren = true;
-                    charSkillListEl.CustomDraw = DrawCharacterSkillsList;
-                }
                 BindScroll(charSkillListEl, charSkillScrollEl, charSkillScroll);
                 BindStatFooterButtons(charSkillPageEl, () => TriggerRaiseOrTrainSelectedSkill(raiseTen: false), () => TriggerRaiseOrTrainSelectedSkill(raiseTen: true));
             }
@@ -57,10 +48,7 @@ namespace Mag_ACClient.UI
                 charTitleScrollEl = charTitlePageEl.FindById(CharTitleScrollId);
                 charSetTitleBtn = charTitlePageEl.FindById(CharSetTitleBtnId);
                 if (charTitleListEl != null)
-                {
                     charTitleListEl.ClipChildren = true;
-                    charTitleListEl.CustomDraw = DrawCharacterTitlesList;
-                }
                 BindScroll(charTitleListEl, charTitleScrollEl, charTitleScroll);
                 if (charSetTitleBtn != null)
                     charSetTitleBtn.Clicked = _ => TriggerSetSelectedDisplayTitle();
@@ -167,7 +155,7 @@ namespace Mag_ACClient.UI
 
             var xpRemain = pageEl.FindById(CharHeaderXpRemainId);
             if (xpRemain != null)
-                xpRemain.Text = sheet.IsMaxLevel ? "Infinity!" : sheet.XpToNextLevel.ToString("N0", CultureInfo.InvariantCulture);
+                xpRemain.Text = sheet.IsMaxLevel ? HudCharacterSheetState.StatManagementText("Header_XPToLevelMeterInfinity") : sheet.XpToNextLevel.ToString("N0", CultureInfo.InvariantCulture);
 
             var levelEl = pageEl.FindById(CharHeaderLevelId);
             if (levelEl != null)
@@ -177,8 +165,11 @@ namespace Mag_ACClient.UI
         private void SyncCharacterAttributesPage()
         {
             SyncStatManagementHeader(charAttrPageEl);
-
             var sheet = CharacterSheet;
+            SyncListRows(charAttrListEl, charAttrScrollEl, charAttrScroll, sheet.Attributes, LayoutStatRow, StatRowTemplateId,
+                a => sheet.SelectedAttributeIndex == sheet.Attributes.IndexOf(a),
+                (row, a) => FillStatRow(row, a.IconId, a.Name, a.IsVital ? $"{a.CurrentValue}/{a.EffectiveValue}" : a.EffectiveValue.ToString(), a.Tone));
+
             var hasSel = sheet.SelectedAttributeIndex >= 0 && sheet.SelectedAttributeIndex < sheet.Attributes.Count;
 
             var targetState = hasSel ? CharFooterStateBasic : CharFooterStateDefault;
@@ -193,14 +184,7 @@ namespace Mag_ACClient.UI
             var v2 = FindDescendantById(footer, CharFooterLine2ValId);
             var raiseBtn = FindDescendantById(footer, CharFooterRaiseBtnId);
             var raise10Btn = FindDescendantById(footer, CharFooterRaise10BtnId);
-            if (l1 != null)
-                l1.HorizontalJustification = 2u;
-            if (l2 != null)
-                l2.HorizontalJustification = 2u;
-            if (v1 != null)
-                v1.HorizontalJustification = 3u;
-            if (v2 != null)
-                v2.HorizontalJustification = 3u;
+
             if (hasSel)
             {
                 var entry = sheet.Attributes[sheet.SelectedAttributeIndex];
@@ -214,14 +198,13 @@ namespace Mag_ACClient.UI
                         ? entry.BuffDelta
                         : entry.EffectiveValue - entry.BaseValue;
                     ApplyStatFooterTitle(titleEl, baseText, entry.VitaeDelta, buffDelta);
-                    titleEl.AuthoredWidth = 258;
                 }
                 if (l1 != null)
-                    l1.Text = "Experience To Raise:";
+                    l1.Text = HudCharacterSheetState.StatManagementText("Footer_XPToRaiseLabel");
                 if (v1 != null)
-                    v1.Text = entry.CostPlus1 > 0 ? entry.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "Infinity!";
+                    v1.Text = entry.CostPlus1 > 0 ? entry.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : HudCharacterSheetState.StatManagementText("Header_XPToLevelMeterInfinity");
                 if (l2 != null)
-                    l2.Text = "Unassigned Experience:";
+                    l2.Text = HudCharacterSheetState.StatManagementText("Footer_ExperienceLabel");
                 if (v2 != null)
                     v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
 
@@ -242,16 +225,15 @@ namespace Mag_ACClient.UI
             {
                 if (titleEl != null)
                 {
-                    titleEl.Text = "Select an Attribute to Improve";
+                    titleEl.Text = HudCharacterSheetState.StatManagementText("Footer_DefaultAttributeTitle");
                     titleEl.TextColorRuns = null;
-                    titleEl.AuthoredWidth = 300;
                 }
                 if (l1 != null)
-                    l1.Text = "Skill Credits Available:";
+                    l1.Text = HudCharacterSheetState.StatManagementText("Footer_SkillCreditsLabel");
                 if (v1 != null)
                     v1.Text = sheet.AvailableSkillCredits.ToString("N0", CultureInfo.InvariantCulture);
                 if (l2 != null)
-                    l2.Text = "Unassigned Experience:";
+                    l2.Text = HudCharacterSheetState.StatManagementText("Footer_ExperienceLabel");
                 if (v2 != null)
                     v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
                 if (raiseBtn != null)
@@ -264,6 +246,14 @@ namespace Mag_ACClient.UI
         private void SyncCharacterSkillsPage()
         {
             SyncStatManagementHeader(charSkillPageEl);
+            BuildCharacterSkillRows();
+            SyncListRows(charSkillListEl, charSkillScrollEl, charSkillScroll, charSkillRows, LayoutStatRow, r => r.TemplateId,
+                r => r.Skill.SkillId != 0 && r.Skill.SkillId == CharacterSheet.SelectedSkillId,
+                (row, r) =>
+                {
+                    if (r.Skill.SkillId != 0)
+                        FillStatRow(row, r.Skill.IconId, r.Skill.Name, r.Skill.EffectiveValue.ToString(), r.Skill.Tone);
+                });
 
             var sheet = CharacterSheet;
             var selIdx = sheet.Skills.FindIndex(s => s.SkillId == sheet.SelectedSkillId);
@@ -283,14 +273,6 @@ namespace Mag_ACClient.UI
             var progEl = FindDescendantById(footer, CharFooterProgressId);
             var raiseBtn = FindDescendantById(footer, CharFooterRaiseBtnId);
             var raise10Btn = FindDescendantById(footer, CharFooterRaise10BtnId);
-            if (l1 != null)
-                l1.HorizontalJustification = 2u;
-            if (l2 != null)
-                l2.HorizontalJustification = 2u;
-            if (v1 != null)
-                v1.HorizontalJustification = 3u;
-            if (v2 != null)
-                v2.HorizontalJustification = 3u;
 
             if (hasSel)
             {
@@ -304,24 +286,22 @@ namespace Mag_ACClient.UI
                             ? sk.BuffDelta
                             : sk.EffectiveValue - sk.BaseValue;
                         ApplyStatFooterTitle(titleEl, $"{sk.Name}: {sk.EffectiveValue}", sk.VitaeDelta, buffDelta);
-                        titleEl.AuthoredWidth = 258;
                     }
                     else
                     {
                         titleEl.Text = sk.Name;
                         titleEl.TextColorRuns = null;
-                        titleEl.AuthoredWidth = 258;
                     }
                 }
 
                 if (isTrained)
                 {
                     if (l1 != null)
-                        l1.Text = "Experience To Raise:";
+                        l1.Text = HudCharacterSheetState.StatManagementText("Footer_XPToRaiseLabel");
                     if (v1 != null)
-                        v1.Text = sk.CostPlus1 > 0 ? sk.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "Infinity!";
+                        v1.Text = sk.CostPlus1 > 0 ? sk.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : HudCharacterSheetState.StatManagementText("Header_XPToLevelMeterInfinity");
                     if (l2 != null)
-                        l2.Text = "Unassigned Experience:";
+                        l2.Text = HudCharacterSheetState.StatManagementText("Footer_ExperienceLabel");
                     if (v2 != null)
                         v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
                     if (progEl != null)
@@ -347,11 +327,11 @@ namespace Mag_ACClient.UI
                 else
                 {
                     if (l1 != null)
-                        l1.Text = "Skill Credits To Train";
+                        l1.Text = HudCharacterSheetState.StatManagementText("Footer_SkillCreditsToRaiseLabel");
                     if (v1 != null)
                         v1.Text = sk.TrainCreditCost.ToString(CultureInfo.InvariantCulture);
                     if (l2 != null)
-                        l2.Text = "Skill Credits Available:";
+                        l2.Text = HudCharacterSheetState.StatManagementText("Footer_SkillCreditsLabel");
                     if (v2 != null)
                         v2.Text = sheet.AvailableSkillCredits.ToString(CultureInfo.InvariantCulture);
                     if (progEl != null)
@@ -371,16 +351,15 @@ namespace Mag_ACClient.UI
             {
                 if (titleEl != null)
                 {
-                    titleEl.Text = "Select a Skill to Improve";
+                    titleEl.Text = HudCharacterSheetState.StatManagementText("Footer_DefaultSkillTitle");
                     titleEl.TextColorRuns = null;
-                    titleEl.AuthoredWidth = 300;
                 }
                 if (l1 != null)
-                    l1.Text = "Skill Credits Available:";
+                    l1.Text = HudCharacterSheetState.StatManagementText("Footer_SkillCreditsLabel");
                 if (v1 != null)
                     v1.Text = sheet.AvailableSkillCredits.ToString("N0", CultureInfo.InvariantCulture);
                 if (l2 != null)
-                    l2.Text = "Unassigned Experience:";
+                    l2.Text = HudCharacterSheetState.StatManagementText("Footer_ExperienceLabel");
                 if (v2 != null)
                     v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
                 if (progEl != null)
@@ -395,6 +374,9 @@ namespace Mag_ACClient.UI
         private void SyncCharacterTitlesPage()
         {
             var sheet = CharacterSheet;
+            SyncListRows(charTitleListEl, charTitleScrollEl, charTitleScroll, sheet.Titles, LayoutTitleRow, TitleRowTemplateId,
+                t => t.TitleId == sheet.SelectedTitleId,
+                (row, t) => SetChildText(row, TitleRowTextId, t.Name));
             if (charCurrentTitleEl != null)
                 charCurrentTitleEl.Text = string.IsNullOrWhiteSpace(sheet.DisplayTitleName) ? "Unknown" : sheet.DisplayTitleName;
 
@@ -510,145 +492,54 @@ namespace Mag_ACClient.UI
         private static UiColor ToneColor(IReadOnlyList<UiColor> colors, HudStatTone tone) =>
             colors != null && (int)tone < colors.Count ? colors[(int)tone] : UiColor.White;
 
-        private void DrawCharacterAttributesList(UiElement el, UiDrawList list, UiRect clip)
+        private static void FillStatRow(UiElement row, uint iconId, string name, string value, HudStatTone tone)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var attrs = CharacterSheet.Attributes;
-            const int RowH = StatRowHeight;
-            SyncScroll(charAttrScroll, charAttrScrollEl, attrs.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || attrs.Count == 0)
-                return;
-
-            var rightInset = charAttrScrollEl != null && charAttrScroll.MaxOffset > 0 ? charAttrScrollEl.Bounds.Width + 4 : 4;
-            var y = el.Bounds.Y - charAttrScroll.Offset % RowH;
-            for (var i = charAttrScroll.Offset / RowH; i < attrs.Count && y < el.Bounds.Bottom; i++)
+            if (row.FindById(StatRowIconId) is { } iconEl)
+                iconEl.ImageTextureId = iconId;
+            SetChildText(row, StatRowNameId, name);
+            if (row.FindById(StatRowValueId) is { } valueEl)
             {
-                var entry = attrs[i];
-                var rowRect = new UiRect(el.Bounds.X, y, Math.Max(0, el.Bounds.Width - rightInset), RowH);
-                var selected = CharacterSheet.SelectedAttributeIndex == i;
-                if (selected)
-                    list.AddImage(StatRowSelectedTexId, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-
-                var textX = rowRect.X + 4;
-                if (entry.IconId != 0)
-                {
-                    list.AddImage(entry.IconId, new UiRect(rowRect.X, y, RowH, RowH), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    textX = rowRect.X + 25;
-                }
-
-                var valText = entry.IsVital ? $"{entry.CurrentValue}/{entry.EffectiveValue}" : entry.EffectiveValue.ToString();
-                var valW = Math.Max(48, font.Measure(valText, 100, oneLine: true).Width + 4);
-                var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
-                font.EmitText(list, entry.Name, textX, y + 1, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, ToneColor(statRowColors, entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleCharAttrRows.Add((clipped, i));
-                y += RowH;
+                valueEl.Text = value;
+                valueEl.TextColor = ToneColor(valueEl.FontColors, tone);
             }
         }
 
-        private List<(bool IsHeader, string Title, HudSkillEntry Entry)> BuildCharacterSkillRows()
+        // retail: gmSkillUI::UpdateSkillList, a header template of its own for each group, then the group's skills
+        private void BuildCharacterSkillRows()
         {
-            var rows = new List<(bool, string, HudSkillEntry)>();
-            var skills = CharacterSheet.Skills;
-            void AddGroup(string title, SkillAdvancementClass cls)
+            charSkillRows.Clear();
+            void AddGroup(uint headerId, SkillAdvancementClass cls)
             {
-                rows.Add((true, title, default));
-                foreach (var skill in skills)
+                charSkillRows.Add((headerId, default));
+                foreach (var skill in CharacterSheet.Skills)
                     if (skill.Advancement == cls)
-                        rows.Add((false, null, skill));
+                        charSkillRows.Add((StatRowTemplateId, skill));
             }
 
-            AddGroup("Specialized Skills", SkillAdvancementClass.Specialized);
-            AddGroup("Trained Skills", SkillAdvancementClass.Trained);
-            AddGroup("Untrained Skills", SkillAdvancementClass.Untrained);
-            AddGroup("Unusable Skills", SkillAdvancementClass.Inactive);
-            return rows;
+            AddGroup(SpecializedHeaderTemplateId, SkillAdvancementClass.Specialized);
+            AddGroup(TrainedHeaderTemplateId, SkillAdvancementClass.Trained);
+            AddGroup(UntrainedHeaderTemplateId, SkillAdvancementClass.Untrained);
+            AddGroup(UnusableHeaderTemplateId, SkillAdvancementClass.Inactive);
         }
 
-        private void DrawCharacterSkillsList(UiElement el, UiDrawList list, UiRect clip)
+        // The character panel's list row under a point, or -1.
+        private int CharacterRowAt(UiElement pageEl, UiElement listEl, int x, int y)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var rows = BuildCharacterSkillRows();
-            const int RowH = StatRowHeight;
-            SyncScroll(charSkillScroll, charSkillScrollEl, rows.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || rows.Count == 0)
-                return;
-
-            var rightInset = charSkillScrollEl != null && charSkillScroll.MaxOffset > 0 ? charSkillScrollEl.Bounds.Width + 4 : 4;
-            var y = el.Bounds.Y - charSkillScroll.Offset % RowH;
-            for (var i = charSkillScroll.Offset / RowH; i < rows.Count && y < el.Bounds.Bottom; i++)
-            {
-                var (isHeader, headerTitle, sk) = rows[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
-                if (isHeader)
-                {
-                    list.AddImage(SkillGroupHeaderTexId, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    font.EmitText(list, headerTitle, rowRect.X + 4, y + 1, rowRect.Width - 8, UiColor.White, UiColor.Black, clip, oneLine: true);
-                    y += RowH;
-                    continue;
-                }
-
-                var selected = CharacterSheet.SelectedSkillId == sk.SkillId;
-                if (selected)
-                    list.AddImage(StatRowSelectedTexId, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-
-                var textX = rowRect.X + 4;
-                if (sk.IconId != 0)
-                {
-                    list.AddImage(sk.IconId, new UiRect(rowRect.X, y, RowH, RowH), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    textX = rowRect.X + 25;
-                }
-
-                var valText = sk.EffectiveValue.ToString();
-                var valW = 42;
-                var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
-                font.EmitText(list, sk.Name, textX, y + 1, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, ToneColor(statRowColors, sk.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleCharSkillRows.Add((clipped, sk.SkillId));
-                y += RowH;
-            }
+            return ShowPanelsDock && ActiveTab == HudPanelTab.Paperdoll && pageEl?.Visible == true ? ListRowAt(listEl, x, y) : -1;
         }
 
-        private void DrawCharacterTitlesList(UiElement el, UiDrawList list, UiRect clip)
+        private bool TryFindAttributeRowAt(int x, int y, out int attrIdx)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var titles = CharacterSheet.Titles;
-            const int RowH = 20;
-            SyncScroll(charTitleScroll, charTitleScrollEl, titles.Count * RowH, RowH, el.Bounds.Height);
-            if (font == null || titles.Count == 0)
-                return;
-
-            var rightInset = charTitleScrollEl != null && charTitleScroll.MaxOffset > 0 ? charTitleScrollEl.Bounds.Width + 4 : 4;
-            var y = el.Bounds.Y - charTitleScroll.Offset % RowH;
-            for (var i = charTitleScroll.Offset / RowH; i < titles.Count && y < el.Bounds.Bottom; i++)
-            {
-                var entry = titles[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
-                var selected = CharacterSheet.SelectedTitleId == entry.TitleId;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
-
-                var color = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
-                font.EmitText(list, entry.Name, rowRect.X + 4, y + 2, rowRect.Width - 8, color, UiColor.Black, clip, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleCharTitleRows.Add((clipped, entry.TitleId));
-                y += RowH;
-            }
+            attrIdx = CharacterRowAt(charAttrPageEl, charAttrListEl, x, y);
+            return attrIdx >= 0 && attrIdx < CharacterSheet.Attributes.Count;
         }
 
-        // Retail Character Skills header and Options checkbox/slider/divider texture DataIds.
-        private const uint SkillGroupHeaderTexId = 0x06000F90u;
-
-        private const uint StatRowSelectedTexId = 0x06000F93u;
-        private const int StatRowHeight = 20;
+        private bool TryFindSkillRowAt(int x, int y, out HudSkillEntry skill)
+        {
+            var rowIdx = CharacterRowAt(charSkillPageEl, charSkillListEl, x, y);
+            skill = rowIdx >= 0 && rowIdx < charSkillRows.Count ? charSkillRows[rowIdx].Skill : default;
+            return skill.SkillId != 0;
+        }
 
         private const uint PanelsCharSlotId = 0x1000018Eu;
         private const uint PanelsCharInfoSlotId = 0x10000183u;
@@ -667,8 +558,16 @@ namespace Mag_ACClient.UI
         private const uint CharStatListId = 0x1000023Du;
         private const uint LayoutStatRow = 0x21000045u;
         private const uint StatRowTemplateId = 0x10000248u;
+        private const uint StatRowIconId = 0x10000129u;
+        private const uint StatRowNameId = 0x1000012Au;
         private const uint StatRowValueId = 0x1000012Bu;
-        private IReadOnlyList<UiColor> statRowColors;
+        private const uint SpecializedHeaderTemplateId = 0x10000249u;
+        private const uint TrainedHeaderTemplateId = 0x1000024Au;
+        private const uint UntrainedHeaderTemplateId = 0x1000024Bu;
+        private const uint UnusableHeaderTemplateId = 0x1000024Cu;
+        private const uint LayoutTitleRow = 0x2100005Eu;
+        private const uint TitleRowTemplateId = 0x10000536u;
+        private const uint TitleRowTextId = 0x10000537u;
         private const uint CharStatScrollId = 0x1000023Eu;
         private const uint CharFooterDefaultContainerId = 0x10000240u;
         private const uint CharFooterBasicContainerId = 0x10000241u;
@@ -692,9 +591,8 @@ namespace Mag_ACClient.UI
         private const uint CharInfoTextId = 0x1000011Du;
         private const uint CharInfoScrollId = 0x1000011Eu;
 
-        private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
-        private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
-        private readonly List<(UiRect Rect, uint TitleId)> visibleCharTitleRows = new List<(UiRect, uint)>();
+        // kept as last laid out, so that a click finds the skill shown under it
+        private readonly List<(uint TemplateId, HudSkillEntry Skill)> charSkillRows = new List<(uint, HudSkillEntry)>();
 
         // retail: gmStatManagementUI::m_bAwaitingRaise; true once the raised stat has changed, null while no raise is out.
         private Func<bool> statRaiseAnswered;

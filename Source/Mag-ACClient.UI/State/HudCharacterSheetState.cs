@@ -67,7 +67,8 @@ namespace Mag_ACClient.UI
         public const uint VitalIconDidMapperId = 0x25000007u;
         public const uint TitleEnumMapperId = 0x22000041u;
         public const uint TitleStringTableId = 0x2300000Eu;
-        private const uint CharacterInfoStringTableId = 0x23000001u;
+        private const uint CharacterStringTableId = 0x23000001u;
+        private const uint DurationStringTableId = 0x23000006u;
 
         private static Dictionary<uint, uint> cachedAttrIcons;
         private static Dictionary<uint, uint> cachedVitalIcons;
@@ -345,7 +346,7 @@ namespace Mag_ACClient.UI
         // A sentence of the dat with its values filled in, and "{time[1]|times}" made to agree with the last one.
         private static string CharacterInfoText(string id, object[] values)
         {
-            var parts = UiElement.ResolveStringTableParts(CharacterInfoStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash(id));
+            var parts = UiElement.ResolveStringTableParts(CharacterStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash(id));
             if (parts == null)
                 return string.Empty;
 
@@ -361,19 +362,39 @@ namespace Mag_ACClient.UI
             return Regex.Replace(text.ToString(), @"\{([^{}|]*)\[1\]\|([^{}]*)\}", m => m.Groups[one ? 1 : 2].Value);
         }
 
-        // retail: TimeUtils duration text (ID_DurationFormat), which leaves out what is zero.
+        // retail: TimeUtils::QueryDuration, which fills the dat's ID_DurationFormat and gives it a blank for a unit that is zero.
         private static string FormatPlayedDuration(int seconds)
         {
-            var parts = new List<string>(7);
-            foreach (var (length, unit) in new[] { (31536000, "year"), (2592000, "month"), (604800, "week"), (86400, "day"), (3600, "hour"), (60, "minute"), (1, "second") })
+            var lengths = new[] { 31536000, 2592000, 604800, 86400, 3600, 60, 1 };
+            var values = new string[lengths.Length];
+            for (var i = 0; i < lengths.Length; i++)
             {
-                var count = seconds / length;
-                seconds %= length;
-                if (count > 0)
-                    parts.Add($"{count} {unit}{(count == 1 ? string.Empty : "s")}");
+                var count = seconds / lengths[i];
+                seconds %= lengths[i];
+                values[i] = count > 0 ? count.ToString(CultureInfo.InvariantCulture) : string.Empty;
             }
 
-            return string.Join(' ', parts);
+            var text = UiElement.FormatStringTableText(DurationStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash("ID_DurationFormat"), values, string.Empty);
+
+            // "#4:{ day[1!b]| days[!b]}" is chosen by the fourth value, and a "#4:" with no braces only names it
+            var chosen = Regex.Replace(text, @"#(\d):\{([^{}]*)\}", m =>
+            {
+                var value = values[m.Groups[1].Value[0] - '1'];
+                if (value.Length == 0)
+                    return string.Empty;
+                var options = m.Groups[2].Value.Split('|');
+                var option = value == "1" ? options[0] : options[^1];
+                var marker = option.IndexOf('[');
+                return marker < 0 ? option : option[..marker];
+            });
+            // retail: StringTableMetaLanguage::TrimExcessSpaces, as each unit brings the space before it even when it is the first
+            return Regex.Replace(chosen, @"#\d:", string.Empty).Trim();
+        }
+
+        // retail: gmStatManagementUI, the Character panel's texts in the dat's string table.
+        public static string StatManagementText(string id)
+        {
+            return UiElement.ResolveStringTableText(CharacterStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash("ID_StatManagement_" + id), string.Empty);
         }
 
         /// <summary>
