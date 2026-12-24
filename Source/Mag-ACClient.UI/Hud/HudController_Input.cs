@@ -202,6 +202,14 @@ namespace Mag_ACClient.UI
             return ContainsPoint(x, y);
         }
 
+        // retail: UIElement_Button::UpdateState_ releases to Normal, which passes down to the children; a lamp's own state comes after
+        private static void RestoreReleasedState(UiElement button, uint savedState)
+        {
+            if (savedState > UiElement.StateDisabled && button.HasState(UiElement.StateNormal))
+                button.SetState(UiElement.StateNormal);
+            button.SetState(savedState);
+        }
+
         public void HandleMouseUp()
         {
             draggingStackSlider = false;
@@ -301,7 +309,7 @@ namespace Mag_ACClient.UI
             var target = pressedElement;
             var savedState = pressedSavedState;
             pressedElement = null;
-            target.SetState(savedState);
+            RestoreReleasedState(target, savedState);
             if (target.Visible && target.Enabled && target.Bounds.Contains(lastMouseX, lastMouseY))
             {
                 if (target.ButtonIsCheckBox)
@@ -433,7 +441,7 @@ namespace Mag_ACClient.UI
                 if (pressedElement.HasState(targetState))
                     pressedElement.SetState(targetState);
                 else if (!inside)
-                    pressedElement.SetState(pressedSavedState);
+                    RestoreReleasedState(pressedElement, pressedSavedState);
                 return;
             }
 

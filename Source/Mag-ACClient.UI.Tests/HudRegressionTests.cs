@@ -1557,5 +1557,29 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("CameraMapMode", mapAction);
         }
 
+        [TestMethod]
+        public void IndicatorLamps_ReleaseTheirPressedOverlayAfterAClick()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            // The link and burden lamps rest in states of their own, which do not pass down to the overlay child.
+            foreach (var lampId in new[] { 0x100000F8u, 0x100000F7u })
+            {
+                var lamp = hud.FindElement(lampId);
+                Assert.IsNotNull(lamp);
+                var x = lamp.Bounds.X + lamp.Bounds.Width / 2;
+                var y = lamp.Bounds.Y + lamp.Bounds.Height / 2;
+                hud.HandleMouseMove(x, y);
+                hud.HandleMouseDown(x, y);
+                Assert.AreEqual(UiElement.StatePressed, lamp.Children[0].StateId);
+                hud.HandleMouseUp();
+                Assert.AreNotEqual(UiElement.StatePressed, lamp.Children[0].StateId, $"Lamp 0x{lampId:X8} stayed pressed.");
+            }
+        }
     }
 }
