@@ -41,7 +41,6 @@ namespace Mag_ACClient.UI
         public const uint LayoutBarber = 0x21000068u;
         public const uint LayoutMiniGame = 0x2100001Fu;
         public const uint DefaultFontId = 0x40000001u;
-        public const uint BarberViewportElementId = 0x1000059Bu;
         public const uint ExamineCreatureViewportElementId = 0x10000148u;
 
         // Retail Examine (0x2100006B), Book (0x10000182), Vendor (0x10000062), and SecureTrade (0x1000005F / 0x2100000D) ElementIds.
@@ -75,10 +74,6 @@ namespace Mag_ACClient.UI
         private const uint ExamineSpellFormulaListId = 0x1000032Du;
         private const uint ExamineScrollGutterId = 0x100005F8u;
 
-        private const uint MiniGameBoardGridId = 0x10000174u;
-        private const uint MiniGameResignBtnId = 0x10000175u;
-        private const uint MiniGamePassBtnId = 0x10000176u;
-        private const uint MiniGameStalemateBtnId = 0x10000177u;
         private const uint BookTitleId = 0x1000010Fu;
         private const uint BookTextId = 0x10000111u;
         private const uint BookPrevBtnId = 0x10000114u;
@@ -138,62 +133,6 @@ namespace Mag_ACClient.UI
         public const uint SmallFontId = 0x40000008u;
 
         private const uint GroundContainerPageId = 0x1000005Du;
-        private const uint SalvagePageId = 0x1000005Eu;
-        private const uint SalvageRootId = 0x10000073u;
-        private const uint SalvageItemsListId = 0x10000074u;
-        private const uint SalvageScrollId = 0x10000075u;
-        private const uint SalvageButtonId = 0x10000076u;
-        private const uint SalvageCloseBtnId = 0x10000078u;
-        private const uint SlumlordPageId = 0x10000060u;
-        private const uint SlumlordRootId = 0x1000008Cu;
-        private const uint SlumlordBuyTabId = 0x1000008Eu;
-        private const uint SlumlordMaintTabId = 0x1000008Fu;
-        private const uint SlumlordBuyPageId = 0x10000090u;
-        private const uint SlumlordBuyReqTextId = 0x10000091u;
-        private const uint SlumlordBuyOwnerId = 0x10000093u;
-        private const uint SlumlordBuyBtnId = 0x10000094u;
-        private const uint SlumlordBuyListId = 0x10000095u;
-        private const uint SlumlordBuyScrollId = 0x10000096u;
-        private const uint SlumlordMaintPageId = 0x10000097u;
-        private const uint SlumlordMaintReqTextId = 0x10000098u;
-        private const uint SlumlordMaintOwnerId = 0x1000009Au;
-        private const uint SlumlordMaintBtnId = 0x1000009Bu;
-        private const uint SlumlordMaintListId = 0x1000009Cu;
-        private const uint SlumlordMaintScrollId = 0x1000009Du;
-        private const uint SlumlordCloseBtnId = 0x1000009Eu;
-        private const uint HouseTextRowId = 0x100001E7u;
-        private const uint BarberRootId = 0x10000599u;
-        private const uint BarberColorWheelId = 0x1000059Cu;
-        private const uint BarberHairSpinId = 0x1000059Eu;
-        private const uint BarberEyesSpinId = 0x1000059Fu;
-        private const uint BarberNoseSpinId = 0x100005A0u;
-        private const uint BarberMouthSpinId = 0x100005A1u;
-        private const uint BarberSkinSpinId = 0x100005A2u;
-        private const uint BarberRotateCwId = 0x100005A4u;
-        private const uint BarberRotateCcwId = 0x100005A5u;
-        private const uint BarberApplyBtnId = 0x100005A6u;
-        private const uint BarberCancelBtnId = 0x100005A7u;
-        private const uint BarberOption1Id = 0x100005C9u;
-        private const uint BarberOption2Id = 0x100005CAu;
-        private const uint BarberOption3Id = 0x100005CBu;
-        private const uint BarberSpinLeftId = 0x1000030Au;
-        private const uint BarberSpinRightId = 0x1000030Bu;
-        private const uint BarberShadeDiscId = 0x1000030Eu;
-        private const uint BarberShadeScrollId = 0x10000321u;
-        private const uint BarberShadeDiscImg = 0x06004D45u;
-        private const uint BarberGradPlugImg = 0x06005DA6u;
-        private const uint BarberSwatchOrbImg = 0x06004D46u;
-        private const uint BarberSwatchEmptyImg = 0x06005DA5u;
-        private static readonly uint[] BarberColorSpotIds =
-        {
-            0x1000030Fu, 0x10000310u, 0x10000311u, 0x10000312u, 0x10000313u,
-            0x10000314u, 0x10000315u, 0x10000316u, 0x10000317u
-        };
-        private static readonly uint[] BarberColorArrowIds =
-        {
-            0x10000318u, 0x10000319u, 0x1000031Au, 0x1000031Bu, 0x1000031Cu,
-            0x1000031Du, 0x1000031Eu, 0x1000031Fu, 0x10000320u
-        };
         private const uint GroundContainerTopId = 0x10000064u;
         private const uint GroundContainerSubPacksId = 0x10000067u;
         private const uint GroundContainerCloseBtnId = 0x10000068u;
@@ -408,50 +347,8 @@ namespace Mag_ACClient.UI
         private UiElement tradePanel;
         private int lastPageListClickNum;
         private double lastPageListClickTime = -10.0;
-        private UiElement salvagePage;
-        private bool salvageHostedInEnvPanel;
-        private UiElement salvageItemsListEl;
-        private UiElement salvageScrollEl;
-        private UiElement salvageBtnEl;
         private UiElement houseTextListEl;
         private readonly ScrollState houseScroll = new ScrollState();
-        private List<HudHouseLine> shownHouseLines = new List<HudHouseLine>();
-        private UiElement slumlordPage;
-        private bool slumlordHostedInEnvPanel;
-        private UiElement slumlordBuyTabBtn;
-        private UiElement slumlordMaintTabBtn;
-        private UiElement slumlordBuyPageEl;
-        private UiElement slumlordBuyReqEl;
-        private UiElement slumlordBuyOwnerEl;
-        private UiElement slumlordBuyBtnEl;
-        private UiElement slumlordBuyListEl;
-        private UiElement slumlordBuyScrollEl;
-        private UiElement slumlordMaintPageEl;
-        private UiElement slumlordMaintReqEl;
-        private UiElement slumlordMaintOwnerEl;
-        private UiElement slumlordMaintBtnEl;
-        private UiElement slumlordMaintListEl;
-        private UiElement slumlordMaintScrollEl;
-        private UiElement barberModalPanel;
-        private UiElement barberViewportEl;
-        private UiElement barberColorWheelEl;
-        private UiElement barberShadeScrollEl;
-        private UiElement barberOption1Btn;
-        private UiElement barberApplyBtn;
-        private UiElement barberCancelBtn;
-        private UiElement barberRotateCwBtn;
-        private UiElement barberRotateCcwBtn;
-        private readonly UiElement[] barberSpinners = new UiElement[5];
-        private readonly UiElement[] barberColorSpots = new UiElement[9];
-        private readonly UiElement[] barberColorArrows = new UiElement[9];
-        private bool draggingBarberShade;
-        private int barberRotateDir;
-        private int barberSkinDefaultY = -1;
-        private UiElement chessPageEl;
-        private UiElement chessBoardGridEl;
-        private UiElement chessResignBtnEl;
-        private UiElement chessPassBtnEl;
-        private UiElement chessStalemateBtnEl;
 
         private UiElement draggingElement;
         private int dragOffsetX;
@@ -551,34 +448,12 @@ namespace Mag_ACClient.UI
         public VendorState Vendor { get; } = new VendorState();
         public SecureTradeState Trade { get; } = new SecureTradeState();
         public BookState Book { get; } = new BookState();
-        public HudSalvageState Salvage { get; } = new HudSalvageState();
-        public HudHouseState House { get; } = new HudHouseState();
-        public HudSlumlordState Slumlord { get; } = new HudSlumlordState();
-        public HudBarberState Barber { get; } = new HudBarberState();
-        public HudChessState Chess { get; } = new HudChessState();
-        public long CurrentUnixSeconds { get; set; }
-        public bool IsBarberViewportActive => Barber.IsOpen && barberViewportEl != null && barberViewportEl.Visible;
-        public UiRect BarberViewportRect => IsBarberViewportActive ? barberViewportEl.Bounds : default;
         public Action<HudItemDragPayload> ItemDroppedOnSalvage { get; set; }
-        public Func<uint, bool> SalvageAccepts { get; set; }
-        public Func<uint, bool> SlumlordAccepts { get; set; }
-        public Action<uint, IReadOnlyList<uint>> SalvageRequested { get; set; }
-        public Action SalvageClosed { get; set; }
         public Action<HudItemDragPayload> ItemDroppedOnSlumlord { get; set; }
-        public Action<uint, IReadOnlyList<uint>> SlumlordBuyRequested { get; set; }
-        public Action<uint, IReadOnlyList<uint>> SlumlordRentRequested { get; set; }
-        public Action SlumlordClosed { get; set; }
-        public Action<HudBarberFinishData> BarberApplied { get; set; }
-        public Action BarberCancelled { get; set; }
-        public Action<int, int, int, int> ChessMoveRequested { get; set; }
-        public Action ChessPassRequested { get; set; }
-        public Action<bool> ChessStalemateRequested { get; set; }
-        public Action ChessQuitRequested { get; set; }
         public float PlayerHeadingDegrees { get; set; }
         public double ServerClockSeconds { get; set; }
         public Action LeaveWorldRequested { get; set; }
         public Action QuitGameRequested { get; set; }
-        public bool MiniGameActive { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<HudItemEntry> ItemRightClicked { get; set; }
         public Action<HudItemEntry> ItemActivated { get; set; }
@@ -2155,16 +2030,6 @@ namespace Mag_ACClient.UI
             if (activeDropdown?.AboveDialogs == true)
                 activeDropdown.Popup.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
             tooltip.Draw(list, mouseOverElement, activeDropdown == null ? ActiveTooltipText : null, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
-        }
-
-        private UiFont ResolveFontCached(uint id)
-        {
-            if (activeFontResolver != null)
-                return activeFontResolver(id);
-
-            if (!fonts.TryGetValue(id, out var font))
-                fonts[id] = font = UiFont.LoadFromDat(id, activeGetTextureSize);
-            return font;
         }
 
         private void DrawDraggedSpellOverlay(UiDrawList list, UiRect fullClip)
