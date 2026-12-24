@@ -99,10 +99,6 @@ namespace Mag_ACClient.UI
         private const uint CharSelectCreditsBtnId = 0x100003A3u;
         private const uint CharSelectExitBtnId = 0x100003A4u;
 
-        // Selected row highlight art from retail template 0x21000004:0x100003A5 (base 0x21000042:0x10000488).
-        private const uint RowSelectedTopId = 0x06005EA7u;
-        private const uint RowSelectedBodyId = 0x06005EA9u;
-        private const uint RowSelectedBottomId = 0x06005EABu;
         private const int MinRowDivisor = 0x14;
 
         private const uint CreditsTextFieldId = 0x10000410u;
@@ -436,10 +432,7 @@ namespace Mag_ACClient.UI
             worldNameEl = root.FindById(CharSelectWorldNameId);
             charListEl = root.FindById(CharSelectListId);
             if (charListEl != null)
-            {
                 charListEl.ClipChildren = true;
-                charListEl.PostCustomDraw = DrawCharacterRows;
-            }
 
             // Retail gmCharacterManagementUI::UpdateButtons shows Restore only for characters pending deletion; Delete is active otherwise.
             restoreBtnEl = root.FindById(CharSelectRestoreBtnId);
@@ -505,8 +498,7 @@ namespace Mag_ACClient.UI
                     AuthoredHeight = 320,
                     BackgroundColor = new UiColor(20, 22, 30, 230),
                     BorderColor = new UiColor(120, 105, 72, 230),
-                    ClipChildren = true,
-                    CustomDraw = DrawCharacterRows
+                    ClipChildren = true
                 };
                 root.AddChild(charListEl);
             }
@@ -532,6 +524,7 @@ namespace Mag_ACClient.UI
         {
             NumAllowedCharacters = Math.Max(1, allowedSlots);
             var prevSelectedId = SelectedCharacter?.CharacterId ?? 0u;
+            charListEl?.Children.Clear();
             sortedCharacters.Clear();
             sortedCharacters.AddRange(characters
                 .Where(c => c.CharacterId != 0)
@@ -577,6 +570,7 @@ namespace Mag_ACClient.UI
             if (!found)
                 return;
 
+            charListEl?.Children.Clear();
             sortedCharacters.Sort((a, b) =>
             {
                 var delCmp = a.PendingDelete.CompareTo(b.PendingDelete);
@@ -1244,6 +1238,7 @@ namespace Mag_ACClient.UI
                 worldNameEl.Text = WorldName;
 
             SyncAllButtonStates();
+            SyncCharacterRows();
             Layout(viewportWidth, viewportHeight);
 
             UiFont ResolveFont(uint id)
@@ -1451,23 +1446,16 @@ namespace Mag_ACClient.UI
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
 
-            if (hit == charListEl && sortedCharacters.Count > 0)
+            var idx = charListEl?.Bounds.Contains(x, y) == true ? charListEl.Children.FindIndex(r => r.Bounds.Contains(x, y)) : -1;
+            if (idx >= 0 && idx < sortedCharacters.Count)
             {
-                var rowH = ComputeCharRowHeight(charListEl.Bounds.Height, NumAllowedCharacters, sortedCharacters.Count);
-                if (rowH > 0)
-                {
-                    var idx = (y - charListEl.Bounds.Y) / rowH;
-                    if (idx >= 0 && idx < sortedCharacters.Count)
-                    {
-                        var nowTicks = Environment.TickCount64;
-                        var isDoubleClick = idx == lastClickedRowIndex && nowTicks - lastRowClickTicks <= 450;
-                        lastClickedRowIndex = idx;
-                        lastRowClickTicks = nowTicks;
-                        SelectedRowIndex = idx;
-                        if (isDoubleClick && !sortedCharacters[idx].PendingDelete)
-                            EnterWorldRequested?.Invoke(sortedCharacters[idx]);
-                    }
-                }
+                var nowTicks = Environment.TickCount64;
+                var isDoubleClick = idx == lastClickedRowIndex && nowTicks - lastRowClickTicks <= 450;
+                lastClickedRowIndex = idx;
+                lastRowClickTicks = nowTicks;
+                SelectedRowIndex = idx;
+                if (isDoubleClick && !sortedCharacters[idx].PendingDelete)
+                    EnterWorldRequested?.Invoke(sortedCharacters[idx]);
             }
 
             return hit != root;
@@ -1548,36 +1536,42 @@ namespace Mag_ACClient.UI
             return null;
         }
 
-        private void DrawCharacterRows(UiElement el, UiDrawList list, UiRect clip)
+        // retail: gmCharacterManagementUI::RebuildCharacterList, a copy of the list's row template per character, flushed when they change
+        private void SyncCharacterRows()
         {
-            // Retail character list row template 0x100003A5 -> 0x1000047F: Font 0x40000009, color 0xFFFFF2CC, marginLeft=6, vJust=4 (top), no outline.
-            var font = currentFontResolver?.Invoke(0x40000009u) ?? currentFontResolver?.Invoke(DefaultFontId);
-            var rowH = ComputeCharRowHeight(el.Bounds.Height, NumAllowedCharacters, sortedCharacters.Count);
-            if (rowH <= 0)
+            if (charListEl == null)
                 return;
 
-            var textColor = new UiColor(255, 242, 204, 255);
-            // Retail gmCharacterManagementUI renders characters pending deletion in red (0xFFFF0000).
-            var deletedColor = new UiColor(255, 0, 0, 255);
-            for (var i = 0; i < sortedCharacters.Count; i++)
+            var rowH = ComputeCharRowHeight(charListEl.AuthoredHeight, NumAllowedCharacters, sortedCharacters.Count);
+            for (var i = charListEl.Children.Count; i < sortedCharacters.Count; i++)
             {
-                var y = el.Bounds.Y + i * rowH;
-                if (y >= el.Bounds.Bottom)
-                    break;
+                var (layoutId, rowId) = charListEl.RowTemplate(0);
+                var added = UiElement.FromLayoutElement(layoutId, rowId);
+                if (added == null)
+                    return;
 
-                if (i == SelectedRowIndex)
-                {
-                    var bodyH = Math.Max(0, rowH - 8);
-                    list.AddImage(RowSelectedTopId, new UiRect(el.Bounds.X, y, el.Bounds.Width, Math.Min(4, rowH)), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    if (bodyH > 0)
-                        list.AddImage(RowSelectedBodyId, new UiRect(el.Bounds.X, y + 4, el.Bounds.Width, bodyH), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    if (rowH >= 8)
-                        list.AddImage(RowSelectedBottomId, new UiRect(el.Bounds.X, y + rowH - 4, el.Bounds.Width, 4), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                }
+                added.LeftEdge = added.TopEdge = added.RightEdge = added.BottomEdge = 0;
+                added.ResizeAuthored(added.AuthoredWidth, rowH);
+                added.AuthoredY = i * rowH;
+                // the highlight pieces are the row's children, and the name draws over them
+                added.DrawAfterChildren = true;
+                // a click lands on the row, whose sound it then plays, not on a highlight piece
+                foreach (var piece in added.Children)
+                    piece.MouseVisible = false;
+                added.Text = sortedCharacters[i].Name;
+                // retail types the red of a character pending deletion
+                if (sortedCharacters[i].PendingDelete)
+                    added.TextColor = new UiColor(255, 0, 0, 255);
+                charListEl.AddChild(added);
+            }
 
-                var pending = sortedCharacters[i].PendingDelete;
-                font?.EmitText(list, sortedCharacters[i].Name, el.Bounds.X + 6, y, Math.Max(0, el.Bounds.Width - 6), pending ? deletedColor : textColor, null, clip, oneLine: true);
+            var hoverable = !HasActiveModal && !showingCredits;
+            for (var i = 0; i < charListEl.Children.Count; i++)
+            {
+                var row = charListEl.Children[i];
+                row.SyncButtonState(true, hoverable && row.Bounds.Contains(lastMouseX, lastMouseY), false, i == SelectedRowIndex);
             }
         }
+
     }
 }

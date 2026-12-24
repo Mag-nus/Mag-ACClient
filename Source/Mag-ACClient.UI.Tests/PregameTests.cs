@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Mag_ACClient.UI.Tests
@@ -6,6 +7,37 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class PregameTests
     {
+        [TestMethod]
+        public void CharacterSelect_RowsFollowTheTemplateAndOnlyTheSelectedOneIsHighlighted()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var cs = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
+            cs.SetCharacters(new[] { new CharacterSlotInfo(1u, "Aldric", 0), new CharacterSlotInfo(2u, "Bryn", 1) }, allowedSlots: 11);
+            var drawList = new UiDrawList();
+            cs.Layout(800, 600);
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            var rows = cs.FindElement(0x1000039Du).Children;
+            Assert.AreEqual(2, rows.Count);
+            Assert.AreEqual(29, rows[1].Bounds.Y - rows[0].Bounds.Y);
+            Assert.AreEqual(23, rows[0].Children[1].Bounds.Height);
+            Assert.IsTrue(rows[0].Children.All(c => c.ImageTextureId != 0));
+            Assert.IsTrue(rows[1].Children.All(c => c.ImageTextureId == 0));
+
+            var sounds = 0;
+            cs.UiSoundTriggered = (_, _) => sounds++;
+            cs.HandleMouseDown(rows[1].Bounds.X + 20, rows[1].Bounds.Y + 5);
+            Assert.IsTrue(sounds > 0, "a click on a row is silent");
+            cs.HandleMouseUp();
+            cs.HandleMouseMove(0, 0);
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(1, cs.SelectedRowIndex);
+            Assert.IsTrue(rows[0].Children.All(c => c.ImageTextureId == 0), "the deselected row keeps its highlight");
+            Assert.IsTrue(rows[1].Children.All(c => c.ImageTextureId != 0));
+        }
+
         [TestMethod]
         public void FormatDeleteCountdown_FormatsHoursMinutesAndSeconds()
         {
@@ -307,6 +339,13 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(UiElement.StateDisabled, enterBtn.StateId);
             Assert.IsFalse(deleteBtn.Visible);
             Assert.IsTrue(restoreBtn.Visible && restoreBtn.Enabled);
+
+            // Retail keeps a pending-delete name red with the row hovered and selected.
+            var row = cs.FindElement(0x1000039Du).Children[1];
+            cs.HandleMouseMove(row.Bounds.X + 20, row.Bounds.Y + 5);
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(UiElement.StateSelectedHover, row.StateId);
+            Assert.AreEqual(new UiColor(255, 0, 0, 255), row.TextColor);
 
             // Clicking Credits opens Credits overlay with Mag-ACClient -> Turbine -> original DAT credits; retail 0x2100003C dialogs render cleanly.
             cs.HandleMouseDown(creditsBtn.Bounds.X + creditsBtn.Bounds.Width / 2, creditsBtn.Bounds.Y + creditsBtn.Bounds.Height / 2);
