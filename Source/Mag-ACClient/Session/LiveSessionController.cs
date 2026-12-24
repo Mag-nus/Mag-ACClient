@@ -69,10 +69,6 @@ namespace Mag_ACClient
         private HudController hud;
         private ClientPreferencesStore preferences;
 
-        private Task<GameEventIdentifyObjectResponse> appraisalTask;
-        private uint appraisalTargetId;
-        private long appraisalSentAt;
-        private bool appraisalIsRefresh;
         private ClientPhysics clientPhysics;
         private uint lastHoveredWorldObjectId;
 
