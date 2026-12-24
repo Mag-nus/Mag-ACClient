@@ -18,6 +18,9 @@ namespace Mag_ACClient.UI
 
         private void BindCharacterPanelElements(UiElement charPage)
         {
+            // retail: InfoRegion, a row of the list's dat template with its value colored by HudStatTone
+            statRowColors = UiElement.FromLayoutElement(LayoutStatRow, StatRowTemplateId)?.FindById(StatRowValueId)?.FontColors;
+
             charAttrPageEl = charPage.FindById(CharAttrPageId);
             if (charAttrPageEl != null)
             {
@@ -484,32 +487,28 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            // the dat's color list for this element is in HudStatTone order
             var text = baseText;
             var runs = new List<(int Start, int Length, UiColor Color)>(2);
             if (vitaeDelta < 0)
             {
                 var vitaeSuffix = $" ({vitaeDelta})";
-                runs.Add((text.Length, vitaeSuffix.Length, StatToneColor(HudStatTone.Vitae)));
+                runs.Add((text.Length, vitaeSuffix.Length, ToneColor(titleEl.FontColors, HudStatTone.Vitae)));
                 text += vitaeSuffix;
             }
             if (buffDelta != 0)
             {
                 var buffSuffix = buffDelta > 0 ? $" (+{buffDelta})" : $" ({buffDelta})";
-                var buffColor = StatToneColor(buffDelta > 0 ? HudStatTone.Buffed : HudStatTone.Debuffed);
-                runs.Add((text.Length, buffSuffix.Length, buffColor));
+                var buffTone = buffDelta > 0 ? HudStatTone.Buffed : HudStatTone.Debuffed;
+                runs.Add((text.Length, buffSuffix.Length, ToneColor(titleEl.FontColors, buffTone)));
                 text += buffSuffix;
             }
             titleEl.Text = text;
             titleEl.TextColorRuns = runs.ToArray();
         }
 
-        private static UiColor StatToneColor(HudStatTone tone) => tone switch
-        {
-            HudStatTone.Buffed => new UiColor(0, 255, 0, 255),
-            HudStatTone.Debuffed => new UiColor(255, 0, 0, 255),
-            HudStatTone.Vitae => new UiColor(215, 140, 255, 255),
-            _ => UiColor.White
-        };
+        private static UiColor ToneColor(IReadOnlyList<UiColor> colors, HudStatTone tone) =>
+            colors != null && (int)tone < colors.Count ? colors[(int)tone] : UiColor.White;
 
         private void DrawCharacterAttributesList(UiElement el, UiDrawList list, UiRect clip)
         {
@@ -541,7 +540,7 @@ namespace Mag_ACClient.UI
                 var valW = Math.Max(48, font.Measure(valText, 100, oneLine: true).Width + 4);
                 var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
                 font.EmitText(list, entry.Name, textX, y + 1, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, StatToneColor(entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, ToneColor(statRowColors, entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
 
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)
@@ -607,7 +606,7 @@ namespace Mag_ACClient.UI
                 var valW = 42;
                 var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
                 font.EmitText(list, sk.Name, textX, y + 1, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, StatToneColor(sk.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, ToneColor(statRowColors, sk.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
 
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)
@@ -666,6 +665,10 @@ namespace Mag_ACClient.UI
         private const uint CharHeaderXpRemainId = 0x10000238u;
         private const uint CharHeaderLevelId = 0x1000023Bu;
         private const uint CharStatListId = 0x1000023Du;
+        private const uint LayoutStatRow = 0x21000045u;
+        private const uint StatRowTemplateId = 0x10000248u;
+        private const uint StatRowValueId = 0x1000012Bu;
+        private IReadOnlyList<UiColor> statRowColors;
         private const uint CharStatScrollId = 0x1000023Eu;
         private const uint CharFooterDefaultContainerId = 0x10000240u;
         private const uint CharFooterBasicContainerId = 0x10000241u;
