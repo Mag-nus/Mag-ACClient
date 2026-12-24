@@ -138,7 +138,7 @@ namespace Mag_ACClient.UI
             uint iconTextureId,
             bool selected = false,
             bool openContainer = false,
-            int stackCount = 0,
+            int stackCount = -1,
             float? capacityFraction = null,
             float? structureFraction = null,
             bool ghosted = false,
@@ -169,12 +169,12 @@ namespace Mag_ACClient.UI
             if (ghost != null)
                 ghost.Visible = ghosted;
 
-            // retail: UIElement_UIItem::UpdateQuantityDisplay, which only the vendor's lists give a number.
+            // retail: UIElement_UIItem::UpdateQuantityDisplay; only the vendor's selected shop item has a number.
             var quantity = slot.FindById(ItemSlotQuantityId);
             if (quantity != null)
             {
-                quantity.Text = stackCount > 1 ? stackCount.ToString() : string.Empty;
-                quantity.Visible = stackCount > 1;
+                quantity.Text = stackCount >= 0 ? stackCount.ToString() : string.Empty;
+                quantity.Visible = stackCount >= 0;
             }
             HideItemSlotOverlays(slot);
 

@@ -233,10 +233,7 @@ namespace Mag_ACClient.UI
                     StatusText = "You are in check!  It is your turn to move.";
             }
             else if (move.Type == ChessMoveType.Pass)
-            {
                 enPassantSite = null;
-                StatusText = "Your opponent passed. It is your turn to move.";
-            }
             return StatusText;
         }
 

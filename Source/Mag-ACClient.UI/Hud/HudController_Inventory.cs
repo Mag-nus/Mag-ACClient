@@ -758,8 +758,12 @@ namespace Mag_ACClient.UI
         {
             if (item == null)
                 return null;
-            return item.StackCount > 1 ? $"{item.StackCount} {item.PluralName ?? item.Name}" : item.Name;
+            return FormatStackName(item.StackCount, item.Name, item.PluralName);
         }
+
+        // retail: UIElement_UIItem::UpdateTooltip
+        private static string FormatStackName(int count, string name, string pluralName) =>
+            count > 1 ? $"{count} {(string.IsNullOrEmpty(pluralName) ? name : pluralName)}" : name;
 
         private HudItemEntry FindEquippedForSlot(EquipMask slotMask)
         {

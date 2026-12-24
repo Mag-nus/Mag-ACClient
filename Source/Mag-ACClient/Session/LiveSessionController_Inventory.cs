@@ -251,8 +251,8 @@ namespace Mag_ACClient
                             client.Trade.AddItem(match.Id, 0);
                         break;
                     case PendingSplitTarget.Slumlord:
-                        if (hud.Slumlord.IsOpen && !hud.Slumlord.TryStageItem(ToHudItemEntry(match, selected: false)))
-                            EnqueueFeedback($"The {match.Name} is not required for this payment.");
+                        if (hud.Slumlord.IsOpen)
+                            hud.Slumlord.TryStageItem(ToHudItemEntry(match, selected: false));
                         break;
                 }
             }
@@ -321,6 +321,7 @@ namespace Mag_ACClient
             {
                 ObjectId = known.Id,
                 Name = known.Name,
+                PluralName = known.PluralName,
                 Icon = ToHudItemEntry(known, selected: false).Icon,
                 UnitValue = unitVal,
                 Count = stack,

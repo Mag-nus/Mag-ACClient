@@ -252,20 +252,7 @@ namespace Mag_ACClient.UI
                 summaryScrollEl = sumPair.Page.FindById(SummaryScrollId);
                 summaryNameEl = sumPair.Page.FindById(SummaryNameInputId);
                 if (summaryNameEl != null)
-                {
                     summaryNameEl.MouseVisible = true;
-                    summaryNameEl.PostCustomDraw = (el, list, clip) =>
-                    {
-                        if (!summaryNameFocused || CurrentPage != CharGenPage.Summary)
-                            return;
-                        var b = el.Bounds;
-                        var highlight = new UiColor(235, 198, 108, 220);
-                        list.AddSolid(new UiRect(b.X + 2, b.Y + 2, Math.Max(0, b.Width - 4), 1), highlight, clip);
-                        list.AddSolid(new UiRect(b.X + 2, b.Bottom - 3, Math.Max(0, b.Width - 4), 1), highlight, clip);
-                        list.AddSolid(new UiRect(b.X + 2, b.Y + 2, 1, Math.Max(0, b.Height - 4)), highlight, clip);
-                        list.AddSolid(new UiRect(b.Right - 3, b.Y + 2, 1, Math.Max(0, b.Height - 4)), highlight, clip);
-                    };
-                }
                 summaryHowToEl = sumPair.Page.FindById(SummaryHowToId);
                 BindScrollbar(summaryHowToEl?.FindTextScrollbar(), summaryHowToEl?.TextScroll);
                 summaryViewportEl = sumPair.Page.FindById(SummaryViewportElementId);
@@ -785,8 +772,6 @@ namespace Mag_ACClient.UI
             {
                 lastSummaryHowToKey = howToKey;
                 summaryHowToEl.TextScroll.Offset = 0;
-                if (summaryHowToEl.MarginTop < 8)
-                    summaryHowToEl.MarginTop = 8;
                 var intro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowTo, "Review your character summary and enter your character's name above, then click FINISH.");
                 var namesKey = GetRetailNamingConventionStringKey(Model.HeritageGroup, Model.Gender);
                 var namesText = namesKey != null

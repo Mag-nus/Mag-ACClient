@@ -332,9 +332,9 @@ namespace Mag_ACClient.UI
 
         private void ShowHelp() => AddChatMessage("Type /help in chat for available commands.", type: ChatMessageType.Help);
 
-        private void ShowUrgentAssistance() => AddChatMessage("Urgent assistance is not available on this server.", type: ChatMessageType.Broadcast);
+        private void ShowUrgentAssistance() => WebPageRequested?.Invoke(SupportPageAddress, "an urgent assistance request");
 
-        private void ShowAbuseReport() => AddChatMessage("Report abuse is not available on this server.", type: ChatMessageType.Broadcast);
+        private void ShowAbuseReport() => WebPageRequested?.Invoke(SupportPageAddress, "an abuse report");
 
         private void ChangeCharacterOption(CharacterOption option, bool value)
         {
@@ -1184,7 +1184,7 @@ namespace Mag_ACClient.UI
                 {
                     var cellRect = new UiRect(startX + s * BindColW, y, BindColW, 32);
                     var awaiting = ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == s;
-                    var tint = awaiting ? new UiColor(255, 225, 130, 255) : UiColor.White;
+                    var tint = UiColor.White;
                     DrawKeycapButton(cellRect, tint, entry.Binds[s]);
                     var clipped = cellRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
@@ -1208,6 +1208,7 @@ namespace Mag_ACClient.UI
         private const uint OptionsQuitBtnId = 0x10000617u;
         private const uint OptionsKeyboardBtnId = 0x10000204u;
         private const uint OptionsMouseTurningBtnId = 0x100005CCu;
+        private const string SupportPageAddress = "http://support.turbine.com/ics/support/ticketnewwizard.asp?style=classic";
         private const uint OptionsHelpBtnId = 0x10000205u;
         private const uint OptionsUrgentBtnId = 0x10000206u;
         private const uint OptionsAbuseBtnId = 0x10000207u;

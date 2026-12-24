@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 
+using Microsoft.Extensions.Logging;
+
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.GameActions;
@@ -96,8 +98,10 @@ namespace Mag_ACClient
                     return true;
 
                 case "lockui":
-                    controller.SetLockUi(!controller.LockUi);
-                    controller.AddScreenNotice(controller.LockUi ? "UI Locked" : "UI Unlocked");
+                    if (parts.Length > 1)
+                        controller.AddChatMessage("Please use @help lockui for proper usage.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    else
+                        controller.SetLockUi(!controller.LockUi);
                     return true;
 
                 case "saveui":
@@ -343,29 +347,21 @@ namespace Mag_ACClient
                 try
                 {
                     ClientPaths.WriteAllTextAtomic(path, controller.FormatScreenLayout());
-                    controller.AddChatMessage($"UI layout saved to {Path.GetFileName(path)}.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                 }
                 catch (Exception ex)
                 {
-                    controller.AddChatMessage($"Failed to save UI layout: {ex.Message}", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    log.LogError(ex, "The UI layout was not saved to {Path}", path);
                 }
             }
-            else
+            else if (File.Exists(path))
             {
-                if (!File.Exists(path))
-                {
-                    controller.AddChatMessage($"Cannot open UI layout file {Path.GetFileName(path)}.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                    return true;
-                }
-
                 try
                 {
-                    var count = controller.ApplyScreenLayout(File.ReadAllText(path));
-                    controller.AddChatMessage($"Loaded UI layout from {Path.GetFileName(path)} ({count} panels).", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                    controller.ApplyScreenLayout(File.ReadAllText(path));
                 }
                 catch (Exception ex)
                 {
-                    controller.AddChatMessage($"Failed to load UI layout: {ex.Message}", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    log.LogError(ex, "The UI layout was not loaded from {Path}", path);
                 }
             }
             return true;
@@ -420,7 +416,8 @@ namespace Mag_ACClient
 
             if (client?.Session.Characters is { UseTurbineChat: true })
                 ShowInfo("Using Turbine Chat.");
-            ShowInfo($"Client version {(!string.IsNullOrWhiteSpace(options.ClientVersion) ? options.ClientVersion : "1802")}");
+            // The version string of the retail executable; options.ClientVersion is what login sends.
+            ShowInfo("Client version 00.00.11.6096");
             return true;
         }
 
@@ -432,11 +429,10 @@ namespace Mag_ACClient
                 text = HelpTexts.Overview;
             else
             {
-                // /mods and /render are ours.
+                // /mods is ours.
                 text = parts[1].TrimStart('@', '/').ToLowerInvariant() switch
                 {
                     "mods" => "usage: @mods [list|info <id>]",
-                    "render" => "usage: @render <option> <value> - radius # (5..25) or fov # (10..160).",
                     var topic => HelpTexts.TryGet(topic, out var retail) ? retail : null
                 };
             }
@@ -517,7 +513,7 @@ namespace Mag_ACClient
             var channel = ParseRetailChannel(parts[1]);
             if (channel == Channel.Undef)
             {
-                controller.AddChatMessage("Invalid channel name.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                ShowFailure((uint)WeenieError.ThatChannelDoesntExist);
                 return true;
             }
 

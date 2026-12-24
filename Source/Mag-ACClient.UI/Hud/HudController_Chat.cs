@@ -876,11 +876,7 @@ namespace Mag_ACClient.UI
                     var lamp = chat.FindById(ChatLampButtonIds[i]);
                     chatLampButtons[i] = lamp;
                     if (lamp != null)
-                    {
                         lamp.Clicked = _ => ToggleFloatingChatWindow(tabIdx);
-                        if (string.IsNullOrEmpty(lamp.TooltipText))
-                            lamp.TooltipText = $"Toggle Chat Window {tabIdx} ({Chat.Tabs[tabIdx].Name})";
-                    }
                 }
                 ShowScrollbar(chat, ChatScrollbarId);
                 chatScrollEl = chat.FindById(ChatScrollbarId);

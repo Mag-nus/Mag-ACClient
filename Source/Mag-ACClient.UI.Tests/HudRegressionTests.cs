@@ -369,6 +369,7 @@ namespace Mag_ACClient.UI.Tests
             var hud = new HudController(loadRetailLayouts: true);
             hud.Vendor.VendorId = 0x70001234u;
             hud.Vendor.VendorName = "Merchant";
+            hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x70001001u, Name = "Bread", ItemType = ItemType.Food });
             hud.Layout(1280, 720);
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
 
@@ -793,6 +794,7 @@ namespace Mag_ACClient.UI.Tests
             {
                 ObjectId = 0x70001001u,
                 Name = "Health Potion",
+                ItemType = ItemType.Food,
                 UnitValue = 100,
                 StackSize = 1,
                 StockAmount = 10

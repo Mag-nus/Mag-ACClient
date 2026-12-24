@@ -112,6 +112,8 @@ namespace Mag_ACClient.UI
         private int fpsAccumFrames;
         public double ServerClockSeconds { get; set; }
         public Action<uint> SelectWorldObjectRequested { get; set; }
+        // The address, and what the page is for.
+        public Action<string, string> WebPageRequested { get; set; }
 
         public Action<uint, uint> UiSoundTriggered { get; set; }
 

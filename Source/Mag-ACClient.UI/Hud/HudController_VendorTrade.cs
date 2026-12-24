@@ -22,7 +22,7 @@ namespace Mag_ACClient.UI
             var filters = Vendor.GetAvailableCategoryFilters();
             var entries = new List<DropdownEntry>(filters.Count);
             for (var i = 0; i < filters.Count; i++)
-                entries.Add(new DropdownEntry(filters[i].Name, string.Empty, i, filters[i].Mask == Vendor.ActiveCategoryMask));
+                entries.Add(new DropdownEntry(filters[i].Name, string.Empty, i, filters[i].Mask == Vendor.ActiveCategory.Mask));
 
             OpenDropdown(new ActiveDropdownState
             {
@@ -32,7 +32,7 @@ namespace Mag_ACClient.UI
                 {
                     if (idx < 0 || idx >= filters.Count)
                         return;
-                    Vendor.SetCategoryFilter(filters[idx].Mask, filters[idx].Name);
+                    Vendor.CategoryIndex = idx;
                     vendorStockScroll.Offset = 0;
                     SelectFirstVendorStock();
                 }
@@ -326,6 +326,7 @@ namespace Mag_ACClient.UI
                 {
                     ObjectId = stock.ObjectId,
                     Name = stock.Name,
+                    PluralName = stock.PluralName,
                     Icon = stock.Icon,
                     UnitValue = stock.UnitValue,
                     Count = amount,
@@ -552,7 +553,7 @@ namespace Mag_ACClient.UI
                 if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, vendorCategoryMenuEl))
                     CloseDropdown();
                 lastVendorId = Vendor.VendorId;
-                Vendor.SetCategoryFilter(0u, "All Items");
+                Vendor.CategoryIndex = Math.Clamp(Vendor.CategoryIndex, 0, Math.Max(0, Vendor.GetAvailableCategoryFilters().Count - 1));
                 vendorStockScroll.Offset = 0;
                 vendorBuyScroll.Offset = 0;
                 vendorSellScroll.Offset = 0;
@@ -583,7 +584,7 @@ namespace Mag_ACClient.UI
             SyncButtonSelected(vendorTabSellingBtn, Vendor.ActiveTab == 2);
 
             if (vendorCategoryLabelEl != null)
-                vendorCategoryLabelEl.Text = Vendor.ActiveCategoryName;
+                vendorCategoryLabelEl.Text = Vendor.ActiveCategory.Name;
 
             var currencyLabel = Vendor.UsesAlternateCurrency && !string.IsNullOrEmpty(Vendor.CurrencyName) ? Vendor.CurrencyName : "pyreals";
             var filteredStock = Vendor.GetFilteredStockItems();
@@ -601,8 +602,8 @@ namespace Mag_ACClient.UI
                             slot,
                             ResolveIcon(item.Icon),
                             selected: stockIdx == Vendor.SelectedStockIndex,
-                            stackCount: item.StockAmount > 1 ? item.StockAmount : 0,
-                            tooltip: item.Name);
+                            stackCount: stockIdx == Vendor.SelectedStockIndex && item.StockAmount > 0 ? item.StockAmount : -1,
+                            tooltip: FormatStackName(Vendor.StockStackSize(item), item.Name, item.PluralName));
                         if (Vendor.ActiveTab == 0)
                             visibleVendorStockSlots.Add((slot, default, stockIdx));
                     }
@@ -628,8 +629,7 @@ namespace Mag_ACClient.UI
                             slot,
                             ResolveIcon(entry.Icon),
                             selected: entryIndex == Vendor.SelectedBuyIndex,
-                            stackCount: entry.IsStackable ? entry.Count : 0,
-                            tooltip: entry.IsStackable && entry.Count > 1 ? $"{entry.Name} ({entry.Count})" : entry.Name);
+                            tooltip: FormatStackName(entry.IsStackable ? entry.Count : 1, entry.Name, entry.PluralName));
                         if (Vendor.ActiveTab == 1)
                             visibleVendorBuySlots.Add((slot, default, entryIndex));
                     }
@@ -658,9 +658,8 @@ namespace Mag_ACClient.UI
                             slot,
                             ResolveIcon(entry.Icon),
                             selected: idx == Vendor.SelectedSellIndex,
-                            stackCount: entry.Count,
                             dragAcceptState: hoverSlot ? sellDragState : 0u,
-                            tooltip: entry.Count > 1 ? $"{entry.Name} ({entry.Count})" : entry.Name);
+                            tooltip: FormatStackName(entry.Count, entry.Name, entry.PluralName));
                         if (Vendor.ActiveTab == 2)
                             visibleVendorSellSlots.Add((slot, default, idx));
                     }

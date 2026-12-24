@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
@@ -403,7 +405,7 @@ namespace Mag_ACClient
                         return;
                     if (!IsObjectOwnedByPlayer(payload.Item.ObjectId) || !client.Objects.TryGet(payload.Item.ObjectId, out var known))
                     {
-                        EnqueueFeedback("You can only trade items you are carrying.");
+                        EnqueueFeedback("You can only trade items you are carrying");
                         return;
                     }
                     var stack = Math.Max(1, (int)known.StackSize);
@@ -542,6 +544,20 @@ namespace Mag_ACClient
                 }
             };
             controller.LockUiChanged = () => SetCharacterOption(CharacterOption.LockUI, controller.LockUi);
+            // retail: gmGameplayOptionsUI::ListenToElementMessage opens the page in the browser.
+            controller.WebPageRequested = (address, purpose) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    log.LogError(ex, "The web browser was not started for {Address}", address);
+                    var code = (ex as Win32Exception)?.NativeErrorCode ?? 0;
+                    controller.AddChatMessage($"An error occurred while trying to launch your web browser. (Error code {code})\nThe web site to submit {purpose} is listed below. Please go there to complete your request.\n{address}\n", type: ChatMessageType.Broadcast);
+                }
+            };
             if (preferences != null)
                 controller.LayoutChanged = SaveCharacterScreenLayout;
                 controller.ViewportResized = () =>

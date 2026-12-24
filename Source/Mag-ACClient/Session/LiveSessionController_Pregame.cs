@@ -159,7 +159,7 @@ namespace Mag_ACClient
 
                 if (ctx.ElapsedSeconds - lastLoginProgressSeconds > LoginTimeoutSeconds)
                 {
-                    ShowDisconnected(ctx, "The server did not answer the login.");
+                    ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
                     return;
                 }
 
@@ -309,7 +309,7 @@ namespace Mag_ACClient
                     if (client != null && client.Session.Characters is GameMessageCharacterList list)
                         EnterCharacterSelect(ctx, list, allowAutoEnter: false);
                     else
-                        ShowDisconnected(ctx, "Character list unavailable.");
+                        ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
                 },
                 CreateSubmitted = result =>
                 {
@@ -377,7 +377,7 @@ namespace Mag_ACClient
                     ctx.SetScreen(pregame, renderWorld: false);
             }
             else
-                ShowDisconnected(ctx, "Character created, but character list was unavailable.");
+                ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
         }
 
         private void ReturnToCharacterSelect(GameWindowContext ctx, GameMessageCharacterList list, string error)

@@ -419,7 +419,7 @@ namespace Mag_ACClient.UI
             if (actionKey == "StartCommand")
             {
                 ChatFocused = true;
-                Chat.Input.SetText("@");
+                Chat.Input.SetText("/");
                 return;
             }
 

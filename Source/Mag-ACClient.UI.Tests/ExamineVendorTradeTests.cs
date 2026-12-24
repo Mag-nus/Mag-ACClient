@@ -215,6 +215,7 @@ namespace Mag_ACClient.UI.Tests
             {
                 ObjectId = 0x80009001u,
                 Name = "Health Potion",
+                ItemType = ItemType.Food,
                 UnitValue = 100,
                 StockAmount = 10,
                 MaxStackSize = 25
@@ -408,7 +409,7 @@ namespace Mag_ACClient.UI.Tests
             hud.Vendor.VendorId = 0x70005678u;
             hud.Vendor.VendorName = "Renald";
             hud.Vendor.PlayerPyreals = 1000;
-            hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x8000A001u, Name = "Health Kit", UnitValue = 100, StackSize = 1, StockAmount = 5 });
+            hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x8000A001u, Name = "Health Kit", ItemType = ItemType.Misc, UnitValue = 100, StackSize = 1, StockAmount = 5 });
             hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", UnitValue = 50, Count = 2, IsStackable = true });
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
 
@@ -625,21 +626,22 @@ namespace Mag_ACClient.UI.Tests
             var stockScroll = hud.FindElement(0x100000BEu);
             Assert.IsTrue(stockScroll.Visible);
 
-            // Vendor category dropdown displays "All Items", opens on click, and filters stock to "Armor" (16 items).
+            // The shop opens filtered to its first category, "Armor" (16 items); the dropdown switches to "Weapons".
             var catMenu = hud.FindElement(0x100000BFu);
             var catLabel = catMenu.FindById(0x1000034Du);
-            Assert.AreEqual("All Items", catLabel.Text);
+            Assert.AreEqual("Armor", catLabel.Text);
+            Assert.AreEqual(16, hud.Vendor.GetFilteredStockItems().Count);
             hud.HandleMouseDown(catMenu.Bounds.X + 8, catMenu.Bounds.Y + 8);
             Assert.IsTrue(hud.HasOpenDropdown);
             Assert.AreEqual(UiElement.StateSelected, catMenu.StateId);
-            // Entries are: [0]="All Items", [1]="Armor", [2]="Weapons". Click row 1 ("Armor").
-            var armorRow = hud.FindElement(0x10000350u).Children[1];
-            Assert.AreEqual(catMenu.Bounds.Bottom - 1 + armorRow.Bounds.Height, armorRow.Bounds.Y);
-            hud.HandleMouseDown(armorRow.Bounds.X + 12, armorRow.Bounds.Y + 9);
+            // Entries are: [0]="Armor", [1]="Weapons". Click row 1.
+            var weaponsRow = hud.FindElement(0x10000350u).Children[1];
+            Assert.AreEqual(catMenu.Bounds.Bottom - 1 + weaponsRow.Bounds.Height, weaponsRow.Bounds.Y);
+            hud.HandleMouseDown(weaponsRow.Bounds.X + 12, weaponsRow.Bounds.Y + 9);
             Assert.IsFalse(hud.HasOpenDropdown);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
-            Assert.AreEqual("Armor", catLabel.Text);
-            Assert.AreEqual(16, hud.Vendor.GetFilteredStockItems().Count);
+            Assert.AreEqual("Weapons", catLabel.Text);
+            Assert.AreEqual(hud.Vendor.StockItems.Count - 16, hud.Vendor.GetFilteredStockItems().Count);
             hud.CloseVendor(confirmIfBasketsNonEmpty: false);
 
             // 3. Book page dropdown opens, lists all pages, and jumps directly to clicked page.
