@@ -371,6 +371,36 @@ namespace Mag_ACClient.UI
                 Children[i].OffsetSubtreeBounds(dx, dy);
         }
 
+        // The element's own picture, for EmitDraws or for an owner that draws it under something else.
+        public void EmitImage(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, UiRect effectiveClip)
+        {
+            var hasMeterChild = HasDescendantById(2u);
+            var isFrameMeter = MeterFrameMode && MeterFrameTextures != null && MeterFrameTextures.Length > 0;
+            if (ImageTextureId != 0 && (hasMeterChild || isFrameMeter || FillFraction > 0f))
+            {
+                var (tw, th) = getTextureSize(ImageTextureId);
+                if (tw > 0 && th > 0)
+                {
+                    var drawClip = effectiveClip;
+                    if (!hasMeterChild && !isFrameMeter && FillFraction < 1f)
+                        drawClip = effectiveClip.Intersect(ComputeMeterClip(Bounds, FillFraction, FillDirection));
+                    // Retail UIRegion::SetImageByDID (acclient.c:674249): DrawMode 1 -> Blit_Normal (0, opaque), 2 -> Blit_3Alpha (1), 3 -> Blit_4Alpha (2); unset (0) defaults to Blit_4Alpha for programmatic sprites.
+                    var blitMode = ImageDrawMode switch
+                    {
+                        1u => (byte)0,
+                        2u => (byte)1,
+                        _ => (byte)2
+                    };
+                    var alphaByte = (byte)Math.Clamp((int)(Alpha * 255f), 0, 255);
+                    if (!drawClip.IsEmpty && alphaByte > 0)
+                    {
+                        var imgColor = blitMode == 0 ? UiColor.White : UiColor.White.WithAlpha(Alpha);
+                        list.AddNativeTiled(ImageTextureId, tw, th, Bounds, imgColor, drawClip, TilingOffsetX, TilingOffsetY, blitMode);
+                    }
+                }
+            }
+        }
+
         public void EmitDraws(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip, UiElement activeMeterOwner = null)
         {
             if (!Visible)
@@ -402,31 +432,8 @@ namespace Mag_ACClient.UI
             if (BackgroundColor.A > 0)
                 list.AddSolid(Bounds, BackgroundColor.WithAlpha(Alpha), effectiveClip);
 
-            var hasMeterChild = HasDescendantById(2u);
-            var isFrameMeter = MeterFrameMode && MeterFrameTextures != null && MeterFrameTextures.Length > 0;
-            if (ImageTextureId != 0 && (hasMeterChild || isFrameMeter || FillFraction > 0f))
-            {
-                var (tw, th) = getTextureSize(ImageTextureId);
-                if (tw > 0 && th > 0)
-                {
-                    var drawClip = effectiveClip;
-                    if (!hasMeterChild && !isFrameMeter && FillFraction < 1f)
-                        drawClip = effectiveClip.Intersect(ComputeMeterClip(Bounds, FillFraction, FillDirection));
-                    // Retail UIRegion::SetImageByDID (acclient.c:674249): DrawMode 1 -> Blit_Normal (0, opaque), 2 -> Blit_3Alpha (1), 3 -> Blit_4Alpha (2); unset (0) defaults to Blit_4Alpha for programmatic sprites.
-                    var blitMode = ImageDrawMode switch
-                    {
-                        1u => (byte)0,
-                        2u => (byte)1,
-                        _ => (byte)2
-                    };
-                    var alphaByte = (byte)Math.Clamp((int)(Alpha * 255f), 0, 255);
-                    if (!drawClip.IsEmpty && alphaByte > 0)
-                    {
-                        var imgColor = blitMode == 0 ? UiColor.White : UiColor.White.WithAlpha(Alpha);
-                        list.AddNativeTiled(ImageTextureId, tw, th, Bounds, imgColor, drawClip, TilingOffsetX, TilingOffsetY, blitMode);
-                    }
-                }
-            }
+            if (!ImageDrawnByOwner)
+                EmitImage(list, getTextureSize, effectiveClip);
 
             if (BorderColor.A > 0 && Bounds.Width >= 2 && Bounds.Height >= 2)
             {

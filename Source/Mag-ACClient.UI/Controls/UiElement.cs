@@ -282,6 +282,7 @@ namespace Mag_ACClient.UI
         public List<UiElement> Children { get; } = new List<UiElement>();
 
         public Action<UiElement> Clicked { get; set; }
+        public bool ImageDrawnByOwner { get; set; }
         public Action<UiElement, int> Scrolled { get; set; }
         public Action<UiElement, UiDrawList, UiRect> CustomDraw { get; set; }
         public Action<UiElement, UiDrawList, UiRect> PostCustomDraw { get; set; }

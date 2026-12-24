@@ -369,6 +369,7 @@ namespace Mag_ACClient.UI
             }
             examineBodyEl.Text = text.ToString();
             examineBodyEl.TextColorRuns = runs.Count > 0 ? runs : null;
+            examineBodyScrollEl?.SyncScrollbar(examineBodyEl.TextScroll);
         }
 
         private void SyncExamineSpellText()
@@ -380,6 +381,7 @@ namespace Mag_ACClient.UI
             if (CurrentExamine.SpellComponents.Count > 0)
                 text += "\n\nCOMPONENTS:\n" + string.Join("\n", CurrentExamine.SpellComponents.Select(c => "     " + c.Name));
             examineSpellTextEl.Text = text;
+            examineSpellScrollEl?.SyncScrollbar(examineSpellTextEl.TextScroll);
         }
 
         // retail: the InfoRegion rows of BasicCreatureExamineUI and BasicCreatureExamineUI::AddLineToMiscInfo
@@ -394,8 +396,19 @@ namespace Mag_ACClient.UI
                 (row, line) => FillExamineRow(row, line, colorLabel: true));
         }
 
+        // retail: the creature is drawn over the rows' backgrounds and under their texts
+        private void DrawExamineCreatureViewport(UiElement viewport, UiDrawList list, UiRect clip)
+        {
+            foreach (var listEl in new[] { examineCreatureStatsEl, examineCreatureExtraEl })
+                foreach (var row in listEl?.Children ?? Enumerable.Empty<UiElement>())
+                    if (row.Visible)
+                        row.EmitImage(list, activeGetTextureSize, clip.Intersect(listEl.Bounds));
+            list.AddViewport(ExamineCreatureViewportElementId, viewport.Bounds, clip);
+        }
+
         private static void FillExamineRow(UiElement row, AppraisalStatRow entry, bool colorLabel)
         {
+            row.ImageDrawnByOwner = true;
             if (row.FindById(ExamineRowLabelId) is { } label)
             {
                 // the mouse goes through to the row, which has the tooltip
@@ -528,6 +541,7 @@ namespace Mag_ACClient.UI
         private UiElement examineSpellPage;
         private UiElement examineIconEl;
         private UiElement examineBodyEl;
+        private UiElement examineBodyScrollEl;
         private UiElement examineInscriptionEl;
         private UiElement examineSignatureEl;
         private UiElement examineCreatureLevelEl;
@@ -547,6 +561,7 @@ namespace Mag_ACClient.UI
         private UiElement examineSpellDurationEl;
         private UiElement examineSpellRangeEl;
         private UiElement examineSpellTextEl;
+        private UiElement examineSpellScrollEl;
         private UiElement examineSpellFormulaEl;
         private int spellFormulaListX;
         private int spellFormulaIconWidth;
@@ -637,7 +652,8 @@ namespace Mag_ACClient.UI
                 examineBodyEl = examine.FindById(ExamineBodyTextId);
                 if (examineBodyEl != null)
                 {
-                    BindScroll(examineBodyEl, examine.FindById(ExamineBodyScrollId), examineBodyEl.TextScroll);
+                    examineBodyScrollEl = examine.FindById(ExamineBodyScrollId);
+                    BindScroll(examineBodyEl, examineBodyScrollEl, examineBodyEl.TextScroll);
                 }
                 examineInscriptionEl = examine.FindById(ExamineInscriptionBoxId);
                 examineInscriptionScrollEl = examine.FindById(ExamineInscriptionScrollId);
@@ -649,7 +665,7 @@ namespace Mag_ACClient.UI
                     examineCreatureLevelEl = examineCreaturePage.FindById(ExamineCreatureLevelId);
                     examineCreatureViewportEl = examine.FindById(ExamineCreatureViewportElementId);
                     if (examineCreatureViewportEl != null)
-                        examineCreatureViewportEl.CustomDraw = (el, list, clip) => list.AddViewport(ExamineCreatureViewportElementId, el.Bounds, clip);
+                        examineCreatureViewportEl.CustomDraw = DrawExamineCreatureViewport;
                     examineCreatureStatsEl = examineCreaturePage.FindById(ExamineCreatureStatsListId);
                     if (examineCreatureStatsEl != null)
                         examineCreatureStatsEl.ClipChildren = true;
@@ -678,7 +694,8 @@ namespace Mag_ACClient.UI
                     examineSpellTextEl = examineSpellPage.FindById(ExamineSpellTextId);
                     if (examineSpellTextEl != null)
                     {
-                        BindScroll(examineSpellTextEl, examineSpellPage.FindById(ExamineSpellScrollId), examineSpellTextEl.TextScroll);
+                        examineSpellScrollEl = examineSpellPage.FindById(ExamineSpellScrollId);
+                        BindScroll(examineSpellTextEl, examineSpellScrollEl, examineSpellTextEl.TextScroll);
                     }
                     examineSpellFormulaEl = examineSpellPage.FindById(ExamineSpellFormulaListId);
                     if (examineSpellFormulaEl != null)

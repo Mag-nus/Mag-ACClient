@@ -46,6 +46,30 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void RetailHud_LongSpellTextShowsItsScrollbar()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1024, 768);
+            var font = new UiFont(new ACE.DatLoader.FileTypes.Font { Id = 0x40000001u, MaxCharWidth = 8, MaxCharHeight = 16 }, 128, 128);
+            hud.CurrentExamine = new AppraisalData { ObjectId = 1u, Kind = AppraisalKind.Spell, Name = "Long", Description = new string('\n', 40) };
+            hud.ShowExaminePanel = true;
+
+            // The text is measured while it is drawn, and the scrollbar follows on the next frame.
+            var drawList = new UiDrawList();
+            for (var i = 0; i < 2; i++)
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => font);
+            Assert.IsTrue(hud.FindElement(0x10000164u).Visible);
+
+            hud.CurrentExamine = new AppraisalData { ObjectId = 2u, Kind = AppraisalKind.Spell, Name = "Short", Description = "Short." };
+            for (var i = 0; i < 2; i++)
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => font);
+            Assert.IsFalse(hud.FindElement(0x10000164u).Visible);
+        }
+
+        [TestMethod]
         public void RetailHud_ExamineBookVendorAndTrade_WorkEndToEnd()
         {
             if (!RetailDats.TryLoad())
