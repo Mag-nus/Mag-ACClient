@@ -109,6 +109,8 @@ namespace Mag_ACClient.UI
         public bool ShowFramerateDisplay { get; set; }
         public float CurrentFps { get; private set; }
         public float DegradeBias { get; set; }
+        // behind every window: what retail hangs on the world view itself
+        private const int WorldViewZLevel = 100;
         private UiElement framerateEl;
         private double fpsAccumSeconds;
         private int fpsAccumFrames;
@@ -159,6 +161,7 @@ namespace Mag_ACClient.UI
             MountCombatBar();
             MountPowerBar();
             MountFramerateDisplay();
+            MountScreenNotices();
             MountIndicators();
             MountExaminePanel();
             MountStandaloneTrade();
@@ -668,7 +671,6 @@ namespace Mag_ACClient.UI
             root.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
 
             CustomOverlayDraw?.Invoke(list, overlayFont, fullClip);
-            DrawScreenNotices(list, overlayFont, fullClip);
             if (activeSpellDrag.HasValue)
                 DrawDraggedSpellOverlay(list, fullClip);
             else if (activeItemDrag.HasValue)
@@ -728,7 +730,7 @@ namespace Mag_ACClient.UI
             if (framerateEl == null)
                 return;
 
-            framerateEl.ZLevel = 9;
+            framerateEl.ZLevel = WorldViewZLevel;
             framerateEl.Visible = false;
             root.AddChild(framerateEl);
         }
@@ -740,6 +742,7 @@ namespace Mag_ACClient.UI
         private void SyncLiveElements()
         {
             SyncVitalsElements();
+            SyncScreenNotices();
             SyncFramerateDisplay();
             if (radarCoords != null)
                 radarCoords.Text = CoordinatesText;

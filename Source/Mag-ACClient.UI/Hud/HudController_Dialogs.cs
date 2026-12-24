@@ -106,6 +106,7 @@ namespace Mag_ACClient.UI
         }
 
         private const int MaxScreenNotices = 4;
+        private UiElement screenNoticeList;
         private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
 
         public float DefaultTooltipDelay { get; set; } = 0.25f;
@@ -174,24 +175,47 @@ namespace Mag_ACClient.UI
                 screenNotices.RemoveAt(screenNotices.Count - 1);
         }
 
-        private void DrawScreenNotices(UiDrawList list, UiFont font, UiRect fullClip)
+        private void MountScreenNotices()
         {
-            if (screenNotices.Count == 0 || font == null)
+            var box = UiElement.FromLayoutChild(0x2100000Fu, 0x10000046u);
+            screenNoticeList = box?.FindById(0x10000049u);
+            if (screenNoticeList == null)
                 return;
 
-            // Retail gmSpewBoxUI draws centered floating yellow text with drop shadow and no background box.
-            var y = 74;
+            box.ZLevel = WorldViewZLevel;
+            root.AddChild(box);
+        }
+
+        // retail: gmSpewBoxUI::Update, a line per notice from the layout's template, as high as its wrapped text
+        private void SyncScreenNotices()
+        {
+            if (screenNoticeList == null)
+                return;
+
+            var rows = screenNoticeList.Children;
+            if (rows.Count > screenNotices.Count)
+                rows.RemoveRange(screenNotices.Count, rows.Count - screenNotices.Count);
+            var y = 0;
             for (var i = 0; i < screenNotices.Count; i++)
             {
-                var n = screenNotices[i];
-                var maxW = Math.Max(120, viewportWidth - 40);
-                var (measuredW, measuredH) = font.Measure(n.Text, maxW, oneLine: true);
-                var textW = Math.Min(maxW, Math.Max(120, measuredW + 16));
-                var lineH = Math.Max(font.LineHeight, measuredH);
-                var x = (viewportWidth - textW) / 2;
-                var rect = new UiRect(x, y, textW, lineH + 2);
-                font.EmitText(list, n.Text, rect.X, rect.Y, rect.Width, n.Color, UiColor.Black, fullClip, horizontalJustification: 1, oneLine: true);
-                y += rect.Height + 2;
+                if (i == rows.Count)
+                {
+                    var created = UiElement.FromLayoutElement(0x21000011u, 0x1000004Au);
+                    if (created == null)
+                        return;
+                    // placed by the list rather than by anchors
+                    created.LeftEdge = created.TopEdge = created.RightEdge = created.BottomEdge = 0;
+                    created.AuthoredWidth = screenNoticeList.AuthoredWidth;
+                    screenNoticeList.AddChild(created);
+                }
+
+                var row = rows[i];
+                row.Text = screenNotices[i].Text;
+                row.TextColor = screenNotices[i].Color;
+                var font = ResolveFontCached(row.FontId);
+                row.AuthoredY = y;
+                row.AuthoredHeight = font?.Measure(row.Text, row.AuthoredWidth).Height ?? row.AuthoredHeight;
+                y += row.AuthoredHeight;
             }
         }
 
