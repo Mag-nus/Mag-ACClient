@@ -8,6 +8,26 @@ namespace Mag_ACClient.UI.Tests
     public class MapRadarJournalTests
     {
         [TestMethod]
+        public void MapNotes_OutlineEachPlaceAtItsOwnSize()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SelectTab(HudPanelTab.Map);
+            void Draw() => hud.BuildDrawList(new UiDrawList(), _ => (64, 64), null, _ => 1u);
+            Draw();
+            foreach (var name in new[] { "Singularity Caul Island", "Ahurenga" })
+            {
+                var note = hud.FindElement(0x100001ECu).Children.Find(c => c.TooltipText == name);
+                hud.HandleMouseMove(note.Bounds.X + 1, note.Bounds.Y + 1);
+                Draw();
+                Assert.IsTrue(note.Children[0].Visible);
+                Assert.AreEqual(note.Bounds, note.Children[0].Bounds);
+            }
+        }
+
+        [TestMethod]
         public void MapState_CoordsMarkersAndClickedLand_MatchRetail()
         {
             Assert.AreEqual(53, HudMapState.Locations.Length);

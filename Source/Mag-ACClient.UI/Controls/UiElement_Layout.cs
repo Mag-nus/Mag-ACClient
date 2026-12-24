@@ -248,6 +248,21 @@ namespace Mag_ACClient.UI
                 el.Visible = false;
         }
 
+        // retail: UIElement::ResizeTo, which moves and stretches the children by their edges
+        public void ResizeTo(int width, int height)
+        {
+            foreach (var child in Children)
+            {
+                var rect = UiAnchor.Resolve(child.AuthoredX, child.AuthoredY, child.AuthoredWidth, child.AuthoredHeight,
+                    child.LeftEdge, child.TopEdge, child.RightEdge, child.BottomEdge, AuthoredWidth, AuthoredHeight, width, height);
+                child.AuthoredX = rect.X;
+                child.AuthoredY = rect.Y;
+                child.ResizeTo(rect.Width, rect.Height);
+            }
+            AuthoredWidth = width;
+            AuthoredHeight = height;
+        }
+
         /// <summary>
         /// Resolves this element and its subtree for a parent rect resized from (<paramref name="origParentW"/>, <paramref name="origParentH"/>).
         /// </summary>

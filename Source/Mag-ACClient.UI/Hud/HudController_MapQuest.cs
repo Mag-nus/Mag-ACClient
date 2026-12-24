@@ -58,8 +58,7 @@ namespace Mag_ACClient.UI
                 note.LeftEdge = note.TopEdge = note.RightEdge = note.BottomEdge = 0;
                 note.AuthoredX = place.X;
                 note.AuthoredY = place.Y;
-                note.AuthoredWidth = place.Width;
-                note.AuthoredHeight = place.Height;
+                note.ResizeTo(place.Width, place.Height);
                 note.TooltipText = place.Name;
                 note.SetState(UiElement.StateNormal);
                 // under the markers
