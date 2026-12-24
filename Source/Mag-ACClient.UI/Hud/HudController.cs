@@ -388,7 +388,8 @@ namespace Mag_ACClient.UI
 
             hoverIdleSeconds += dt;
             // retail: only the element right under the mouse is asked for a tooltip
-            var tipElement = mouseOverElement != null && mouseOverElement.TooltipEnabled && !string.IsNullOrEmpty(mouseOverElement.EffectiveTooltipText) ? mouseOverElement : null;
+            var over = ItemSlotOf(mouseOverElement);
+            var tipElement = over != null && over.TooltipEnabled && !string.IsNullOrEmpty(over.EffectiveTooltipText) ? over : null;
             var tipText = ResolveDynamicTooltip(lastMouseX, lastMouseY)
                 ?? (tipElement != null ? tipElement.EffectiveTooltipText : hoveredElement == null ? WorldHoverTooltip : null);
             var delay = tipElement?.TooltipDelay ?? DefaultTooltipDelay;
@@ -396,6 +397,15 @@ namespace Mag_ACClient.UI
                 ActiveTooltipText = tipText;
             else
                 ActiveTooltipText = null;
+        }
+
+        // An item slot's icon and overlays lie over it, and the slot has the tooltip.
+        private static UiElement ItemSlotOf(UiElement element)
+        {
+            for (var slot = element; slot != null; slot = slot.Parent)
+                if (slot.Parent?.Type == UiElement.ItemListElementType)
+                    return slot;
+            return element;
         }
 
         public void ApplyPreferences(ClientPreferencesStore prefs)

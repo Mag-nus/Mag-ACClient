@@ -46,6 +46,11 @@ namespace Mag_ACClient
                 packs.Add(ToHudItemEntry(pack, pack.Id == selectedTargetId, i, itemsInPack.Count));
             }
             hud.SetInventoryContents(playerId, mainItems, packs, packContents);
+            if (client.Objects.TryGet(playerId, out var self))
+            {
+                hud.MainPackItemsCapacity = self.Weenie.ItemsCapacity ?? 0;
+                hud.MainPackContainersCapacity = self.Weenie.ContainersCapacity ?? 0;
+            }
 
             var equippedEntries = new List<HudItemEntry>();
             foreach (var item in client.Objects.GetWielded(playerId))

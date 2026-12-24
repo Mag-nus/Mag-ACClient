@@ -266,11 +266,6 @@ namespace Mag_ACClient.UI
         {
             switch (ActiveTab)
             {
-                case HudPanelTab.Inventory:
-                case HudPanelTab.Paperdoll:
-                    if (invItemGridEl == null || invItemGridEl.Children.Count == 0)
-                        DrawItemGrid(ActiveTab == HudPanelTab.Paperdoll ? equippedItems.Values : inventoryItems, el, list, clip);
-                    break;
                 case HudPanelTab.Vendor:
                     DrawItemGrid(Vendor.BuyItems, el, list, clip);
                     break;

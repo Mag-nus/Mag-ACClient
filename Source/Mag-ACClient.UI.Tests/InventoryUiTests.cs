@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
@@ -274,6 +275,85 @@ namespace Mag_ACClient.UI.Tests
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(hud.IsPaperdollViewportActive);
             Assert.AreEqual(0, drawList.Viewports.Count);
+        }
+
+        [TestMethod]
+        public void RetailHud_SlotTooltipsDragStatesAndPackStrip_MatchRetail()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.ShowPanelsDock = true;
+            hud.SelectTab(HudPanelTab.Inventory);
+
+            const uint MainPackId = 0x50000001u;
+            var sword = new HudItemEntry { ObjectId = 0x80000020u, Name = "Iron Sword", Icon = new ItemIconSpec(0x06001100u), ValidLocations = EquipMask.MeleeWeapon, ContainerId = MainPackId };
+            var ring = new HudItemEntry { ObjectId = 0x80000040u, Name = "Gold Ring", Icon = new ItemIconSpec(0x06001103u), EquipSlot = EquipMask.FingerWearLeft };
+            var arrows = new HudItemEntry { ObjectId = 0x80000041u, Name = "Arrow", PluralName = "Arrows", StackCount = 50, Icon = new ItemIconSpec(0x06001101u), EquipSlot = EquipMask.MissileAmmo };
+            var packs = new List<HudItemEntry>();
+            for (var i = 0u; i < 8; i++)
+                packs.Add(new HudItemEntry { ObjectId = 0x80000100u + i, Name = $"Pack {i + 1}", Icon = new ItemIconSpec(0x06001102u), IsContainer = true, ItemsCapacity = 24 });
+
+            hud.CharacterName = "Asheron";
+            hud.MainPackItemsCapacity = 102;
+            hud.MainPackContainersCapacity = 8;
+            hud.SetInventoryContents(MainPackId, new[] { sword }, packs, null);
+            hud.SetEquippedItems(new[] { ring, arrows });
+
+            var drawList = new UiDrawList();
+            void Draw()
+            {
+                hud.Layout(1280, 720);
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            }
+            Draw();
+
+            Assert.AreEqual("Asheron", hud.FindElement(0x100001C9u).Children[0].TooltipText);
+            Assert.AreEqual("Gold Ring (worn)\nDouble-click to take off", hud.FindElement(0x100001DCu).Children[0].TooltipText);
+            Assert.AreEqual("Arrows (wielded)\nDouble-click to unwield", hud.FindElement(0x100001E0u).Children[0].TooltipText);
+            Assert.AreEqual("Drag necklaces here to wear them", hud.FindElement(0x100001DAu).Children[0].TooltipText);
+
+            // The slot's icon and overlays are what the mouse is over; the slot has the text.
+            var ringSlot = hud.FindElement(0x100001DCu).Children[0];
+            hud.HandleMouseMove(ringSlot.Bounds.X + 10, ringSlot.Bounds.Y + 10);
+            hud.Update(1.0);
+            Assert.AreEqual(ringSlot.TooltipText, hud.ActiveTooltipText);
+
+            // A sword dragged over the doll: refused by the neck, taken by the weapon and shield slots while legal.
+            var grid = hud.FindElement(0x100001C6u).Children[0].Bounds;
+            Assert.IsTrue(hud.HandleMouseDown(grid.X + 10, grid.Y + 10));
+            uint StateOver(uint slotId)
+            {
+                var slot = hud.FindElement(slotId).Children[0];
+                hud.HandleMouseMove(slot.Bounds.X + 10, slot.Bounds.Y + 10);
+                Draw();
+                return slot.FindById(UiElement.ItemSlotDragAcceptId).StateId;
+            }
+            Assert.AreEqual(UiElement.DragAcceptStateRefuse, StateOver(0x100001DAu));
+            Assert.AreEqual(UiElement.DragAcceptStateAccept, StateOver(0x100001DFu));
+            Assert.AreEqual(UiElement.DragAcceptStateAccept, StateOver(0x100001E1u));
+            hud.IsWieldLegal = _ => false;
+            Assert.AreEqual(UiElement.DragAcceptStateRefuse, StateOver(0x100001DFu));
+            hud.CancelItemDrag();
+
+            // Eight packs in a strip seven slots tall: the last is a scroll away.
+            var strip = hud.FindElement(0x100001CAu);
+            var scrollbar = hud.FindElement(0x100001CBu);
+            Assert.AreEqual(7, strip.Children.Count);
+            Assert.IsTrue(scrollbar.Visible);
+            var top = strip.Children[0].Bounds;
+            Assert.IsTrue(hud.HandleScroll(top.X + 10, top.Y + 10, -1));
+            Draw();
+            Assert.AreEqual(1, strip.ItemListFirstIndex);
+            Assert.AreEqual("Pack 8", strip.Children[6].TooltipText);
+
+            // Fewer than the strip holds: no slot past the capacity, and no scrollbar.
+            hud.MainPackContainersCapacity = 3;
+            hud.SetInventoryContents(MainPackId, new[] { sword }, new[] { packs[0] }, null);
+            Draw();
+            Assert.AreEqual(3, strip.Children.Count(c => c.Visible));
+            Assert.IsFalse(scrollbar.Visible);
         }
     }
 }

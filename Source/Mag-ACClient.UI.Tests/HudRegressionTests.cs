@@ -138,6 +138,7 @@ namespace Mag_ACClient.UI.Tests
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
             hud.SelectTab(HudPanelTab.Inventory);
             var oneItem = new HudItemEntry { ObjectId = 0x70000010u, Name = "Pyreal", Icon = new ItemIconSpec(0x06001100u), ContainerId = 0x50000001u, SlotIndex = 0 };
+            hud.MainPackItemsCapacity = 102;
             hud.SetInventoryContents(0x50000001u, new[] { oneItem }, Array.Empty<HudItemEntry>(), new Dictionary<uint, IReadOnlyList<HudItemEntry>>());
             hud.Layout(1280, 720);
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);

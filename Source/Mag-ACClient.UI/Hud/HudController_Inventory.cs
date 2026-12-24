@@ -118,6 +118,11 @@ namespace Mag_ACClient.UI
         /// </summary>
         public Func<uint, int> ItemCooldownPhase { get; set; }
 
+        /// <summary>
+        /// Whether the character may wear or wield an item as things stand.
+        /// </summary>
+        public Func<uint, bool> IsWieldLegal { get; set; }
+
         public void BeginUseTargetMode(uint sourceObjectId)
         {
             pendingItemDrag = null;
@@ -247,11 +252,10 @@ namespace Mag_ACClient.UI
         private int GetActiveInventorySlotCapacity(int itemCount)
         {
             var viewingSidePack = ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId;
-            if (!viewingSidePack)
-                return Math.Max(itemCount, 102);
-            var activePack = sidePacks.Find(p => p.ObjectId == ActiveInventoryContainerId);
-            var packCap = activePack != null && activePack.ItemsCapacity > 0 ? activePack.ItemsCapacity : 24;
-            return Math.Max(itemCount, packCap);
+            var capacity = viewingSidePack
+                ? sidePacks.Find(p => p.ObjectId == ActiveInventoryContainerId)?.ItemsCapacity ?? 0
+                : MainPackItemsCapacity;
+            return Math.Max(itemCount, capacity);
         }
 
         private const uint PaperdollClickMapAssetEnum = 0x1000000Cu;
@@ -395,26 +399,32 @@ namespace Mag_ACClient.UI
             {
                 var mainSlot = invTopContainerEl.Children[0];
                 var mainPackIcon = ResolveIcon(new ItemIconSpec(0, IsPlayer: true));
-                var dragAccept = ReferenceEquals(mainSlot, dragHoverEl) ? PackDragState(inventoryItems.Count, MainPackCapacity) : 0u;
+                var dragAccept = ReferenceEquals(mainSlot, dragHoverEl) ? PackDragState(inventoryItems.Count, MainPackItemsCapacity) : 0u;
                 UiElement.SetItemSlotContent(
                     mainSlot,
                     mainPackIcon,
                     selected: !viewingSidePack,
                     openContainer: !viewingSidePack,
-                    capacityFraction: inventoryItems.Count > 0 ? Math.Clamp(inventoryItems.Count / 102f, 0f, 1f) : null,
+                    capacityFraction: MainPackItemsCapacity > 0 ? Math.Clamp(inventoryItems.Count / (float)MainPackItemsCapacity, 0f, 1f) : null,
                     dragAcceptState: dragAccept,
-                    tooltip: "Main Backpack");
+                    tooltip: CharacterName);
             }
 
             var magicAltNumeral = CurrentCombatMode == CombatMode.Magic;
             if (invSidePacksEl != null && invSidePacksEl.Children.Count > 0)
             {
+                // retail: UIElement_ItemList::ItemList_UpdateContainerListSize, a slot for each pack the character can carry
+                var packSlots = Math.Max(MainPackContainersCapacity, sidePacks.Count);
+                invSidePacksEl.ScrollItemListSlots(packScroll, packSlots);
+                invPackScrollEl?.SyncScrollbar(packScroll);
                 for (var i = 0; i < invSidePacksEl.Children.Count; i++)
                 {
                     var slot = invSidePacksEl.Children[i];
-                    if (i < sidePacks.Count)
+                    var packIdx = invSidePacksEl.ItemListFirstIndex + i;
+                    slot.Visible = packIdx < packSlots;
+                    if (packIdx < sidePacks.Count)
                     {
-                        var pack = sidePacks[i];
+                        var pack = sidePacks[packIdx];
                         var isOpen = pack.ObjectId == ActiveInventoryContainerId;
                         var dragAccept = ReferenceEquals(slot, dragHoverEl) && pack.ObjectId != draggedId ? PackDragState(pack.ItemCount, pack.ItemsCapacity) : 0u;
                         UiElement.SetItemSlotContent(
@@ -477,7 +487,7 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            foreach (var (slotList, mask, label) in paperdollSlots)
+            foreach (var (slotList, mask, emptyTooltip) in paperdollSlots)
             {
                 if (!slotList.Visible || slotList.Children.Count == 0)
                     continue;
@@ -486,7 +496,7 @@ namespace Mag_ACClient.UI
                 var worn = FindEquippedForSlot(mask);
                 if (worn != null)
                 {
-                    var dragAccept = ReferenceEquals(slot, dragHoverEl) && worn.ObjectId != draggedId ? UiElement.DragAcceptStateAccept : 0u;
+                    var dragAccept = ReferenceEquals(slot, dragHoverEl) && worn.ObjectId != draggedId ? PaperdollSlotDragState(mask) : 0u;
                     UiElement.SetItemSlotContent(
                         slot,
                         ResolveIcon(worn.Icon),
@@ -495,16 +505,16 @@ namespace Mag_ACClient.UI
                         ghosted: worn.ObjectId == draggedId || IsItemStagedInVendorOrTrade(worn.ObjectId),
                         shortcutNumeral: FindShortcutNumeralForItem(worn.ObjectId),
                         dragAcceptState: dragAccept,
-                        tooltip: FormatItemTooltip(worn),
+                        tooltip: FormatWornTooltip(worn, mask),
                         cooldownPhase: CooldownPhaseOf(worn.ObjectId),
                         useAltNumeral: magicAltNumeral);
                 }
                 else
                 {
                     UiElement.ResetItemSlotEmpty(slot);
-                    slot.TooltipText = label;
+                    slot.TooltipText = emptyTooltip;
                     if (ReferenceEquals(slot, dragHoverEl))
-                        ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                        ShowEmptySlotDragAccept(slot, PaperdollSlotDragState(mask));
                 }
             }
         }
@@ -682,8 +692,6 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private const int MainPackCapacity = 102;
-
         // A container over an item list is refused.
         private uint GridDragState(uint accept)
         {
@@ -697,6 +705,31 @@ namespace Mag_ACClient.UI
                 return UiElement.DragAcceptStateAccept;
 
             return capacity > 0 && count >= capacity ? UiElement.DragAcceptStateRefuse : UiElement.DragAcceptStateIntoContainer;
+        }
+
+        // retail: gmPaperDollUI::OnItemListDragOver
+        private uint PaperdollSlotDragState(EquipMask slot)
+        {
+            var payload = activeItemDrag.Value;
+            if (payload.Source == HudItemDragSource.ToolbarShortcut)
+                return 0u;
+
+            var valid = payload.Item.ValidLocations;
+            if (slot == EquipMask.Shield && (valid & EquipMask.MeleeWeapon) != 0)
+                valid |= slot;
+
+            return (valid & slot) != 0 && IsWieldLegal?.Invoke(payload.Item.ObjectId) != false
+                ? UiElement.DragAcceptStateAccept
+                : UiElement.DragAcceptStateRefuse;
+        }
+
+        // retail: gmPaperDollUI::UpdateItemSlotTooltip
+        private static string FormatWornTooltip(HudItemEntry item, EquipMask slot)
+        {
+            var name = item.StackCount > 1 ? item.PluralName ?? item.Name : item.Name;
+            return (slot & WieldedSlotMask) != 0
+                ? $"{name} (wielded)\nDouble-click to unwield"
+                : $"{name} (worn)\nDouble-click to take off";
         }
 
         private int CooldownPhaseOf(uint objectId)
@@ -1023,15 +1056,16 @@ namespace Mag_ACClient.UI
                     return true;
                 }
 
-                if (invSidePacksEl != null && invSidePacksEl.Visible)
+                if (invSidePacksEl != null && invSidePacksEl.Visible && invSidePacksEl.Bounds.Contains(x, y))
                 {
                     for (var i = 0; i < invSidePacksEl.Children.Count; i++)
                     {
                         var slot = invSidePacksEl.Children[i];
-                        if (!slot.Bounds.Contains(x, y))
+                        if (!slot.Visible || !slot.Bounds.Contains(x, y))
                             continue;
-                        var pack = i < sidePacks.Count ? sidePacks[i] : null;
-                        hit = new ItemSlotHit(HudItemDragSource.SidePack, slot, pack, MainPackId, i, EquipMask.None);
+                        var packIdx = invSidePacksEl.ItemListFirstIndex + i;
+                        var pack = packIdx < sidePacks.Count ? sidePacks[packIdx] : null;
+                        hit = new ItemSlotHit(HudItemDragSource.SidePack, slot, pack, MainPackId, packIdx, EquipMask.None);
                         return true;
                     }
                 }
@@ -1136,6 +1170,7 @@ namespace Mag_ACClient.UI
         private const uint InventoryGridScrollbarId = 0x100001C7u;
         private const uint InventoryTopContainerId = 0x100001C9u;
         private const uint InventorySidePacksId = 0x100001CAu;
+        private const uint InventoryPackScrollbarId = 0x100001CBu;
         private const uint InventoryBurdenTextId = 0x100001D8u;
         private const uint InventoryBurdenMeterId = 0x100001D9u;
         public const uint PaperdollViewportElementId = PaperdollViewportId;
@@ -1165,34 +1200,36 @@ namespace Mag_ACClient.UI
         }
 
         private const EquipMask WeaponReadySlotMask = EquipMask.MeleeWeapon | EquipMask.MissileWeapon | EquipMask.Held | EquipMask.TwoHanded;
+        private const EquipMask WieldedSlotMask = WeaponReadySlotMask | EquipMask.MissileAmmo | EquipMask.Shield | EquipMask.TrinketOne
+            | EquipMask.Cloak | EquipMask.SigilOne | EquipMask.SigilTwo | EquipMask.SigilThree;
 
         // Retail gmPaperDollUI 24 EquipMask slots.
-        private static readonly (uint ElementId, EquipMask Mask, string Label)[] PaperdollSlotDefinitions =
+        private static readonly (uint ElementId, EquipMask Mask, string EmptyTooltip)[] PaperdollSlotDefinitions =
         {
-            (0x100001DAu, EquipMask.NeckWear, "Necklace"),
-            (0x100001DBu, EquipMask.WristWearLeft, "Left Bracelet"),
-            (0x100001DCu, EquipMask.FingerWearLeft, "Left Ring"),
-            (0x100001DDu, EquipMask.WristWearRight, "Right Bracelet"),
-            (0x100001DEu, EquipMask.FingerWearRight, "Right Ring"),
-            (0x100001DFu, WeaponReadySlotMask, "Weapon"),
-            (0x100001E0u, EquipMask.MissileAmmo, "Ammunition"),
-            (0x100001E1u, EquipMask.Shield, "Shield / Offhand"),
-            (0x100001E2u, EquipMask.ChestWear, "Shirt"),
-            (0x100001E3u, EquipMask.UpperLegWear, "Pants"),
-            (0x1000058Eu, EquipMask.TrinketOne, "Trinket"),
-            (0x10000595u, EquipMask.SigilOne, "Blue Aetheria"),
-            (0x10000596u, EquipMask.SigilTwo, "Yellow Aetheria"),
-            (0x10000597u, EquipMask.SigilThree, "Red Aetheria"),
-            (0x100005ABu, EquipMask.HeadWear, "Head"),
-            (0x100005ACu, EquipMask.ChestArmor, "Chest Armor"),
-            (0x100005ADu, EquipMask.AbdomenArmor, "Abdomen Armor"),
-            (0x100005AEu, EquipMask.UpperArmArmor, "Upper Arms"),
-            (0x100005AFu, EquipMask.LowerArmArmor, "Lower Arms"),
-            (0x100005B0u, EquipMask.HandWear, "Hands"),
-            (0x100005B1u, EquipMask.UpperLegArmor, "Upper Legs"),
-            (0x100005B2u, EquipMask.LowerLegArmor, "Lower Legs"),
-            (0x100005B3u, EquipMask.FootWear, "Feet"),
-            (0x100005E9u, EquipMask.Cloak, "Cloak")
+            (0x100001DAu, EquipMask.NeckWear, "Drag necklaces here to wear them"),
+            (0x100001DBu, EquipMask.WristWearLeft, "Drag bracelets here to wear them"),
+            (0x100001DCu, EquipMask.FingerWearLeft, "Drag rings here to wear them"),
+            (0x100001DDu, EquipMask.WristWearRight, "Drag bracelets here to wear them"),
+            (0x100001DEu, EquipMask.FingerWearRight, "Drag rings here to wear them"),
+            (0x100001DFu, WeaponReadySlotMask, "Drag weapons here to wield them"),
+            (0x100001E0u, EquipMask.MissileAmmo, "Drag missile ammunition here to wield it"),
+            (0x100001E1u, EquipMask.Shield, "Drag shields here to wield them"),
+            (0x100001E2u, EquipMask.ChestWear, "Drag clothing items here to wear them"),
+            (0x100001E3u, EquipMask.UpperLegWear, "Drag clothing items here to wear them"),
+            (0x1000058Eu, EquipMask.TrinketOne, "Drag trinkets here to activate them"),
+            (0x10000595u, EquipMask.SigilOne, "Drag a Blue Aetheria sigil here to activate it"),
+            (0x10000596u, EquipMask.SigilTwo, "Drag a Yellow Aetheria sigil here to activate it"),
+            (0x10000597u, EquipMask.SigilThree, "Drag a Red Aetheria sigil here to activate it"),
+            (0x100005ABu, EquipMask.HeadWear, "Drag head items here to wear them"),
+            (0x100005ACu, EquipMask.ChestArmor, "Drag chest items here to wear them"),
+            (0x100005ADu, EquipMask.AbdomenArmor, "Drag abdomen items here to wear them"),
+            (0x100005AEu, EquipMask.UpperArmArmor, "Drag upper arm items here to wear them"),
+            (0x100005AFu, EquipMask.LowerArmArmor, "Drag lower arm items here to wear them"),
+            (0x100005B0u, EquipMask.HandWear, "Drag glove items here to wear them"),
+            (0x100005B1u, EquipMask.UpperLegArmor, "Drag upper leg items here to wear them"),
+            (0x100005B2u, EquipMask.LowerLegArmor, "Drag lower leg items here to wear them"),
+            (0x100005B3u, EquipMask.FootWear, "Drag foot coverings here to wear them"),
+            (0x100005E9u, EquipMask.Cloak, "Drag cloaks here to activate them")
         };
 
         private static readonly uint[] PaperdollBodySlotIds =
@@ -1231,6 +1268,8 @@ namespace Mag_ACClient.UI
         private UiElement invBurdenMeterEl;
         private UiElement invTopContainerEl;
         private UiElement invSidePacksEl;
+        private UiElement invPackScrollEl;
+        private readonly ScrollState packScroll = new ScrollState();
         private UiElement invItemGridEl;
         private UiElement invGridScrollEl;
         private readonly ScrollState invScroll = new ScrollState();
@@ -1239,7 +1278,7 @@ namespace Mag_ACClient.UI
         private UiElement paperdollDragMaskEl;
         private UiElement paperdollDragOverlayEl;
         private UiElement paperdollSlotsCheckboxEl;
-        private readonly List<(UiElement SlotList, EquipMask Mask, string Label)> paperdollSlots = new List<(UiElement, EquipMask, string)>();
+        private readonly List<(UiElement SlotList, EquipMask Mask, string EmptyTooltip)> paperdollSlots = new List<(UiElement, EquipMask, string)>();
 
         private double lastItemClickTime = -10.0;
         private uint lastItemClickObjectId;
@@ -1275,6 +1314,8 @@ namespace Mag_ACClient.UI
         public Action<HudItemDragPayload> ItemDroppedOnTrade { get; set; }
 
         public uint MainPackId { get; private set; }
+        public int MainPackItemsCapacity { get; set; }
+        public int MainPackContainersCapacity { get; set; }
         public uint ActiveInventoryContainerId { get; set; }
         public IReadOnlyList<HudItemEntry> InventoryItems => inventoryItems;
         public IReadOnlyList<HudItemEntry> SidePacks => sidePacks;
@@ -1316,6 +1357,9 @@ namespace Mag_ACClient.UI
             invItemGridEl = dockContent.FindById(InventoryItemGridId);
             if (invItemGridEl != null)
                 BindScroll(invItemGridEl, invGridScrollEl, invScroll);
+            ShowScrollbar(dockContent, InventoryPackScrollbarId);
+            invPackScrollEl = dockContent.FindById(InventoryPackScrollbarId);
+            BindScroll(invSidePacksEl, invPackScrollEl, packScroll);
 
             paperdollPanelEl = dockContent.FindById(PaperdollPanelId) ?? dockContent;
             paperdollViewportEl = paperdollPanelEl.FindById(PaperdollViewportId);
@@ -1331,17 +1375,13 @@ namespace Mag_ACClient.UI
                 paperdollDragOverlayEl.Visible = false;
             paperdollSlotsCheckboxEl = paperdollPanelEl.FindById(PaperdollSlotsCheckboxId);
             if (paperdollSlotsCheckboxEl != null)
-            {
-                if (string.IsNullOrEmpty(paperdollSlotsCheckboxEl.TooltipText))
-                    paperdollSlotsCheckboxEl.TooltipText = "Toggle armor body slots";
                 paperdollSlotsCheckboxEl.Clicked = _ => SetShowPaperdollBodySlots(!ShowPaperdollBodySlots);
-            }
             paperdollSlots.Clear();
-            foreach (var (slotId, mask, label) in PaperdollSlotDefinitions)
+            foreach (var (slotId, mask, emptyTooltip) in PaperdollSlotDefinitions)
             {
                 var slotList = paperdollPanelEl.FindById(slotId);
                 if (slotList != null)
-                    paperdollSlots.Add((slotList, mask, label));
+                    paperdollSlots.Add((slotList, mask, emptyTooltip));
             }
             ApplyPaperdollSlotVisibility();
         }

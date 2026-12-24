@@ -138,6 +138,7 @@ namespace Mag_ACClient
                 ItemDroppedOnContainer = OnItemDroppedOnContainer,
                 ItemDroppedOnItem = OnItemDroppedOnItem,
                 ItemCooldownPhase = id => client?.ItemCooldownPhase(id) ?? 0,
+                IsWieldLegal = id => client?.Inventory.IsWieldLegal(id) ?? true,
                 ItemDroppedOnPaperdoll = OnItemDroppedOnPaperdoll,
                 ItemDroppedOnWorld = OnItemDroppedOnWorld,
                 UseTargetSelected = targetId =>

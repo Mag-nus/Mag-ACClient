@@ -522,6 +522,8 @@ namespace Mag_ACClient
                 {
                     CharacterName = "Asheron",
                     BurdenPercent = 28,
+                    MainPackItemsCapacity = 102,
+                    MainPackContainersCapacity = 7,
                     Vitals = new HudVitals(245, 280, 310, 340, 190, 220),
                     TargetName = "Holtburg Guard",
                     TargetHealthFraction = 0.82f,

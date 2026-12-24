@@ -332,6 +332,15 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether the character may wear or wield an item as things stand. retail: CPlayerSystem::AutoWieldIsLegal
+        /// </summary>
+        public bool IsWieldLegal(uint itemId)
+        {
+            return objects.TryGet(itemId, out var item)
+                && WhyNotWielded(item, objects.GetWielded(session.CharacterId), item.Weenie.ValidLocations ?? EquipMask.None) == null;
+        }
+
+        /// <summary>
         /// Wears or wields an item the character carries, as a use of it or a drop on a slot of the paper doll does: what is in the way is
         /// put in the pack first, one request at a time, where the retail client does that, and refused where it does that.
         /// retail: CPlayerSystem::AutoWear, CPlayerSystem::AutoWield, CPlayerSystem::AutoSort
