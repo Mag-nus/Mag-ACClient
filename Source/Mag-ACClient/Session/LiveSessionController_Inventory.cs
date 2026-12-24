@@ -133,12 +133,8 @@ namespace Mag_ACClient
                         });
                     }
                 }
-                spells.Sort((a, b) =>
-                {
-                    var cmp = a.DisplayOrder.CompareTo(b.DisplayOrder);
-                    return cmp != 0 ? cmp : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
-                });
-                hud.SetSpellbookEntries(spells);
+                // retail: gmSpellbookUI::GetSortedInsertionPlace, spells with the same order stay as the spell list has them
+                hud.SetSpellbookEntries(spells.OrderBy(s => s.DisplayOrder).ToList());
             }
 
             RemoveUnknownFavorites(spellIds);

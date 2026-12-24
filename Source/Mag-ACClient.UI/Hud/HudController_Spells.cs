@@ -299,11 +299,8 @@ namespace Mag_ACClient.UI
             var filtered = new List<SpellbookEntry>(spellbookEntries.Count);
             foreach (var spell in spellbookEntries)
             {
-                if (SpellbookFilter != MagicSchool.None && spell.School != SpellbookFilter)
-                    continue;
-                if (!SpellFormulaResolver.AcceptsFilter(SpellbookFilterMask, spell.School, spell.Level))
-                    continue;
-                filtered.Add(spell);
+                if (SpellFormulaResolver.AcceptsFilter(SpellbookFilterMask, spell.School, spell.Level))
+                    filtered.Add(spell);
             }
             return filtered;
         }
@@ -902,7 +899,6 @@ namespace Mag_ACClient.UI
             int StartX,
             int StartY);
 
-        public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
         public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
         public uint SelectedSpellbookSpellId { get; set; }
         public int ActiveSpellBarIndex { get; private set; }
