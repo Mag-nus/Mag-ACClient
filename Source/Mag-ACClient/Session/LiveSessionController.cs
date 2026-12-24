@@ -69,16 +69,12 @@ namespace Mag_ACClient
         private HudController hud;
         private ClientPreferencesStore preferences;
 
-        private Task enterTask;
-        private Task<GameMessageCharacterList> logoffTask;
         private Task<GameEventIdentifyObjectResponse> appraisalTask;
         private uint appraisalTargetId;
         private long appraisalSentAt;
         private bool appraisalIsRefresh;
         private ClientPhysics clientPhysics;
         private uint lastHoveredWorldObjectId;
-        private string enteringCharacterName;
-        private bool enterSwitchedToPortal;
 
         private bool playerBodyInitialized;
         private ushort lastPlayerTeleportSeq;
@@ -137,16 +133,6 @@ namespace Mag_ACClient
         private long lastVitalsCharVersion = -1;
         private HudVitals cachedVitals = new HudVitals(0, 1, 0, 1, 0, 1);
         private int lastSyncedObjectCount = -1;
-        private readonly List<double> portalFrameTimesMs = new List<double>();
-        private readonly TeleportAnim teleportAnim = new TeleportAnim(1);
-        private bool inPortalSpace;
-        private bool entryPortalCompleted;
-        private bool logoffFadeStarted;
-        private double logoffFadeStartAt;
-        private double portalWorldWaitSeconds;
-        private double maxPortalWorldWaitSeconds;
-        private bool earlyStreamStarted;
-        private bool earlySkySynced;
         private GameWindowContext currentContext;
         private long lastCharacterVersion = -1;
         private long lastSocialVersion = -1;
@@ -180,8 +166,6 @@ namespace Mag_ACClient
         private bool lastPersistentAtDay;
         private bool lastWeatherEnabled = true;
         private bool lastDistanceFogDisabled;
-        private bool teleportOccurredPending;
-        private bool wasSessionTeleporting;
         private bool? localDayOverride;
         private double inWorldSeconds;
         private double lastFrameDt = 1.0 / 60.0;
@@ -357,78 +341,6 @@ namespace Mag_ACClient
             _ => ClientPhase.Pregame
         };
 
-        private void StepPortalTransition(GameWindowContext ctx, double dt, bool worldLoadingOrTeleporting, bool logOffDue = false)
-        {
-            var inputs = new TeleportInputs
-            {
-                WorldTeleportInProgress = worldLoadingOrTeleporting,
-                TeleportOccurred = teleportOccurredPending,
-                LogOffDue = logOffDue,
-                GameViewDistance = ctx.GameViewDistance,
-                PortalAnimFrame = ctx.PortalAnimFrame
-            };
-            teleportOccurredPending = false;
-            teleportAnim.Update(ctx.ElapsedSeconds, in inputs);
-
-            foreach (var effect in teleportAnim.TakeEffects())
-            {
-                switch (effect)
-                {
-                    case TeleportEffect.PlayEnterPortalSound:
-                        ctx.PlayPortalEnter();
-                        break;
-                    case TeleportEffect.ShowPortalMessage:
-                        // retail: gmSmartBoxUI::UseTime sends it on channel 0x1A at every roll of the tunnel's camera, so it stays up
-                        hud?.AddChatMessage("In Portal Space - Please Wait...", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                        break;
-                    case TeleportEffect.StartPortalAnimation:
-                        ctx.StartPortalTunnelAnimation();
-                        break;
-                    case TeleportEffect.ClearPortalAnimation:
-                        ctx.ClearPortalTunnelAnimation();
-                        break;
-                    case TeleportEffect.PlayExitPortalSound:
-                        ctx.PlayPortalExit();
-                        break;
-                    case TeleportEffect.SetLogOffStarted:
-                        logoffFadeStarted = true;
-                        break;
-                    case TeleportEffect.SendLoginComplete:
-                        if (phase == Phase.EnteringWorld)
-                            entryPortalCompleted = true;
-                        client?.Session.NotifyPortalAnimationComplete();
-                        break;
-                }
-            }
-
-            var wasPortalVisible = inPortalSpace;
-            inPortalSpace = teleportAnim.PortalSpaceVisible;
-            if (inPortalSpace != wasPortalVisible)
-            {
-                ModRuntimeBridge.NotifyPortalModeChanged(inPortalSpace);
-            }
-            if (options.Verbose)
-            {
-                if (inPortalSpace && dt > 0.0)
-                    portalFrameTimesMs.Add(dt * 1000.0);
-                else if (wasPortalVisible && !inPortalSpace && portalFrameTimesMs.Count > 0)
-                {
-                    portalFrameTimesMs.Sort();
-                    var avg = 0.0;
-                    for (var i = 0; i < portalFrameTimesMs.Count; i++)
-                        avg += portalFrameTimesMs[i];
-                    avg /= portalFrameTimesMs.Count;
-                    var p95 = portalFrameTimesMs[(int)((portalFrameTimesMs.Count - 1) * 0.95)];
-                    var max = portalFrameTimesMs[portalFrameTimesMs.Count - 1];
-                    Console.WriteLine($"[portal-load] {portalFrameTimesMs.Count} frames: avg {avg:F1} ms, p95 {p95:F1} ms, max {max:F1} ms (worldWait {maxPortalWorldWaitSeconds:F2}s)");
-                    portalFrameTimesMs.Clear();
-                    maxPortalWorldWaitSeconds = 0.0;
-                }
-            }
-
-            ctx.SetPortalTransition(teleportAnim.PortalSpaceVisible, teleportAnim.ViewDistanceOverride, (float)teleportAnim.RotationAngleDegrees);
-        }
-
         private void UpdateInWorld(double dt, GameWindowContext ctx)
         {
             if (client == null || hud == null)
@@ -577,32 +489,6 @@ namespace Mag_ACClient
                 burstRequested = true;
                 ctx.StartCaptureBurst(options.BurstOutputDirectory, options.BurstFrameCount, options.ExitAfterScreenshot);
             }
-        }
-
-        private void SnapPlayerBody(GameWindowContext ctx, WorldPosition pos, ushort teleportSeq, ushort forceSeq, bool grounded)
-        {
-            playerBodyInitialized = true;
-            lastPlayerTeleportSeq = teleportSeq;
-            lastPlayerForceSeq = forceSeq;
-            playerBody.Teleport(pos.Cell, pos.Frame.Origin, pos.Frame.Orientation, grounded);
-            ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
-            bridge.TryGetVisual(client.Objects.PlayerId, out var visual);
-            if (visual != null)
-                visual.IsLocalPlayer = true;
-            attachedPlayerVisual = visual;
-            ctx.SetPlayer(playerBody, visual);
-            ctx.ResetPlayerMovementAndCamera(playerBody);
-        }
-
-        private void ApplyForcedPlayerPosition(GameWindowContext ctx, WorldPosition pos, ushort forceSeq, bool grounded)
-        {
-            var prevWorld = playerBody.WorldOrigin;
-            var wasIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
-            lastPlayerForceSeq = forceSeq;
-            playerBody.SyncFromWorld(pos.Cell, pos.Frame.Origin, pos.Frame.Orientation, grounded);
-            ctx.SyncPlayerPosition(playerBody);
-            ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
-            ctx.ReseedCameraIfFar(playerBody, prevWorld, wasIndoor || DatWorldCollision.IsIndoor(pos.Cell));
         }
 
         private int lastCoordNsTenths = int.MinValue;
