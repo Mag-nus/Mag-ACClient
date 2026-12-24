@@ -179,5 +179,83 @@ namespace Mag_ACClient.UI
 
             SyncIndicatorAndSpellbookElements();
         }
+
+        // Retail Combat Bar (<COMB> 0x100006B5 -> CombatWindow 0x1000005C & SpellcastingPanel 0x10000061).
+        private const uint CombPanelRootId = 0x100006B5u;
+
+        private const uint CombatWindowPageId = 0x1000005Cu;
+
+        private const uint CombatStateMelee = 0x10000003u;
+        private const uint CombatStateMissile = 0x10000004u;
+        private const uint CombatDesiredPowerId = 0x1000004Fu;
+        private const uint CombatActualPowerId = 0x10000050u;
+        private const uint CombatRecklessnessId = 0x100005EFu;
+        private const uint CombatOptAutoRepeatId = 0x10000053u;
+        private const uint CombatOptAutoTargetId = 0x10000054u;
+        private const uint CombatOptKeepInViewId = 0x10000055u;
+        private const uint CombatHeightHighId = 0x10000057u;
+        private const uint CombatHeightMediumId = 0x10000058u;
+        private const uint CombatHeightLowId = 0x10000059u;
+
+        // Retail Power Bar (<PBAR> 0x10000613).
+        private const uint PowerBarRootId = 0x10000613u;
+
+        private const uint PowerBarMeterId = 0x10000034u;
+        private const uint PowerBarTextId = 0x10000035u;
+        private const uint PowerBarRecklessnessId = 0x100005EEu;
+        private const uint PowerBarStateJump = 0x10000042u;
+        private const uint PowerBarStateAdvMelee = 0x10000043u;
+        private const uint PowerBarStateAdvOther = 0x10000044u;
+
+        private UiElement stancePeaceEl;
+        private UiElement stanceMeleeEl;
+        private UiElement stanceMissileEl;
+        private UiElement stanceMagicEl;
+
+        private UiElement combPanel;
+        private UiElement combatWindowPage;
+
+        private UiElement combatDesiredPowerEl;
+        private UiElement combatActualPowerEl;
+        private UiElement combatRecklessnessEl;
+        private UiElement combatOptAutoRepeatEl;
+        private UiElement combatOptAutoTargetEl;
+        private UiElement combatOptKeepInViewEl;
+        private UiElement combatHighBtn;
+        private UiElement combatMedBtn;
+        private UiElement combatLowBtn;
+
+        private UiElement pressedAttackButton;
+        private AttackHeight pressedAttackHeight;
+
+        private UiElement powerBarPanel;
+        private UiElement powerBarMeterEl;
+        private UiElement powerBarTextEl;
+        private UiElement powerBarRecklessnessEl;
+
+        private HudPowerBarMode activePowerBarMode;
+        private float powerBarLevel;
+
+        public int? MissileAmmoCount { get; set; }
+
+        public Action CombatToggleRequested { get; set; }
+
+        public Action<AttackHeight, bool> AttackButtonChanged { get; set; }
+        public Action<float> DesiredAttackPowerChanged { get; set; }
+
+        public CombatMode CurrentCombatMode
+        {
+            get => Keyboard.CombatMode;
+            set => Keyboard.CombatMode = value;
+        }
+
+        public bool AdvancedCombatUi { get; set; }
+        public bool RecklessnessTrained { get; set; }
+        public bool AutoRepeatAttackOption { get; set; } = true;
+        public bool AutoTargetOption { get; set; } = true;
+        public bool KeepTargetInViewOption { get; set; }
+        public AttackHeight SelectedAttackHeight { get; set; } = AttackHeight.Medium;
+        public float DesiredAttackPower { get; set; } = 0.5f;
+        public HudPowerBarMode ActivePowerBarMode => activePowerBarMode;
     }
 }

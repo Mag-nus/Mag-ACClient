@@ -155,30 +155,7 @@ namespace Mag_ACClient.UI
         public const uint SmallFontId = 0x40000008u;
         public const uint LargeFontId = 0x4000000Cu;
 
-        // Retail Combat Bar (<COMB> 0x100006B5 -> CombatWindow 0x1000005C & SpellcastingPanel 0x10000061).
-        private const uint CombPanelRootId = 0x100006B5u;
-        private const uint CombatWindowPageId = 0x1000005Cu;
         private const uint SpellcastingPageId = 0x10000061u;
-        private const uint CombatStateMelee = 0x10000003u;
-        private const uint CombatStateMissile = 0x10000004u;
-        private const uint CombatDesiredPowerId = 0x1000004Fu;
-        private const uint CombatActualPowerId = 0x10000050u;
-        private const uint CombatRecklessnessId = 0x100005EFu;
-        private const uint CombatOptAutoRepeatId = 0x10000053u;
-        private const uint CombatOptAutoTargetId = 0x10000054u;
-        private const uint CombatOptKeepInViewId = 0x10000055u;
-        private const uint CombatHeightHighId = 0x10000057u;
-        private const uint CombatHeightMediumId = 0x10000058u;
-        private const uint CombatHeightLowId = 0x10000059u;
-
-        // Retail Power Bar (<PBAR> 0x10000613).
-        private const uint PowerBarRootId = 0x10000613u;
-        private const uint PowerBarMeterId = 0x10000034u;
-        private const uint PowerBarTextId = 0x10000035u;
-        private const uint PowerBarRecklessnessId = 0x100005EEu;
-        private const uint PowerBarStateJump = 0x10000042u;
-        private const uint PowerBarStateAdvMelee = 0x10000043u;
-        private const uint PowerBarStateAdvOther = 0x10000044u;
 
         // Retail Spellbook (0x100002AC), SpellComponent (0x10000464), and SpellcastingPanel (0x10000061 -> 0x100000A2) ElementIds.
         private const uint SpellbookListId = 0x10000295u;
@@ -657,33 +634,10 @@ namespace Mag_ACClient.UI
         private bool statRaiseIsTen;
         private double awaitingStatRaiseElapsed;
 
-        private UiElement stancePeaceEl;
-        private UiElement stanceMeleeEl;
-        private UiElement stanceMissileEl;
-        private UiElement stanceMagicEl;
-
-        private UiElement combPanel;
-        private UiElement combatWindowPage;
         private UiElement spellcastingPage;
-        private UiElement combatDesiredPowerEl;
-        private UiElement combatActualPowerEl;
-        private UiElement combatRecklessnessEl;
-        private UiElement combatOptAutoRepeatEl;
-        private UiElement combatOptAutoTargetEl;
-        private UiElement combatOptKeepInViewEl;
-        private UiElement combatHighBtn;
-        private UiElement combatMedBtn;
-        private UiElement combatLowBtn;
         private bool draggingPowerSlider;
-        private UiElement pressedAttackButton;
-        private AttackHeight pressedAttackHeight;
         private bool draggingExaminePortrait;
         private int portraitDragLastX;
-
-        private UiElement powerBarPanel;
-        private UiElement powerBarMeterEl;
-        private UiElement powerBarTextEl;
-        private UiElement powerBarRecklessnessEl;
 
         private UiElement spellbookPanelEl;
         private UiElement spellbookListEl;
@@ -1042,8 +996,6 @@ namespace Mag_ACClient.UI
         private double lastVendorSellClickTime = -10.0;
         private uint lastVendorSellClickId;
         private uint componentKeepWcid;
-        private HudPowerBarMode activePowerBarMode;
-        private float powerBarLevel;
 
         private readonly record struct PendingItemDrag(
             HudItemDragPayload Payload,
@@ -1186,7 +1138,6 @@ namespace Mag_ACClient.UI
         public Action<string> TalkFocusSquelchToggled { get; set; }
         public HudChatTalkFocus ActiveTalkFocus { get; private set; } = HudChatTalkFocus.Say;
         public bool IsPlayerOlthoi { get; set; }
-        public int? MissileAmmoCount { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<HudItemEntry> ItemRightClicked { get; set; }
         public Action<HudItemEntry> ItemActivated { get; set; }
@@ -1224,10 +1175,7 @@ namespace Mag_ACClient.UI
         public Action TradeResetRequested { get; set; }
         public Action TradeCloseRequested { get; set; }
         public Action<HudItemDragPayload> ItemDroppedOnTrade { get; set; }
-        public Action CombatToggleRequested { get; set; }
         public uint SelectedItemWeenieClassId { get; set; }
-        public Action<AttackHeight, bool> AttackButtonChanged { get; set; }
-        public Action<float> DesiredAttackPowerChanged { get; set; }
         public Action<CharacterOption, bool> CharacterOptionChanged { get; set; }
         public Action<PropertyAttribute, uint> RaiseAttributeRequested { get; set; }
         public Action<PropertyAttribute2nd, uint> RaiseVitalRequested { get; set; }
@@ -1255,19 +1203,6 @@ namespace Mag_ACClient.UI
         /// </summary>
         public Action<int, int> MapPressed { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
-        public CombatMode CurrentCombatMode
-        {
-            get => Keyboard.CombatMode;
-            set => Keyboard.CombatMode = value;
-        }
-        public bool AdvancedCombatUi { get; set; }
-        public bool RecklessnessTrained { get; set; }
-        public bool AutoRepeatAttackOption { get; set; } = true;
-        public bool AutoTargetOption { get; set; } = true;
-        public bool KeepTargetInViewOption { get; set; }
-        public AttackHeight SelectedAttackHeight { get; set; } = AttackHeight.Medium;
-        public float DesiredAttackPower { get; set; } = 0.5f;
-        public HudPowerBarMode ActivePowerBarMode => activePowerBarMode;
         public ChatManager Chat { get; } = new ChatManager();
         public IReadOnlyList<(string Text, UiColor Color)> ChatLines => Chat.Tabs[0].Lines.ConvertAll(entry => (entry.Text, entry.Color));
         public string ChatInputText => Chat.InputText;
