@@ -183,9 +183,13 @@ namespace Mag_ACClient.UI
             if (taboo == null)
                 return text;
 
-            foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                if (taboo.ContainsBadWord(word))
+            // quotes stay outside the word, unlike retail, which censors them with it
+            foreach (var token in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var word = token.Trim('"');
+                if (word.Length > 0 && taboo.ContainsBadWord(word))
                     text = text.Replace(word, "****", StringComparison.Ordinal);
+            }
             return text;
         }
 
@@ -764,7 +768,7 @@ namespace Mag_ACClient.UI
         private const uint ChatUnreadArrowId = 0x1000048Cu;
         private static readonly uint[] ChatLampButtonIds = { 0x10000522u, 0x10000523u, 0x10000524u, 0x10000525u };
         private static readonly uint[] FloatingChatRootIds = { 0x10000505u, 0x1000050Eu, 0x1000050Fu, 0x10000510u };
-        private const uint FloatingChatCloseBtnId = 0x100004EAu;
+        private const uint FloatingChatCloseBtnId = 0x1000052Au;
         private const uint FloatingChatTitleId = 0x100004D9u;
 
         public const uint LargeFontId = 0x4000000Cu;

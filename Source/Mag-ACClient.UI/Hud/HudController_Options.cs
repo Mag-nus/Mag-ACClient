@@ -455,11 +455,7 @@ namespace Mag_ACClient.UI
                 keyboardTabBtns[i] = tabEl;
                 keyboardTabPages[i] = pageEl;
                 if (tabEl != null)
-                {
                     tabEl.Clicked = _ => SelectKeyboardCategory(catIdx);
-                    if (tabId == 0x1000020Eu)
-                        tabEl.FontId = SmallFontId;
-                }
                 if (pageEl != null)
                 {
                     var listEl = pageEl.FindById(KeyboardListId);

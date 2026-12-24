@@ -125,6 +125,7 @@ namespace Mag_ACClient.UI.Tests
             taboo.TabooTableEntries.Add(1, entry);
 
             Assert.AreEqual("You say, \"oh **** it, ****\"", HudController.CensorWords("You say, \"oh Drats it, Drats\"", taboo));
+            Assert.AreEqual("You say, \"**** happens\" \"", HudController.CensorWords("You say, \"Drats happens\" \"", taboo));
         }
 
         [TestMethod]
