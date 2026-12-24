@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -488,5 +489,109 @@ namespace Mag_ACClient.UI
                 }
             }
         }
+
+        public const uint ExamineCreatureViewportElementId = 0x10000148u;
+
+        // Retail Examine (0x2100006B), Book (0x10000182), Vendor (0x10000062), and SecureTrade (0x1000005F / 0x2100000D) ElementIds.
+        private const uint ExamineRootId = 0x100005F2u;
+
+        private const uint ExamineTitleId = 0x1000012Du;
+        private const uint ExamineCloseBtnId = 0x100005F3u;
+        private const uint ExamineItemPageId = 0x1000012Eu;
+        private const uint ExamineCreaturePageId = 0x10000140u;
+        private const uint ExamineSpellPageId = 0x10000153u;
+        private const uint ExamineIconId = 0x1000013Au;
+        private const uint ExamineBodyTextId = 0x1000013Cu;
+        private const uint ExamineInscriptionBoxId = 0x1000013Eu;
+        private const uint ExamineSignatureId = 0x1000013Fu;
+        private const uint ExamineInscriptionPlaceholderState = 0x10000050u;
+        private const uint ExamineCreatureStatsListId = 0x10000149u;
+        private const uint ExamineCreatureLevelId = 0x1000014Cu;
+        private const uint ExamineCreatureSubpanelId = 0x1000014Du;
+        private const uint ExamineCreatureSpeciesId = 0x1000014Eu;
+        private const uint ExamineCharSubpanelId = 0x1000014Fu;
+        private const uint ExamineCharHeritageId = 0x10000150u;
+        private const uint ExamineCharProfessionId = 0x10000151u;
+        private const uint ExamineCharPkId = 0x10000152u;
+        private const uint ExamineCharAllegianceId = 0x1000053Au;
+        private const uint ExamineCreatureExtraListId = 0x10000335u;
+        private const uint ExamineSpellSchoolId = 0x1000015Eu;
+        private const uint ExamineSpellIconId = 0x1000015Fu;
+        private const uint ExamineSpellManaId = 0x10000160u;
+        private const uint ExamineSpellDurationId = 0x10000161u;
+        private const uint ExamineSpellRangeId = 0x10000162u;
+        private const uint ExamineSpellTextId = 0x10000163u;
+        private const uint ExamineSpellFormulaListId = 0x1000032Du;
+        private const uint ExamineScrollGutterId = 0x100005F8u;
+
+        private const uint BookTitleId = 0x1000010Fu;
+        private const uint BookTextId = 0x10000111u;
+        private const uint BookPrevBtnId = 0x10000114u;
+        private const uint BookNextBtnId = 0x10000115u;
+        private const uint BookPageMenuId = 0x10000470u;
+        private const uint BookAuthorId = 0x10000473u;
+        private const uint BookPageNumberId = 0x1000047Bu;
+
+        private bool draggingExaminePortrait;
+
+        private UiElement bookTitleEl;
+        private UiElement bookTextEl;
+        private UiElement bookPrevBtn;
+        private UiElement bookNextBtn;
+        private UiElement bookPageMenuEl;
+        private UiElement bookPageNumEl;
+        private UiElement bookAuthorEl;
+
+        private UiElement examinePanel;
+        private UiElement examineTitleEl;
+        private UiElement examineItemPage;
+        private UiElement examineCreaturePage;
+        private UiElement examineSpellPage;
+        private UiElement examineIconEl;
+        private UiElement examineBodyEl;
+        private UiElement examineInscriptionEl;
+        private UiElement examineSignatureEl;
+        private UiElement examineCreatureLevelEl;
+        private UiElement examineCreatureViewportEl;
+        private UiElement examineCreatureStatsEl;
+        private UiElement examineCreatureExtraEl;
+        private UiElement examineCreatureSubpanelEl;
+        private UiElement examineCreatureSpeciesEl;
+        private UiElement examineCharSubpanelEl;
+        private UiElement examineCharHeritageEl;
+        private UiElement examineCharProfessionEl;
+        private UiElement examineCharPkEl;
+        private UiElement examineCharAllegianceEl;
+        private UiElement examineSpellSchoolEl;
+        private UiElement examineSpellIconEl;
+        private UiElement examineSpellManaEl;
+        private UiElement examineSpellDurationEl;
+        private UiElement examineSpellRangeEl;
+        private UiElement examineSpellTextEl;
+        private UiElement examineSpellFormulaEl;
+        private int spellFormulaListX;
+        private int spellFormulaIconWidth;
+        private readonly ScrollState examineScroll = new ScrollState(isText: true);
+        private AppraisalData lastExamineData;
+        private string inscriptionEditText = string.Empty;
+
+        public bool ShowExaminePanel { get; set; }
+
+        public AppraisalData CurrentExamine { get; set; }
+        public ItemIconSpec CurrentExamineIcon { get; set; }
+
+        public BookState Book { get; } = new BookState();
+
+        public Action<uint> ActionTargetExamineSelected { get; set; }
+        public Action<uint, string> InscriptionSubmitted { get; set; }
+        public Action<uint> BookDataRequested { get; set; }
+        public Action<uint, int> BookPageRequested { get; set; }
+        public Action<uint> BookPageAddRequested { get; set; }
+        public Action<uint, int> BookPageDeleteRequested { get; set; }
+        public Action<uint, int, string> BookPageModifyRequested { get; set; }
+
+        public bool IsExamineCreatureViewportActive => ShowExaminePanel && CurrentExamine != null && CurrentExamine.EffectiveKind == AppraisalKind.Creature && examineCreatureViewportEl != null && examineCreatureViewportEl.Visible && examineCreatureViewportEl.Bounds.Width > 0;
+        public UiRect ExamineCreatureViewportRect => IsExamineCreatureViewportActive ? examineCreatureViewportEl.Bounds : default;
+        public float ExamineCurrentHeading { get; set; } = PaperdollHeadingDegrees;
     }
 }
