@@ -92,13 +92,16 @@ namespace Mag_ACClient.UI
         public bool ShowNoseAndMouth => !IsGearKnight && !IsOlthoi;
         public bool ShowEyesArrows => !IsGearKnight && !IsOlthoi;
 
+        private static string Label(string id, string fallback) =>
+            UiElement.ResolveStringTableText(0x23000001, CharGenController.ComputeRetailStringHash(id), fallback).TrimEnd('\r', '\n');
+
         public bool SupportsOption1 => HeritageGroup == 9u || HeritageGroup == 11u || HeritageGroup == 5u || HeritageGroup == 10u;
 
         public string Option1Label => HeritageGroup switch
         {
-            9u => "Earthbound",
-            11u => "Suppress Flame",
-            5u or 10u => "Suppress Crown",
+            9u => Label("ID_Barber_Empyrean_Earthbound", "Suppress Levitation"),
+            11u => Label("ID_Barber_Undead_NoFlame", "Suppress Flames"),
+            5u or 10u => Label("ID_Barber_Shadow_NoCrown", "Suppress Crown"),
             _ => string.Empty
         };
 

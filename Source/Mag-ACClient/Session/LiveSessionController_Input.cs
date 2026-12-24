@@ -205,7 +205,7 @@ namespace Mag_ACClient
 
             lastHoveredWorldObjectId = pickedId;
             hud.WorldHoverTooltip = hud.ShowTooltips && client.Character.HasOption(CharacterOption.Display3dTooltips)
-                ? (known.StackSize > 1 ? $"{known.StackSize} {known.Name}" : known.Name)
+                ? known.AppropriateName
                 : null;
         }
 
@@ -363,7 +363,12 @@ namespace Mag_ACClient
                 || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
                 || (known.Weenie.PetOwnerId ?? 0) != 0
                 || IsValidCombatTarget(objectId);
-            hud.TargetHasHealthBar = isHealthTarget;
+            // retail: gmToolbarUI hides the health meter on a new selection until the server answers the query
+            if (targetChanged || !isHealthTarget)
+            {
+                hud.TargetHasHealthBar = false;
+                hud.TargetHealthFraction = 0f;
+            }
             if (isHealthTarget)
             {
                 hud.TargetItemManaFraction = null;
@@ -375,7 +380,6 @@ namespace Mag_ACClient
             }
             else
             {
-                hud.TargetHealthFraction = 0f;
                 if (known.StackSize <= 1 && IsObjectOwnedByPlayer(objectId) && lastQueriedManaTargetId != objectId)
                 {
                     lastQueriedManaTargetId = objectId;

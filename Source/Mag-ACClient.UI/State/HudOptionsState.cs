@@ -630,19 +630,6 @@ namespace Mag_ACClient.UI
             AwaitingSlot = -1;
         }
 
-        public void ClearEntry(HudKeyBindingEntry entry)
-        {
-            if (entry == null)
-                return;
-            for (var s = 0; s < 3; s++)
-                entry.Binds[s] = string.Empty;
-            if (ReferenceEquals(AwaitingEntry, entry))
-            {
-                AwaitingEntry = null;
-                AwaitingSlot = -1;
-            }
-        }
-
         public List<(HudKeyBindingEntry Entry, int Slot)> FindConflicts(string keyName, HudKeyBindingEntry excludeEntry, int excludeSlot)
         {
             var result = new List<(HudKeyBindingEntry, int)>();

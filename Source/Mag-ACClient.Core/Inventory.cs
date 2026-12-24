@@ -341,8 +341,28 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Wears or wields an item the character carries, as a use of it or a drop on a slot of the paper doll does: what is in the way is
-        /// put in the pack first, one request at a time, where the retail client does that, and refused where it does that.
+        /// Whether an item can be put on over what the character wears. retail: CPlayerSystem::AutoWearIsLegal
+        /// </summary>
+        public bool IsWearLegal(uint itemId)
+        {
+            if (!objects.TryGet(itemId, out var item))
+                return false;
+
+            var valid = item.Weenie.ValidLocations ?? EquipMask.None;
+            return (valid & WornInLayers) != 0 && LayerInTheWay(objects.GetWielded(session.CharacterId), item, valid) == null;
+        }
+
+        // Nothing goes over the same layer of the same part of the body.
+        private static KnownObject LayerInTheWay(List<KnownObject> wielded, KnownObject item, EquipMask valid)
+        {
+            return wielded.Find(worn => worn.Id != item.Id && (worn.WieldLocation & WornInLayers) != 0
+                && (((worn.Weenie.Priority ?? 0) & (item.Weenie.Priority ?? 0)) != 0 || (worn.WieldLocation & valid & EquipMask.Cloak) != 0));
+        }
+
+        /// <summary>
+        /// Wears or wields an item, as a use of one the character carries or a drop on the paper doll does.
+        /// What is in the way is put in the pack first, one request at a time, where the retail client does that, and refused where it does that.
+        /// One lying in the world or in a chest is picked up into its place.
         /// retail: CPlayerSystem::AutoWear, CPlayerSystem::AutoWield, CPlayerSystem::AutoSort
         /// </summary>
         /// <param name="targetSlot">The slot dropped on, or null for a use.</param>
@@ -357,8 +377,12 @@ namespace Mag_ACClient.Core
 
             for (var round = 0; ; round++)
             {
-                if (!objects.TryGet(itemId, out var item) || !IsCarried(item, playerId))
-                    return EquipResult.Declined("The character doesn't carry that.");
+                if (!objects.TryGet(itemId, out var item))
+                    return EquipResult.Declined("There is no such item.");
+
+                // What isn't carried is picked up, and is checked before anything is moved out of its way.
+                if (!IsCarried(item, playerId) && WhyNotPlaced(itemId, playerId) is { } refusal)
+                    return EquipResult.Declined(refusal);
 
                 var valid = item.Weenie.ValidLocations ?? EquipMask.None;
                 if (valid == EquipMask.None)
@@ -378,10 +402,8 @@ namespace Mag_ACClient.Core
 
                 if ((valid & WornInLayers) != 0)
                 {
-                    // Nothing goes over the same layer of the same part of the body. Armor dropped on the doll takes the place of what is
-                    // there; anything else is refused.
-                    blocker = wielded.Find(worn => (worn.WieldLocation & WornInLayers) != 0
-                        && (((worn.Weenie.Priority ?? 0) & (item.Weenie.Priority ?? 0)) != 0 || (worn.WieldLocation & valid & EquipMask.Cloak) != 0));
+                    // Armor dropped on the doll takes the place of what is there; anything else is refused.
+                    blocker = LayerInTheWay(wielded, item, valid);
                     if (blocker != null && !(targetSlot.HasValue && (targetSlot.Value & ArmorSlots) != 0))
                         return EquipResult.Declined($"You must remove your {blocker.Name} to wear that");
 

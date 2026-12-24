@@ -179,7 +179,7 @@ namespace Mag_ACClient.UI
                 {
                     var row = HudOptionsState.ChatOptionRows[rowIndex];
                     if (row.IsSlider)
-                        return UiElement.ResolveStringTableText(0x23000003, row.ChannelBit == 0 ? 0x0E688803u : 0x053DD8C3u);
+                        return UiElement.ResolveStringTableText(0x2300000D, row.ChannelBit == 0 ? 0x0E688803u : 0x053DD8C3u);
 
                     return OptionText(row.Token + "_Desc", null);
                 }
@@ -1146,19 +1146,19 @@ namespace Mag_ACClient.UI
             SyncScroll(scroll, keyboardListScrolls[catIndex], totalRows * RowH, RowH, el.Bounds.Height);
 
             var y = el.Bounds.Y - scroll.Offset % RowH;
-            const int BindColW = 92;
-            const int ClearGap = 4;
-            const int ClearW = 44;
-            var startX = el.Bounds.X + Math.Max(0, el.Bounds.Width - (BindColW * 3 + ClearGap + ClearW));
-            var labelW = Math.Max(80, startX - el.Bounds.X - 8);
+            // the row template's three buttons, under the page's column headers
+            const int BindColX = 270;
+            const int BindColW = 100;
+            var startX = el.Bounds.X + BindColX;
+            var labelW = BindColX - 8;
             var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
-            void DrawKeycapButton(UiRect rect, UiColor tint, string label, int maxCapW, int padX)
+            void DrawKeycapButton(UiRect rect, UiColor tint, string label)
             {
-                var capW = Math.Min(maxCapW, rect.Width / 2);
-                var midW = Math.Max(0, rect.Width - capW * 2);
+                const int capW = 32;
+                const int padX = 4;
+                var midW = rect.Width - capW * 2;
                 list.AddImage(0x06004C96u, new UiRect(rect.X, rect.Y, capW, 32), fullUv, tint, listClip);
-                if (midW > 0)
-                    list.AddImage(0x06004C99u, new UiRect(rect.X + capW, rect.Y, midW, 32), fullUv, tint, listClip);
+                list.AddImage(0x06004C99u, new UiRect(rect.X + capW, rect.Y, midW, 32), fullUv, tint, listClip);
                 list.AddImage(0x06004C9Cu, new UiRect(rect.Right - capW, rect.Y, capW, 32), fullUv, tint, listClip);
                 if (!string.IsNullOrEmpty(label))
                 {
@@ -1178,23 +1178,18 @@ namespace Mag_ACClient.UI
                     continue;
                 }
 
-                var labelY = y + Math.Max(0, (RowH - font.LineHeight) / 2);
+                var labelY = y + Math.Max(0, (32 - font.LineHeight) / 2);
                 font.EmitText(list, entry.Label, el.Bounds.X + 4, labelY, labelW, UiColor.White, UiColor.Black, listClip, oneLine: true);
                 for (var s = 0; s < 3; s++)
                 {
-                    var cellRect = new UiRect(startX + s * BindColW, y + 4, BindColW, 32);
+                    var cellRect = new UiRect(startX + s * BindColW, y, BindColW, 32);
                     var awaiting = ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == s;
                     var tint = awaiting ? new UiColor(255, 225, 130, 255) : UiColor.White;
-                    DrawKeycapButton(cellRect, tint, entry.Binds[s], maxCapW: 32, padX: 4);
+                    DrawKeycapButton(cellRect, tint, entry.Binds[s]);
                     var clipped = cellRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleKeybindCells.Add((clipped, entry, s));
                 }
-                var clearRect = new UiRect(startX + BindColW * 3 + ClearGap, y + 4, ClearW, 32);
-                DrawKeycapButton(clearRect, UiColor.White, "Clear", maxCapW: 20, padX: 2);
-                var clippedClear = clearRect.Intersect(listClip);
-                if (!clippedClear.IsEmpty)
-                    visibleKeybindClearButtons.Add((clippedClear, entry));
                 y += RowH;
             }
         }
@@ -1250,7 +1245,6 @@ namespace Mag_ACClient.UI
         private readonly List<(UiRect Rect, UiRect SliderRect, int RowIndex)> visibleChatOptionRows = new List<(UiRect, UiRect, int)>();
         private readonly List<(UiRect Rect, UiRect ToggleRect, UiRect SliderRect, int RowIndex)> visibleConfigOptionRows = new List<(UiRect, UiRect, UiRect, int)>();
         private readonly List<(UiRect Rect, HudKeyBindingEntry Entry, int Slot)> visibleKeybindCells = new List<(UiRect, HudKeyBindingEntry, int)>();
-        private readonly List<(UiRect Rect, HudKeyBindingEntry Entry)> visibleKeybindClearButtons = new List<(UiRect, HudKeyBindingEntry)>();
 
         private UiElement optionsCharPageEl;
         private UiElement optionsCharListEl;
@@ -1334,12 +1328,6 @@ namespace Mag_ACClient.UI
                 if (rect.Contains(x, y))
                 {
                     BeginKeyCapture(entry, slot);
-                    return true;
-                }
-            foreach (var (rect, entry) in visibleKeybindClearButtons)
-                if (rect.Contains(x, y))
-                {
-                    Keyboard.ClearEntry(entry);
                     return true;
                 }
 

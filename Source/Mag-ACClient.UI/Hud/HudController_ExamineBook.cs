@@ -249,6 +249,7 @@ namespace Mag_ACClient.UI
                         : UiElement.StateNormal;
                     if (examineInscriptionEl.StateId != UiElement.StateFocused)
                         examineInscriptionEl.SetState(state);
+                    examineInscriptionScrollEl?.SyncScrollbar(examineInscriptionEl.TextScroll);
                 }
                 if (examineSignatureEl != null)
                 {
@@ -302,6 +303,8 @@ namespace Mag_ACClient.UI
             if (bookTitleEl != null)
                 bookTitleEl.Text = Book.Title;
             SyncTextField(HudTextField.Book, Book.CurrentPage == null ? string.Empty : Book.CurrentPage.Loaded ? Book.EditText : string.Empty);
+            if (bookTextEl != null)
+                bookScrollEl?.SyncScrollbar(bookTextEl.TextScroll);
             if (bookPageNumEl != null)
                 bookPageNumEl.Text = Book.Pages.Count > 0 ? $"Page {Book.CurrentPageIndex + 1}" : "Page 1";
             if (bookAuthorEl != null)
@@ -361,7 +364,7 @@ namespace Mag_ACClient.UI
                     font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, ItemAppraisalFormatter.ToneColor(line.Tone), null, clip);
                 y += h;
             }
-            examineScroll.Measure(y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
+            SyncScroll(examineScroll, examineBodyScrollEl, y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
         }
 
         private void DrawExamineCreatureStats(UiElement el, UiDrawList list, UiRect clip)
@@ -437,7 +440,7 @@ namespace Mag_ACClient.UI
                     font.EmitText(list, part, el.Bounds.X + 4, y, maxW, UiColor.White, UiColor.Black, clip);
                 y += h;
             }
-            examineScroll.Measure(y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
+            SyncScroll(examineScroll, examineSpellScrollEl, y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
         }
 
         // retail: SpellExamineUI::ExamineSpell, a row of component icons centred on where the dat puts the one-icon list.
@@ -503,6 +506,9 @@ namespace Mag_ACClient.UI
         private const uint ExamineSpellPageId = 0x10000153u;
         private const uint ExamineIconId = 0x1000013Au;
         private const uint ExamineBodyTextId = 0x1000013Cu;
+        private const uint ExamineBodyScrollId = 0x1000013Du;
+        private const uint ExamineInscriptionScrollId = 0x1000046Eu;
+        private const uint ExamineSpellScrollId = 0x10000164u;
         private const uint ExamineInscriptionBoxId = 0x1000013Eu;
         private const uint ExamineSignatureId = 0x1000013Fu;
         private const uint ExamineInscriptionPlaceholderState = 0x10000050u;
@@ -527,6 +533,7 @@ namespace Mag_ACClient.UI
 
         private const uint BookTitleId = 0x1000010Fu;
         private const uint BookTextId = 0x10000111u;
+        private const uint BookScrollId = 0x1000048Au;
         private const uint BookPrevBtnId = 0x10000114u;
         private const uint BookNextBtnId = 0x10000115u;
         private const uint BookPageMenuId = 0x10000470u;
@@ -573,6 +580,10 @@ namespace Mag_ACClient.UI
         private int spellFormulaListX;
         private int spellFormulaIconWidth;
         private readonly ScrollState examineScroll = new ScrollState(isText: true);
+        private UiElement examineBodyScrollEl;
+        private UiElement examineInscriptionScrollEl;
+        private UiElement examineSpellScrollEl;
+        private UiElement bookScrollEl;
         private AppraisalData lastExamineData;
         private string inscriptionEditText = string.Empty;
 
@@ -609,7 +620,8 @@ namespace Mag_ACClient.UI
             if (bookTextEl != null)
             {
                 bookTextEl.ClipChildren = true;
-                BindScroll(bookTextEl, null, bookTextEl.TextScroll);
+                bookScrollEl = bookPage.FindById(BookScrollId);
+                BindScroll(bookTextEl, bookScrollEl, bookTextEl.TextScroll);
             }
             if (bookPrevBtn != null)
                 bookPrevBtn.Clicked = _ => TurnBookPage(-1);
@@ -656,10 +668,12 @@ namespace Mag_ACClient.UI
                 {
                     examineBodyEl.ClipChildren = true;
                     examineBodyEl.PostCustomDraw = DrawExamineBody;
-                    BindScroll(examineBodyEl, null, examineScroll);
+                    examineBodyScrollEl = examine.FindById(ExamineBodyScrollId);
+                    BindScroll(examineBodyEl, examineBodyScrollEl, examineScroll);
                 }
                 examineInscriptionEl = examine.FindById(ExamineInscriptionBoxId);
-                BindScroll(examineInscriptionEl, null, examineInscriptionEl?.TextScroll);
+                examineInscriptionScrollEl = examine.FindById(ExamineInscriptionScrollId);
+                BindScroll(examineInscriptionEl, examineInscriptionScrollEl, examineInscriptionEl?.TextScroll);
                 examineSignatureEl = examine.FindById(ExamineSignatureId);
 
                 if (examineCreaturePage != null)
@@ -702,7 +716,8 @@ namespace Mag_ACClient.UI
                     {
                         examineSpellTextEl.ClipChildren = true;
                         examineSpellTextEl.CustomDraw = DrawExamineSpellText;
-                        BindScroll(examineSpellTextEl, null, examineScroll);
+                        examineSpellScrollEl = examineSpellPage.FindById(ExamineSpellScrollId);
+                        BindScroll(examineSpellTextEl, examineSpellScrollEl, examineScroll);
                     }
                     examineSpellFormulaEl = examineSpellPage.FindById(ExamineSpellFormulaListId);
                     if (examineSpellFormulaEl != null)

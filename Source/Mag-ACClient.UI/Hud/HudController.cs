@@ -647,7 +647,6 @@ namespace Mag_ACClient.UI
             visibleChatOptionRows.Clear();
             visibleConfigOptionRows.Clear();
             visibleKeybindCells.Clear();
-            visibleKeybindClearButtons.Clear();
             visibleVendorStockSlots.Clear();
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();

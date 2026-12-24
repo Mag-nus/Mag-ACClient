@@ -228,7 +228,10 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventUpdateHealth hp) && hud != null)
                                 {
                                     if (hp.ObjectId == selectedTargetId)
+                                    {
+                                        hud.TargetHasHealthBar = true;
                                         hud.TargetHealthFraction = hp.Health;
+                                    }
                                 }
                                 break;
                             case GameEventType.QueryItemManaResponse:
@@ -343,7 +346,10 @@ namespace Mag_ACClient
                                 houseTransactionPending = true;
                                 break;
                             case GameEventType.ViewContents:
-                                if (msg.TryReadEvent(out GameEventViewContents viewed) && !IsObjectOwnedByPlayer(viewed.ContainerId))
+                                // A pack new to the character can be listed before it is created, so an unknown container is not one to open.
+                                // retail: ClientUISystem::OnViewContents opens only the container it asked for.
+                                if (msg.TryReadEvent(out GameEventViewContents viewed) && !IsObjectOwnedByPlayer(viewed.ContainerId)
+                                    && (groundContainerPacks.Contains(viewed.ContainerId) || client.Objects.TryGet(viewed.ContainerId, out _)))
                                 {
                                     // The packs' lists follow the container's, before the packs themselves are created.
                                     if (openGroundContainerId == 0 || !groundContainerPacks.Contains(viewed.ContainerId))

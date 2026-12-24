@@ -53,7 +53,7 @@ namespace Mag_ACClient.UI
                 // retail: ChatRoomTracker::GetChatFormat
                 case ChatKind.Room:
                     var label = FormatChatRoomLabel(roomType);
-                    return (named ? $"[{label}] {name} says, \"{text}\"" : $"[{label}] {text}", ChatRoomType(roomType));
+                    return (named ? $"[{label}] {FormatNameLink(0, name)} says, \"{text}\"" : $"[{label}] {text}", ChatRoomType(roomType));
 
                 case ChatKind.Transient:
                     return (text, (ChatMessageType)ChatManager.TransientNoticeChannel);

@@ -690,12 +690,12 @@ namespace Mag_ACClient.UI
         private const uint VassalRowOfflineId = 0x100004AAu;
 
         private const uint FriendRowNameId = 0x1000051Au;
-        private const uint FriendOnlineState = 0x10000014u;
-        private const uint FriendOfflineState = 0x10000015u;
+        private const uint FriendOnlineState = 0x10000054u;
+        private const uint FriendOfflineState = 0x10000055u;
 
         private const uint SquelchRowNameId = 0x10000542u;
-        private const uint SquelchCharacterState = 0x10000016u;
-        private const uint SquelchAccountState = 0x10000017u;
+        private const uint SquelchCharacterState = 0x10000056u;
+        private const uint SquelchAccountState = 0x10000057u;
 
         private UiElement socialAllegiancePageEl;
         private UiElement socialFellowshipPageEl;

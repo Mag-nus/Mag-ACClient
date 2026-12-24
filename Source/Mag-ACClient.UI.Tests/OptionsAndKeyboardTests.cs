@@ -619,12 +619,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(hud.HasActiveConfirmation);
             Assert.AreEqual("F9", moveForward.Binds[2]);
             Assert.AreEqual(string.Empty, toggleSkills.Binds[0]);
-
-            // ClearEntry erases all 3 slots of the action.
-            hud.Keyboard.ClearEntry(moveForward);
-            Assert.AreEqual(string.Empty, moveForward.Binds[0]);
-            Assert.AreEqual(string.Empty, moveForward.Binds[1]);
-            Assert.AreEqual(string.Empty, moveForward.Binds[2]);
         }
 
         [TestMethod]

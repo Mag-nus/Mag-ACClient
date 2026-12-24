@@ -47,12 +47,15 @@ namespace Mag_ACClient.UI
 
             if (listEl.Children.Count > 0)
             {
-                for (var i = 0; i < listEl.Children.Count && i < items.Count; i++)
-                    if (listEl.Children[i].Visible && listEl.Children[i].Bounds.Contains(x, y))
+                for (var i = 0; i < listEl.Children.Count; i++)
+                {
+                    var itemIdx = listEl.ItemListFirstIndex + i;
+                    if (itemIdx < items.Count && listEl.Children[i].Visible && listEl.Children[i].Bounds.Contains(x, y))
                     {
-                        hit = items[i];
+                        hit = items[itemIdx];
                         return true;
                     }
+                }
                 return false;
             }
 
@@ -192,9 +195,11 @@ namespace Mag_ACClient.UI
             tradePartnerListEl = trade.FindById(TradePartnerListId);
             if (tradePartnerListEl != null && tradePartnerListEl.Children.Count == 0)
                 tradePartnerListEl.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.PartnerItems, el, list, clip);
+            BindScroll(tradePartnerListEl, trade.FindById(TradePartnerScrollId), tradePartnerScroll);
             tradeSelfListEl = trade.FindById(TradeSelfListId);
             if (tradeSelfListEl != null && tradeSelfListEl.Children.Count == 0)
                 tradeSelfListEl.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.SelfItems, el, list, clip);
+            BindScroll(tradeSelfListEl, trade.FindById(TradeSelfScrollId), tradeSelfScroll);
 
             var acceptBtn = trade.FindById(TradeAcceptButtonId);
             if (acceptBtn != null)
@@ -459,7 +464,11 @@ namespace Mag_ACClient.UI
 
             tradePanel.Visible = Trade.Visible;
             if (!Trade.Visible)
+            {
+                tradePartnerScroll.Offset = 0;
+                tradeSelfScroll.Offset = 0;
                 return;
+            }
 
             var partnerName = tradePanel.FindById(TradePartnerNameId);
             if (partnerName != null)
@@ -475,8 +484,8 @@ namespace Mag_ACClient.UI
                 acceptBtn.SetState(Trade.TradeButtonState);
             tradePanel.FindById(TradePartnerIndicatorId)?.SetState(Trade.PartnerIndicatorState);
 
-            PopulateTradeSlots(tradePartnerListEl, Trade.PartnerItems, isSelfList: false);
-            PopulateTradeSlots(tradeSelfListEl, Trade.SelfItems, isSelfList: true);
+            PopulateTradeSlots(tradePartnerListEl, tradePanel.FindById(TradePartnerScrollId), tradePartnerScroll, Trade.PartnerItems, isSelfList: false);
+            PopulateTradeSlots(tradeSelfListEl, tradePanel.FindById(TradeSelfScrollId), tradeSelfScroll, Trade.SelfItems, isSelfList: true);
         }
 
         private bool IsDraggedItemAcceptableForVendorSell(HudItemDragPayload drag)
@@ -493,10 +502,13 @@ namespace Mag_ACClient.UI
             return !Trade.SelfItems.Exists(t => t.ObjectId == drag.Item.ObjectId);
         }
 
-        private void PopulateTradeSlots(UiElement listEl, List<HudItemEntry> items, bool isSelfList)
+        private void PopulateTradeSlots(UiElement listEl, UiElement scrollEl, ScrollState scroll, List<HudItemEntry> items, bool isSelfList)
         {
             if (listEl == null || listEl.Children.Count == 0)
                 return;
+
+            listEl.ScrollItemListSlots(scroll, items.Count);
+            scrollEl?.SyncScrollbar(scroll);
 
             var draggingOverSelf = isSelfList && activeItemDrag.HasValue && listEl.Visible && listEl.Bounds.Contains(lastMouseX, lastMouseY);
             var dragState = draggingOverSelf
@@ -507,9 +519,10 @@ namespace Mag_ACClient.UI
             {
                 var slot = listEl.Children[s];
                 var hoverSlot = draggingOverSelf && slot.Visible && slot.Bounds.Contains(lastMouseX, lastMouseY);
-                if (s < items.Count)
+                var itemIdx = listEl.ItemListFirstIndex + s;
+                if (itemIdx < items.Count)
                 {
-                    var item = items[s];
+                    var item = items[itemIdx];
                     UiElement.SetItemSlotContent(
                         slot,
                         ResolveIcon(item.Icon),
@@ -829,9 +842,11 @@ namespace Mag_ACClient.UI
         private const uint TradePartnerIndicatorId = 0x1000007Fu;
         private const uint TradePartnerTotalId = 0x10000080u;
         private const uint TradePartnerListId = 0x10000081u;
+        private const uint TradePartnerScrollId = 0x10000082u;
         private const uint TradeAcceptButtonId = 0x10000086u;
         private const uint TradeSelfTotalId = 0x10000087u;
         private const uint TradeSelfListId = 0x10000088u;
+        private const uint TradeSelfScrollId = 0x10000089u;
         private const uint TradeClearAllId = 0x1000008Au;
         private const uint TradeCloseId = 0x1000008Bu;
 
@@ -876,6 +891,8 @@ namespace Mag_ACClient.UI
         private uint lastVendorId;
         private UiElement tradePartnerListEl;
         private UiElement tradeSelfListEl;
+        private readonly ScrollState tradePartnerScroll = new ScrollState();
+        private readonly ScrollState tradeSelfScroll = new ScrollState();
 
         private UiElement tradePanel;
 

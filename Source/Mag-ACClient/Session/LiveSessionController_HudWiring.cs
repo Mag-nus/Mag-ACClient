@@ -84,7 +84,7 @@ namespace Mag_ACClient
                         selectedTargetId = item.ObjectId;
                         if (hud != null)
                         {
-                            hud.TargetName = item.Name;
+                            hud.TargetName = item.StackCount > 1 ? $"{item.StackCount} {item.PluralName ?? item.Name}" : item.Name;
                             hud.TargetHasHealthBar = false;
                             hud.TargetHealthFraction = 0f;
                             hud.SetSelectedItemDetails(item.ObjectId, item.StackCount, item.ManaFraction);
@@ -139,6 +139,7 @@ namespace Mag_ACClient
                 ItemDroppedOnItem = OnItemDroppedOnItem,
                 ItemCooldownPhase = id => client?.ItemCooldownPhase(id) ?? 0,
                 IsWieldLegal = id => client?.Inventory.IsWieldLegal(id) ?? true,
+                IsWearLegal = id => client?.Inventory.IsWearLegal(id) ?? true,
                 ItemDroppedOnPaperdoll = OnItemDroppedOnPaperdoll,
                 ItemDroppedOnWorld = OnItemDroppedOnWorld,
                 UseTargetSelected = targetId =>
@@ -744,7 +745,7 @@ namespace Mag_ACClient
                     localForward,
                     blipColor,
                     obj.Id,
-                    obj.Weenie.Name,
+                    obj.AppropriateName,
                     wz,
                     blipShape,
                     obj.Id == selectedTargetId));

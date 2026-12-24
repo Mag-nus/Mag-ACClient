@@ -123,6 +123,11 @@ namespace Mag_ACClient.UI
         /// </summary>
         public Func<uint, bool> IsWieldLegal { get; set; }
 
+        /// <summary>
+        /// Whether an item can be put on over what the character wears.
+        /// </summary>
+        public Func<uint, bool> IsWearLegal { get; set; }
+
         public void BeginUseTargetMode(uint sourceObjectId)
         {
             pendingItemDrag = null;
@@ -238,7 +243,7 @@ namespace Mag_ACClient.UI
                 if (!alreadyWorn)
                 {
                     show = true;
-                    state = (payload.Item.ValidLocations & PaperdollBodyWearMask) != 0
+                    state = (payload.Item.ValidLocations & PaperdollBodyWearMask) != 0 && IsWearLegal?.Invoke(payload.Item.ObjectId) != false
                         ? PaperdollDragLegalState
                         : PaperdollDragIllegalState;
                 }
