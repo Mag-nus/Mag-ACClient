@@ -211,11 +211,12 @@ end
 - **`go_to` and `follow` take the character to the object** with the keys a player would hold: forward, and left or right to keep the object ahead. While nothing is in between, it goes straight. Otherwise it stands, looks for a way around, and goes by the places of that way.
   - The object is a table that a function returned, or an ID: something with a place of its own in the world, not something carried.
   - `options` may have `within`: how near to come, in meters, measured as an object's `distance` is. 2 for `go_to` and 3 for `follow` if not given. Two that touch are as near as they get, whatever it says.
+  - That near, the character is there only when nothing but creatures is between the two. With a wall or a floor between, it goes on until it has the object in a free line.
   - The character lets go of the key at that distance and comes to a stand within a meter of there.
   - `go_to` may also have `timeout`: the seconds the way may take, 60 if not given.
   - `options` may have `path`: how a way around is looked for.
     - `"walk"`, if not given: every step of a way is tried as the character's body would take it, through the physics that moves it.
-    - `"sweep"`: every step is tried by sweeping the body in a straight line over the ground. It is quicker and is not how the body moves, so the walk then checks the way found, and looks for one itself when it can't follow it.
+    - `"sweep"`: every step is tried by sweeping the body in a straight line over the ground. It is quicker and is not how the body moves, so the walk then checks the way found, and looks for one itself when it can't follow it or the sweep found none. Indoors the sweep gets up no ramp, so there the walk does the looking.
     - `"straight"`: no way is looked for. The character goes straight at the object, and what is in the way holds it up.
   - Whether it runs or walks is `movement.run`'s to say.
 - **`go_to` returns `false` and why** when it doesn't get there:
@@ -229,8 +230,8 @@ end
   - The ground is gone over in squares of a meter, as far as some 65 m to every side on open ground. A search that finds nothing takes 3 s.
   - A character that is held up for 1.5 s on its way stands and looks again.
   - When `follow` finds no way, the character stands and looks again after 5 s, then 10 s, and so on up to a minute, for as long as the object stays where it is.
-  - Indoors is untried: the tests are on the land and around its buildings.
-- **`follow` goes after the object whenever it is a meter further off than `within`,** and stands while it is near. It ends when the character is told anything else to do with `movement.start`, `stop`, `turn_to`, `face` or `go_to`, when the object goes away, or when the server moves the character. `movement.following()` says whether it still does. Jumping and `movement.run` don't end it.
+  - Indoors it is tried in one dungeon of the dat: to somebody 5.8 m away behind a wall the character went 53 m in 17 s, up a ramp, along the floor above and down into the next room.
+- **`follow` goes after the object whenever it is a meter further off than `within`,** and stands while it is near. Once it has been there, near is enough: what comes between the two then doesn't make it go. It ends when the character is told anything else to do with `movement.start`, `stop`, `turn_to`, `face` or `go_to`, when the object goes away, or when the server moves the character. `movement.following()` says whether it still does. Jumping and `movement.run` don't end it.
 - **A movement goes on after its script has ended,** a follow as much as a `movement.start`.
 - **To go to a place that isn't an object,** a script sets a heading, starts, watches `character.position()` and stops.
 - **A character that ran straight into something** stays where it is until it steps aside or turns, even when that thing is gone. The retail client's physics does the same.
@@ -342,7 +343,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 **Not done:**
 
 - **A try of movement against a server**, and then fights further off than 4 m in the load test.
-- Going to a place that isn't an object. Ways indoors, which are untried, and through doors and portals.
+- Going to a place that isn't an object. Ways through doors and portals.
 - The functions marked "not yet" above: `give`, casting, vendors, fellowships, and the rest of trading: opening a trade, offering items, declining.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - More than one handler for an event, so that scripts loaded together can each hear `chat`.

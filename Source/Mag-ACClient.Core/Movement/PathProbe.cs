@@ -1,8 +1,11 @@
 using System;
 using System.Numerics;
 
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Physics.Common;
+
+using Sphere = ACE.Physics.Common.Sphere;
 
 namespace Mag_ACClient.Core.Movement
 {
@@ -11,6 +14,13 @@ namespace Mag_ACClient.Core.Movement
     /// </summary>
     internal abstract class PathProbe
     {
+        // The sphere that is swept to see whether something is in between: at the height of the body's upper sphere, and smaller.
+        private const float SightRadius = 0.2f;
+
+        // How far up an object the sweep is aimed, as a part of its height, and how far up at least: on the ground the sphere would touch it.
+        private const float SightHeight = 0.75f;
+        private const float LowestSight = 0.5f;
+
         protected PathProbe(PhysicsObj body)
         {
             Body = body;
@@ -31,6 +41,53 @@ namespace Mag_ACClient.Core.Movement
         /// <param name="reached">Where the body is after it, or how far it got. It may be the variable that holds the start.</param>
         /// <returns>Whether the body gets there.</returns>
         public abstract bool TryWalk(in Footing start, Vector2 offset, out Footing reached);
+
+        /// <summary>
+        /// Whether nothing but creatures is between the body, if it stood at a place, and an object: no wall, no floor and no other thing.
+        /// A small sphere is swept from the body's upper part to the object's near side, the way the library sweeps one for a camera
+        /// (<see cref="ObjectInfoState.IsViewer"/>): it goes through creatures, and whatever else it meets stops it.
+        /// </summary>
+        /// <param name="cell">The cell that the place is in.</param>
+        public bool Sees(in WorldPosition from, ObjCell cell, PhysicsObj target)
+        {
+            if (cell == null)
+                return false;
+
+            var spheres = Body.PartArray.GetSphere();
+            if (spheres.Length == 0)
+                return true;
+
+            var sight = new Sphere(spheres[spheres.Length - 1].Center, SightRadius);
+            var aim = Math.Max(target.GetHeight() * SightHeight, LowestSight);
+
+            // It ends at the object's near side, because an object may stand against a wall, or in one.
+            var line = from.GetOffset(target.Position) + new Vector3(0, 0, aim - sight.Center.Z * Body.Scale);
+            var length = line.Length();
+            var shorter = length - target.GetRadius() - SightRadius * Body.Scale;
+
+            if (shorter <= 0)
+                return true;
+
+            var to = from;
+            to.Frame.Origin += line * (shorter / length);
+
+            var kept = new Kept(Body);
+            var transition = Transition.MakeTransition();
+
+            try
+            {
+                transition.InitObject(Body, ObjectInfoState.IsViewer | ObjectInfoState.PathClipped);
+                transition.InitSphere(1, sight, Body.Scale);
+                transition.InitPath(cell, from, to);
+
+                return transition.FindValidPosition() && !transition.CollisionInfo.CollisionNormalValid;
+            }
+            finally
+            {
+                Transition.Release(transition);
+                kept.PutBack();
+            }
+        }
 
         /// <summary>
         /// What a transition changes of the body it is made for, to be put back after it.

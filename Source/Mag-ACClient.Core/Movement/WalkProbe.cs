@@ -85,8 +85,8 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
-        /// One stride, as a frame makes it.
-        /// retail: CPhysicsObj::transition, CPhysicsObj::get_object_info
+        /// One stride, as a frame makes it: it starts from the ground and the slide that the stride before left the body with.
+        /// retail: CPhysicsObj::transition, CPhysicsObj::get_object_info, CPhysicsObj::SetPositionInternal
         /// </summary>
         /// <param name="touched">Whether the body ran into something on it.</param>
         /// <returns>Whether the body is on its feet after it.</returns>
@@ -111,6 +111,10 @@ namespace Mag_ACClient.Core.Movement
             {
                 transition.InitObject(Body, state);
                 transition.InitContactPlane(at.GroundCell, at.Ground, at.GroundIsWater);
+
+                if (at.IsSliding)
+                    transition.InitSlidingNormal(at.SlidingNormal);
+
                 transition.InitSphere(Body.PartArray.GetNumSphere(), Body.PartArray.GetSphere(), Body.Scale);
                 transition.InitPath(at.Cell, at.Position, to);
 
@@ -131,6 +135,8 @@ namespace Mag_ACClient.Core.Movement
                     Ground = collisions.ContactPlane,
                     GroundCell = collisions.ContactPlaneCellId,
                     GroundIsWater = collisions.ContactPlaneIsWater,
+                    IsSliding = collisions.SlidingNormalValid,
+                    SlidingNormal = collisions.SlidingNormal,
                 };
 
                 return true;

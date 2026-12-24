@@ -10,7 +10,7 @@ using Plane = System.Numerics.Plane;
 namespace Mag_ACClient.Core.Movement
 {
     /// <summary>
-    /// A place where the character stands or could stand: where it is, in which cell, and the ground under it.
+    /// A place where the character stands or could stand: where it is, in which cell, the ground under it, and the face it slides along.
     /// A step is tried from one, and what it gives is the next.
     /// </summary>
     internal struct Footing
@@ -20,6 +20,10 @@ namespace Mag_ACClient.Core.Movement
         public Plane Ground;
         public uint GroundCell;
         public bool GroundIsWater;
+
+        // The face that the body ran into with its last step, which turns the next step along it if that goes the same way.
+        public bool IsSliding;
+        public Vector3 SlidingNormal;
 
         public readonly float Height => Position.Frame.Origin.Z;
 
@@ -35,6 +39,8 @@ namespace Mag_ACClient.Core.Movement
                 Ground = body.ContactPlane,
                 GroundCell = body.ContactPlaneCellId,
                 GroundIsWater = (body.TransientState & TransientStateFlags.WaterContact) != 0,
+                IsSliding = (body.TransientState & TransientStateFlags.Sliding) != 0,
+                SlidingNormal = body.SlidingNormal,
             };
 
             return body.CurCell != null && CharacterWorld.IsOnGround(body);

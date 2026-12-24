@@ -41,6 +41,7 @@ namespace Mag_ACClient.Core.Movement
         private readonly PathProbe probe;
         private readonly Vector2 goal;
         private readonly float near;
+        private readonly Func<Footing, bool> isThere;
         private readonly float metersBefore;
         private readonly Dictionary<(int X, int Y), Node> squares = new Dictionary<(int X, int Y), Node>();
         private readonly PriorityQueue<Node, float> open = new PriorityQueue<Node, float>();
@@ -48,11 +49,16 @@ namespace Mag_ACClient.Core.Movement
         /// <param name="probe">What tries each walk.</param>
         /// <param name="start">Where the character stands.</param>
         /// <param name="goal">Where the object is.</param>
-        /// <param name="near">How near the object the way has to lead, in meters on the map.</param>
-        public PathSearch(PathProbe probe, in Footing start, in WorldPosition goal, float near)
+        /// <param name="near">How near the object the search heads for, in meters on the map.</param>
+        /// <param name="isThere">
+        /// Whether a body that stands at a place is at the object.
+        /// A place that is near enough on the map may be on another floor, or have a wall between.
+        /// </param>
+        public PathSearch(PathProbe probe, in Footing start, in WorldPosition goal, float near, Func<Footing, bool> isThere)
         {
             this.probe = probe;
             this.near = near;
+            this.isThere = isThere;
             this.goal = start.To(goal);
 
             Start = start;
@@ -68,10 +74,9 @@ namespace Mag_ACClient.Core.Movement
 
         public WorldPosition Goal { get; }
 
-        public float Near => near;
-
         /// <summary>
-        /// The places to go by, in order, once a way is found. From the last of them the object is near enough.
+        /// The places to go by, in order, once a way is found. At the last of them the character is at the object.
+        /// It is empty when the character is there where it stands.
         /// </summary>
         public List<Footing> Way { get; private set; }
 
@@ -179,19 +184,25 @@ namespace Mag_ACClient.Core.Movement
 
         private bool TryFinish(Node node)
         {
-            var rest = goal - Start.To(node.Place.Position);
-            var distance = rest.Length();
             var end = node.Place;
+            var walksOn = !isThere(end);
 
-            if (distance > near)
+            // The last stretch, from a square that is not much further than near enough: the walk straight toward the object.
+            if (walksOn)
             {
-                if (distance > near + LastStretch || !probe.TryWalk(node.Place, rest * ((distance - near) / distance), out end))
+                var rest = goal - Start.To(node.Place.Position);
+                var distance = rest.Length();
+
+                if (distance <= near || distance > near + LastStretch)
+                    return false;
+
+                if (!probe.TryWalk(node.Place, rest * ((distance - near) / distance), out end) || !isThere(end))
                     return false;
             }
 
             var places = new List<Footing>();
 
-            if (distance > near)
+            if (walksOn)
                 places.Add(end);
 
             for (var back = node; back.From != null; back = back.From)
