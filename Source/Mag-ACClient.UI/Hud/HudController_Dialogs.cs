@@ -252,10 +252,6 @@ namespace Mag_ACClient.UI
                 return string.IsNullOrEmpty(sk.Description) ? sk.FormulaText : $"{sk.FormulaText}\n{sk.Description}";
             }
 
-            if (IsOnPaperdollModel(x, y) && (!TryFindItemSlotAt(x, y, out var pdTipSlot) || pdTipSlot.IsDropOnlyMask)
-                && TryPickPaperdollModelItem(x, y, out var paperdollTipItem, out _))
-                return FormatItemTooltip(paperdollTipItem);
-
             if (TryFindRadarBlipAt(x, y, out _, out var blipName) && !string.IsNullOrEmpty(blipName))
             {
                 owner = radarPanel;
