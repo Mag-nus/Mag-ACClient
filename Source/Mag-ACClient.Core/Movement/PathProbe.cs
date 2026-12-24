@@ -44,8 +44,7 @@ namespace Mag_ACClient.Core.Movement
 
         /// <summary>
         /// Whether nothing but creatures is between the body, if it stood at a place, and an object: no wall, no floor and no other thing.
-        /// A small sphere is swept from the body's upper part to the object's near side, the way the library sweeps one for a camera
-        /// (<see cref="ObjectInfoState.IsViewer"/>): it goes through creatures, and whatever else it meets stops it.
+        /// A small sphere is swept from the body's upper part to the object's near side.
         /// </summary>
         /// <param name="cell">The cell that the place is in.</param>
         public bool Sees(in WorldPosition from, ObjCell cell, PhysicsObj target)
@@ -57,19 +56,43 @@ namespace Mag_ACClient.Core.Movement
             if (spheres.Length == 0)
                 return true;
 
-            var sight = new Sphere(spheres[spheres.Length - 1].Center, SightRadius);
             var aim = Math.Max(target.GetHeight() * SightHeight, LowestSight);
 
             // It ends at the object's near side, because an object may stand against a wall, or in one.
-            var line = from.GetOffset(target.Position) + new Vector3(0, 0, aim - sight.Center.Z * Body.Scale);
+            var line = from.GetOffset(target.Position) + new Vector3(0, 0, aim - spheres[spheres.Length - 1].Center.Z * Body.Scale);
             var length = line.Length();
             var shorter = length - target.GetRadius() - SightRadius * Body.Scale;
 
-            if (shorter <= 0)
-                return true;
+            return shorter <= 0 || !IsStopped(from, cell, line * (shorter / length), out _);
+        }
+
+        /// <summary>
+        /// The object that a body meets first when it goes from a place along a line, creatures aside.
+        /// </summary>
+        /// <param name="cell">The cell that the place is in.</param>
+        /// <returns>The object, or null when the line is free or ends at a wall or the land.</returns>
+        public PhysicsObj Meets(in WorldPosition from, ObjCell cell, Vector3 line)
+        {
+            return cell != null && IsStopped(from, cell, line, out var by) ? by : null;
+        }
+
+        /// <summary>
+        /// Sweeps a small sphere from the body's upper part along a line, the way the library sweeps one for a camera
+        /// (<see cref="ObjectInfoState.IsViewer"/>): it goes through creatures, and whatever else it meets stops it.
+        /// </summary>
+        /// <param name="by">The object that stopped it, or null for a wall or the land.</param>
+        private bool IsStopped(in WorldPosition from, ObjCell cell, Vector3 line, out PhysicsObj by)
+        {
+            by = null;
+
+            var spheres = Body.PartArray.GetSphere();
+            if (spheres.Length == 0)
+                return false;
+
+            var sight = new Sphere(spheres[spheres.Length - 1].Center, SightRadius);
 
             var to = from;
-            to.Frame.Origin += line * (shorter / length);
+            to.Frame.Origin += line;
 
             var kept = new Kept(Body);
             var transition = Transition.MakeTransition();
@@ -80,7 +103,11 @@ namespace Mag_ACClient.Core.Movement
                 transition.InitSphere(1, sight, Body.Scale);
                 transition.InitPath(cell, from, to);
 
-                return transition.FindValidPosition() && !transition.CollisionInfo.CollisionNormalValid;
+                if (transition.FindValidPosition() && !transition.CollisionInfo.CollisionNormalValid)
+                    return false;
+
+                by = transition.CollisionInfo.LastCollidedObject;
+                return true;
             }
             finally
             {

@@ -52,6 +52,7 @@ namespace Mag_ACClient.Core.Movement
 
         private readonly Dictionary<uint, Landblock> landblocks = new Dictionary<uint, Landblock>();
         private readonly Dictionary<uint, WorldObject> objects = new Dictionary<uint, WorldObject>();
+        private readonly Doors doors = new Doors();
         private readonly WaitingMessages waiting = new WaitingMessages();
 
         private PhysicsWorld world;
@@ -99,6 +100,13 @@ namespace Mag_ACClient.Core.Movement
         /// The character's attack, which ends when the character sets off by itself.
         /// </summary>
         public Combat Combat { get; set; }
+
+        /// <summary>
+        /// Asks the server to use an object in the world, as the retail client does when its player double-clicks it.
+        /// A character that finds its own way opens the doors in it with this.
+        /// It is called after a frame, with no lock held, and nothing waits for the server's answer.
+        /// </summary>
+        public Action<uint> Use { get; set; }
 
         /// <summary>
         /// How many objects the world holds, the character among them.
@@ -428,6 +436,8 @@ namespace Mag_ACClient.Core.Movement
             if (!gate.TryEnter())
                 return;
 
+            var doorToUse = 0u;
+
             try
             {
                 if (player == null)
@@ -443,8 +453,14 @@ namespace Mag_ACClient.Core.Movement
                     commands.DoJump();
                 }
 
-                if (pursuit != null && pursuit.Step(commands, BodyInWorld(pursuit.TargetId), now) is PursuitOutcome outcome)
-                    EndPursuit(outcome);
+                if (pursuit != null)
+                {
+                    var outcome = pursuit.Step(commands, BodyInWorld(pursuit.TargetId), now, doors);
+                    doorToUse = pursuit.TakeDoorToUse();
+
+                    if (outcome is PursuitOutcome ended)
+                        EndPursuit(ended);
+                }
 
                 // retail: ACCmdInterp::RecvNotice_PlayerOptionChanged
                 var runs = commands.RunsByItself;
@@ -470,7 +486,11 @@ namespace Mag_ACClient.Core.Movement
                 gate.Exit();
             }
 
+            // That the character stands goes out before the use.
             FlushUnlessClosed();
+
+            if (doorToUse != 0)
+                Use?.Invoke(doorToUse);
         }
 
         private void FlushUnlessClosed()
@@ -513,6 +533,7 @@ namespace Mag_ACClient.Core.Movement
             lastPlace = default;
             hasFailed = false;
             objects.Clear();
+            doors.Clear();
             landblocks.Clear();
             waiting.Clear();
         }
@@ -641,6 +662,9 @@ namespace Mag_ACClient.Core.Movement
                 return false;
 
             objects[created.ObjectId] = made;
+
+            if (made.Weenie.IsDoor)
+                doors.Add(made.Body);
 
             if (created.ObjectId == characterId)
                 OnOwnObject(made.Body, created.Physics);
@@ -956,6 +980,7 @@ namespace Mag_ACClient.Core.Movement
         private void Remove(WorldObject gone)
         {
             objects.Remove(gone.Weenie.ObjectId);
+            doors.Remove(gone.Body);
             gone.Body.DestroyObject();
         }
 

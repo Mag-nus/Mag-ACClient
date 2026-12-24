@@ -26,6 +26,8 @@ namespace Mag_ACClient.Core.Tests.Movement
         private const uint Crier = 0x80000040;
         private const uint Herald = 0x80000041;
         private const uint Guard = 0x80000042;
+        private const uint WestDoor = 0x7A9B401E;
+        private const uint EastDoor = 0x7A9B401F;
 
         private static readonly Vector3 start = new Vector3(84, 7.1f, 94.005f);
 
@@ -190,6 +192,56 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public async Task AScript_GoesThroughADoor_ThatTheServerOpens()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+                await StandOnTheLandAsync(server, client);
+
+                // The house 27 m to the north with its two doors closed, as a retail server has them, and somebody in its room.
+                await server.SendAsync(RecordingSender.Write(DescribeDoor(WestDoor, new Vector3(75.7347f, 33.7347f, 94.082f),
+                    new Quaternion(0, 0, -0.38268292f, 0.92387974f))), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(RecordingSender.Write(DescribeDoor(EastDoor, new Vector3(81.6744f, 33.6286f, 94.082f),
+                    new Quaternion(0, 0, 0.38268408f, 0.92387927f))), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(RecordingSender.Write(Describe(Crier, "Town Crier", new Vector3(78.7f, 37, 94.005f), ObjectDescriptionFlag.None, instance: 1,
+                    cell: 0xA9B4016A)), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(WestDoor) && client.Objects.Contains(EastDoor) && client.Objects.Contains(Crier),
+                    "the doors and the other to arrive");
+
+                var (script, log) = Start(client, @"
+                    command_delay(0)
+                    print(movement.go_to(world.find('Town Crier'), { within = 1.5, timeout = 40 }))
+                    print(character.position().indoors)");
+
+                // The character stands before a door and uses it, as the retail client does for its player.
+                var use = await server.ReceiveActionAsync(GameActionType.Use).WaitAsync(TimeSpan.FromSeconds(40));
+                var door = BitConverter.ToUInt32(use.Data, 12);
+                Assert.IsTrue(door == WestDoor || door == EastDoor, $"{door:X8}");
+
+                // A retail server opens the door with a motion, and then answers the use.
+                await server.SendAsync(RecordingSender.Write(new GameMessageMovementEvent(door, 1, MovementSequence: 2, ServerControlSequence: 1, IsAutonomous: false,
+                    new MovementData
+                    {
+                        CurrentStyle = MotionStance.NonCombat,
+                        State = new InterpretedMotionState { CurrentStyle = MotionStance.NonCombat, ForwardCommand = MotionCommand.On },
+                    })), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.CharacterEvent(TestWorld.Character, 2, GameEventType.UseDone, writer => writer.Write(0u)));
+
+                await script.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = log.Entries.Skip(1).Select(entry => entry.Replace("[script] Information: ", string.Empty)).ToList();
+                Assert.AreEqual("true", printed[0]);
+                Assert.AreEqual("true", printed[1]);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task WithoutTheDatFiles_AScriptIsToldWhy()
         {
             using (var server = new ScriptedServer())
@@ -218,7 +270,33 @@ namespace Mag_ACClient.Core.Tests.Movement
             await WorldScript.WaitForAsync(() => client.Motion.Position?.Frame.Origin.Y > 7 && client.Motion.IsOnGround, "the character to stand");
         }
 
-        private static GameMessageObjectCreate Describe(uint id, string name, Vector3 place, ObjectDescriptionFlag flags, ushort instance)
+        private static GameMessageObjectCreate DescribeDoor(uint id, Vector3 place, Quaternion facing)
+        {
+            return new GameMessageObjectCreate
+            {
+                ObjectId = id,
+                Physics = new PhysicsDescription
+                {
+                    State = PhysicsState.ReportCollisions | PhysicsState.HasPhysicsBSP,
+                    SetupId = 0x020019FF,
+                    MotionTableId = 0x09000202,
+                    Position = new WorldPosition(0xA9B4001A, place, facing),
+                    Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
+                    IsMovementAutonomous = false,
+                    Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1),
+                },
+                Weenie = new WeenieDescription
+                {
+                    Name = "Door",
+                    Type = ItemType.Misc,
+                    ObjectFlags = ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Attackable | ObjectDescriptionFlag.Door,
+                    Usable = Usable.Remote,
+                    UseRadius = 2,
+                },
+            };
+        }
+
+        private static GameMessageObjectCreate Describe(uint id, string name, Vector3 place, ObjectDescriptionFlag flags, ushort instance, uint cell = TestWorld.Here)
         {
             return new GameMessageObjectCreate
             {
@@ -228,7 +306,7 @@ namespace Mag_ACClient.Core.Tests.Movement
                     State = PhysicsState.ReportCollisions | PhysicsState.Gravity | PhysicsState.EdgeSlide,
                     SetupId = 0x02000001,
                     MotionTableId = 0x09000001,
-                    Position = new WorldPosition(TestWorld.Here, place, Quaternion.Identity),
+                    Position = new WorldPosition(cell, place, Quaternion.Identity),
                     Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
                     IsMovementAutonomous = false,
                     Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, instance),

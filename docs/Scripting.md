@@ -226,7 +226,11 @@ end
   - `"the server moved the character"`: it moved the character itself, as it does to use something out of reach, or it teleported it.
   - `"stopped"`: a handler told the character to do something else.
 - **A way goes around what the client has loaded:** the land, the buildings and the objects, where they stand when it looks.
-  - Nothing opens a door, and no way goes through a portal or over a jump.
+  - A closed door that a player may use counts as open for a way. The character stands before it, uses it as `use` does, and goes on when it has opened. A door that hasn't opened after 5 s counts as a wall for a minute: a locked one says nothing else. With `path = "straight"` no door is opened.
+  - While a door opens, the server may turn the character to it or take it there. That doesn't end the way.
+  - A door is used once. When the client can't use it then, because the character attacks or an item is being moved, it counts as one that didn't open.
+  - A door that the character is sent to is walked up to and left as it is.
+  - No way goes through a portal or over a jump.
   - The ground is gone over in squares of a meter, as far as some 65 m to every side on open ground. A search that finds nothing takes 3 s.
   - A character that is held up for 1.5 s on its way stands and looks again.
   - When `follow` finds no way, the character stands and looks again after 5 s, then 10 s, and so on up to a minute, for as long as the object stays where it is.
@@ -325,7 +329,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions or leave them, hear of a trade and accept it, hear of a death, find and move things, fail with the right file and line, and stop wherever they are.
 - **Trading against retail captures:** `RetailTradeTests` sends a client every trade event of a capture, and has it accept wherever the capture's player did. Over 89 captures, 30 of them with a trade: all 5,794 events read, each as long as its kind is, and all 57 acceptances are byte for byte what the retail client sent. Three more are the retail trade window's notice that its lists are out of step with the trade, which this client never sends. No capture has an item taken back out of a trade (`RemoveFromTrade`): that one is read as the decompilation has it. The low-mana and mana-stone lines are server text in the captures, and the craft question is worded as `AutoPercentConfirmation.lua` expects.
 - **The macros, against the scripted server:** `MacroScriptTests` runs each file in `scripts/macros/` as it is, with shorter waits written over the file's own. The craft question answered only at 100 percent; the logout on death; a trade accepted after a listed player, and not after a second acceptance at once, the character's own, an unlisted player's or an unknown one's; a recharge that examines the stones, uses the one with mana, later uses a charge, uses an infinite stone before anything else, and gives up; and the four loaded together by `require`. It also runs `scripts/loadtest.lua` as it is, with shorter waits: setting up uses nothing, and the stone is used when the server warns, with `LOG_WHAT_IS_HEARD` on and off.
-- **Not run against a server:** trading, the two new events and the macros. Two characters trading, a tinker and a death on ACE are still to try.
+- **Not run against a server:** opening a door on the way, trading, the two new events and the macros. Two characters trading, a tinker and a death on ACE are still to try.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **Moving, against the scripted server:** a script runs, turns and jumps its character on the land of the dat files, turns it to somebody, takes it there and has it follow, each way of `path`, and a client without the files says why it can't. `Core.Tests/Movement` compares the movement itself with the retail client's, from captures, and has the ways a `go_to` ends and the ways around: past somebody, around a house, and to an object that others stand around.
@@ -343,7 +347,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 **Not done:**
 
 - **A try of movement against a server**, and then fights further off than 4 m in the load test.
-- Going to a place that isn't an object. Ways through doors and portals.
+- Going to a place that isn't an object. Ways through portals. Unlocking a door.
 - The functions marked "not yet" above: `give`, casting, vendors, fellowships, and the rest of trading: opening a trade, offering items, declining.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - More than one handler for an event, so that scripts loaded together can each hear `chat`.

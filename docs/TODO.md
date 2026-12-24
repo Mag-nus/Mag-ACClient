@@ -50,7 +50,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: facing an object, going to one and following one, straight at it (`movement.face`, `go_to`, `follow`).
 - [x] Scripts: a way around what is between the character and an object (`path` of `go_to` and `follow`).
 - [x] Scripts: ways indoors, up ramps and over other floors; near an object with a wall between isn't there.
-- [ ] Scripts: going to a place that isn't an object; ways through doors and portals.
+- [x] Scripts: a way goes through a closed door, which the character opens.
+- [ ] Scripts: going to a place that isn't an object; ways through portals; unlocking a door.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
 - [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.

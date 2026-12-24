@@ -13,7 +13,8 @@ namespace Mag_ACClient.Core.Movement
     /// Takes the character to an object, or keeps it near one, with the keys a player would hold: forward, and left or right to keep the object
     /// ahead.
     /// It goes straight at the object while nothing is in between.
-    /// Otherwise it stands, has a <see cref="PathSearch"/> look for a way around, and goes by the places of that way.<para />
+    /// Otherwise it stands, has a <see cref="PathSearch"/> look for a way around, and goes by the places of that way.
+    /// A closed door that a player may use counts as open for a way. The character stands before it, uses it and goes on once it is open.<para />
     /// The retail client has nothing of the kind: its player steers, and so does a plugin, with these keys and with the turn that the client has for
     /// plugins (CommandInterpreter::TurnToHeading).
     /// So the server is told what it is told of a player who runs there.<para />
@@ -64,6 +65,19 @@ namespace Mag_ACClient.Core.Movement
         private const double LooksAgainAfter = 5.0;
         private const double LooksAgainAtLeastEvery = 60.0;
 
+        // How far ahead on its way the character looks for a closed door, to stand before it and use it.
+        private const float OpensADoorFrom = 1.5f;
+
+        // It looks ahead only while a door that could be opened is this near.
+        private const float DoorsNear = 6f;
+
+        // How long it waits for a door it has used. A retail server's doors opened 0.4 s after the use at the median: 1,010 uses in 300 captures.
+        // The server answers the use of a door that stays shut like any other, so the time is all there is to tell a locked one by.
+        private const double DoorOpensWithin = 5.0;
+
+        // How long a door that didn't open counts as one that won't.
+        private const double StaysShut = 60.0;
+
         private readonly float within;
         private readonly PathFinding finding;
         private readonly double deadline;
@@ -112,6 +126,17 @@ namespace Mag_ACClient.Core.Movement
         private WorldPosition askedOf;
         private bool wasThere;
 
+        // The door that the character stands before to have it open, when it used it (not a number until then), and the door that the server
+        // is still to be asked to open.
+        private PhysicsObj door;
+        private double doorUsedAt;
+        private uint doorToUse;
+
+        // The doors that didn't open, and when that was found.
+        private readonly Dictionary<uint, double> shut = new Dictionary<uint, double>();
+        private readonly Func<uint, bool> isShut;
+        private double time;
+
         /// <param name="within">How near the object the character is to come, in meters from the one's middle to the other's.</param>
         /// <param name="follows">Whether it goes on after the character has come near, for as long as the object is there.</param>
         /// <param name="deadline">The time of the world by which the character has to be there, or null for no limit.</param>
@@ -125,6 +150,7 @@ namespace Mag_ACClient.Core.Movement
             this.finding = finding;
 
             sweeps = finding == PathFinding.Sweep;
+            isShut = IsShut;
         }
 
         public uint TargetId { get; }
@@ -142,23 +168,56 @@ namespace Mag_ACClient.Core.Movement
         public Task<PursuitOutcome> Completion => completion.Task;
 
         /// <summary>
+        /// The door that the server is to be asked to open, or 0. It is given out once.
+        /// The world asks after the frame, with its lock let go.
+        /// </summary>
+        public uint TakeDoorToUse()
+        {
+            var id = doorToUse;
+            doorToUse = 0;
+
+            return id;
+        }
+
+        /// <summary>
         /// One frame of it: the keys are pressed or let go as the object now lies.
         /// </summary>
         /// <param name="target">The object's body, or null if the world no longer has it in a place of its own.</param>
+        /// <param name="doors">The doors of the world.</param>
         /// <returns>How it ended, or null while it goes on.</returns>
-        public PursuitOutcome? Step(CharacterCommands commands, PhysicsObj target, double now)
+        public PursuitOutcome? Step(CharacterCommands commands, PhysicsObj target, double now, Doors doors)
         {
             if (target == null)
                 return PursuitOutcome.NoObject;
 
+            time = now;
+
             // retail: CommandInterpreter::LoseControlToServer. The server moves the character, and the keys count for nothing until one is pressed.
-            if (commands.ControlledByServer)
+            // Not while a door opens: the server turns the character to what it uses, or takes it there, and that is no end of the way.
+            if (commands.ControlledByServer && door == null)
                 return PursuitOutcome.Interrupted;
 
             var player = commands.Player;
             var place = player.Position;
             var goal = target.Position;
             var distance = place.Distance(goal);
+
+            if (door != null && HasWaitedFor(door, now))
+            {
+                var wasShut = Doors.CanBeOpened(door);
+                door = null;
+
+                // The door is no longer between the two, and neither of them has moved.
+                askedFrom = default;
+
+                // retail: CommandInterpreter::TakeControlFromServer, as a key does. A character that is dead stays with the server.
+                commands.TakeControlFromServer();
+                if (commands.ControlledByServer)
+                    return PursuitOutcome.Interrupted;
+
+                if (wasShut)
+                    return BeginToLook(commands);
+            }
 
             if (IsThereNow(player, target))
             {
@@ -172,6 +231,13 @@ namespace Mag_ACClient.Core.Movement
                 isLooking = false;
                 search = null;
 
+                // The server may still be taking the character to a door that it has no use for now.
+                if (door != null)
+                {
+                    door = null;
+                    commands.TakeControlFromServer();
+                }
+
                 return Follows ? null : PursuitOutcome.Done;
             }
 
@@ -183,8 +249,18 @@ namespace Mag_ACClient.Core.Movement
             if (now >= deadline)
                 return PursuitOutcome.TimedOut;
 
+            // It stands before a door until that has opened.
+            if (door != null)
+            {
+                UseOnceItStands(player, now);
+                return null;
+            }
+
             if (isLooking)
-                return Look(player, target, now);
+            {
+                using (doors.HoldOpen(isShut))
+                    return Look(player, target, now);
+            }
 
             if (turnsOnTheSpot)
             {
@@ -194,8 +270,17 @@ namespace Mag_ACClient.Core.Movement
                 turnsOnTheSpot = false;
             }
 
-            if (finding != PathFinding.Straight && !HasAWay(commands, player, target, now, out var ended))
-                return ended;
+            if (finding != PathFinding.Straight)
+            {
+                bool has;
+                PursuitOutcome? ended;
+
+                using (doors.HoldOpen(isShut))
+                    has = HasAWay(commands, player, target, now, out ended);
+
+                if (!has)
+                    return ended;
+            }
 
             // It heads for the next place on the way around, or for the object itself.
             var aim = way != null ? way[next].Position : goal;
@@ -208,6 +293,18 @@ namespace Mag_ACClient.Core.Movement
                 LetGo(commands);
                 commands.TurnToHeading(heading, run: true);
                 turnsOnTheSpot = true;
+
+                return null;
+            }
+
+            // A player stands before a door to use it: the server turns the character to the door, and a key that is held ends that.
+            if (finding != PathFinding.Straight && ClosedDoorAhead(player, target, aim, doors) is PhysicsObj closed)
+            {
+                LetGo(commands);
+
+                door = closed;
+                doorUsedAt = double.NaN;
+                stoodAt = default;
 
                 return null;
             }
@@ -318,6 +415,67 @@ namespace Mag_ACClient.Core.Movement
 
             ended = BeginToLook(commands);
             return false;
+        }
+
+        /// <summary>
+        /// The closed door that the character is about to walk into on its way to a place, if it is one that it could open.
+        /// </summary>
+        private PhysicsObj ClosedDoorAhead(PhysicsObj player, PhysicsObj target, in WorldPosition aim, Doors doors)
+        {
+            if (!doors.IsOneNear(player.Position, DoorsNear, isShut))
+                return null;
+
+            var line = player.Position.GetOffset(aim);
+            var length = line.Length();
+
+            if (length < PhysicsGlobals.Epsilon)
+                return null;
+
+            walk ??= new WalkProbe(player);
+
+            var met = walk.Meets(player.Position, player.CurCell, line * (Math.Min(length, OpensADoorFrom) / length));
+
+            // A door that the character was sent to is not one in its way.
+            return met != null && !ReferenceEquals(met, target) && Doors.CanBeOpened(met) && !IsShut(met.Id) ? met : null;
+        }
+
+        /// <summary>
+        /// Whether the wait for a door is over: it is open or gone, or it has stayed shut for too long and is now known not to open.
+        /// </summary>
+        private bool HasWaitedFor(PhysicsObj waitedFor, double now)
+        {
+            if (!Doors.CanBeOpened(waitedFor))
+                return true;
+
+            if (double.IsNaN(doorUsedAt) || now - doorUsedAt < DoorOpensWithin)
+                return false;
+
+            shut[waitedFor.Id] = now;
+            return true;
+        }
+
+        /// <summary>
+        /// Has the server asked to open the door that the character stands before, once it does stand.
+        /// </summary>
+        private void UseOnceItStands(PhysicsObj player, double now)
+        {
+            if (!double.IsNaN(doorUsedAt))
+                return;
+
+            // A character goes on for a moment after its keys are let go.
+            if (player.Position != stoodAt)
+            {
+                stoodAt = player.Position;
+                return;
+            }
+
+            doorToUse = door.Id;
+            doorUsedAt = now;
+        }
+
+        private bool IsShut(uint doorId)
+        {
+            return shut.TryGetValue(doorId, out var since) && time - since < StaysShut;
         }
 
         /// <summary>

@@ -72,6 +72,9 @@ namespace Mag_ACClient.Core
                 world.Combat = Combat;
 
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
+
+            if (world != null)
+                world.Use = objectId => _ = UseUnansweredAsync(objectId);
             Trade = new Trade(Session);
             ending = EndWithSessionAsync();
         }
@@ -265,6 +268,26 @@ namespace Mag_ACClient.Core
                 handler(message);
             else
                 messages.Writer.TryWrite(message.Keep());
+        }
+
+        /// <summary>
+        /// Uses something in the world for the character's own way, such as a door that is in it. Nobody waits for the server's answer,
+        /// which still has to be taken in its turn (<see cref="ItemUse"/>).
+        /// </summary>
+        private async Task UseUnansweredAsync(uint objectId)
+        {
+            try
+            {
+                await ItemUse.UseAsync(objectId).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // The character left the world before the server answered.
+            }
+            catch (InvalidOperationException)
+            {
+                // The connection has closed.
+            }
         }
 
         private async Task EndWithSessionAsync()

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -48,9 +49,22 @@ namespace Mag_ACClient.Core.Tests.Movement
         private static readonly WorldPosition beforeTheRamp = new WorldPosition(0x00150100, new Vector3(14, -9, -29.995f), Quaternion.Identity);
         private static readonly WorldPosition onTheRamp = new WorldPosition(0x00150100, new Vector3(9.03f, -9, -26.89f), Quaternion.Identity);
 
+        // The house 27 m north of where the tests begin: its two doors, as a retail server has them, and a place in its room.
+        private const uint WestDoor = 0x7A9B401E;
+        private const uint EastDoor = 0x7A9B401F;
+        private const PhysicsState Closed = PhysicsState.ReportCollisions | PhysicsState.HasPhysicsBSP;
+        private static readonly WorldPosition westDoorAt =
+            new WorldPosition(0xA9B4001A, new Vector3(75.7347f, 33.7347f, 94.082f), new Quaternion(0, 0, -0.38268292f, 0.92387974f));
+        private static readonly WorldPosition eastDoorAt =
+            new WorldPosition(0xA9B4001A, new Vector3(81.6744f, 33.6286f, 94.082f), new Quaternion(0, 0, 0.38268408f, 0.92387927f));
+        private static readonly WorldPosition inTheHouse = new WorldPosition(0xA9B4016A, new Vector3(78.7f, 37, 94.005f), Quaternion.Identity);
+
         private readonly ManualTimeProvider clock = new ManualTimeProvider();
         private readonly RecordingQueue queue = new RecordingQueue(new ListLogger());
         private readonly ObjectTable table = new ObjectTable(ObjectTracking.All);
+
+        // The doors that the character has had the server use.
+        private readonly List<uint> used = new List<uint>();
 
         private CharacterWorld world;
         private Motion motion;
@@ -64,7 +78,7 @@ namespace Mag_ACClient.Core.Tests.Movement
         private void EnterTheWorldAt(WorldPosition place)
         {
             world?.Dispose();
-            world = new CharacterWorld(queue, DatFiles.Physics, new CharacterState(), table, clock);
+            world = new CharacterWorld(queue, DatFiles.Physics, new CharacterState(), table, clock) { Use = used.Add };
             motion = new Motion(world);
 
             table.Reset(Character);
@@ -748,6 +762,224 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        [DataRow(PathFinding.Walk)]
+        [DataRow(PathFinding.Sweep)]
+        public void AClosedDoorInTheWay_IsOpened(PathFinding finding)
+        {
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60), finding);
+
+            // It stands before a door, and only then has the server use it.
+            WaitFor(() => used.Count > 0 || going.IsCompleted, seconds: 30);
+            Assert.AreEqual(1, used.Count);
+            Assert.IsFalse(((GameActionMoveToState)queue.Sent.Last(sent => sent is GameActionMoveToState)).State.HasMovement, "It still holds a key.");
+            Assert.IsFalse(motion.IsMoving, "It used the door on the run.");
+
+            var stood = motion.Position.Value;
+            clock.Advance(2);
+            Assert.IsFalse(going.IsCompleted);
+            Assert.AreEqual(0, stood.Distance(motion.Position.Value), 0.05, "It didn't wait for the door.");
+
+            // A retail server opens a door with a motion and says nothing else of it. The motion's animation makes the door ethereal.
+            Open(used[0]);
+            WaitFor(() => going.IsCompleted, seconds: 20);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(DistanceTo(Other) <= 1.5f, $"{DistanceTo(Other)} m");
+            Assert.IsTrue(motion.Position.Value.IsIndoors);
+            Assert.AreEqual(1, used.Count, "A door that is open is closed by using it.");
+        }
+
+        [TestMethod]
+        public void WhileADoorOpens_TheServerMayMoveTheCharacter()
+        {
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60));
+            WaitFor(() => used.Count > 0 || going.IsCompleted, seconds: 30);
+            Assert.AreEqual(1, used.Count);
+
+            // A server takes the character to what it uses, or turns it there, before it has the use happen.
+            TakeTheCharacterTo(used[0]);
+
+            var sent = queue.Sent.OfType<GameActionMoveToState>().Count();
+            clock.Advance(1);
+            Assert.IsFalse(going.IsCompleted, "The server's move ended the way.");
+            Assert.AreEqual(sent, queue.Sent.OfType<GameActionMoveToState>().Count(), "A key pressed meanwhile would end the server's move, and the use with it.");
+
+            Open(used[0]);
+            WaitFor(() => going.IsCompleted, seconds: 20);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(motion.Position.Value.IsIndoors);
+        }
+
+        [TestMethod]
+        public void AFollowerThatWaitsForADoor_GoesOnFollowing_WhenTheOtherComesToIt()
+        {
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            Assert.AreEqual(PursuitOutcome.Done, motion.Follow(Other, 1.5f));
+            WaitFor(() => used.Count > 0, seconds: 30);
+            Assert.AreEqual(1, used.Count);
+
+            TakeTheCharacterTo(used[0]);
+            clock.Advance(0.5);
+
+            // The other is beside the character now, and the door stays shut.
+            var beside = motion.Position.Value.Frame.Origin;
+            MoveOther(beside.X + 0.7f, beside.Y - 0.7f, sequence: 2);
+            clock.Advance(1);
+
+            Assert.IsTrue(motion.IsFollowing, "The server's move to the door ended the following.");
+
+            // It follows again, with its own keys.
+            MoveOther(beside.X + 0.7f, beside.Y - 12, sequence: 3);
+            clock.Advance(4);
+
+            Assert.IsTrue(motion.IsFollowing);
+            Assert.IsTrue(DistanceTo(Other) <= 2.5f, $"{DistanceTo(Other)} m");
+        }
+
+        [TestMethod]
+        public void ADoorThatStaysShut_IsLeftForAnother_AndThenTheWayIsGivenUp()
+        {
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            // Neither door opens, as a locked one doesn't. The server answers the use of such a one like any other.
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(120));
+            WaitFor(() => going.IsCompleted, seconds: 90);
+
+            Assert.AreEqual(PursuitOutcome.Blocked, Outcome(going));
+            CollectionAssert.AreEquivalent(new[] { WestDoor, EastDoor }, used, "Each door is tried once.");
+            Assert.IsFalse(motion.Position.Value.IsIndoors);
+        }
+
+        [TestMethod]
+        public void ADoorThatStayedShut_IsTriedAgainAfterAMinute()
+        {
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            // A follower doesn't give up, and looks for a way again and again.
+            Assert.AreEqual(PursuitOutcome.Done, motion.Follow(Other, 1.5f));
+
+            WaitFor(() => used.Count == 2, seconds: 60);
+            CollectionAssert.AreEquivalent(new[] { WestDoor, EastDoor }, used);
+
+            clock.Advance(40);
+            Assert.AreEqual(2, used.Count, "It tried a door again that had just stayed shut.");
+
+            WaitFor(() => used.Count > 2, seconds: 120);
+            Assert.IsTrue(used.Count > 2, "It never tried a door again.");
+        }
+
+        [TestMethod]
+        public void AnOpenDoor_IsWalkedThrough()
+        {
+            // A door that is open when the character first sees it is described as ethereal.
+            CloseTheHouse(Closed | PhysicsState.Ethereal);
+            Create(Other, inTheHouse);
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 30);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.AreEqual(0, used.Count);
+        }
+
+        [TestMethod]
+        public void ADoorThatAPlayerCantUse_IsAWall()
+        {
+            // Such a door opens by a lever, or not at all.
+            CloseTheHouse(usable: Usable.No);
+            Create(Other, inTheHouse);
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 30);
+
+            Assert.AreEqual(PursuitOutcome.Blocked, Outcome(going));
+            Assert.AreEqual(0, used.Count);
+        }
+
+        [TestMethod]
+        public void ACharacterThatGoesStraight_OpensNoDoor()
+        {
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60), PathFinding.Straight);
+            WaitFor(() => going.IsCompleted, seconds: 30);
+
+            Assert.AreEqual(PursuitOutcome.Blocked, Outcome(going));
+            Assert.AreEqual(0, used.Count);
+        }
+
+        [TestMethod]
+        public void ALineThroughAClosedDoor_NeedsNoSearch()
+        {
+            // The east door faces south-east, and the two are on a line through its doorway.
+            EnterTheWorldAt(At(84.5f, 30.8f));
+            CloseTheHouse();
+            Create(Other, new WorldPosition(0xA9B4016A, new Vector3(79.7f, 35.6f, 94.005f), Quaternion.Identity));
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 1.5f, follows: false, timeout: 60, PathFinding.Walk, out var pursuit));
+
+            WaitFor(() => used.Count > 0 || pursuit.Completion.IsCompleted, seconds: 30);
+            CollectionAssert.AreEqual(new[] { EastDoor }, used);
+
+            Open(EastDoor);
+            WaitFor(() => pursuit.Completion.IsCompleted, seconds: 20);
+
+            Assert.AreEqual(PursuitOutcome.Done, pursuit.Completion.Result);
+            Assert.AreEqual(0, pursuit.Searches);
+        }
+
+        [TestMethod]
+        public void SomebodyJustBehindADoor_IsThereOnceItOpens()
+        {
+            CloseTheHouse();
+            Create(Other, new WorldPosition(0xA9B4016A, new Vector3(81.2f, 35, 94.005f), Quaternion.Identity));
+
+            // Near enough from before the door, but for the door.
+            var going = motion.GoToAsync(Other, 2.5f, TimeSpan.FromSeconds(60));
+            WaitFor(() => used.Count > 0 || going.IsCompleted, seconds: 30);
+            Assert.AreEqual(1, used.Count);
+            Assert.IsTrue(DistanceTo(Other) < 2.5f, $"{DistanceTo(Other)} m");
+
+            clock.Advance(1);
+            Assert.IsFalse(going.IsCompleted);
+
+            var stood = motion.Position.Value;
+            Open(used[0]);
+            WaitFor(() => going.IsCompleted, seconds: 20);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.AreEqual(stood, motion.Position.Value, "It turned or took a step that it didn't have to.");
+        }
+
+        [TestMethod]
+        public void ADoorThatTheCharacterIsSentTo_IsNotOpened()
+        {
+            EnterTheWorldAt(At(82, 28));
+            CloseTheHouse();
+
+            // At a walk, because a runner that lets go of its keys where it would open a door goes on until it touches that door.
+            Assert.IsTrue(motion.Run(false));
+
+            var going = motion.GoToAsync(EastDoor, 0.1f, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 30);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.AreEqual(0, used.Count);
+        }
+
+        [TestMethod]
         public void TheWayToAnObject_EndsWhenItCantGoOn()
         {
             // The object goes away.
@@ -958,6 +1190,80 @@ namespace Mag_ACClient.Core.Tests.Movement
             }
 
             return aside;
+        }
+
+        /// <summary>
+        /// The server describes the two doors of the house.
+        /// </summary>
+        private void CloseTheHouse(PhysicsState state = Closed, Usable usable = Usable.Remote)
+        {
+            foreach (var (id, place) in new[] { (WestDoor, westDoorAt), (EastDoor, eastDoorAt) })
+            {
+                Send(new GameMessageObjectCreate
+                {
+                    ObjectId = id,
+                    Physics = new PhysicsDescription
+                    {
+                        State = state,
+                        SetupId = 0x020019FF,
+                        MotionTableId = 0x09000202,
+                        Position = place,
+                        Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
+                        IsMovementAutonomous = false,
+                        Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1),
+                    },
+                    Weenie = new WeenieDescription
+                    {
+                        Name = "Door",
+                        Type = ItemType.Misc,
+                        ObjectFlags = ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Attackable | ObjectDescriptionFlag.Door,
+                        Usable = usable,
+                        UseRadius = 2,
+                    },
+                });
+            }
+        }
+
+        /// <summary>
+        /// The server moves the character to a door, as it does for one that uses it.
+        /// </summary>
+        private void TakeTheCharacterTo(uint doorId)
+        {
+            var door = doorId == WestDoor ? westDoorAt : eastDoorAt;
+
+            Send(new GameMessageMovementEvent(Character, 1, MovementSequence: 2, ServerControlSequence: 2, IsAutonomous: false, new MovementData
+            {
+                Type = MovementType.MoveToObject,
+                CurrentStyle = MotionStance.NonCombat,
+                TargetId = doorId,
+                TargetCell = door.Cell,
+                TargetOrigin = door.Frame.Origin,
+                Parameters = MovementParams.CanWalk | MovementParams.CanRun | MovementParams.CanCharge | MovementParams.MoveTowards | MovementParams.UseSpheres |
+                    MovementParams.SetHoldKey | MovementParams.ModifyRawState | MovementParams.ModifyInterpretedState | MovementParams.CancelMoveTo,
+                DistanceToObject = 2,
+                FailDistance = float.MaxValue,
+                Speed = 1,
+                WalkRunThreshold = 15,
+                RunRate = 1.5f,
+            }));
+        }
+
+        /// <summary>
+        /// The server opens a door, as a retail server does: with the motion alone.
+        /// </summary>
+        private void Open(uint doorId)
+        {
+            Send(new GameMessageMovementEvent(doorId, 1, MovementSequence: 2, ServerControlSequence: 1, IsAutonomous: false, new MovementData
+            {
+                CurrentStyle = MotionStance.NonCombat,
+                State = new InterpretedMotionState { CurrentStyle = MotionStance.NonCombat, ForwardCommand = MotionCommand.On },
+            }));
+        }
+
+        private void WaitFor(Func<bool> isOver, double seconds)
+        {
+            for (var i = 0; i < seconds * 10 && !isOver(); i++)
+                clock.Advance(0.1);
         }
 
         /// <summary>
