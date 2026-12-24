@@ -152,8 +152,6 @@ namespace Mag_ACClient.UI
                     var hov = PregameModsButtonInteractive && preRect.Contains(lastMouseX, lastMouseY);
                     var preFont = resolveFont?.Invoke(PregameButtonFontId) ?? font;
                     ModAcTheme.DrawPregameButton(list, preFont, preRect, "MODS", PregameButtonTextColor, clip, hov, primary.IsActive);
-                    if (hov)
-                        activeTooltip = primary.Tooltip;
                 }
                 else
                 {
@@ -162,8 +160,6 @@ namespace Mag_ACClient.UI
                     barButtonSlots.Add((preRect, primary, visibleEntries));
                     var hov = preRect.Contains(lastMouseX, lastMouseY);
                     ModAcTheme.DrawButton(list, font, preRect, "Mods", primary.EffectiveIconTextureId, 16, clip, 0.95f, hov, false, primary.IsActive, true, true);
-                    if (hov)
-                        activeTooltip = primary.Tooltip;
                 }
                 return;
             }

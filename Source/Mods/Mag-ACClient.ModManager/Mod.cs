@@ -84,7 +84,6 @@ namespace Mag_ACClient.ModManagerMod
                 EntryId = "modmanager",
                 GroupId = "magac.modmanager",
                 Title = "Mod Manager",
-                Tooltip = "Open Mod Manager (Ctrl+Shift+M)",
                 IconTexture = barIconTexture,
                 IsActive = window.Visible,
                 Order = -1000,
@@ -97,8 +96,6 @@ namespace Mag_ACClient.ModManagerMod
                 ToggleWindow();
                 return true;
             });
-
-            context.Hotkeys.Register("Toggle Mod Manager", "M", ModKeyModifiers.Control | ModKeyModifiers.Shift, ToggleWindow, allowInPregame: true);
 
             RefreshAll();
         }
