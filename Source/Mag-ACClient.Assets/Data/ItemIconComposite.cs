@@ -19,7 +19,8 @@ namespace Mag_ACClient.Assets
         bool IsPlayer = false,
         bool BlackKey = false,
         bool ForDrag = false,
-        uint SpellId = 0);
+        uint SpellId = 0,
+        bool IsSpellComponent = false);
 
     public readonly record struct RenderedItemIcons(IconRgba Icon, IconRgba DragIcon);
 
@@ -204,6 +205,24 @@ namespace Mag_ACClient.Assets
             var reversal = LoadLayer(reversalId, false);
             var overlay = LoadLayer(overlayId, false);
             return RenderSpell(powerBg, baseIcon, reversal, overlay);
+        }
+
+        /// <summary>
+        /// A spell component's icon as a spell formula shows it: its white outline turned black.
+        /// retail: ClientMagicSystem::CompositeSpellComponentIcon
+        /// </summary>
+        public static IconRgba? RenderSpellComponentFromDat(uint iconId)
+        {
+            var icon = LoadLayer(iconId, false);
+            if (icon.HasValue)
+            {
+                var black = new IconRgba(icon.Value.Width, icon.Value.Height, new byte[icon.Value.Data.Length]);
+                for (var i = 3; i < black.Data.Length; i += 4)
+                    black.Data[i] = 255;
+                ReplaceWhite(icon.Value, black);
+            }
+
+            return icon;
         }
 
         public static IconRgba KeyBlackTransparent(IconRgba img)

@@ -239,7 +239,7 @@ namespace Mag_ACClient.UI
                     }
                 }
 
-            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdTipSlot) || pdTipSlot.IsDropOnlyMask)
+            if (IsOnPaperdollModel(x, y) && (!TryFindItemSlotAt(x, y, out var pdTipSlot) || pdTipSlot.IsDropOnlyMask)
                 && TryPickPaperdollModelItem(x, y, out var paperdollTipItem, out _))
                 return FormatItemTooltip(paperdollTipItem);
 

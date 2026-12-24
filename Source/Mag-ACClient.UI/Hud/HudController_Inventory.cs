@@ -1284,6 +1284,10 @@ namespace Mag_ACClient.UI
         public bool IsPaperdollViewportActive => ShowPanelsDock && ActiveTab == HudPanelTab.Inventory && !ShowPaperdollBodySlots && paperdollViewportEl != null && paperdollViewportEl.Visible;
         public UiRect PaperdollViewportRect => IsPaperdollViewportActive ? paperdollViewportEl.Bounds : default;
 
+        // The Slots checkbox lies over the doll's viewport and keeps its own presses.
+        private bool IsOnPaperdollModel(int x, int y) => IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y)
+            && paperdollSlotsCheckboxEl?.Bounds.Contains(x, y) != true;
+
         public int AetheriaSlotsMask { get; set; }
         public HudUseTargetState? UseTarget => useTargetState;
         public bool IsUseTargetMode => useTargetState.HasValue;
@@ -1362,7 +1366,7 @@ namespace Mag_ACClient.UI
 
         private bool HandlePaperdollModelMouseDown(int x, int y)
         {
-            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdSlot) || pdSlot.IsDropOnlyMask))
+            if (IsOnPaperdollModel(x, y) && (!TryFindItemSlotAt(x, y, out var pdSlot) || pdSlot.IsDropOnlyMask))
             {
                 BlurTextInputs();
                 if (TryPickPaperdollModelItem(x, y, out var modelItem, out var modelMask))
@@ -1434,7 +1438,7 @@ namespace Mag_ACClient.UI
 
         private bool HandlePaperdollModelRightClick(int x, int y)
         {
-            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdRightSlot) || pdRightSlot.IsDropOnlyMask)
+            if (IsOnPaperdollModel(x, y) && (!TryFindItemSlotAt(x, y, out var pdRightSlot) || pdRightSlot.IsDropOnlyMask)
                 && TryPickPaperdollModelItem(x, y, out var rightModelItem, out _))
             {
                 SelectHudItem(rightModelItem);

@@ -120,6 +120,11 @@ namespace Mag_ACClient.UI.Tests
             hud.SetShowPaperdollBodySlots(true);
             Assert.IsTrue(headSlot.Visible);
             hud.SetShowPaperdollBodySlots(false);
+            var slotsCheckbox = hud.FindElement(0x100005BEu).Bounds;
+            Assert.IsTrue(hud.HandleMouseDown(slotsCheckbox.X + slotsCheckbox.Width / 2, slotsCheckbox.Y + slotsCheckbox.Height / 2));
+            hud.HandleMouseUp();
+            Assert.IsTrue(hud.ShowPaperdollBodySlots, "A press on the Slots checkbox must not go to the doll under it.");
+            hud.SetShowPaperdollBodySlots(false);
 
             // Side pack click switches active inventory view to Belt Pouch and displays Arrows.
             var sidePacksEl = hud.FindElement(0x100001CAu);

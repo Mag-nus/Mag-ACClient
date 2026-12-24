@@ -454,7 +454,7 @@ namespace Mag_ACClient.UI
                 if (icon == null)
                     return;
 
-                icon.ImageTextureId = component.IconId;
+                icon.ImageTextureId = ResolveIcon(new ItemIconSpec(component.IconId, IsSpellComponent: true));
                 icon.AuthoredX = examineSpellFormulaEl.Children.Count * icon.AuthoredWidth;
                 icon.AuthoredY = 0;
                 icon.MouseVisible = true;
@@ -665,6 +665,8 @@ namespace Mag_ACClient.UI
                 {
                     examineCreatureLevelEl = examineCreaturePage.FindById(ExamineCreatureLevelId);
                     examineCreatureViewportEl = examine.FindById(ExamineCreatureViewportElementId);
+                    if (examineCreatureViewportEl != null)
+                        examineCreatureViewportEl.CustomDraw = (el, list, clip) => list.AddViewport(ExamineCreatureViewportElementId, el.Bounds, clip);
                     examineCreatureStatsEl = examineCreaturePage.FindById(ExamineCreatureStatsListId);
                     if (examineCreatureStatsEl != null)
                     {

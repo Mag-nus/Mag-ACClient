@@ -59,15 +59,20 @@ namespace Mag_ACClient
                         queue.Enqueue(sub.Id);
             }
 
+            var compTable = DatManager.PortalDat?.SpellComponentsTable;
             var compEntries = new List<SpellComponentEntry>(ownedByWcid.Count);
             foreach (var (wcid, info) in ownedByWcid)
             {
+                // retail: gmSpellComponentUI draws the component table's icon, as a spell's formula does
+                var rowIcon = compTable != null && compTable.SpellComponents.TryGetValue(SpellFormulaResolver.WcidToScid(wcid), out var component) && component.Icon != 0
+                    ? new ItemIconSpec(component.Icon, IsSpellComponent: true)
+                    : info.Icon;
                 compEntries.Add(new SpellComponentEntry
                 {
                     WeenieClassId = wcid,
                     Name = info.Name,
                     Category = ClassifyComponentCategory(wcid),
-                    Icon = info.Icon,
+                    Icon = rowIcon,
                     OwnedCount = info.Count,
                     DesiredCount = (int)desired.GetValueOrDefault(wcid),
                     SampleObjectId = info.SampleId

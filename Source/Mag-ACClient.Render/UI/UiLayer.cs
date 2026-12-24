@@ -128,6 +128,13 @@ void main()
                     return spec.IconId;
                 img = spellImg.Value;
             }
+            else if (spec.IsSpellComponent)
+            {
+                var componentImg = ItemIconComposite.RenderSpellComponentFromDat(spec.IconId);
+                if (!componentImg.HasValue)
+                    return spec.IconId;
+                img = componentImg.Value;
+            }
             else
             {
                 var rendered = ItemIconComposite.RenderFromDat(spec);
