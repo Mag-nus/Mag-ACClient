@@ -592,7 +592,6 @@ namespace Mag_ACClient
                 return true;
             }
 
-            controller.AddChatMessage(Usage, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
             return true;
         }
 
