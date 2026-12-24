@@ -4,7 +4,7 @@ namespace Mag_ACClient.Core
 {
     /// <summary>
     /// Puts what the character hears into a line of text, for a client to show.
-    /// The wording is this client's own: the retail client's is in the dat files, which this client doesn't read yet.
+    /// The wording is this client's own: retail's is literals in its code, and the UI formats its lines in ChatLineFormatter.
     /// </summary>
     public static class ChatWording
     {

@@ -43,7 +43,7 @@ namespace Mag_ACClient.UI
         {
             // retail: gmGamePlayUI::MakeGameplayConfirmationDialog blocks clicks, the fellowship and allegiance requests don't
             var modal = type != ConfirmationType.Fellowship && type != ConfirmationType.SwearAllegiance;
-            dialogs.Add(new HudConfirmationRequest(type, contextId, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim(), Modal: modal));
+            dialogs.Add(new HudConfirmationRequest(type, contextId, text?.Trim() ?? string.Empty, Modal: modal));
         }
 
         public void ShowLocalConfirmation(string text, Action<bool> callback, double? autoCancelSeconds = null, bool modal = false, uint queue = DialogQueueDefault, Func<int, string> timedText = null)
@@ -51,7 +51,7 @@ namespace Mag_ACClient.UI
             dialogs.Add(new HudConfirmationRequest(
                 ConfirmationType.Undefined,
                 0,
-                string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim(),
+                text?.Trim() ?? string.Empty,
                 IsLocal: true,
                 LocalCallback: callback,
                 AutoCancelSeconds: autoCancelSeconds,
@@ -65,7 +65,7 @@ namespace Mag_ACClient.UI
             dialogs.Add(new HudConfirmationRequest(
                 ConfirmationType.Undefined,
                 0,
-                string.IsNullOrWhiteSpace(text) ? "Enter value:" : text.Trim(),
+                text?.Trim() ?? string.Empty,
                 IsLocal: true,
                 IsTextPrompt: true,
                 InitialInput: initialInput ?? string.Empty,

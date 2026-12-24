@@ -1128,7 +1128,7 @@ namespace Mag_ACClient
         private static string FormatConfirmationPrompt(ConfirmationType type, string rawText)
         {
             if (string.IsNullOrWhiteSpace(rawText))
-                return "Do you accept?";
+                return string.Empty;
 
             if (type == ConfirmationType.CraftInteraction
                 || type == ConfirmationType.AlterSkill

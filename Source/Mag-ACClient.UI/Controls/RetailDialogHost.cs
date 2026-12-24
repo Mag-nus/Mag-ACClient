@@ -244,13 +244,14 @@ namespace Mag_ACClient.UI
 
         private void LayoutRetailDialog(int viewportWidth, int viewportHeight, Func<uint, UiFont> resolveFont)
         {
-            const int DialogWidth = 400;
-            const int MaxDialogHeight = 400;
+            var dialogWidth = (int)frameEl.AuthoredWidth;
 
             // retail: Dialog::UpdatePopupSizeAndPosition only grows the box, by what the text needs over its authored height
             var textFont = resolveFont(bodyTextEl?.FontId ?? PregameController.DefaultFontId);
             var textHeight = textFont != null && bodyTextEl != null ? textFont.Measure(message, bodyTextEl.AuthoredWidth, oneLine: false).Height : 0;
-            var frameH = Math.Clamp(authoredFrameHeight + textHeight - authoredTextHeight, authoredFrameHeight, Math.Max(authoredFrameHeight, MaxDialogHeight));
+            var frameH = Math.Max(authoredFrameHeight + textHeight - authoredTextHeight, authoredFrameHeight);
+            if (frameEl.MaxHeight > 0)
+                frameH = Math.Min(frameH, frameEl.MaxHeight);
             var growth = frameH - authoredFrameHeight;
 
             if (bodyTextEl != null)
@@ -276,13 +277,12 @@ namespace Mag_ACClient.UI
             if (buttonStripEl != null)
                 buttonStripEl.AuthoredY = authoredButtonsY + growth;
 
-            frameEl.AuthoredWidth = DialogWidth;
             frameEl.AuthoredHeight = frameH;
-            frameEl.AuthoredX = Math.Max(0, (viewportWidth - DialogWidth) / 2);
+            frameEl.AuthoredX = Math.Max(0, (viewportWidth - dialogWidth) / 2);
             frameEl.AuthoredY = Math.Max(0, (viewportHeight - frameH) / 2);
 
             // Re-pin the 8 retail border pieces on frameEl to its resized width/height and size activeRoot to the full viewport.
-            SyncFrameBorders(frameEl, DialogWidth, frameH);
+            SyncFrameBorders(frameEl, dialogWidth, frameH);
             activeRoot.AuthoredWidth = viewportWidth;
             activeRoot.AuthoredHeight = viewportHeight;
             if (activeRoot.Children.Count > 0)
