@@ -40,7 +40,6 @@ namespace Mag_ACClient
     /// </summary>
     public sealed partial class LiveSessionController
     {
-        private const double LoginTimeoutSeconds = 60.0;
         private const double ServerSilenceLimitSeconds = 40.0;
         private const double IdleLogoffSeconds = 1200.0;
 
@@ -67,24 +66,15 @@ namespace Mag_ACClient
         private GameClient client;
         private Phase phase = Phase.Connecting;
         private PregameController pregame;
-        private CharGenController charGen;
         private HudController hud;
         private ClientPreferencesStore preferences;
 
-        private Task<GameMessageCharacterList> loginTask;
-        private GameMessageCharacterList? pendingIntroCharacterList;
-        private Task<CharacterIdentity> createTask;
         private Task enterTask;
         private Task<GameMessageCharacterList> logoffTask;
-        private Task<GameMessageCharacterList> deleteTask;
         private Task<GameEventIdentifyObjectResponse> appraisalTask;
         private uint appraisalTargetId;
         private long appraisalSentAt;
         private bool appraisalIsRefresh;
-        private string latestAnnouncement = string.Empty;
-        private uint lastSelectedCharacterId;
-        private string lastPregamePopupString;
-        private double lastLoginProgressSeconds;
         private ClientPhysics clientPhysics;
         private uint lastHoveredWorldObjectId;
         private string enteringCharacterName;
