@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -240,5 +241,156 @@ namespace Mag_ACClient.UI
 
         private static string FormatTimedConfirmation(string baseText, int secondsRemaining) =>
             $"{baseText}\n\nReverting in {Math.Max(0, secondsRemaining)} seconds...";
+
+        private const int MaxScreenNotices = 4;
+        private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
+
+        public float DefaultTooltipDelay { get; set; } = 0.25f;
+        public string WorldHoverTooltip { get; set; }
+        public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
+
+        private readonly RetailTooltip tooltip = new RetailTooltip();
+        public Action<ConfirmationType, uint, bool> ConfirmationResponded { get; set; }
+
+        public Action LeaveWorldRequested { get; set; }
+        public Action QuitGameRequested { get; set; }
+
+        private void RequestLogoffWithConfirmation()
+        {
+            var prompt = UiElement.ResolveStringTableText(
+                0x23000001u,
+                0x0EB1C41Du,
+                "This will exit your character from the game world.\n\nAre you sure?");
+            ShowLogoutConfirmation(prompt, () => LeaveWorldRequested?.Invoke());
+        }
+
+        private void RequestQuitWithConfirmation()
+        {
+            var prompt = UiElement.ResolveStringTableText(
+                0x23000001u,
+                0x09CF778Du,
+                "This will exit your character from the game world and close the application.\n\nAre you sure?");
+            ShowLogoutConfirmation(prompt, () => QuitGameRequested?.Invoke());
+        }
+
+        // retail: gmGamePlayUI::MakeLogoutConfirmationDialog asks only once at a time, for leaving the world and quitting together
+        private void ShowLogoutConfirmation(string prompt, Action onAccepted)
+        {
+            if (logoutDialogOpen)
+                return;
+
+            logoutDialogOpen = true;
+            ShowLocalConfirmation(prompt, accepted =>
+            {
+                logoutDialogOpen = false;
+                if (accepted)
+                    onAccepted();
+            }, queue: DialogQueueNone);
+        }
+
+        public void AddScreenNotice(string text, UiColor? color = null, double durationSeconds = 5.0)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            var trimmed = text.Trim();
+            var dur = Math.Max(0.5, durationSeconds);
+            // retail: gmSpewBoxUI::Update puts the newest on top in place of an equal one, whose time so starts again, and drops the oldest.
+            if (screenNotices.Count > 0 && string.Equals(screenNotices[0].Text, trimmed, StringComparison.Ordinal))
+                screenNotices.RemoveAt(0);
+
+            screenNotices.Insert(0, new HudScreenNotice
+            {
+                Text = trimmed,
+                Color = color ?? new UiColor(255, 255, 0, 255),
+                RemainingSeconds = dur,
+                TotalSeconds = dur
+            });
+            // The layout's line count (dat property 0x10000028).
+            while (screenNotices.Count > MaxScreenNotices)
+                screenNotices.RemoveAt(screenNotices.Count - 1);
+        }
+
+        private void DrawScreenNotices(UiDrawList list, UiFont font, UiRect fullClip)
+        {
+            if (screenNotices.Count == 0 || font == null)
+                return;
+
+            // Retail gmSpewBoxUI draws centered floating yellow text with drop shadow and no background box.
+            var y = 74;
+            for (var i = 0; i < screenNotices.Count; i++)
+            {
+                var n = screenNotices[i];
+                var maxW = Math.Max(120, viewportWidth - 40);
+                var (measuredW, measuredH) = font.Measure(n.Text, maxW, oneLine: true);
+                var textW = Math.Min(maxW, Math.Max(120, measuredW + 16));
+                var lineH = Math.Max(font.LineHeight, measuredH);
+                var x = (viewportWidth - textW) / 2;
+                var rect = new UiRect(x, y, textW, lineH + 2);
+                font.EmitText(list, n.Text, rect.X, rect.Y, rect.Width, n.Color, UiColor.Black, fullClip, horizontalJustification: 1, oneLine: true);
+                y += rect.Height + 2;
+            }
+        }
+
+        private string ResolveDynamicTooltip(int x, int y)
+        {
+            if (Keyboard.IsOpen)
+                return ResolveKeybindTooltip(x, y);
+
+            if (ResolveOptionTooltip(x, y) is string optionHelp)
+                return optionHelp;
+
+            foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
+                if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
+                    return $"{sb.Name}\nDouble-click to cast this spell";
+
+            foreach (var (rect, spellId, isBeneficial) in visibleEffectRows)
+                if (rect.Contains(x, y))
+                {
+                    var list = isBeneficial ? beneficialEnchantments : harmfulEnchantments;
+                    var eff = list.Find(e => e.SpellId == spellId);
+                    if (eff != null)
+                    {
+                        var dur = SpellFormulaResolver.FormatEnchantmentDuration(eff.RemainingSeconds, ShowSpellDurations);
+                        return string.IsNullOrEmpty(dur) ? eff.Name : $"{eff.Name} ({dur})";
+                    }
+                }
+
+            foreach (var (rect, attrIdx) in visibleCharAttrRows)
+                if (rect.Contains(x, y) && attrIdx >= 0 && attrIdx < CharacterSheet.Attributes.Count)
+                {
+                    var attr = CharacterSheet.Attributes[attrIdx];
+                    return string.IsNullOrEmpty(attr.Description) ? attr.Name : attr.Description;
+                }
+
+            foreach (var (rect, skillId) in visibleCharSkillRows)
+                if (rect.Contains(x, y))
+                {
+                    var skIdx = CharacterSheet.Skills.FindIndex(s => s.SkillId == skillId);
+                    if (skIdx >= 0)
+                    {
+                        var sk = CharacterSheet.Skills[skIdx];
+                        if (string.IsNullOrEmpty(sk.FormulaText))
+                            return sk.Description;
+                        return string.IsNullOrEmpty(sk.Description) ? sk.FormulaText : $"{sk.FormulaText}\n{sk.Description}";
+                    }
+                }
+
+            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdTipSlot) || pdTipSlot.IsDropOnlyMask)
+                && TryPickPaperdollModelItem(x, y, out var paperdollTipItem, out _))
+                return FormatItemTooltip(paperdollTipItem);
+
+            if (TryFindRadarBlipAt(x, y, out _, out var blipName) && !string.IsNullOrEmpty(blipName))
+                return blipName;
+
+            if (ShowPanelsDock && ActiveTab == HudPanelTab.Map && mapImageEl != null && mapImageEl.Visible && mapImageEl.Bounds.Contains(x, y))
+            {
+                var town = HudMapState.FindTownAt(x - mapImageEl.Bounds.X, y - mapImageEl.Bounds.Y);
+                if (!string.IsNullOrEmpty(town))
+                    return town;
+            }
+
+            return null;
+        }
     }
 }
