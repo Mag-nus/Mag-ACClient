@@ -29,7 +29,7 @@ namespace Mag_ACClient.Core.Tests.Movement
         private const uint WestDoor = 0x7A9B401E;
         private const uint EastDoor = 0x7A9B401F;
 
-        private static readonly Vector3 start = new Vector3(84, 7.1f, 94.005f);
+        private static readonly Vector3 start = TestWorld.OnTheLand;
 
         private string directory;
 
@@ -52,7 +52,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             {
                 var client = TestWorld.NewClient(server, DatFiles.Physics);
                 await TestWorld.EnterAsync(server, client);
-                await StandOnTheLandAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
 
                 var (script, log) = Start(client, @"
                     command_delay(0)
@@ -93,10 +93,10 @@ namespace Mag_ACClient.Core.Tests.Movement
             {
                 var client = TestWorld.NewClient(server, DatFiles.Physics);
                 await TestWorld.EnterAsync(server, client);
-                await StandOnTheLandAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
 
                 // Somebody 12 m to the east.
-                await server.SendAsync(RecordingSender.Write(Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
                     GameMessageGroup.SmartboxQueue);
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Crier), "the other to arrive");
 
@@ -146,14 +146,14 @@ namespace Mag_ACClient.Core.Tests.Movement
             {
                 var client = TestWorld.NewClient(server, DatFiles.Physics);
                 await TestWorld.EnterAsync(server, client);
-                await StandOnTheLandAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
 
                 // Somebody 12 m to the east, somebody 2 m to the west, and somebody between the two who is in the way.
-                await server.SendAsync(RecordingSender.Write(Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
                     GameMessageGroup.SmartboxQueue);
-                await server.SendAsync(RecordingSender.Write(Describe(Herald, "Herald", start + new Vector3(-2, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Herald, "Herald", start + new Vector3(-2, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
                     GameMessageGroup.SmartboxQueue);
-                await server.SendAsync(RecordingSender.Write(Describe(Guard, "Guard", start + new Vector3(5, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Guard, "Guard", start + new Vector3(5, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
                     GameMessageGroup.SmartboxQueue);
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Crier) && client.Objects.Contains(Herald) && client.Objects.Contains(Guard),
                     "the others to arrive");
@@ -198,14 +198,14 @@ namespace Mag_ACClient.Core.Tests.Movement
             {
                 var client = TestWorld.NewClient(server, DatFiles.Physics);
                 await TestWorld.EnterAsync(server, client);
-                await StandOnTheLandAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
 
                 // The house 27 m to the north with its two doors closed, as a retail server has them, and somebody in its room.
                 await server.SendAsync(RecordingSender.Write(DescribeDoor(WestDoor, new Vector3(75.7347f, 33.7347f, 94.082f),
                     new Quaternion(0, 0, -0.38268292f, 0.92387974f))), GameMessageGroup.SmartboxQueue);
                 await server.SendAsync(RecordingSender.Write(DescribeDoor(EastDoor, new Vector3(81.6744f, 33.6286f, 94.082f),
                     new Quaternion(0, 0, 0.38268408f, 0.92387927f))), GameMessageGroup.SmartboxQueue);
-                await server.SendAsync(RecordingSender.Write(Describe(Crier, "Town Crier", new Vector3(78.7f, 37, 94.005f), ObjectDescriptionFlag.None, instance: 1,
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Crier, "Town Crier", new Vector3(78.7f, 37, 94.005f), ObjectDescriptionFlag.None, instance: 1,
                     cell: 0xA9B4016A)), GameMessageGroup.SmartboxQueue);
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(WestDoor) && client.Objects.Contains(EastDoor) && client.Objects.Contains(Crier),
                     "the doors and the other to arrive");
@@ -263,13 +263,6 @@ namespace Mag_ACClient.Core.Tests.Movement
         /// <summary>
         /// The server describes the character again, with a body this time, on the land of the dat files.
         /// </summary>
-        private static async Task StandOnTheLandAsync(ScriptedServer server, GameClient client)
-        {
-            await server.SendAsync(RecordingSender.Write(Describe(TestWorld.Character, "First", start, ObjectDescriptionFlag.Player, instance: 100)),
-                GameMessageGroup.SmartboxQueue);
-            await WorldScript.WaitForAsync(() => client.Motion.Position?.Frame.Origin.Y > 7 && client.Motion.IsOnGround, "the character to stand");
-        }
-
         private static GameMessageObjectCreate DescribeDoor(uint id, Vector3 place, Quaternion facing)
         {
             return new GameMessageObjectCreate
@@ -293,25 +286,6 @@ namespace Mag_ACClient.Core.Tests.Movement
                     Usable = Usable.Remote,
                     UseRadius = 2,
                 },
-            };
-        }
-
-        private static GameMessageObjectCreate Describe(uint id, string name, Vector3 place, ObjectDescriptionFlag flags, ushort instance, uint cell = TestWorld.Here)
-        {
-            return new GameMessageObjectCreate
-            {
-                ObjectId = id,
-                Physics = new PhysicsDescription
-                {
-                    State = PhysicsState.ReportCollisions | PhysicsState.Gravity | PhysicsState.EdgeSlide,
-                    SetupId = 0x02000001,
-                    MotionTableId = 0x09000001,
-                    Position = new WorldPosition(cell, place, Quaternion.Identity),
-                    Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
-                    IsMovementAutonomous = false,
-                    Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, instance),
-                },
-                Weenie = new WeenieDescription { Name = name, Type = ItemType.Creature, ObjectFlags = flags },
             };
         }
 

@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object and following one, wearing and using items, examining, melee attacks, answering the server's questions, and accepting a trade. It can't yet give, cast, or open a trade or offer items in one. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object and following one, wearing, using and giving items, examining, melee attacks, casting spells, answering the server's questions, and accepting a trade. It can't yet shoot, sell to a vendor, or open a trade or offer items in one. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -131,7 +131,7 @@ end
 | `character.position()` | `cell`, `x`, `y`, `z`, `heading` (degrees from north), `indoors`, and outdoors `north`, `east` and `coordinates` ("42.1N, 33.6E") |
 | `character.attribute(name)` | The base number: `character.attribute("Strength")` |
 | `character.skill(name)` | `training` (`trained`, `specialized`, ...), `ranks` and `bonus`, by ACE's name for the skill: `"MeleeDefense"` |
-| `character.knows_spell(id)` | `true` or `false` |
+| `character.knows_spell(id)` | `true` or `false`, by the spell's number |
 | `character.option(name)` | Whether the character has an option on, by the name `/config` takes: `character.option("AutoRepeatAttack")` |
 | `character.options()` | Every option, as a table of names to `true` or `false` |
 | `character.in_portal_space()` | `true` from the server's teleport until the character has arrived |
@@ -172,6 +172,20 @@ end
   - A weapon goes in the hand. What is in the way is put in the pack first, one request at a time: the weapon in the hand, a shield if the new weapon needs both hands, or ammunition of the wrong kind.
   - Jewelry, shields and ammunition aren't done yet, and nor are stacks.
 
+**Giving**
+
+| Function | Does |
+|---|---|
+| `give(item, target)` | Gives something the character carries to an NPC or a player nearby: `give("Trade Note*", "Town Crier")` |
+| `give(item, target, options)` | The same, with `{ amount = 5 }` for part of a stack and `{ timeout = 30 }` for how long to wait for the server's answer |
+
+- Without `amount` the whole stack is offered, as when the retail client's player drags it. Many NPCs take one of it all the same.
+- It returns `true` when the server says the item, or some of the stack, left the pack. Otherwise it returns `false` and why: the server's reason (`"TradeAiDoesntWant"`), `"timed out"`, or why nothing was sent.
+- **`false, "TradeAiRefuseEmote"` can be what a script wants.** An NPC that is only shown an item, and gives it back, answers so. What it says about it comes as `chat`.
+- By name, the item is the first match the character carries, and the target the nearest creature or player that matches.
+- It is one item request like those of `inventory`: one at a time.
+- **Nothing is sent** while an attack is going on, for an item offered in a trade, or for what the retail client does another way: a vendor is sold to, and with the option `DragItemOnPlayerOpensSecureTrade` on, a player is offered a trade. Neither is done yet.
+
 **Using things**
 
 | Function | Does |
@@ -188,6 +202,26 @@ end
   - Uses go out at least 0.2 s apart. A use asked for sooner waits.
   - Where a double-click wears, wields, takes off or picks up the item, `use` returns `false` and says so: that is `inventory.equip`, `dequip` and `pick_up`.
 - Where the retail client asks its player first, such as before a mana stone destroys an item, `use` doesn't ask: the script has decided.
+
+**Casting spells**
+
+| Function | Does |
+|---|---|
+| `cast(spell)` | Casts a spell that takes no target, or one on the character itself: `cast("Strength Self I")` |
+| `cast(spell, target)` | Casts a spell on something: `cast("Flame Bolt I", world.nearest("monster"))` |
+| `cast(spell, target, options)` | The same, with `{ timeout = 30 }` for how long to wait for the server's answer |
+
+- **The character has to be in magic mode,** with a wand in hand: `combat.mode("magic")`. Give it 2 s to draw the wand before the first cast.
+- `spell` is a name, a pattern with `*`, or the spell's number. Several spells can have one name; one that the character knows comes first, and then the lowest number.
+- By name, the target is the first match the character carries, or else the nearest in the world. An item such as a piece of armor is a target too.
+- It waits for the server's answer, which comes when the gestures are done: 3 s for most spells, up to 14 s in the captures.
+- **`true` means the spell came off, not that it did anything:** the target may resist it, or a bolt may miss. The `chat` event has what the server says of that.
+- Otherwise it returns `false` and why: the server's reason (`"YourSpellFizzled"`, `"YouDontHaveEnoughManaToCast"`, `"YoureTooBusy"`), `"timed out"`, or what the retail client says when it won't ask the server:
+  - a spell the character doesn't know, or doesn't have one of each component for. With the school's focus, or the augmentation for it, those are the scarabs and prismatic tapers;
+  - no target for a spell that needs one, or one it can't be cast on.
+- A target given for a spell on oneself, or for one without a target, is ignored, as in the retail client.
+- A character that is walking stops first, as in the retail client.
+- It takes the dat files, which have the spells: see `--dats`.
 
 **Moving**
 
@@ -258,7 +292,7 @@ end
 - **Reach.** Within 4 m the server strikes without the character having to walk (ACE's `StickyDistance`). For a creature further off, the server has the character run to it. With the dat files it does, which hasn't been tried against a server. Without them the server waits: at the timeout the script tells it to stop and gets `false, "timed out"`.
 - A character not set to repeat strikes one blow, and the attack is over when the server says so.
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s.
-- Missile and magic attacks aren't done.
+- Missile attacks aren't done. A spell is cast with `cast`.
 
 **Trading**
 
@@ -302,8 +336,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt equip[p] item`, `/mt dequip[p] item` | `inventory.equip(name)`, `inventory.dequip(name)`, with `*` in the name for a partial match | Done for clothing, armor and weapons |
 | `/mt click yes`, `/mt click no` | `on("confirmation", ...)` | Done |
 | `/mt use[p] item [on target]`, `usei`, `usel`, `use closestnpc` ... | `use(object)`, `use(object, target)`; `world.nearest("npc")` picks the target | Done |
-| `/mt give[p] item to target` | `give(item, target)` | Not yet |
-| `/mt cast[p] spell [on target]` | `cast(spell, target)` | Not yet. Spells' names are in the dat files |
+| `/mt give[p] item to target` | `give(item, target)`, with `*` in a name for a partial match | Done. Not tried against a server |
+| `/mt cast[p] spell [on target]` | `cast(spell, target)`, with `*` in a name for a partial match | Done. Not tried against a server |
 | `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within 4 m |
 | `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | `trade.accept()` | Accepting a trade is done. The rest not yet |
 | `/mt face`, `/mt jump`, `/mt movement` | `movement.turn_to(degrees)`, `movement.jump(power)`, `movement.start(direction)` and `movement.stop`. `movement.face`, `go_to` and `follow` are this client's own | Done. Not tried against a server |
@@ -322,6 +356,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Trade`**, in Core, keeps the character's trade from the server's events as the retail client does (`ClientTradeSystem`, `Trade`), because accepting a trade sends all of it back.
 - **`Motion.GoToAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
+- **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both.
+- **`Inventory.GiveAsync`**, in Core, gives an item (`ItemHolder::AttemptPlaceIn3D`, `ACCWeenieObject::UIAttemptGive`).
 - **Memory:** 1,000 states, each with the libraries open and a small script run, took 18.2 MB of managed memory: about 19 KB each.
 
 **Checked:**
@@ -329,9 +365,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions or leave them, hear of a trade and accept it, hear of a death, find and move things, fail with the right file and line, and stop wherever they are.
 - **Trading against retail captures:** `RetailTradeTests` sends a client every trade event of a capture, and has it accept wherever the capture's player did. Over 89 captures, 30 of them with a trade: all 5,794 events read, each as long as its kind is, and all 57 acceptances are byte for byte what the retail client sent. Three more are the retail trade window's notice that its lists are out of step with the trade, which this client never sends. No capture has an item taken back out of a trade (`RemoveFromTrade`): that one is read as the decompilation has it. The low-mana and mana-stone lines are server text in the captures, and the craft question is worded as `AutoPercentConfirmation.lua` expects.
 - **The macros, against the scripted server:** `MacroScriptTests` runs each file in `scripts/macros/` as it is, with shorter waits written over the file's own. The craft question answered only at 100 percent; the logout on death; a trade accepted after a listed player, and not after a second acceptance at once, the character's own, an unlisted player's or an unknown one's; a recharge that examines the stones, uses the one with mana, later uses a charge, uses an infinite stone before anything else, and gives up; and the four loaded together by `require`. It also runs `scripts/loadtest.lua` as it is, with shorter waits: setting up uses nothing, and the stone is used when the server warns, with `LOG_WHAT_IS_HEARD` on and off.
-- **Not run against a server:** opening a door on the way, trading, the two new events and the macros. Two characters trading, a tinker and a death on ACE are still to try.
+- **Not run against a server:** giving, casting, opening a door on the way, trading, the two new events and the macros. Two characters trading, a tinker and a death on ACE are still to try.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
+- **Giving and casting, against the scripted server:** `GiveTests` and `SpellcastingTests` have a script give a stack, part of one and a single item, and cast on itself, on a creature, on an item and without a target, and compare what is sent byte for byte. They have each refusal, the server's reasons as retail servers sent them and as ACE does, a second cast refused as too busy while the first goes on, and a walking character that stops first.
+- **Casts against retail captures:** the client was asked about each of 124,350 casts in 339 captures. It would send 124,129 as retail did, on the same target. It would decline 175 of a spell the character didn't know, which the server refused too, and 46 on something the server had taken away up to 17 ms before. `RetailCastTests` does the same for three captures, or for a folder. Every caster in them had a focus or the augmentation, so **the components of a character without one are by the decompilation only.**
+- **Gives against retail captures:** 2,578 gives in 169 captures all pass the client's checks but two, in which the player gave an NPC the character itself. All but two offered the whole stack.
 - **Moving, against the scripted server:** a script runs, turns and jumps its character on the land of the dat files, turns it to somebody, takes it there and has it follow, each way of `path`, and a client without the files says why it can't. `Core.Tests/Movement` compares the movement itself with the retail client's, from captures, and has the ways a `go_to` ends and the ways around: past somebody, around a house, and to an object that others stand around.
 - **In the CLI:** a session's script starts in the world and again after a drop; `logout()` ends the session; `/script` and `/scripts`; a question nobody answers, or that a script leaves, is answered no; the exit code.
 - **In the TUI:** the command line's script, a question answered without a box, one the script leaves put to the player, and `/script` typed.
@@ -348,7 +387,9 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 
 - **A try of movement against a server**, and then fights further off than 4 m in the load test.
 - Going to a place that isn't an object. Ways through portals. Unlocking a door.
-- The functions marked "not yet" above: `give`, casting, vendors, fellowships, and the rest of trading: opening a trade, offering items, declining.
+- What is marked "not yet" above: vendors, fellowships, and the rest of trading: opening a trade, offering items, declining.
+- Missile attacks. The spells that a wand or another item casts when it is used.
+- A list of the spells the character knows, and a spell's name from its number.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - More than one handler for an event, so that scripts loaded together can each hear `chat`.
 - Equipping jewelry, shields, ammunition and stacks; the retail client's "Cannot hold while in combat" refusal.

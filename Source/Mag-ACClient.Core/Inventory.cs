@@ -13,7 +13,7 @@ using Mag_ACClient.Core.Networking;
 namespace Mag_ACClient.Core
 {
     /// <summary>
-    /// Moves the character's items: into a pack, onto the character, onto the ground.
+    /// Moves the character's items: into a pack, onto the character, onto the ground, to someone else.
     /// Where the items are is in <see cref="GameClient.Objects"/>, which follows the server's word and not the request.<para />
     /// Like the retail client, it makes one request at a time, and waits for the server to say the item has moved or that it won't move it.
     /// The retail client never gives up on an answer, and neither does this: a request the server never answers stays in the way until the
@@ -35,15 +35,24 @@ namespace Mag_ACClient.Core
 
         private readonly ClientSession session;
         private readonly ObjectTable objects;
+        private readonly CharacterState character;
+        private readonly Combat combat;
+        private readonly Trade trade;
         private readonly Lock gate = new Lock();
 
         private uint pendingItem;
         private TaskCompletionSource<InventoryResult> pending;
 
-        internal Inventory(ClientSession session, ObjectTable objects)
+        // The last error the server reported while the request was waiting for its answer.
+        private WeenieError reportedError;
+
+        internal Inventory(ClientSession session, ObjectTable objects, CharacterState character, Combat combat, Trade trade)
         {
             this.session = session;
             this.objects = objects;
+            this.character = character;
+            this.combat = combat;
+            this.trade = trade;
         }
 
         /// <summary>
@@ -218,6 +227,65 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Gives an item the character carries to a creature or another player, as the retail client does when its player drops the item on them.
+        /// Whoever gets a stack may take fewer than it is given: many of the game's own characters take one.
+        /// Giving to a vendor isn't here, because the retail client sells to one instead.
+        /// retail: ItemHolder::AttemptPlaceIn3D, ACCWeenieObject::UIAttemptGive
+        /// </summary>
+        /// <param name="amount">How many of a stack, or null for all of it.</param>
+        public async Task<EquipResult> GiveAsync(uint itemId, uint targetId, int? amount = null)
+        {
+            var playerId = session.CharacterId;
+
+            // retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
+            if (combat.IsAttackInProgress)
+                return EquipResult.Declined("You cannot move or use an item while attacking");
+
+            if (!objects.TryGet(itemId, out var item))
+                return EquipResult.Declined("The client doesn't know of that object.");
+
+            if (targetId == playerId)
+                return EquipResult.Declined($"The retail client puts the {item.Name} in the main pack when it is given to the character itself: move it there instead.");
+
+            if (!IsCarried(item, playerId))
+                return EquipResult.Declined($"You must first pick up the {item.Name}");
+
+            if (Array.IndexOf(trade.GetOwnItems(), itemId) >= 0)
+                return EquipResult.Declined($"You are trading the {item.Name}, it cannot be dropped");
+
+            if (!objects.TryGet(targetId, out var target))
+                return EquipResult.Declined("The client doesn't know of the target.");
+
+            var problem = WhyNotGivenTo(item, target);
+            if (problem != null)
+                return EquipResult.Declined(problem);
+
+            // retail: ItemHolder::GetObjectSplitSize. Something that doesn't stack counts as one.
+            var most = (int)Math.Max(1, item.StackSize);
+            if (amount < 1 || amount > most)
+                return EquipResult.Declined($"The character can't give {amount} of the {item.Name}: there are {most} in the stack.");
+
+            return EquipResult.From(await RequestAsync(itemId, new GameActionGiveObjectRequest(targetId, itemId, amount ?? most)).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Why the retail client wouldn't give an item to someone, or null.
+        /// </summary>
+        private string WhyNotGivenTo(KnownObject item, KnownObject target)
+        {
+            if ((target.Weenie.ObjectFlags & ObjectDescriptionFlag.Vendor) != 0)
+                return $"The retail client sells the {item.Name} when it is given to a vendor, which this client doesn't do yet.";
+
+            if ((target.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 && character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
+                return $"The retail client offers the {item.Name} in a trade while the option DragItemOnPlayerOpensSecureTrade is on, which this client doesn't do yet.";
+
+            if (target.Weenie.Type != ItemType.Creature)
+                return $"Cannot give {item.Name} to {target.Name}";
+
+            return null;
+        }
+
+        /// <summary>
         /// Takes the server's answers.
         /// </summary>
         internal void Process(ArrivedMessage message)
@@ -245,6 +313,10 @@ namespace Mag_ACClient.Core
                         Complete(move.ItemId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
                     else if (message.TryReadEvent(out GameEventInventoryServerSaveFailed failed))
                         Fail(failed.Error);
+                    else if (message.TryReadEvent(out GameEventWeenieError reported))
+                        Note(reported.Error);
+                    else if (message.TryReadEvent(out GameEventWeenieErrorWithString reportedWithText))
+                        Note((WeenieError)reportedWithText.Error);
 
                     break;
             }
@@ -295,6 +367,7 @@ namespace Mag_ACClient.Core
 
                 request = pending = new TaskCompletionSource<InventoryResult>(async);
                 pendingItem = itemId;
+                reportedError = WeenieError.None;
             }
 
             try
@@ -327,8 +400,15 @@ namespace Mag_ACClient.Core
             answered.TrySetResult(result);
         }
 
+        private void Note(WeenieError error)
+        {
+            lock (gate)
+                reportedError = error;
+        }
+
         /// <summary>
         /// The server's refusal is taken to be about the request in hand, whichever item it names.
+        /// ACE often gives no reason in the refusal, having reported it just before.
         /// retail: the InventoryServerSaveFailed case in the event dispatch, ACCWeenieObject::ServerSaysAttemptFailed
         /// </summary>
         private void Fail(WeenieError error)
@@ -340,6 +420,9 @@ namespace Mag_ACClient.Core
                 answered = pending;
                 pending = null;
                 pendingItem = 0;
+
+                if (error == WeenieError.None)
+                    error = reportedError;
             }
 
             answered?.TrySetResult(new InventoryResult(InventoryOutcome.Refused, error));

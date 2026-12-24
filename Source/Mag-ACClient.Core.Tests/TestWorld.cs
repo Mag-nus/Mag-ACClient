@@ -3,9 +3,13 @@ using System.Buffers.Binary;
 using System.Numerics;
 using System.Threading.Tasks;
 
+using ACE.Entity;
+using ACE.Entity.Enum;
 using ACE.Networking.Client;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
@@ -19,6 +23,11 @@ namespace Mag_ACClient.Core.Tests
     {
         public const uint Character = 0x50000001;
         public const uint Here = 0xA9B40019;
+
+        /// <summary>
+        /// Open ground in the landblock of <see cref="Here"/>, where the character stands once <see cref="StandOnTheLandAsync"/> has put it there.
+        /// </summary>
+        public static readonly Vector3 OnTheLand = new Vector3(84, 7.1f, 94.005f);
 
         public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
@@ -63,6 +72,38 @@ namespace Mag_ACClient.Core.Tests
             await server.SendAsync(TestMessages.PlayerDescription(Character));
             await server.ReceiveActionAsync(GameActionType.LoginComplete);
             await entering.WaitAsync(Timeout);
+        }
+
+        /// <summary>
+        /// Describes the character again, with a body and at <see cref="OnTheLand"/>, and waits until it stands there. It takes the dat files.
+        /// </summary>
+        public static async Task StandOnTheLandAsync(ScriptedServer server, GameClient client)
+        {
+            await server.SendAsync(RecordingSender.Write(Describe(Character, "First", OnTheLand, ObjectDescriptionFlag.Player, instance: 100)),
+                GameMessageGroup.SmartboxQueue);
+            await WorldScript.WaitForAsync(() => client.Motion.Position?.Frame.Origin.Y > 7 && client.Motion.IsOnGround, "the character to stand");
+        }
+
+        /// <summary>
+        /// A creature or a player with a human's body, standing in the peaceful stance.
+        /// </summary>
+        public static GameMessageObjectCreate Describe(uint id, string name, Vector3 place, ObjectDescriptionFlag flags, ushort instance, uint cell = Here)
+        {
+            return new GameMessageObjectCreate
+            {
+                ObjectId = id,
+                Physics = new PhysicsDescription
+                {
+                    State = PhysicsState.ReportCollisions | PhysicsState.Gravity | PhysicsState.EdgeSlide,
+                    SetupId = 0x02000001,
+                    MotionTableId = 0x09000001,
+                    Position = new WorldPosition(cell, place, Quaternion.Identity),
+                    Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
+                    IsMovementAutonomous = false,
+                    Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, instance),
+                },
+                Weenie = new WeenieDescription { Name = name, Type = ItemType.Creature, ObjectFlags = flags },
+            };
         }
 
         /// <summary>

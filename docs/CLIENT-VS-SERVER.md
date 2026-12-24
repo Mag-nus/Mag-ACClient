@@ -31,6 +31,7 @@ ACE's rewritten libraries have one type for each packet, message and physics obj
 | Commands | `Chat.Submit`, `ChatCommandTable` | `GameActionTalk`, `CommandManager` | Different sets. The client's are the retail client's own words. What it doesn't know reaches ACE as speech that starts with `@`. |
 | Using things | `ItemUse` | `Player_Use.cs` | The client makes the retail client's checks before it asks, and ACE makes some of them again. |
 | Combat | `Combat` | `Player_Melee.cs`, `Player_Combat.cs` | ACE decides whether a blow lands and repeats the attack; the client only tracks its mode and whether an attack is out. |
+| Casting | `Spellcasting`, `SpellRules`, `SpellCatalog` | `Player_Magic.cs`, `Player_Spells.cs`, `SpellFormula` | Both work out a spell's components from the same dat table. The client checks only that it has one of each, and the kind of target, before it asks. ACE checks the rest and uses the components up. |
 | Trading | `Trade` | `Player_Trade.cs` | The client keeps the whole trade as the retail client does, because accepting sends it back. ACE goes by its own `ItemsInTradeWindow`. |
 
 ## Different on purpose
@@ -44,4 +45,4 @@ These shouldn't be unified without a reason beyond tidiness.
 ## Candidates for unifying
 
 1. **The other 15 property removals** as definitions in `ACE.Networking`. Only a client needs them, and only for retail captures.
-2. **`Combat`, `ItemUse` and `Inventory`'s retail rules** are read from the retail client, and ACE.Server has its own. Nothing was looked at beyond the table above.
+2. **`Combat`, `ItemUse`, `Spellcasting` and `Inventory`'s retail rules** are read from the retail client, and ACE.Server has its own. Nothing was looked at beyond the table above.

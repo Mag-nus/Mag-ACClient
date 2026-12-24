@@ -109,6 +109,24 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Here:** nothing to fix. `Doors` goes by the body's state, which is ethereal after either.
 - **Fix and ease:** not worked out. What relies on the broadcast in ACE wasn't checked.
 
+## 24. A failed cast has its reason in the answer
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `08cb94bf6`, and in captures. Not run. Low priority.
+- **ACE:** `Player_Magic.cs` puts the reason a cast failed in `GameEventUseDone` in 18 places, such as `SendUseDoneEvent(WeenieError.YouDontHaveEnoughManaToCast)`. A fizzle goes out as a `GameEventWeenieError`, and when the caster moved too far, in the `UseDone` as well.
+- **Retail:** the server sent the reason as a `WeenieError` event, and then `UseDone` with 0: in 13,042 of the 13,050 casts answered in 60 captures of `02-05-2017`. The other 8 carried `YoureTooBusy`, and may be answers to something else.
+- **Impact:** a retail player sees the same line either way, since the client shows an error in `UseDone` as it shows a `WeenieError` (`ClientUISystem::Handle_Item__UseDone`). For the caster who moved, it is shown twice.
+- **Here:** nothing to fix. `ItemUse` takes the reason from either.
+- **Fix and ease:** easy to write: `SendWeenieError`, then `SendUseDoneEvent()`. Whether anything in ACE relies on the other form wasn't checked.
+
+## 25. Giving a house deed without a house gets no answer
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `08cb94bf6`. Not run. Low priority.
+- **ACE:** `Player.GiveObjectToNPC` hands an attuned deed that is given to an NPC who takes everything to `HandleActionAbandonHouse`, and returns. That removes the deed, which is an answer, unless the player owns no house or isn't the character who bought it. It then sends only a `WeenieError`.
+- **Retail:** the client has one item request out at a time, and it ends with the item's move or removal, a new stack size or `InventoryServerSaveFailed` (as the 2,237 gives in 40 captures did). A `WeenieError` doesn't end it.
+- **Impact:** the client goes on waiting, and refuses to move, use or give anything else ("You can only move or use one item at a time", `ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest`, acclient.c:437850). No time limit was found: nothing reads `prevRequestTime`.
+- **Here:** nothing to fix. A script's `give` times out, and later item requests are declined as busy.
+- **Fix and ease:** easy: send `GameEventInventoryServerSaveFailed` for the deed when the house wasn't abandoned.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

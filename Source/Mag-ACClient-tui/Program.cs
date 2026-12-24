@@ -31,7 +31,7 @@ namespace Mag_ACClient.Tui
   --character, -c <name>      The character to enter the world as, by name. Without one, the client asks.
   --character-index, -i <n>   Or by its place in the retail client's list, from 0.
   --script <file>             A Lua script the character runs once it is in the world. docs/Scripting.md has what one can do.
-  --dats <folder>             The game's dat files, which moving the character takes. If not given, the program's own folder or Dats inside it. none does without.
+  --dats <folder>             The game's dat files, which moving the character and casting take. If not given, the program's own folder or Dats inside it. none does without.
   --log-level <level>         What the log tab shows: trace, debug, information, warning, error, critical or none.
   --help                      This text.
   --version                   The client's version.
@@ -85,7 +85,7 @@ In the world, /script <file> runs a script in place of the one that is running, 
                 LogManager.Factory.AddProvider(new ScreenLoggerProvider(app.PostLog, arguments.LogLevel ?? LogLevel.Information));
 
                 app.PostLog(LogLevel.Information, "tui", options.DatsFolder == null
-                    ? "No dat files: the character stands where the server puts it. --dats names their folder"
+                    ? "No dat files: the character stands where the server puts it, and casts nothing. --dats names their folder"
                     : "Dat files: " + options.DatsFolder);
 
                 if (settingsProblem != null)

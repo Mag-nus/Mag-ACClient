@@ -30,6 +30,10 @@ namespace Mag_ACClient.Core.Scripting
         // How long the server has to answer a use before the script stops waiting, unless the script says.
         private const double DefaultUseTimeout = 10;
 
+        // The same for a cast, which in the retail captures took up to 14 s, and for a give, for which the server may first walk the character over.
+        private const double DefaultCastTimeout = 30;
+        private const double DefaultGiveTimeout = 30;
+
         // How near the character comes to an object it goes to, how near it keeps to one it follows, and how long the way to one may take,
         // unless the script says.
         private const double DefaultGoToDistance = 2;
@@ -71,6 +75,8 @@ namespace Mag_ACClient.Core.Scripting
             globals["require"] = new LuaFunction("require", Require);
             globals["appraise"] = new LuaFunction("appraise", Appraise);
             globals["use"] = new LuaFunction("use", Use);
+            globals["cast"] = new LuaFunction("cast", Cast);
+            globals["give"] = new LuaFunction("give", Give);
 
             var log = new LuaTable();
             log["debug"] = new LuaFunction("log.debug", (context, _) => Log(context, LogLevel.Debug, "log.debug"));
@@ -567,38 +573,114 @@ namespace Mag_ACClient.Core.Scripting
             if (hasTarget && !TryGetItem(context, 1, "use", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
                 return context.Return(false, problem);
 
-            var options = Options(context, 2, "use");
-            var timeout = DefaultUseTimeout;
+            var timeout = Timeout(context, 2, "use", DefaultUseTimeout);
 
-            if (options != null && options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
-                throw Bad(context, 2, "use", "timeout as a number of seconds");
+            return await ReturnUseAsync(context, timeout, token => hasTarget ? client.ItemUse.UseAsync(id, targetId, token) : client.ItemUse.UseAsync(id, token)).ConfigureAwait(false);
+        }
 
+        /// <summary>
+        /// cast(spell, target, options) casts a spell the character knows, by its name or its number, and waits until the character is done with it.
+        /// The target is looked for as use looks for one. A spell that takes no target, or only the caster, is cast whatever is given.
+        /// It returns whether the character got the spell off, and if not why.
+        /// </summary>
+        private async ValueTask<int> Cast(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 2, "cast", DefaultCastTimeout);
+
+            if (!TryGetSpell(context, 0, "cast", out var spellId, out var problem))
+                return context.Return(false, problem);
+
+            var targetId = 0u;
+            if (context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil
+                && !TryGetItem(context, 1, "cast", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
+                return context.Return(false, problem);
+
+            // As a player selects a creature before casting on it: the server then says how its health goes.
+            if (targetId != client.Session.CharacterId && client.Combat.SelectedId != targetId && client.Objects.TryGet(targetId, out var target)
+                && target.Weenie.Type == ItemType.Creature)
+            {
+                await script.PaceAsync().ConfigureAwait(false);
+                client.Combat.Select(targetId);
+            }
+
+            return await ReturnUseAsync(context, timeout, token => client.Spellcasting.CastAsync(spellId, targetId, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A spell as a script names it: by its number, or by its name, in which a * stands for any run of characters.
+        /// </summary>
+        private bool TryGetSpell(LuaFunctionExecutionContext context, int index, string function, out uint spellId, out string problem)
+        {
+            var value = context.HasArgument(index) ? context.GetArgument(index) : LuaValue.Nil;
+            problem = null;
+
+            if (value.Type == LuaValueType.Number && value.TryRead<double>(out var number) && number >= 0 && number <= uint.MaxValue)
+            {
+                spellId = (uint)number;
+                return true;
+            }
+
+            if (value.Type != LuaValueType.String)
+                throw Bad(context, index, function, "a spell's name or number");
+
+            // Without the dat files the client has no names, and casts nothing, whichever spell it is: Spellcasting says so.
+            var name = value.Read<string>();
+            spellId = client.Spellcasting.Spells?.Find(name, client.Character.GetSpells()) ?? 0;
+
+            if (spellId == 0 && client.Spellcasting.Spells != null)
+                problem = $"no spell is called '{name}'";
+
+            return problem == null;
+        }
+
+        /// <summary>
+        /// Sends a use or a cast in its turn, waits for the server's answer, and returns true, or false and why.
+        /// </summary>
+        private async ValueTask<int> ReturnUseAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<UseResult>> request)
+        {
             await script.PaceAsync().ConfigureAwait(false);
 
             try
             {
-                var result = await script.WaitOutOfTurnAsync(async token =>
-                {
-                    // A server may never answer, and a script that waited for it would do nothing more.
-                    using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
-                    {
-                        limit.CancelAfter(TimeSpan.FromSeconds(timeout));
-
-                        return hasTarget
-                            ? await client.ItemUse.UseAsync(id, targetId, limit.Token).ConfigureAwait(false)
-                            : await client.ItemUse.UseAsync(id, limit.Token).ConfigureAwait(false);
-                    }
-                }).ConfigureAwait(false);
+                var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
 
                 if (result.Succeeded)
                     return context.Return(true);
 
-                return context.Return(false, result.Sent ? result.Error.ToString() : result.Message);
+                return context.Return(false, result.Sent ? Describe(result.Error) : result.Message);
             }
             catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
             {
                 return context.Return(false, "timed out");
             }
+        }
+
+        /// <summary>
+        /// Waits for the server's answer to a request, but not for ever.
+        /// A server may never answer, and a script that waited for it would do nothing more.
+        /// </summary>
+        /// <exception cref="OperationCanceledException">The time is up, or the script is being stopped.</exception>
+        private ValueTask<T> WaitAtMostAsync<T>(TimeSpan timeout, Func<CancellationToken, Task<T>> request)
+        {
+            return script.WaitOutOfTurnAsync(async token =>
+            {
+                using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    limit.CancelAfter(timeout);
+                    return await request(limit.Token).ConfigureAwait(false);
+                }
+            });
+        }
+
+        /// <summary>
+        /// ACE's name for an error of the server's. Some of the numbers are only named among the errors that come with text.
+        /// </summary>
+        private static string Describe(WeenieError error)
+        {
+            if (error == WeenieError.None)
+                return "the server refused, and gave no reason";
+
+            return Enum.IsDefined(error) ? error.ToString() : ((WeenieErrorWithString)error).ToString();
         }
 
         /// <summary>
@@ -667,6 +749,43 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// give(item, target, options) gives something the character carries to a creature or a player.
+        /// It gives all of a stack unless the options say how many.
+        /// By name, the target is the nearest such creature or player.
+        /// </summary>
+        private async ValueTask<int> Give(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 2, "give", DefaultGiveTimeout);
+            var options = Options(context, 2, "give");
+            int? amount = null;
+
+            if (options != null && options["amount"].Type != LuaValueType.Nil)
+            {
+                if (!options["amount"].TryRead<double>(out var wanted) || !(wanted >= 1 && wanted <= int.MaxValue) || wanted != Math.Floor(wanted))
+                    throw Bad(context, 2, "give", "amount as a whole number from 1");
+
+                amount = (int)wanted;
+            }
+
+            if (!TryGetItem(context, 0, "give", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem))
+                return context.Return(false, problem);
+
+            if (!TryGetItem(context, 1, "give", NearbyCreatures, "nobody nearby", out var targetId, out problem))
+                return context.Return(false, problem);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                return Return(context, await WaitAtMostAsync(timeout, token => client.Inventory.GiveAsync(id, targetId, amount).WaitAsync(token)).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(false, "timed out");
+            }
+        }
+
+        /// <summary>
         /// inventory.equip(item): wears or wields something from the pack, as the retail client does when its player uses it.
         /// By name, it is the first such thing in the pack that isn't already on, which is how Mag-Tools' equip picks.
         /// </summary>
@@ -705,7 +824,7 @@ namespace Mag_ACClient.Core.Scripting
                     return context.Return(false, result.Message);
 
                 default:
-                    return context.Return(false, result.Error.ToString());
+                    return context.Return(false, Describe(result.Error));
             }
         }
 
@@ -1090,6 +1209,19 @@ namespace Mag_ACClient.Core.Scripting
             return items;
         }
 
+        private List<KnownObject> NearbyCreatures()
+        {
+            var creatures = new List<KnownObject>();
+
+            foreach (var entry in ObjectSearch.GetNearby(client.Objects))
+            {
+                if (entry.Object.Weenie.Type == ItemType.Creature)
+                    creatures.Add(entry.Object);
+            }
+
+            return creatures;
+        }
+
         /// <summary>
         /// An item as a script names it: by the table a function returned for it, by its ID, or by its name among the things it could be.
         /// A name is matched as <see cref="ObjectSearch"/> matches names, and a * in it makes it a pattern.
@@ -1130,7 +1262,7 @@ namespace Mag_ACClient.Core.Scripting
                     return context.Return(false, "busy: the server hasn't answered the last item request yet");
 
                 default:
-                    return context.Return(false, result.Error.ToString());
+                    return context.Return(false, Describe(result.Error));
             }
         }
 
@@ -1205,6 +1337,20 @@ namespace Mag_ACClient.Core.Scripting
                 return options;
 
             throw Bad(context, index, function, "a table of options");
+        }
+
+        /// <summary>
+        /// How long to wait for the server: the options' timeout, in seconds, or the usual time without one.
+        /// </summary>
+        private static TimeSpan Timeout(LuaFunctionExecutionContext context, int index, string function, double usual)
+        {
+            var options = Options(context, index, function);
+            var seconds = usual;
+
+            if (options != null && options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out seconds) || !(seconds > 0 && seconds <= 86400)))
+                throw Bad(context, index, function, "timeout as a number of seconds");
+
+            return TimeSpan.FromSeconds(seconds);
         }
 
         /// <summary>

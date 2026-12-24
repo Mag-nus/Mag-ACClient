@@ -18,7 +18,7 @@ namespace Mag_ACClient.Core
     /// One attack is out at a time: the server reports each blow as it lands or is evaded, and says when the attack is over.
     /// A character set to repeat its attacks is kept attacking by the server, which reports each blow, and the attack is over when the server
     /// reports an error or the client cancels.
-    /// Missile and magic attacks aren't here yet.
+    /// Missile attacks aren't here yet, and spells are cast by <see cref="Spellcasting"/>.
     /// retail: ClientCombatSystem
     /// </summary>
     public sealed class Combat

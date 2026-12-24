@@ -142,7 +142,7 @@ namespace Mag_ACClient.Core.Networking
         /// <summary>
         /// The account's name as the server spells it, which the messages at character selection have to repeat exactly.
         /// </summary>
-        private string AccountName => Characters.GetValueOrDefault().AccountName;
+        internal string AccountName => Characters.GetValueOrDefault().AccountName;
 
         /// <summary>
         /// Completes when the session is over: the connection has closed, no more messages come, and whatever was waiting for the server has been told.

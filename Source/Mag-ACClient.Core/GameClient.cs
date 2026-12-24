@@ -64,18 +64,20 @@ namespace Mag_ACClient.Core
                 options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider));
 
             Chat = new Chat(Session, Character, this.timeProvider);
-            Inventory = new Inventory(Session, Objects);
+            Trade = new Trade(Session);
             Combat = new Combat(Session, Objects, Character);
+            Inventory = new Inventory(Session, Objects, Character, Combat, Trade);
             Motion = new Motion(world);
 
             if (world != null)
                 world.Combat = Combat;
 
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
+            Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells);
 
             if (world != null)
                 world.Use = objectId => _ = UseUnansweredAsync(objectId);
-            Trade = new Trade(Session);
+
             ending = EndWithSessionAsync();
         }
 
@@ -119,6 +121,11 @@ namespace Mag_ACClient.Core
         /// Uses items and things in the world.
         /// </summary>
         public ItemUse ItemUse { get; }
+
+        /// <summary>
+        /// Casts the character's spells.
+        /// </summary>
+        public Spellcasting Spellcasting { get; }
 
         /// <summary>
         /// The character's trade with another player.

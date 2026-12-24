@@ -55,7 +55,9 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
 - [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.
-- [ ] Scripts: `give`, then casting, missile attacks, fellowship, the rest of trading (opening a trade, offering, declining) and vendors, each from the retail client.
+- [x] Scripts: `give` and `cast`.
+- [ ] Run `give` and `cast` against an ACE server, the second with a character that has no focus too.
+- [ ] Scripts: missile attacks, fellowship, the rest of trading (opening a trade, offering, declining) and vendors, each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
@@ -109,9 +111,11 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: use, alone or on a target (`GameClient.ItemUse`).
 - [ ] Use: taking from a container on the ground once it is open, the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading and vendors.
 - [ ] Items: refuse a move while an attack is beginning, as the retail client does and as `ItemUse` does ("You cannot move or use an item while attacking").
-- [ ] Items: give, split and merge stacks.
+- [x] Items: give, the whole stack or part of it (`Inventory.GiveAsync`).
+- [ ] Items: split and merge stacks.
 - [x] Combat: melee attacks (`GameClient.Combat`).
-- [ ] Missile attacks and spellcasting.
+- [x] Spellcasting (`GameClient.Spellcasting`).
+- [ ] Missile attacks, and the spells a wand casts when it is used.
 
 ## Rendering and UI
 

@@ -32,7 +32,7 @@ namespace Mag_ACClient.Tui
         public string Script { get; init; }
 
         /// <summary>
-        /// The folder the dat files were read from, which moving the character takes, or null without them.
+        /// The folder the dat files were read from, which moving the character and casting take, or null without them.
         /// </summary>
         public string DatsFolder { get; init; }
 

@@ -5,7 +5,7 @@ using ACE.Entity.Enum;
 namespace Mag_ACClient.Core
 {
     /// <summary>
-    /// What came of asking to wear or wield an item, or to take one off.
+    /// What came of asking to wear or wield an item, to take one off, or to give one away.
     /// </summary>
     /// <param name="Error">The server's reason, if it refused.</param>
     /// <param name="Message">What the retail client tells the player when it won't ask the server, and otherwise null.</param>

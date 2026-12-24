@@ -225,11 +225,25 @@ namespace Mag_ACClient.Core.Movement
         /// </summary>
         public bool StopCompletely()
         {
+            return StopCompletely(evenIfServerMoves: true);
+        }
+
+        /// <summary>
+        /// Stops the character unless the server is moving it.
+        /// retail: CommandInterpreter::MaybeStopCompletely
+        /// </summary>
+        public void MaybeStopCompletely()
+        {
+            StopCompletely(evenIfServerMoves: false);
+        }
+
+        private bool StopCompletely(bool evenIfServerMoves)
+        {
             bool done;
 
             lock (gate)
             {
-                if (player == null)
+                if (player == null || commands.ControlledByServer && !evenIfServerMoves)
                     return false;
 
                 // Its keys go with all the others, in the one message that says the character stands.

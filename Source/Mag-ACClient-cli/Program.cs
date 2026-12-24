@@ -25,7 +25,7 @@ namespace Mag_ACClient.Cli
   --character, -c <name>      The character to enter the world as, by name.
   --character-index, -i <n>   Or by its place in the retail client's list, from 0.
   --script <file>             A Lua script each character runs once it is in the world. docs/Scripting.md has what one can do.
-  --dats <folder>             The game's dat files, which moving the character takes. If not given, the program's own folder or Dats inside it. none does without.
+  --dats <folder>             The game's dat files, which moving the character and casting take. If not given, the program's own folder or Dats inside it. none does without.
   --accounts <file>           Many sessions: a file of account,password,character,script lines.
   --clients <n>               How many of the file's accounts to use.
   --launch-delay <seconds>    The time between starting one session and the next. 2 if not given.
@@ -149,7 +149,7 @@ While it runs: /scripts, /script <file> | -stop, /logout, /quit [seconds].
             }
 
             if (plan.Physics == null)
-                log.LogInformation("No dat files: characters stand where the server puts them. --dats names their folder");
+                log.LogInformation("No dat files: characters stand where the server puts them, and cast nothing. --dats names their folder");
             else
                 log.LogInformation("Dat files: {Folder}", plan.Physics.Folder);
 

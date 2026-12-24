@@ -14,13 +14,27 @@ namespace Mag_ACClient.Core
     /// <summary>
     /// Uses things, as the retail client does when its player double-clicks them: an item the character carries, or something in the world such
     /// as a door, and one thing on another, such as a mana stone on the character.<para />
-    /// The server answers every use, and nothing in an answer says which use it is for. They are taken in the order the uses were sent.
-    /// The server ends a spell cast with the same answer, so casting, when this client does it, has to wait its turn here too.
+    /// The server answers every use, and nothing in an answer says which use it is for. They are taken in the order the uses were sent, but for
+    /// one that says the character is too busy: that is about the last use sent, and what the character is busy with is answered later.
+    /// The server ends a spell cast with the same answer, so <see cref="Spellcasting"/> sends its casts through here.
     /// retail: ItemHolder::UseObject, ItemHolder::TargetAcquired, ClientUISystem::Handle_Item__UseDone
     /// </summary>
     public sealed class ItemUse
     {
-        private static readonly TaskCreationOptions async = TaskCreationOptions.RunContinuationsAsynchronously;
+        /// <summary>
+        /// A use or a cast that the server hasn't answered.
+        /// </summary>
+        private sealed class Request
+        {
+            public readonly TaskCompletionSource<UseResult> Answer = new TaskCompletionSource<UseResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public bool IsCast;
+
+            /// <summary>
+            /// The last error the server reported while this was waiting for its answer.
+            /// </summary>
+            public WeenieError Error;
+        }
 
         // retail: ItemHolder::UseObject does nothing within 0.2 s of the last use. Here a use waits until then.
         private static readonly TimeSpan leastBetweenUses = TimeSpan.FromSeconds(0.2);
@@ -38,8 +52,8 @@ namespace Mag_ACClient.Core
         private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
 
-        // The uses the server hasn't answered, oldest first. The retail client keeps only how many: ClientUISystem::m_cBusy
-        private readonly List<TaskCompletionSource<UseResult>> pending = new List<TaskCompletionSource<UseResult>>();
+        // What the server hasn't answered, oldest first. The retail client keeps only how many: ClientUISystem::m_cBusy
+        private readonly List<Request> pending = new List<Request>();
 
         private TimeSpan? lastUse;
 
@@ -77,7 +91,7 @@ namespace Mag_ACClient.Core
             if ((UsableOf(item) & Usable.No) != 0)
                 return UseResult.Declined($"The {item.Name} cannot be used");
 
-            return await SendAsync(new GameActionUse(objectId), cancellationToken).ConfigureAwait(false);
+            return await SendAsync(new GameActionUse(objectId), new Request(), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -111,7 +125,7 @@ namespace Mag_ACClient.Core
 
             // The retail client won't drain a retained item with a mana stone that is empty. Whether a stone is empty is in how it glows, which
             // this client doesn't follow once the stone is created, so that is left to the server.
-            return await SendAsync(new GameActionUseWithTarget(objectId, targetId), cancellationToken).ConfigureAwait(false);
+            return await SendAsync(new GameActionUseWithTarget(objectId, targetId), new Request(), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -119,21 +133,52 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void Process(ArrivedMessage message)
         {
-            if (!message.TryReadEvent(out GameEventUseDone done))
-                return;
+            if (message.TryReadEvent(out GameEventWeenieError reported))
+                Note(reported.Error);
+            else if (message.TryReadEvent(out GameEventUseDone done))
+                Answer(done.Error);
+        }
 
-            TaskCompletionSource<UseResult> answered;
+        /// <summary>
+        /// Sends a spell cast, and waits for the server's answer.
+        /// </summary>
+        internal Task<UseResult> CastAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
+        {
+            return SendAsync(action, new Request { IsCast = true }, cancellationToken);
+        }
+
+        /// <summary>
+        /// Keeps an error the server reports for the request it is about.
+        /// </summary>
+        private void Note(WeenieError error)
+        {
+            lock (gate)
+            {
+                if (pending.Count > 0)
+                    pending[error == WeenieError.YoureTooBusy ? pending.Count - 1 : 0].Error = error;
+            }
+        }
+
+        private void Answer(WeenieError error)
+        {
+            Request answered;
 
             lock (gate)
             {
                 if (pending.Count == 0)
                     return;
 
-                answered = pending[0];
-                pending.RemoveAt(0);
+                var last = pending[^1];
+                answered = error == WeenieError.YoureTooBusy || last.Error == WeenieError.YoureTooBusy ? last : pending[0];
+                pending.Remove(answered);
             }
 
-            answered.TrySetResult(new UseResult(true, done.Error, null));
+            // In the retail captures the answer to a cast never has an error in it: what went wrong was reported just before.
+            // ACE puts most of a cast's errors in the answer.
+            if (answered.IsCast && error == WeenieError.None)
+                error = answered.Error;
+
+            answered.Answer.TrySetResult(new UseResult(true, error, null));
         }
 
         /// <summary>
@@ -141,7 +186,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void Reset()
         {
-            TaskCompletionSource<UseResult>[] abandoned;
+            Request[] abandoned;
 
             lock (gate)
             {
@@ -150,7 +195,7 @@ namespace Mag_ACClient.Core
             }
 
             foreach (var request in abandoned)
-                request.TrySetCanceled();
+                request.Answer.TrySetCanceled();
         }
 
         /// <summary>
@@ -339,17 +384,15 @@ namespace Mag_ACClient.Core
             return thing.ContainerId != 0 && objects.TryGet(thing.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
-        private async Task<UseResult> SendAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
+        private async Task<UseResult> SendAsync<T>(T action, Request request, CancellationToken cancellationToken) where T : IGameAction<T>
         {
-            var request = new TaskCompletionSource<UseResult>(async);
-
             lock (gate)
                 pending.Add(request);
 
             try
             {
                 session.SendAction(action);
-                return await request.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                return await request.Answer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
             catch
             {
