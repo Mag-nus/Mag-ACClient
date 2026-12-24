@@ -711,5 +711,17 @@ namespace Mag_ACClient.UI
                 root.AddChild(examine);
             }
         }
+
+        private bool HandleExaminePortraitMouseDown(int x, int y)
+        {
+            if (IsExamineCreatureViewportActive && ExamineCreatureViewportRect.Contains(x, y))
+            {
+                BlurTextInputs();
+                draggingExaminePortrait = true;
+                portraitDragLastX = x;
+                return true;
+            }
+            return false;
+        }
     }
 }

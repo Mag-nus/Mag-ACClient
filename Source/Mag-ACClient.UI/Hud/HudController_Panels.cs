@@ -449,5 +449,23 @@ namespace Mag_ACClient.UI
             if (mapPanel != null && panelsBody == null)
                 mapPanel.Visible = ShowPanelsDock && ActiveTab == HudPanelTab.Map;
         }
+
+        private bool HandleDockMouseDown(int x, int y)
+        {
+            // Spellbook rows, Component desired-level buttons, and Effects panel rows inside dock panel.
+            if (dockPanel == null || !dockPanel.Visible || !dockPanel.Bounds.Contains(x, y))
+                return false;
+
+            return ActiveTab switch
+            {
+                HudPanelTab.Spellbook => HandleSpellbookListMouseDown(x, y),
+                HudPanelTab.Buffs or HudPanelTab.Debuffs => HandleEffectRowMouseDown(x, y),
+                HudPanelTab.Paperdoll => TrySelectCharacterRow(x, y),
+                HudPanelTab.Social => HandleSocialListMouseDown(x, y),
+                HudPanelTab.Journal => HandleQuestListMouseDown(x, y),
+                HudPanelTab.Options => HandleOptionsListClick(x, y),
+                _ => false
+            };
+        }
     }
 }

@@ -920,5 +920,82 @@ namespace Mag_ACClient.UI
                 }
             }
         }
+
+        private bool HandleVendorListMouseDown(int x, int y)
+        {
+            // Vendor stock / buy / sell list clicks & retail double-click buy/remove inside <ENVP> -> 0x10000062.
+            if (envPanel != null && envPanel.Visible && vendorPage != null && vendorPage.Visible && envPanel.Bounds.Contains(x, y))
+            {
+                if (Vendor.ActiveTab == 0)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorStockSlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
+                        {
+                            BlurTextInputs();
+                            SelectVendorStock(idx);
+                            if (idx >= 0 && idx < Vendor.StockItems.Count)
+                            {
+                                var stockId = Vendor.StockItems[idx].ObjectId;
+                                var isDouble = hudElapsedSeconds - lastVendorStockClickTime <= InputSettings.DoubleClickSeconds && lastVendorStockClickId == stockId;
+                                lastVendorStockClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                                lastVendorStockClickId = stockId;
+                                if (isDouble)
+                                    ExecuteVendorBuySelectedStock();
+                            }
+                            return true;
+                        }
+                if (Vendor.ActiveTab == 1)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorBuySlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
+                        {
+                            BlurTextInputs();
+                            Vendor.SelectedBuyIndex = idx;
+                            if (idx >= 0 && idx < Vendor.BuyBasket.Count)
+                            {
+                                var entry = Vendor.BuyBasket[idx];
+                                var isDouble = hudElapsedSeconds - lastVendorBuyClickTime <= InputSettings.DoubleClickSeconds && lastVendorBuyClickId == entry.ObjectId;
+                                lastVendorBuyClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                                lastVendorBuyClickId = entry.ObjectId;
+                                if (isDouble)
+                                {
+                                    if (entry.Count > 1)
+                                        entry.Count--;
+                                    else
+                                        ClearSelectedBuyBasketItem();
+                                    AddChatMessage($"Removing {entry.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                                }
+                            }
+                            return true;
+                        }
+                if (Vendor.ActiveTab == 2)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorSellSlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
+                        {
+                            BlurTextInputs();
+                            Vendor.SelectedSellIndex = idx;
+                            if (idx >= 0 && idx < Vendor.SellBasket.Count)
+                            {
+                                var entry = Vendor.SellBasket[idx];
+                                var isDouble = hudElapsedSeconds - lastVendorSellClickTime <= InputSettings.DoubleClickSeconds && lastVendorSellClickId == entry.ObjectId;
+                                lastVendorSellClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                                lastVendorSellClickId = entry.ObjectId;
+                                if (isDouble)
+                                {
+                                    ClearSelectedSellBasketItem();
+                                    AddChatMessage($"Removing {entry.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                                }
+                                else
+                                {
+                                    var dragItem = new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, Icon = entry.Icon, StackCount = entry.Count };
+                                    pendingItemDrag = new PendingItemDrag(
+                                        new HudItemDragPayload(dragItem, HudItemDragSource.VendorSell, 0, idx, EquipMask.None, 0),
+                                        x,
+                                        y);
+                                }
+                            }
+                            return true;
+                        }
+            }
+            return false;
+        }
     }
 }

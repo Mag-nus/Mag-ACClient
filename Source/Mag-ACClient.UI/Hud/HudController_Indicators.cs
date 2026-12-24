@@ -264,5 +264,33 @@ namespace Mag_ACClient.UI
                 root.AddChild(indi);
             }
         }
+
+        private bool HandleEffectRowMouseDown(int x, int y)
+        {
+            foreach (var (rect, spellId, isBeneficial) in visibleEffectRows)
+            {
+                if (!rect.Contains(x, y))
+                    continue;
+
+                ChatFocused = false;
+                if (isBeneficial)
+                    selectedBuffSpellId = selectedBuffSpellId == spellId ? 0u : spellId;
+                else
+                    selectedDebuffSpellId = selectedDebuffSpellId == spellId ? 0u : spellId;
+                return true;
+            }
+
+            // retail: a click on the list's empty space deselects.
+            var effectsList = ActiveTab == HudPanelTab.Buffs ? buffsListEl : debuffsListEl;
+            if (effectsList != null && effectsList.Bounds.Contains(x, y))
+            {
+                if (ActiveTab == HudPanelTab.Buffs)
+                    selectedBuffSpellId = 0;
+                else
+                    selectedDebuffSpellId = 0;
+                return true;
+            }
+            return false;
+        }
     }
 }

@@ -235,5 +235,16 @@ namespace Mag_ACClient.UI
                 root.AddChild(radar);
             }
         }
+
+        private bool HandleRadarMouseDown(int x, int y)
+        {
+            if (TryFindRadarBlipAt(x, y, out var radarHitId, out _))
+            {
+                BlurTextInputs();
+                SelectWorldObjectRequested?.Invoke(radarHitId);
+                return true;
+            }
+            return false;
+        }
     }
 }

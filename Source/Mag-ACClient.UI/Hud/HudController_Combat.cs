@@ -320,5 +320,36 @@ namespace Mag_ACClient.UI
                 root.AddChild(pbar);
             }
         }
+
+        private bool HandleCombatPanelMouseDown(int x, int y)
+        {
+            // Combat panel desired-power slider & hold-to-charge High/Mid/Low buttons (<COMB> -> 0x1000005C).
+            if (combPanel != null && combPanel.Visible && combatWindowPage != null && combatWindowPage.Visible && combPanel.Bounds.Contains(x, y))
+            {
+                if (combatDesiredPowerEl != null && combatDesiredPowerEl.Visible && combatDesiredPowerEl.Bounds.Contains(x, y))
+                {
+                    draggingPowerSlider = true;
+                    if (!BeginSliderDrag(combatDesiredPowerEl, x, y))
+                        UpdateDesiredPowerFromSlider();
+                    return true;
+                }
+                if (combatHighBtn != null && combatHighBtn.Visible && combatHighBtn.Bounds.Contains(x, y))
+                {
+                    PressAttackButton(combatHighBtn, AttackHeight.High);
+                    return true;
+                }
+                if (combatMedBtn != null && combatMedBtn.Visible && combatMedBtn.Bounds.Contains(x, y))
+                {
+                    PressAttackButton(combatMedBtn, AttackHeight.Medium);
+                    return true;
+                }
+                if (combatLowBtn != null && combatLowBtn.Visible && combatLowBtn.Bounds.Contains(x, y))
+                {
+                    PressAttackButton(combatLowBtn, AttackHeight.Low);
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 }

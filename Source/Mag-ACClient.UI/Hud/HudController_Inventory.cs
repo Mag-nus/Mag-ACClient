@@ -1359,5 +1359,77 @@ namespace Mag_ACClient.UI
             if (groundCloseBtn != null)
                 groundCloseBtn.Clicked = _ => CloseGroundContainer(notify: true);
         }
+
+        private bool HandlePaperdollModelMouseDown(int x, int y)
+        {
+            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdSlot) || pdSlot.IsDropOnlyMask))
+            {
+                BlurTextInputs();
+                if (TryPickPaperdollModelItem(x, y, out var modelItem, out var modelMask))
+                {
+                    // retail: gmPaperDollUI::ListenToElementMessage, in target mode the whole doll is the player
+                    if (IsUseTargetMode)
+                        DispatchUseTargetSelection(MainPackId);
+                    else
+                        pendingItemDrag = new PendingItemDrag(new HudItemDragPayload(modelItem, HudItemDragSource.Paperdoll, 0, -1, modelMask, 0), x, y);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private bool HandleItemSlotMouseDown(int x, int y)
+        {
+            // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
+            if (TryFindItemSlotAt(x, y, out var slotHit) && !slotHit.IsDropOnlyMask)
+            {
+                BlurTextInputs();
+                if (IsUseTargetMode && slotHit.Item != null)
+                {
+                    DispatchUseTargetSelection(slotHit.Item.ObjectId);
+                    return true;
+                }
+
+                if (slotHit.Source == HudItemDragSource.SidePack && slotHit.SlotIndex == -1 && slotHit.Item == null)
+                {
+                    // Main pack icon clicked when MainPackId is unset: switch view back to main pack.
+                    SelectInventoryContainer(MainPackId);
+                    return true;
+                }
+
+                if (slotHit.Source == HudItemDragSource.GroundSubPack && slotHit.SlotIndex == -1 && GroundContainer.RootContainerId != 0)
+                {
+                    var rootId = GroundContainer.RootContainerId;
+                    // retail: UIElement_ItemList::ListenToElementMessage, a double-click uses the container, which closes it
+                    if (lastItemClickObjectId == rootId && hudElapsedSeconds - lastItemClickTime <= InputSettings.DoubleClickSeconds)
+                        CloseGroundContainer(notify: true);
+                    else
+                        GroundContainerSubPackSelected?.Invoke(rootId);
+                    lastItemClickObjectId = rootId;
+                    lastItemClickTime = hudElapsedSeconds;
+                    return true;
+                }
+
+                if (slotHit.Item != null)
+                {
+                    var split = 0;
+                    if (slotHit.Item.StackCount >= 2)
+                    {
+                        if (slotHit.Item.ObjectId == selectedItemObjectId && SelectedItemStackCount >= 2 && SelectedStackSplitAmount >= 1 && SelectedStackSplitAmount < slotHit.Item.StackCount)
+                            split = SelectedStackSplitAmount;
+                    }
+                    var payload = new HudItemDragPayload(
+                        slotHit.Item,
+                        slotHit.Source,
+                        slotHit.ContainerId,
+                        slotHit.SlotIndex,
+                        slotHit.EquipMask,
+                        split);
+                    pendingItemDrag = new PendingItemDrag(payload, x, y);
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 }

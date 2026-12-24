@@ -913,5 +913,26 @@ namespace Mag_ACClient.UI
                     lamp.SetState(desiredState);
             }
         }
+
+        private bool HandleChatLogMouseDown(UiElement hit, int x, int y)
+        {
+            if (IsChatLogElement(hit) && TryHitChatLogChar(x, y, out var selTab, out var selLine, out var selChar))
+            {
+                var wasChatFocused = ChatFocused;
+                BlurTextInputs();
+                ActiveChatWindowIndex = selTab;
+                selectingChatLog = true;
+                chatLogClickAllowTell = !wasChatFocused;
+                chatLogSelTab = selTab;
+                chatLogSelAnchorLine = selLine;
+                chatLogSelAnchorChar = selChar;
+                chatLogSelFocusLine = selLine;
+                chatLogSelFocusChar = selChar;
+                return true;
+            }
+            if (HasChatLogSelection)
+                ClearChatLogSelection();
+            return false;
+        }
     }
 }

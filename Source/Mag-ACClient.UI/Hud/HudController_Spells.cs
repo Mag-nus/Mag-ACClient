@@ -1083,5 +1083,57 @@ namespace Mag_ACClient.UI
                 }
             }
         }
+
+        private bool HandleSpellbarMouseDown(int x, int y)
+        {
+            // Spellbar slot clicks / drags (<COMB> -> 0x10000061 -> 0x100000B6).
+            if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible)
+            {
+                foreach (var (slot, fallbackRect, spellId, slotIdx) in visibleSpellbarSlots)
+                {
+                    if (!HitSlotOrRect(slot, fallbackRect, x, y, out _))
+                        continue;
+
+                    ChatFocused = false;
+                    var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
+                    var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: true, ActiveSpellBarIndex);
+                    pendingSpellDrag = new PendingSpellDrag(payload, x, y);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool HandleSpellbookListMouseDown(int x, int y)
+        {
+            foreach (var (rect, spellId) in visibleSpellbookRows)
+            {
+                if (!rect.Contains(x, y))
+                    continue;
+
+                ChatFocused = false;
+                var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
+                var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: false, -1);
+                pendingSpellDrag = new PendingSpellDrag(payload, x, y);
+                return true;
+            }
+
+            foreach (var (rowRect, _, desiredRect, _, wcid, desired, sampleObjectId) in visibleComponentRows)
+            {
+                if (!rowRect.Contains(x, y))
+                    continue;
+
+                if (desiredRect.Contains(x, y))
+                {
+                    FocusComponentKeepEntry(wcid, desired);
+                    return true;
+                }
+                BlurTextInputs();
+                if (sampleObjectId != 0)
+                    ComponentRowClicked?.Invoke(sampleObjectId);
+                return true;
+            }
+            return false;
+        }
     }
 }

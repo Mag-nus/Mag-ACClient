@@ -325,5 +325,19 @@ namespace Mag_ACClient.UI
 
             SyncToolbarShortcuts();
         }
+
+        private bool HandleStackSliderMouseDown(int x, int y)
+        {
+            // Stack splitter slider interaction when a stack >= 2 is selected.
+            if (targetStackSliderEl != null && targetStackSliderEl.Visible && SelectedItemStackCount >= 2 && targetStackSliderEl.Bounds.Contains(x, y))
+            {
+                BlurTextInputs();
+                draggingStackSlider = true;
+                if (!BeginSliderDrag(targetStackSliderEl, x, y))
+                    UpdateStackSplitFromSlider();
+                return true;
+            }
+            return false;
+        }
     }
 }

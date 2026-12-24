@@ -764,5 +764,44 @@ namespace Mag_ACClient.UI
         public Action<uint> RemoveFriendRequested { get; set; }
         public Action<bool, uint, string> SetCharacterSquelchRequested { get; set; }
         public Action<bool, string> SetAccountSquelchRequested { get; set; }
+
+        private bool HandleSocialListMouseDown(int x, int y)
+        {
+            if (socialAllegiancePageEl != null && socialAllegiancePageEl.Visible
+                && ListRowAt(allegVassalsListEl, x, y) is var vassalRow && vassalRow >= 0 && vassalRow < Social.Vassals.Count)
+            {
+                BlurTextInputs();
+                Social.SelectedVassalId = Social.Vassals[vassalRow].CharacterId;
+                return true;
+            }
+            if (socialFellowshipPageEl != null && socialFellowshipPageEl.Visible
+                && ListRowAt(fellowListEl, x, y) is var fellowRow && fellowRow >= 0 && fellowRow < Social.Fellows.Count)
+            {
+                BlurTextInputs();
+                // Retail gmFellowshipUI.c:1735-1748: clicking a fellow while in UseTargetMode executes target-use on that fellow.
+                var fellowId = Social.Fellows[fellowRow].CharacterId;
+                Social.SelectedFellowId = fellowId;
+                var useTarget = IsUseTargetMode;
+                SelectWorldObjectRequested?.Invoke(fellowId);
+                if (useTarget)
+                    DispatchUseTargetSelection(fellowId);
+                return true;
+            }
+            if (socialFriendsPageEl != null && socialFriendsPageEl.Visible
+                && ListRowAt(friendsListEl, x, y) is var friendRow && friendRow >= 0 && friendRow < Social.Friends.Count)
+            {
+                BlurTextInputs();
+                Social.SelectedFriendId = Social.Friends[friendRow].CharacterId;
+                return true;
+            }
+            if (socialSquelchPageEl != null && socialSquelchPageEl.Visible
+                && ListRowAt(squelchListEl, x, y) is var squelchRow && squelchRow >= 0 && squelchRow < Social.Squelches.Count)
+            {
+                BlurTextInputs();
+                Social.SelectedSquelchIndex = squelchRow;
+                return true;
+            }
+            return false;
+        }
     }
 }

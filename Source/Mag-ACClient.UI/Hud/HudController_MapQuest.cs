@@ -601,5 +601,49 @@ namespace Mag_ACClient.UI
                 }
             }
         }
+
+        private bool HandleQuestListMouseDown(int x, int y)
+        {
+            if (questContractsPageEl != null && questContractsPageEl.Visible && ListRowAt(contractListEl, x, y) is var contractRow && contractRow >= 0)
+            {
+                var sorted = Contracts.GetSortedContracts();
+                if (contractRow < sorted.Count)
+                {
+                    BlurTextInputs();
+                    Contracts.SelectedContractId = sorted[contractRow].ContractId;
+                    return true;
+                }
+            }
+            if (questPageListPageEl != null && questPageListPageEl.Visible && ListRowAt(pageListBoxEl, x, y) is var pageRow && pageRow >= 0)
+            {
+                var pages = Journal.GetFilteredSortedPages(JournalClockSeconds);
+                if (pageRow < pages.Count)
+                {
+                    var pageNum = pages[pageRow].PageNumber;
+                    BlurTextInputs();
+                    Journal.SelectedListPageNumber = pageNum;
+                    var isDouble = hudElapsedSeconds - lastPageListClickTime <= 1.0 && lastPageListClickNum == pageNum;
+                    lastPageListClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                    lastPageListClickNum = pageNum;
+                    if (isDouble)
+                        OpenJournalPageInEditor(pageNum);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool HandleMapMouseDown(int x, int y)
+        {
+            if (ShowPanelsDock && ActiveTab == HudPanelTab.Map && mapImageEl != null && mapImageEl.Visible && mapImageEl.Bounds.Contains(x, y)
+                && UiAutomation.IsDescendantOrSelf(root.HitTest(x, y), mapImageEl.Parent)
+                && HudMapState.TryGetLandCoordAt(x - mapImageEl.Bounds.X, y - mapImageEl.Bounds.Y, out var landX, out var landY))
+            {
+                BlurTextInputs();
+                MapPressed?.Invoke(landX, landY);
+                return true;
+            }
+            return false;
+        }
     }
 }

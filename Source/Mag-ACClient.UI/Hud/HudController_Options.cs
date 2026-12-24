@@ -1331,5 +1331,31 @@ namespace Mag_ACClient.UI
                 root.AddChild(kb);
             }
         }
+
+        private bool HandleKeyboardModalMouseDown(int x, int y)
+        {
+            foreach (var (rect, entry, slot) in visibleKeybindCells)
+                if (rect.Contains(x, y))
+                {
+                    BeginKeyCapture(entry, slot);
+                    return true;
+                }
+            foreach (var (rect, entry) in visibleKeybindClearButtons)
+                if (rect.Contains(x, y))
+                {
+                    Keyboard.ClearEntry(entry);
+                    return true;
+                }
+
+            var kbHit = keyboardModalPanel?.HitTest(x, y);
+            for (var cur = kbHit; cur != null; cur = cur.Parent)
+                if (cur.Clicked != null)
+                {
+                    if (cur.Enabled && cur.StateId != UiElement.StateDisabled)
+                        cur.Clicked(cur);
+                    return true;
+                }
+            return true;
+        }
     }
 }

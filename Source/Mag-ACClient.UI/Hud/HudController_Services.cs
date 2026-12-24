@@ -896,5 +896,61 @@ namespace Mag_ACClient.UI
                 root.AddChild(barber);
             }
         }
+
+        private bool HandleSalvageListMouseDown(int x, int y)
+        {
+            // Salvage item list drag-out removal (<ENVP> -> 0x10000496).
+            if (Salvage.IsOpen && salvageItemsListEl != null && salvageItemsListEl.Visible && salvageItemsListEl.Bounds.Contains(x, y))
+            {
+                for (var i = 0; i < salvageItemsListEl.Children.Count; i++)
+                {
+                    var slot = salvageItemsListEl.Children[i];
+                    if (!slot.Bounds.Contains(x, y))
+                        continue;
+                    var itemIdx = salvageItemsListEl.ItemListFirstIndex + i;
+                    if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
+                    {
+                        BlurTextInputs();
+                        var entry = Salvage.Items[itemIdx];
+                        pendingItemDrag = new PendingItemDrag(
+                            new HudItemDragPayload(entry, HudItemDragSource.Salvage, 0, itemIdx, EquipMask.None, 0),
+                            x,
+                            y);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private bool HandleBarberMouseDown(int x, int y)
+        {
+            if (barberShadeScrollEl != null && barberShadeScrollEl.Visible && barberShadeScrollEl.Bounds.Contains(x, y))
+            {
+                draggingBarberShade = true;
+                UpdateBarberShadeFromY(y);
+                return true;
+            }
+            if (barberRotateCwBtn != null && barberRotateCwBtn.Visible && barberRotateCwBtn.Bounds.Contains(x, y))
+            {
+                ToggleBarberRotation(1);
+                return true;
+            }
+            if (barberRotateCcwBtn != null && barberRotateCcwBtn.Visible && barberRotateCcwBtn.Bounds.Contains(x, y))
+            {
+                ToggleBarberRotation(-1);
+                return true;
+            }
+
+            var barberHit = barberModalPanel?.HitTest(x, y);
+            for (var cur = barberHit; cur != null; cur = cur.Parent)
+                if (cur.Clicked != null)
+                {
+                    if (cur.Enabled && cur.StateId != UiElement.StateDisabled)
+                        cur.Clicked(cur);
+                    return true;
+                }
+            return true;
+        }
     }
 }
