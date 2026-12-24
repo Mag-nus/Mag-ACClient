@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Threading;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -297,11 +296,7 @@ namespace ACE.DatLoader.Tests
             }
             finally
             {
-                // DatDatabase has no way to close a file that it keeps open
-                var stream = typeof(DatDatabase).GetProperty("stream", BindingFlags.NonPublic | BindingFlags.Instance);
-
-                if (dat != null)
-                    ((FileStream)stream.GetValue(dat))?.Dispose();
+                dat?.Close();
 
                 File.Delete(path);
             }
