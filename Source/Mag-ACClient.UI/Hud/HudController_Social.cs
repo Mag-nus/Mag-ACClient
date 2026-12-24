@@ -569,8 +569,7 @@ namespace Mag_ACClient.UI
         // retail: gmAllegianceUI keeps one dialog of each kind, and ignores the button while it is open
         private void AskOnce(string kind, string text, Action<bool> answer, uint queue = DialogQueueDefault)
         {
-            if (openQuestions.TryGetValue(kind, out var open)
-                && (openDialogs.Exists(d => d.Request.LocalCallback == open) || waitingDialogs.Exists(r => r.LocalCallback == open)))
+            if (openQuestions.TryGetValue(kind, out var open) && dialogs.IsAsking(open))
                 return;
             openQuestions[kind] = answer;
             ShowLocalConfirmation(text, answer, queue: queue);

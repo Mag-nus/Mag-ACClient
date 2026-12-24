@@ -37,8 +37,8 @@ namespace Mag_ACClient.UI
             {
                 if (HasOpenDropdown)
                     CloseDropdown();
-                else if (openDialogs.FindLast(d => d.Request.Queue == DialogQueueKeymap) is { } dialog)
-                    RespondToDialog(dialog, false);
+                else if (dialogs.FindInQueue(DialogQueueKeymap) is { } dialog)
+                    dialogs.Respond(dialog, false);
                 else
                 {
                     Keyboard.Revert();
@@ -86,7 +86,7 @@ namespace Mag_ACClient.UI
         {
             Keyboard.AwaitingEntry = null;
             Keyboard.AwaitingSlot = -1;
-            CloseWaitDialog();
+            dialogs.CloseWait();
         }
 
         /// <summary>

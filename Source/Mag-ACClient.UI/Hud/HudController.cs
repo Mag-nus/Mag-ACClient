@@ -142,7 +142,7 @@ namespace Mag_ACClient.UI
         public HudController(bool loadRetailLayouts = true)
         {
             cachedResolveFontDelegate = ResolveFontCached;
-            this.loadRetailLayouts = loadRetailLayouts;
+            dialogs = CreateDialogManager(loadRetailLayouts);
             root = new UiElement
             {
                 ElementId = LayoutMainHud,
@@ -342,7 +342,7 @@ namespace Mag_ACClient.UI
                 return;
 
             hudElapsedSeconds += dt;
-            UpdateDialogs(dt);
+            dialogs.Update(dt);
             caretBlinkElapsed += dt;
             fpsAccumSeconds += dt;
             fpsAccumFrames++;
@@ -757,7 +757,7 @@ namespace Mag_ACClient.UI
             else if (activeItemDrag.HasValue)
                 DrawDraggedItemOverlay(list, fullClip);
 
-            foreach (var dialog in openDialogs)
+            foreach (var dialog in dialogs.Open)
                 dialog.Host.Draw(list, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
             if (activeDropdown?.AboveDialogs == true)
                 activeDropdown.Popup.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);

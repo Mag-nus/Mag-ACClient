@@ -9,7 +9,7 @@ namespace Mag_ACClient.UI
     {
         public bool ContainsPoint(int x, int y)
         {
-            if (Keyboard.IsOpen || FindDialogAt(x, y) != null)
+            if (Keyboard.IsOpen || dialogs.FindAt(x, y) != null)
                 return true;
 
             var hit = root.HitTest(x, y);
@@ -25,7 +25,7 @@ namespace Mag_ACClient.UI
 
             if (activeDropdown?.AboveDialogs == true)
             {
-                pressedDialog = null;
+                dialogs.Pressed = null;
                 if (activeDropdown.Popup.Bounds.Contains(x, y))
                     HandleDropdownMouseDown(x, y);
                 else
@@ -33,10 +33,10 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            pressedDialog = FindDialogAt(x, y);
-            if (pressedDialog != null)
+            dialogs.Pressed = dialogs.FindAt(x, y);
+            if (dialogs.Pressed != null)
             {
-                pressedDialog.Host.HandleMouseDown(x, y, ShiftHeld);
+                dialogs.Pressed.Host.HandleMouseDown(x, y, ShiftHeld);
                 return true;
             }
 
@@ -199,7 +199,7 @@ namespace Mag_ACClient.UI
         {
             lastMouseX = x;
             lastMouseY = y;
-            if (FindDialogAt(x, y) != null)
+            if (dialogs.FindAt(x, y) != null)
                 return true;
             if (Keyboard.IsOpen)
                 return HandleKeyboardModalRightClick(x, y);
@@ -262,10 +262,10 @@ namespace Mag_ACClient.UI
             hudScrollbarDrag.End();
             hudRepeatAction = null;
             hudRepeatElement = null;
-            if (pressedDialog != null)
+            if (dialogs.Pressed != null)
             {
-                var dialog = pressedDialog;
-                pressedDialog = null;
+                var dialog = dialogs.Pressed;
+                dialogs.Pressed = null;
                 dialog.Host.HandleMouseUp(lastMouseX, lastMouseY);
                 return;
             }
@@ -523,9 +523,9 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            foreach (var dialog in openDialogs)
+            foreach (var dialog in dialogs.Open)
                 dialog.Host.HandleMouseMove(x, y);
-            if (pressedDialog != null || FindDialogAt(x, y) != null)
+            if (dialogs.Pressed != null || dialogs.FindAt(x, y) != null)
                 return;
 
             if (activeDropdown != null && activeDropdown.Popup.Bounds.Contains(x, y))
