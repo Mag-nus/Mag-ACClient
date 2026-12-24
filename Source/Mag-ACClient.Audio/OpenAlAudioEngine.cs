@@ -27,7 +27,7 @@ namespace Mag_ACClient.Audio
 
     public readonly record struct ConcurrencyDecision(ConcurrencyActionKind Kind, int VoiceIndex = -1);
 
-    public readonly record struct ActiveVoiceInfo(bool Playing, bool Looping, uint WaveId, AudioCategory Category, double StartTimeSeconds, float BaseGain);
+    public readonly record struct ActiveVoiceInfo(bool Playing, uint WaveId, AudioCategory Category, double StartTimeSeconds, float BaseGain);
 
     public interface IAudioBackend : IDisposable
     {
@@ -49,7 +49,6 @@ namespace Mag_ACClient.Audio
             return -1;
         }
         void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false);
-        int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient) => -1;
         int PlayRawAudio(byte[] data, ushort formatTag, ushort channels, int sampleRate, ushort bitsPerSample, float volume = 1f, AudioCategory category = AudioCategory.Interface) => -1;
         void StopVoice(int voiceHandle) { }
         void StopAll() { }
@@ -57,7 +56,7 @@ namespace Mag_ACClient.Audio
 
     /// <summary>
     /// Silk.NET OpenAL audio engine with 16 voices (matching retail), independent Effect/Ambient/Interface channels,
-    /// priority voice stealing, Stereo/Mono spatial mode, focus muting, looping ambient voices, and lazy PCM caching.
+    /// priority voice stealing, Stereo/Mono spatial mode, focus muting and lazy PCM caching.
     /// Gracefully no-ops if no audio device is available.
     /// </summary>
     public sealed unsafe class OpenAlAudioEngine : IAudioBackend
@@ -80,7 +79,6 @@ namespace Mag_ACClient.Audio
             public float ConcurrencyScale;
             public Vector3? WorldPos;
             public double StartTimeSeconds;
-            public bool Looping;
             public uint OwnedBuffer;
             public int Generation;
         }
@@ -303,7 +301,7 @@ namespace Mag_ACClient.Audio
             for (var i = 0; i < voiceCount; i++)
             {
                 var info = inspect(i);
-                if (!info.Playing || info.Looping || info.WaveId != waveId || info.Category != category)
+                if (!info.Playing || info.WaveId != waveId || info.Category != category)
                     continue;
 
                 var age = nowSeconds - info.StartTimeSeconds;
@@ -453,26 +451,7 @@ namespace Mag_ACClient.Audio
             if (idx < 0)
                 return -1;
 
-            StartVoice(idx, waveId, buffer, volume, gain, worldPos, category, nowSeconds, looping: false);
-            return VoiceHandle(idx);
-        }
-
-        public int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient)
-        {
-            if (!initialized || waveId == 0)
-                return -1;
-
-            var buffer = EnsureBuffer(waveId, requireMono: false);
-            if (buffer == 0)
-                return -1;
-
-            var idx = AllocateVoice();
-            if (idx < 0)
-                return -1;
-
-            var gain = ComputeGain(category, volume, null);
-            var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-            StartVoice(idx, waveId, buffer, volume, gain, null, category, nowSeconds, looping: true);
+            StartVoice(idx, waveId, buffer, volume, gain, worldPos, category, nowSeconds);
             return VoiceHandle(idx);
         }
 
@@ -514,7 +493,7 @@ namespace Mag_ACClient.Audio
                 al.BufferData(buf, format, p, data.Length, sampleRate);
 
             var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-            StartVoice(idx, 0u, buf, volume, gain, null, category, nowSeconds, looping: false, ownedBuffer: buf);
+            StartVoice(idx, 0u, buf, volume, gain, null, category, nowSeconds, ownedBuffer: buf);
             return VoiceHandle(idx);
         }
 
@@ -536,10 +515,8 @@ namespace Mag_ACClient.Audio
                 return;
 
             al.SourceStop(voices[idx].Source);
-            al.SetSourceProperty(voices[idx].Source, SourceBoolean.Looping, false);
             ReleaseOwnedBuffer(idx);
             voices[idx].WaveId = 0;
-            voices[idx].Looping = false;
             voices[idx].BaseVolume = 0f;
             voices[idx].ConcurrencyScale = 1f;
         }
@@ -587,7 +564,7 @@ namespace Mag_ACClient.Audio
             al.GetSourceProperty(voices[idx].Source, GetSourceInteger.SourceState, out var state);
             var playing = state == (int)SourceState.Playing;
             var baseGain = playing ? ComputeVoiceBaseGain(idx) : 0f;
-            return new ActiveVoiceInfo(playing, voices[idx].Looping, voices[idx].WaveId, voices[idx].Category, voices[idx].StartTimeSeconds, baseGain);
+            return new ActiveVoiceInfo(playing, voices[idx].WaveId, voices[idx].Category, voices[idx].StartTimeSeconds, baseGain);
         }
 
         private float ComputeVoiceBaseGain(int idx)
@@ -609,7 +586,7 @@ namespace Mag_ACClient.Audio
             allGains[gainCount++] = targetGain;
             for (var i = 0; i < MaxVoices; i++)
             {
-                if (i == targetIdx || voices[i].Looping || voices[i].WaveId != waveId || voices[i].Category != category)
+                if (i == targetIdx || voices[i].WaveId != waveId || voices[i].Category != category)
                     continue;
 
                 al.GetSourceProperty(voices[i].Source, GetSourceInteger.SourceState, out var state);
@@ -640,7 +617,7 @@ namespace Mag_ACClient.Audio
             return scale;
         }
 
-        private void StartVoice(int idx, uint waveId, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, double startTimeSeconds, bool looping, uint ownedBuffer = 0)
+        private void StartVoice(int idx, uint waveId, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, double startTimeSeconds, uint ownedBuffer = 0)
         {
             var src = voices[idx].Source;
             al.SourceStop(src);
@@ -652,14 +629,12 @@ namespace Mag_ACClient.Audio
             voices[idx].BaseVolume = baseVolume;
             voices[idx].WorldPos = worldPos;
             voices[idx].StartTimeSeconds = startTimeSeconds;
-            voices[idx].Looping = looping;
             voices[idx].OwnedBuffer = ownedBuffer;
 
-            var scale = !looping ? ApplySameWaveEqualPowerScale(idx, waveId, category, gain) : 1f;
+            var scale = ApplySameWaveEqualPowerScale(idx, waveId, category, gain);
             voices[idx].ConcurrencyScale = scale;
 
             al.SetSourceProperty(src, SourceInteger.Buffer, (int)buffer);
-            al.SetSourceProperty(src, SourceBoolean.Looping, looping);
             al.SetSourceProperty(src, SourceFloat.Gain, gain * scale);
             ApplySpatialPosition(src, worldPos);
             al.SourcePlay(src);
@@ -765,10 +740,8 @@ namespace Mag_ACClient.Audio
             for (var i = 0; i < MaxVoices; i++)
             {
                 al.SourceStop(voices[i].Source);
-                al.SetSourceProperty(voices[i].Source, SourceBoolean.Looping, false);
                 ReleaseOwnedBuffer(i);
                 voices[i].WaveId = 0;
-                voices[i].Looping = false;
                 voices[i].ConcurrencyScale = 1f;
             }
         }

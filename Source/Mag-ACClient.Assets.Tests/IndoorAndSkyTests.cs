@@ -308,37 +308,6 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void PortalVisibility_ComputeFromEntryRespectsAllowedStabCells()
-        {
-            const uint Block = 0xA9B40000u;
-            var roomA = new IndoorCellData { CellId = Block | 0x0100u };
-            var roomB = new IndoorCellData { CellId = Block | 0x0101u };
-            var roomC = new IndoorCellData { CellId = Block | 0x0102u };
-
-            roomA.Portals.Add(MakeQuadPortal(0, 0x0101, 0, true, true, -Vector3.UnitY,
-                new Vector3(-1f, 5f, 0f), new Vector3(1f, 5f, 0f), new Vector3(1f, 5f, 2f), new Vector3(-1f, 5f, 2f)));
-            roomB.Portals.Add(MakeQuadPortal(1, 0x0102, 0, true, true, -Vector3.UnitY,
-                new Vector3(-1f, 10f, 0f), new Vector3(1f, 10f, 0f), new Vector3(1f, 10f, 2f), new Vector3(-1f, 10f, 2f)));
-
-            var cells = new Dictionary<uint, IndoorCellData>
-            {
-                [roomA.CellId] = roomA,
-                [roomB.CellId] = roomB,
-                [roomC.CellId] = roomC
-            };
-
-            var eye = new Vector3(0f, 0f, 1f);
-            var viewProj = Matrix4x4.CreateLookAt(eye, eye + Vector3.UnitY, Vector3.UnitZ)
-                * Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 2f, 1f, 0.1f, 100f);
-
-            var allowed = new HashSet<uint> { roomA.CellId, roomB.CellId };
-            var vis = PortalVisibility.ComputeFromEntry(cells, Block, roomA.CellId, -1, allowed, ScreenRect.Full, eye, in viewProj);
-            Assert.IsTrue(vis.ContainsCell(roomA.CellId));
-            Assert.IsTrue(vis.ContainsCell(roomB.CellId));
-            Assert.IsFalse(vis.ContainsCell(roomC.CellId), "Cells outside the building portal's stab list must not be traversed.");
-        }
-
-        [TestMethod]
         public void BuildBlockBuildings_ExtractsHoltburgPortalsAndExcludesOutdoorEnvCells()
         {
             var dats = FindDatsFolder();
@@ -350,7 +319,7 @@ namespace Mag_ACClient.Assets.Tests
 
             var terrain = new TerrainBuilder();
             var builder = new ObjectBuilder(terrain);
-            var outdoorDraws = builder.Build(0xA9, 0xB4, includeEnvCells: false);
+            var outdoorDraws = builder.BuildBlockPayload(0xA9, 0xB4, localToBlock: false).Draws;
             foreach (var d in outdoorDraws)
                 Assert.IsFalse(d.Indoor, "Outdoor static block batch must not bake unclipped indoor EnvCell draws.");
 
@@ -367,7 +336,7 @@ namespace Mag_ACClient.Assets.Tests
                 Assert.IsTrue(terrainBlock.Vertices[i + 1] >= 0f && terrainBlock.Vertices[i + 1] <= TerrainBuilder.BlockLength);
             }
 
-            var localOutdoorDraws = builder.Build(0xA9, 0xB4, includeEnvCells: false, localToBlock: true);
+            var localOutdoorDraws = builder.BuildBlockPayload(0xA9, 0xB4).Draws;
             Assert.IsTrue(localOutdoorDraws.Count > 0);
             Assert.IsTrue(localOutdoorDraws[0].Vertices[0] > -500f && localOutdoorDraws[0].Vertices[0] < 700f, "localToBlock draws must be landblock-local, not ~32,500 m world coords.");
 
@@ -1047,14 +1016,14 @@ namespace Mag_ACClient.Assets.Tests
 
             var terrain = new TerrainBuilder();
             var builder = new ObjectBuilder(terrain);
-            _ = builder.Build(0xA9, 0xB4, includeEnvCells: false);
+            _ = builder.BuildBlockPayload(0xA9, 0xB4, localToBlock: false).Draws;
             Assert.IsTrue(builder.CachedGfxMeshCount > 0);
 
             builder.TrimCaches(maxCustomSurfaces: 0, maxGfxMeshes: 1);
             Assert.AreEqual(0, builder.CachedGfxMeshCount);
             Assert.AreEqual(0, builder.CachedCustomSurfaceCount);
 
-            _ = builder.Build(0xA9, 0xB4, includeEnvCells: false);
+            _ = builder.BuildBlockPayload(0xA9, 0xB4, localToBlock: false).Draws;
             Assert.IsTrue(builder.CachedGfxMeshCount > 0);
             builder.ClearTransientCaches();
             Assert.AreEqual(0, builder.CachedGfxMeshCount);

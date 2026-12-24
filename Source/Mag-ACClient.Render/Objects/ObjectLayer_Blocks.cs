@@ -632,18 +632,6 @@ namespace Mag_ACClient.Render
         }
 
         /// <summary>
-        /// Releases all world-scoped shared billboard/degrade draws, particle band caches, and zero-refcount GPU textures on world exit.
-        /// </summary>
-        public void ResetWorldResources()
-        {
-            CancelPendingBlockUpload();
-            ClearSky(resetScroll: true);
-            particleBands.Clear();
-            PruneUnusedSharedGfx();
-            PurgeUnusedTextures(forceAll: true);
-        }
-
-        /// <summary>
         /// Deletes GPU VAOs/VBOs and releases texture refcounts for shared GfxObj meshes no longer referenced by any active block, indoor cell, or particle band.
         /// </summary>
         public int PruneUnusedSharedGfx()

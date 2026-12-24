@@ -163,9 +163,6 @@ namespace Mag_ACClient.Audio
             return region.SoundInfo.STBDesc[stbIdx];
         }
 
-        public void UpdateForCell(uint cellId, Vector3 listenerPos, double dt) =>
-            UpdateForPosition(cellId, listenerPos, dt, seenOutside: false);
-
         public void UpdateForPosition(uint cellId, Vector3 listenerPos, double dt, bool seenOutside)
         {
             var localCellNum = cellId & 0xFFFFu;

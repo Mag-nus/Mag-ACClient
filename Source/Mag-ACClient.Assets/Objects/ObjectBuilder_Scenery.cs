@@ -22,10 +22,10 @@ namespace Mag_ACClient.Assets
             Vector3 blockOrigin,
             HashSet<(int, int)> buildingCells,
             Vector3 worldBlockOrigin,
-            List<DynamicObject> dynamicTarget = null,
-            List<AnimatedObject> animatedTarget = null,
-            List<StaticScriptPlacement> scriptTarget = null,
-            List<PointLight> lightsTarget = null)
+            List<DynamicObject> dynamicTarget,
+            List<AnimatedObject> animatedTarget,
+            List<StaticScriptPlacement> scriptTarget,
+            List<PointLight> lightsTarget)
         {
             var blockPrefix = (uint)(blockX << 24 | blockY << 16);
             var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
@@ -86,7 +86,7 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var frame = new Frame(origin, orientation);
-                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, dynamicTarget ?? DynamicObjects, animatedTarget ?? StaticAnimatedObjects, scriptTarget ?? StaticScripts, blockPrefix, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightsTarget);
+                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, dynamicTarget, animatedTarget, scriptTarget, blockPrefix, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightsTarget);
                 }
             }
         }

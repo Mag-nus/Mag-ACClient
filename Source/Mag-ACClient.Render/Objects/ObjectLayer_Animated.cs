@@ -457,7 +457,7 @@ namespace Mag_ACClient.Render
             if (part.GfxId == 0)
                 return null;
 
-            var bands = !obj.IsLocalPlayer ? animatedBuilder.GetDegradeBandsPublic(part.GfxId) : null;
+            var bands = !obj.IsLocalPlayer ? animatedBuilder.GetDegradeBands(part.GfxId) : null;
             if (bands != null && (bands.Length > 1 || bands[0].Mode != 1))
             {
                 var partEntry = new AnimatedPartEntry { Bands = bands, Bounds = ReadGfxBounds(part.GfxId) };

@@ -48,12 +48,6 @@ namespace Mag_ACClient.Assets.Tests
                 objectResults[i] = objects.BuildBlockPayload(x, y, includeBuildings: true, localToBlock: true);
             });
 
-            // Thread-safe BuildBlockPayload must never touch ObjectBuilder's legacy shared accumulators.
-            Assert.AreEqual(0, objects.DynamicObjects.Count);
-            Assert.AreEqual(0, objects.Lights.Count);
-            Assert.AreEqual(0, objects.StaticAnimatedObjects.Count);
-            Assert.AreEqual(0, objects.StaticScripts.Count);
-
             for (var i = 0; i < coords.Count; i++)
             {
                 var block = terrainResults[i];
@@ -68,13 +62,6 @@ namespace Mag_ACClient.Assets.Tests
                 Assert.AreEqual(coords[i].X, payload.BlockX);
                 Assert.AreEqual(coords[i].Y, payload.BlockY);
             }
-
-            // MergeSurfaceInto must produce bit-identical RGBA pixels to MergeSurface.
-            var sampleSurface = terrainResults[4].Surfaces[0];
-            var expected = terrain.MergeSurface(false, sampleSurface);
-            var actual = new byte[expected.Length];
-            terrain.MergeSurfaceInto(false, sampleSurface, actual);
-            CollectionAssert.AreEqual(expected, actual);
 
             // Re-running BuildBlockPayload sequentially must match the parallel output counts for Holtburg center.
             var sequential = objects.BuildBlockPayload(0xA9, 0xB4, includeBuildings: true, localToBlock: true);

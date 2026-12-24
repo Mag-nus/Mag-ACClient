@@ -133,7 +133,7 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// The merged texture sizes and the landscape detail texture; the cell surfaces are merged one at a time with <see cref="MergeSurface"/>, as the retail client does when a surface is first drawn.
+        /// The merged texture sizes and the landscape detail texture; the cell surfaces are merged one at a time with <see cref="MergeSurfaceInto"/>, as the retail client does when a surface is first drawn.
         /// </summary>
         public TerrainTextures GetTextures()
         {
@@ -215,17 +215,6 @@ namespace Mag_ACClient.Assets
                 lock (cacheLock)
                     return coarseSurfaces.Count;
             }
-        }
-
-        /// <summary>
-        /// The RGBA texels of one cell surface, by its index in the vertices' layer attribute.
-        /// </summary>
-        public byte[] MergeSurface(bool coarse, int index)
-        {
-            var size = coarse ? Math.Max(8, MergeSize / 4) : MergeSize;
-            var merged = new byte[size * size * 4];
-            MergeSurfaceInto(coarse, index, merged);
-            return merged;
         }
 
         /// <summary>

@@ -399,66 +399,6 @@ namespace Mag_ACClient.Assets
             return area.Length() * 0.5f;
         }
 
-        private void AddEnvCells(Dictionary<(uint SurfaceId, bool Tiled), List<float>> groups, int blockX, int blockY, LandblockInfo info, Vector3 blockOrigin, Vector3 worldBlockOrigin)
-        {
-            if (info.NumCells == 0)
-                return;
-
-            var blockPrefix = (uint)(blockX << 24 | blockY << 16);
-            var cutoff = 0x0100u + info.NumCells;
-
-            // Collect real EnvCells visible from outdoors: SeenOutside cells, cells linked by building portals, and their VisibleCells.
-            var visible = new HashSet<uint>();
-            foreach (var building in info.Buildings)
-            {
-                foreach (var portal in building.Portals)
-                {
-                    if (portal.OtherCellId >= 0x0100 && portal.OtherCellId < cutoff)
-                        visible.Add(portal.OtherCellId);
-                    foreach (var stabCell in portal.StabList)
-                        if (stabCell >= 0x0100 && stabCell < cutoff)
-                            visible.Add(stabCell);
-                }
-            }
-
-            var cells = new Dictionary<uint, EnvCell>();
-            for (var cellIndex = 0x0100u; cellIndex < cutoff; cellIndex++)
-            {
-                var cellId = blockPrefix | cellIndex;
-                if (!DatManager.CellDat.AllFiles.ContainsKey(cellId))
-                    continue;
-
-                var cell = DatManager.CellDat.ReadFromDat<EnvCell>(cellId);
-                cells[cellIndex] = cell;
-                if (cell.SeenOutside)
-                    visible.Add(cellIndex);
-            }
-
-            var queue = new Queue<uint>(visible);
-            while (queue.Count > 0)
-            {
-                if (!cells.TryGetValue(queue.Dequeue(), out var cell))
-                    continue;
-
-                foreach (var other in cell.VisibleCells)
-                    if (other >= 0x0100 && other < cutoff && visible.Add(other))
-                        queue.Enqueue(other);
-            }
-
-            foreach (var cellIndex in visible)
-            {
-                if (!cells.TryGetValue(cellIndex, out var cell))
-                    continue;
-
-                AddEnvCellGeometry(groups, cell, blockOrigin);
-
-                // EnvCell.StaticObjects frames are already landblock-local, not cell-local.
-                var cellId = blockPrefix | cellIndex;
-                foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, DynamicObjects, StaticAnimatedObjects, StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
-            }
-        }
-
         private void AddEnvCellGeometry(Dictionary<(uint SurfaceId, bool Tiled), List<float>> groups, EnvCell cell, Vector3 blockOrigin, List<IndoorPortalPoly> portalsOut = null)
         {
             if (!environments.TryGetValue(cell.EnvironmentId, out var env))

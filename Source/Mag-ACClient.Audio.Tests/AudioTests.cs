@@ -45,14 +45,6 @@ namespace Mag_ACClient.Audio.Tests
             Assert.AreEqual(0, SpatialAttenuation.ComputePanDb(Vector3.Zero, 0f, new Vector3(4f, 0f, 0f)));
             Assert.AreEqual(15, SpatialAttenuation.ComputePanDb(Vector3.Zero, 0f, new Vector3(10f, 0f, 0f)));
 
-            // DirectSound pan gains: 0 dB -> (1, 1); +15 dB -> left attenuated by 10^(-15/20), right = 1.
-            var (l0, r0) = SpatialAttenuation.ComputePanGains(0);
-            Assert.AreEqual(1f, l0, 1e-5f);
-            Assert.AreEqual(1f, r0, 1e-5f);
-            var (l15, r15) = SpatialAttenuation.ComputePanGains(15);
-            Assert.AreEqual(MathF.Pow(10f, -15f / 20f), l15, 1e-4f);
-            Assert.AreEqual(1f, r15, 1e-5f);
-
             var p0 = SpatialAttenuation.ComputeDirectSoundPanPosition(0);
             Assert.AreEqual(0f, p0.X, 1e-5f);
             Assert.AreEqual(-1f, p0.Z, 1e-5f);
@@ -120,21 +112,13 @@ namespace Mag_ACClient.Audio.Tests
 
             public List<(uint WaveId, float Volume, Vector3? Pos, AudioCategory Category)> Waves { get; } = new List<(uint, float, Vector3?, AudioCategory)>();
             public List<(uint TableId, Sound SoundType, Vector3? Pos, AudioCategory Category, float VolumeScale, bool OverrideVolume)> TableCalls { get; } = new List<(uint, Sound, Vector3?, AudioCategory, float, bool)>();
-            public List<(int Handle, uint WaveId, float Volume, AudioCategory Category)> LoopStarts { get; } = new List<(int, uint, float, AudioCategory)>();
             public List<int> StoppedHandles { get; } = new List<int>();
-            private int nextHandle = 1;
 
             public void SetListener(Vector3 position, Vector3 forward, Vector3 up) { }
             public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect) =>
                 Waves.Add((waveId, volume, worldPos, category));
             public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false) =>
                 TableCalls.Add((soundTableId, soundType, worldPos, category, volumeScale, overrideVolume));
-            public int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient)
-            {
-                var h = nextHandle++;
-                LoopStarts.Add((h, waveId, volume, category));
-                return h;
-            }
             public void StopVoice(int voiceHandle) => StoppedHandles.Add(voiceHandle);
             public void Dispose() { }
         }
@@ -208,8 +192,8 @@ namespace Mag_ACClient.Audio.Tests
             // Within onset window: quieter/equal duplicate suppresses, louder closer trigger promotes in-place.
             var voices = new ActiveVoiceInfo[]
             {
-                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 0.25f),
-                new ActiveVoiceInfo(true, false, otherWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 1.0f),
+                new ActiveVoiceInfo(true, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 0.25f),
+                new ActiveVoiceInfo(true, otherWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 1.0f),
                 default,
                 default
             };
@@ -227,7 +211,7 @@ namespace Mag_ACClient.Audio.Tests
 
             var ambientVoices = new ActiveVoiceInfo[]
             {
-                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Ambient, StartTimeSeconds: 10.00, BaseGain: 1.0f)
+                new ActiveVoiceInfo(true, spawnWave, AudioCategory.Ambient, StartTimeSeconds: 10.00, BaseGain: 1.0f)
             };
             var amb = OpenAlAudioEngine.ResolveConcurrency(1, spawnWave, AudioCategory.Ambient, incomingGain: 1.0f, nowSeconds: 10.01, i => ambientVoices[i]);
             Assert.AreEqual(ConcurrencyActionKind.AllocateNew, amb.Kind);
@@ -235,7 +219,7 @@ namespace Mag_ACClient.Audio.Tests
             // Interface category also coalesces within window.
             var uiVoices = new ActiveVoiceInfo[]
             {
-                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Interface, StartTimeSeconds: 10.00, BaseGain: 0.8f)
+                new ActiveVoiceInfo(true, spawnWave, AudioCategory.Interface, StartTimeSeconds: 10.00, BaseGain: 0.8f)
             };
             var uiSup = OpenAlAudioEngine.ResolveConcurrency(1, spawnWave, AudioCategory.Interface, incomingGain: 0.8f, nowSeconds: 10.02, i => uiVoices[i]);
             Assert.AreEqual(ConcurrencyActionKind.CoalesceSuppress, uiSup.Kind);
@@ -243,9 +227,9 @@ namespace Mag_ACClient.Audio.Tests
             // Past onset window and at MaxConcurrentPerWave (3): drop quieter incoming, else steal quietest (oldest on tie).
             var staggered = new ActiveVoiceInfo[]
             {
-                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 0.8f),
-                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.10, BaseGain: 0.5f),
-                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.20, BaseGain: 0.8f)
+                new ActiveVoiceInfo(true, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 0.8f),
+                new ActiveVoiceInfo(true, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.10, BaseGain: 0.5f),
+                new ActiveVoiceInfo(true, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.20, BaseGain: 0.8f)
             };
             var dropQuiet = OpenAlAudioEngine.ResolveConcurrency(3, spawnWave, AudioCategory.Effect, incomingGain: 0.2f, nowSeconds: 10.30, i => staggered[i]);
             Assert.AreEqual(ConcurrencyActionKind.Suppress, dropQuiet.Kind);
@@ -254,7 +238,7 @@ namespace Mag_ACClient.Audio.Tests
             Assert.AreEqual(ConcurrencyActionKind.StealSameWave, stealQuietest.Kind);
             Assert.AreEqual(1, stealQuietest.VoiceIndex);
 
-            staggered[1] = new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.10, BaseGain: 0.8f);
+            staggered[1] = new ActiveVoiceInfo(true, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.10, BaseGain: 0.8f);
             var stealOldestTie = OpenAlAudioEngine.ResolveConcurrency(3, spawnWave, AudioCategory.Effect, incomingGain: 0.8f, nowSeconds: 10.30, i => staggered[i]);
             Assert.AreEqual(ConcurrencyActionKind.StealSameWave, stealOldestTie.Kind);
             Assert.AreEqual(0, stealOldestTie.VoiceIndex);

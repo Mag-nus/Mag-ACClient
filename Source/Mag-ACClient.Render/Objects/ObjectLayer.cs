@@ -448,7 +448,7 @@ void main()
             if (particleBands.TryGetValue(gfxId, out var cached))
                 return cached;
 
-            var bands = animatedBuilder.GetDegradeBandsPublic(gfxId);
+            var bands = animatedBuilder.GetDegradeBands(gfxId);
             if (bands == null || bands.Length == 0)
                 bands = ObjectBuilder.SingleBand(gfxId);
 

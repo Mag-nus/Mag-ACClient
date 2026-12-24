@@ -297,43 +297,6 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Computes portal-clipped indoor cell visibility starting from a building's exterior doorway/window opening.
-        /// </summary>
-        public static PortalVisibilityResult ComputeFromEntry(
-            IReadOnlyDictionary<uint, IndoorCellData> cells,
-            uint blockPrefix,
-            uint entryCellId,
-            int entryPortalIndex,
-            IReadOnlySet<uint> allowedCells,
-            ScreenRect entryView,
-            Vector3 eye,
-            in Matrix4x4 viewProjection,
-            Vector2[] entryPolygon = null)
-        {
-            var result = new PortalVisibilityResult();
-            if (cells == null || entryView.IsEmpty || !cells.ContainsKey(entryCellId))
-                return result;
-
-            var ws = GetWorkspace();
-            ws.Reset();
-            int rootStart, rootCount;
-            if (entryPolygon != null && entryPolygon.Length >= 3)
-                (rootStart, rootCount) = ws.PushPolygon(entryPolygon);
-            else
-            {
-                Span<Vector2> rectPoly = stackalloc Vector2[4];
-                rectPoly[0] = new Vector2(entryView.MinX, entryView.MinY);
-                rectPoly[1] = new Vector2(entryView.MaxX, entryView.MinY);
-                rectPoly[2] = new Vector2(entryView.MaxX, entryView.MaxY);
-                rectPoly[3] = new Vector2(entryView.MinX, entryView.MaxY);
-                (rootStart, rootCount) = ws.PushPolygon(rectPoly);
-            }
-
-            TraversePortals(ws, cells, blockPrefix, entryCellId, entryPortalIndex, allowedCells, entryView, rootStart, rootCount, eye, in viewProjection, result);
-            return result;
-        }
-
-        /// <summary>
         /// Zero-allocation exterior doorway/window projection + sub-pixel cull + indoor portal traversal into <paramref name="result"/>.
         /// </summary>
         public static bool ComputeFromOutdoorPortal(

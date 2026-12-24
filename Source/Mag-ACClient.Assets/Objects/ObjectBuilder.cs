@@ -63,26 +63,6 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Point lights collected from the SetupModels placed in EnvCells.
-        /// </summary>
-        public List<PointLight> Lights { get; } = new List<PointLight>();
-
-        /// <summary>
-        /// Placed parts with multi-level DIDDegrade chains or billboard modes (2..5), resolved per frame by <see cref="ObjectLayer"/>.
-        /// </summary>
-        public List<DynamicObject> DynamicObjects { get; } = new List<DynamicObject>();
-
-        /// <summary>
-        /// Placed static setups whose SetupModel specifies a DefaultAnimation (e.g. spinning windmills, animated scenery).
-        /// </summary>
-        public List<AnimatedObject> StaticAnimatedObjects { get; } = new List<AnimatedObject>();
-
-        /// <summary>
-        /// Placed static setups whose SetupModel specifies a persistent DefaultScript (e.g. torches, hearths, lanterns, candles, fountains).
-        /// </summary>
-        public List<StaticScriptPlacement> StaticScripts { get; } = new List<StaticScriptPlacement>();
-
-        /// <summary>
         /// Local-space triangles of a single GfxObj grouped by surface, used by the renderer to upload shared meshes for <see cref="DynamicObjects"/>.
         /// </summary>
         public List<ObjectDraw> BuildGfxDraws(uint gfxId)
@@ -195,68 +175,6 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// The objects, buildings, outdoor-visible EnvCells and generated scenery of a landblock.
-        /// </summary>
-        public List<ObjectDraw> Build(int blockX, int blockY, bool includeEnvCells = true, bool localToBlock = false)
-        {
-            var blockPrefix = (uint)(blockX << 24 | blockY << 16);
-            var infoId = blockPrefix | 0xFFFEu;
-            var draws = new List<ObjectDraw>();
-            var outdoorGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
-            var buildingGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
-            var indoorGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
-            var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
-            var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
-            var buildingCells = new HashSet<(int, int)>();
-            if (DatManager.CellDat.AllFiles.ContainsKey(infoId))
-            {
-                var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
-                // Retail outdoors uses sun + ambient only; static point lights belong strictly to indoor EnvCells.
-                foreach (var stab in info.Objects)
-                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, collectLights: false, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
-
-                foreach (var building in info.Buildings)
-                {
-                    AddObject(buildingGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, collectLights: false, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, isBuilding: true);
-                    var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
-                    var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
-                    if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
-                        buildingCells.Add((cx, cy));
-                }
-
-                if (includeEnvCells)
-                    AddEnvCells(indoorGroups, blockX, blockY, info, geomOrigin, worldBlockOrigin);
-            }
-
-            AddScenery(outdoorGroups, blockX, blockY, geomOrigin, buildingCells, worldBlockOrigin);
-
-            foreach (var ((surfaceId, tiled), vertices) in outdoorGroups)
-            {
-                var surface = GetSurface(surfaceId);
-                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
-            }
-            foreach (var ((surfaceId, tiled), vertices) in buildingGroups)
-            {
-                var surface = GetSurface(surfaceId);
-                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
-            }
-
-            if (indoorGroups.Count > 0)
-            {
-                var indoorDraws = new List<ObjectDraw>(indoorGroups.Count);
-                foreach (var ((surfaceId, tiled), vertices) in indoorGroups)
-                {
-                    var surface = GetSurface(surfaceId);
-                    indoorDraws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = true, IsBuilding = true, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
-                }
-                BakeStaticPointLights(indoorDraws, Lights, worldBlockOrigin, localToBlock);
-                draws.AddRange(indoorDraws);
-            }
-
-            return draws;
-        }
-
-        /// <summary>
         /// Thread-safe per-block build returning isolated lists and optional building interiors without touching shared builder accumulators.
         /// </summary>
         public BuiltObjectBlock BuildBlockPayload(int blockX, int blockY, bool includeBuildings = true, bool localToBlock = true)
@@ -339,14 +257,13 @@ namespace Mag_ACClient.Assets
         {
             var worldOriginBase = worldBlockOrigin ?? blockOrigin;
             var shouldCollectLights = collectLights ?? indoor;
-            var targetLights = lightsTarget ?? Lights;
             if (modelId >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(modelId))
             {
                 var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
                 if (animatedTarget != null && setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation))
                 {
                     if (shouldCollectLights)
-                        CollectSetupLights(setup, frame, worldOriginBase, targetLights);
+                        CollectSetupLights(setup, frame, worldOriginBase, lightsTarget);
 
                     var anim = new AnimatedObject(modelId, placementId: (int)DefaultPlacement)
                     {
@@ -395,7 +312,7 @@ namespace Mag_ACClient.Assets
                 }
             }
 
-            var parts = GetParts(modelId, frame, worldOriginBase, shouldCollectLights, targetLights);
+            var parts = GetParts(modelId, frame, worldOriginBase, shouldCollectLights, lightsTarget);
             foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
             {
                 var bands = GetDegradeBands(gfxId);
@@ -555,16 +472,11 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Reads the retail DIDDegrade band table for a GfxObj, or null if the GfxObj has no degrade chain.
-        /// </summary>
-        public DegradeBand[] GetDegradeBandsPublic(uint gfxId) => GetDegradeBands(gfxId);
-
-        /// <summary>
         /// The band of a GfxObj without a degrade chain, drawn at any distance.
         /// </summary>
         public static DegradeBand[] SingleBand(uint gfxId) => [new DegradeBand { GfxId = gfxId, Mode = 1, IdealDist = float.MaxValue, MaxDist = float.MaxValue }];
 
-        private DegradeBand[] GetDegradeBands(uint gfxId)
+        public DegradeBand[] GetDegradeBands(uint gfxId)
         {
             if (degradeBands.TryGetValue(gfxId, out var cached))
                 return cached;
