@@ -3,6 +3,7 @@ using System.Collections.Generic;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
+using System.Numerics;
 
 namespace Mag_ACClient.UI
 {
@@ -1121,5 +1122,172 @@ namespace Mag_ACClient.UI
             if (item.Selected)
                 list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
         }
+
+        private const uint GroundContainerPageId = 0x1000005Du;
+        private const uint GroundContainerTopId = 0x10000064u;
+        private const uint GroundContainerSubPacksId = 0x10000067u;
+        private const uint GroundContainerCloseBtnId = 0x10000068u;
+        private const uint GroundContainerItemGridId = 0x1000006Au;
+        private const uint GroundContainerScrollId = 0x1000006Bu;
+
+        private const uint InventoryTitleId = 0x100001D3u;
+        private const uint InventoryContentsTitleId = 0x100001C5u;
+        private const uint InventoryItemGridId = 0x100001C6u;
+        private const uint InventoryGridScrollbarId = 0x100001C7u;
+        private const uint InventoryTopContainerId = 0x100001C9u;
+        private const uint InventorySidePacksId = 0x100001CAu;
+        private const uint InventoryBurdenTextId = 0x100001D8u;
+        private const uint InventoryBurdenMeterId = 0x100001D9u;
+        public const uint PaperdollViewportElementId = PaperdollViewportId;
+        public const float PaperdollHeadingDegrees = 191.3679f;
+
+        private const uint PaperdollPanelId = 0x100001CDu;
+        private const uint PaperdollViewportId = 0x100001D5u;
+        private const uint PaperdollDragMaskId = 0x100001D6u;
+        private const uint PaperdollDragOverlayId = 0x1000046Du;
+        private const uint PaperdollDragLegalState = 0x10000040u;
+        private const uint PaperdollDragIllegalState = 0x10000041u;
+        private const EquipMask PaperdollBodyWearMask = (EquipMask)0x08007FFFu;
+        private const uint PaperdollSlotsCheckboxId = 0x100005BEu;
+
+        /// <summary>
+        /// Retail gmPaperDollUI::UpdateForRace camera framing per heritage group (looking along +Y).
+        /// </summary>
+        public static Vector3 GetPaperdollCameraPosition(HeritageGroup heritage)
+        {
+            return heritage switch
+            {
+                HeritageGroup.Gearknight or HeritageGroup.Tumerok => new Vector3(0.12f, -3.00f, 0.88f),
+                HeritageGroup.Lugian => new Vector3(0.12f, -3.40f, 1.00f),
+                HeritageGroup.Empyrean or HeritageGroup.Olthoi or HeritageGroup.OlthoiAcid => new Vector3(0.12f, -3.40f, 0.88f),
+                _ => new Vector3(0.12f, -2.40f, 0.88f)
+            };
+        }
+
+        private const EquipMask WeaponReadySlotMask = EquipMask.MeleeWeapon | EquipMask.MissileWeapon | EquipMask.Held | EquipMask.TwoHanded;
+
+        // Retail gmPaperDollUI 24 EquipMask slots.
+        private static readonly (uint ElementId, EquipMask Mask, string Label)[] PaperdollSlotDefinitions =
+        {
+            (0x100001DAu, EquipMask.NeckWear, "Necklace"),
+            (0x100001DBu, EquipMask.WristWearLeft, "Left Bracelet"),
+            (0x100001DCu, EquipMask.FingerWearLeft, "Left Ring"),
+            (0x100001DDu, EquipMask.WristWearRight, "Right Bracelet"),
+            (0x100001DEu, EquipMask.FingerWearRight, "Right Ring"),
+            (0x100001DFu, WeaponReadySlotMask, "Weapon"),
+            (0x100001E0u, EquipMask.MissileAmmo, "Ammunition"),
+            (0x100001E1u, EquipMask.Shield, "Shield / Offhand"),
+            (0x100001E2u, EquipMask.ChestWear, "Shirt"),
+            (0x100001E3u, EquipMask.UpperLegWear, "Pants"),
+            (0x1000058Eu, EquipMask.TrinketOne, "Trinket"),
+            (0x10000595u, EquipMask.SigilOne, "Blue Aetheria"),
+            (0x10000596u, EquipMask.SigilTwo, "Yellow Aetheria"),
+            (0x10000597u, EquipMask.SigilThree, "Red Aetheria"),
+            (0x100005ABu, EquipMask.HeadWear, "Head"),
+            (0x100005ACu, EquipMask.ChestArmor, "Chest Armor"),
+            (0x100005ADu, EquipMask.AbdomenArmor, "Abdomen Armor"),
+            (0x100005AEu, EquipMask.UpperArmArmor, "Upper Arms"),
+            (0x100005AFu, EquipMask.LowerArmArmor, "Lower Arms"),
+            (0x100005B0u, EquipMask.HandWear, "Hands"),
+            (0x100005B1u, EquipMask.UpperLegArmor, "Upper Legs"),
+            (0x100005B2u, EquipMask.LowerLegArmor, "Lower Legs"),
+            (0x100005B3u, EquipMask.FootWear, "Feet"),
+            (0x100005E9u, EquipMask.Cloak, "Cloak")
+        };
+
+        private static readonly uint[] PaperdollBodySlotIds =
+        {
+            0x100005ABu, 0x100005ACu, 0x100005ADu, 0x100005AEu, 0x100005AFu, 0x100005B0u, 0x100005B1u, 0x100005B2u, 0x100005B3u
+        };
+
+        private static readonly uint[] PaperdollAetheriaSlotIds =
+        {
+            0x10000595u, 0x10000596u, 0x10000597u
+        };
+
+        // Retail gmPaperDollUI::PostInit hides the 9 body-armor slot overlays (toggled by the Slots checkbox) and 3 Aetheria sigil slots by default.
+        private static readonly uint[] DefaultHiddenPaperDollSlots =
+        {
+            0x100005ABu, 0x100005ACu, 0x100005ADu, 0x100005AEu, 0x100005AFu, 0x100005B0u, 0x100005B1u, 0x100005B2u, 0x100005B3u,
+            0x10000595u, 0x10000596u, 0x10000597u
+        };
+
+        private readonly List<HudItemEntry> inventoryItems = new List<HudItemEntry>();
+        private readonly List<HudItemEntry> sidePacks = new List<HudItemEntry>();
+
+        private readonly Dictionary<EquipMask, HudItemEntry> equippedItems = new Dictionary<EquipMask, HudItemEntry>();
+        private readonly List<HudItemEntry> equippedItemList = new List<HudItemEntry>();
+
+        private UiElement groundContainerPage;
+        private UiElement groundTopEl;
+        private UiElement groundSubPacksEl;
+        private UiElement groundItemsEl;
+        private UiElement groundItemsScrollEl;
+        private readonly ScrollState groundScroll = new ScrollState();
+
+        private UiElement invTitleEl;
+        private UiElement invContentsEl;
+        private UiElement invBurdenTextEl;
+        private UiElement invBurdenMeterEl;
+        private UiElement invTopContainerEl;
+        private UiElement invSidePacksEl;
+        private UiElement invItemGridEl;
+        private UiElement invGridScrollEl;
+        private readonly ScrollState invScroll = new ScrollState();
+        private UiElement paperdollPanelEl;
+        private UiElement paperdollViewportEl;
+        private UiElement paperdollDragMaskEl;
+        private UiElement paperdollDragOverlayEl;
+        private UiElement paperdollSlotsCheckboxEl;
+        private readonly List<(UiElement SlotList, EquipMask Mask, string Label)> paperdollSlots = new List<(UiElement, EquipMask, string)>();
+
+        private double lastItemClickTime = -10.0;
+        private uint lastItemClickObjectId;
+
+        private PendingItemDrag? pendingItemDrag;
+
+        private HudUseTargetState? useTargetState;
+
+        private readonly record struct ItemSlotHit(
+            HudItemDragSource Source,
+            UiElement SlotElement,
+            HudItemEntry Item,
+            uint ContainerId,
+            int SlotIndex,
+            EquipMask EquipMask,
+            bool IsDropOnlyMask = false);
+
+        public Action<HudItemDragPayload> ItemDroppedOnSalvage { get; set; }
+        public Action<HudItemDragPayload> ItemDroppedOnSlumlord { get; set; }
+
+        public Action<HudItemEntry> InventoryItemClicked { get; set; }
+        public Action<HudItemEntry> ItemRightClicked { get; set; }
+        public Action<HudItemEntry> ItemActivated { get; set; }
+        public Action<uint> GroundContainerClosed { get; set; }
+        public Action<uint> GroundContainerSubPackSelected { get; set; }
+        public Action<HudItemDragPayload, uint, int> ItemDroppedOnContainer { get; set; }
+        public Action<HudItemDragPayload, HudItemEntry> ItemDroppedOnItem { get; set; }
+        public Action<HudItemDragPayload, EquipMask> ItemDroppedOnPaperdoll { get; set; }
+        public Action<HudItemDragPayload, int, int> ItemDroppedOnWorld { get; set; }
+        public Action<uint> UseTargetSelected { get; set; }
+        public Action<uint> ActionTargetUseSelected { get; set; }
+        public Action<HudItemDragPayload> ItemDroppedOnVendor { get; set; }
+        public Action<HudItemDragPayload> ItemDroppedOnTrade { get; set; }
+
+        public uint MainPackId { get; private set; }
+        public uint ActiveInventoryContainerId { get; set; }
+        public IReadOnlyList<HudItemEntry> InventoryItems => inventoryItems;
+        public IReadOnlyList<HudItemEntry> SidePacks => sidePacks;
+        public IReadOnlyDictionary<EquipMask, HudItemEntry> EquippedItems => equippedItems;
+        public HudGroundContainerState GroundContainer { get; } = new HudGroundContainerState();
+        public bool ShowPaperdollBodySlots { get; set; }
+        public bool IsPaperdollViewportActive => ShowPanelsDock && ActiveTab == HudPanelTab.Inventory && !ShowPaperdollBodySlots && paperdollViewportEl != null && paperdollViewportEl.Visible;
+        public UiRect PaperdollViewportRect => IsPaperdollViewportActive ? paperdollViewportEl.Bounds : default;
+
+        public int AetheriaSlotsMask { get; set; }
+        public HudUseTargetState? UseTarget => useTargetState;
+        public bool IsUseTargetMode => useTargetState.HasValue;
+        public bool IsDraggingItem => activeItemDrag.HasValue;
+        public HudItemDragPayload? ActiveItemDrag => activeItemDrag;
     }
 }
