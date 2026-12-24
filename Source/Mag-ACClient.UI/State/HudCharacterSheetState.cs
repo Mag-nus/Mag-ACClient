@@ -161,7 +161,7 @@ namespace Mag_ACClient.UI
 
         /// <summary>
         /// The Character Information page, in the sentences of the dat's string table.
-        /// retail: gmCharacterInfoUI::Update, and the End of Retail client's Enlightenment line.
+        /// retail: gmCharacterInfoUI::Update.
         /// </summary>
         public static string BuildCharacterInfoSummary(
             Func<PropertyInt, int?> getInt,
@@ -199,7 +199,7 @@ namespace Mag_ACClient.UI
 
             var enlightenment = IntVal(PropertyInt.Enlightenment);
             if (enlightenment > 0)
-                text.Append("Enlightenment Tiers: ").Append(enlightenment).Append('\n');
+                Add("Enlightenment_Tiers", enlightenment);
 
             var resistScore = rawStrength + rawEndurance;
             var resistTier = resistScore > 440 ? "Indomitable"

@@ -160,9 +160,6 @@ namespace Mag_ACClient
                 ? portal.ReadFromDat<ACE.DatLoader.FileTypes.XpTable>(ACE.DatLoader.FileTypes.XpTable.FILE_ID)
                 : null;
             var skillTable = portal?.SkillTable;
-            var charGenTable = portal != null && portal.AllFiles.ContainsKey(ACE.DatLoader.FileTypes.CharGen.FILE_ID)
-                ? portal.ReadFromDat<ACE.DatLoader.FileTypes.CharGen>(ACE.DatLoader.FileTypes.CharGen.FILE_ID)
-                : null;
 
             var baseName = ch.GetString(PropertyString.Name) ?? hud.CharacterName;
             var heritageId = (uint)Math.Max(0, ch.GetInt(PropertyInt.HeritageGroup) ?? 0);
@@ -173,9 +170,7 @@ namespace Mag_ACClient
                 : string.Empty;
             // Retail gmStatManagementUI::UpdateCharacterInfo prefixes character name with AllegianceData::GetFullName rank title.
             sheet.Name = !string.IsNullOrWhiteSpace(rankTitle) ? $"{rankTitle} {baseName}" : baseName;
-            var heritageName = charGenTable != null && charGenTable.HeritageGroups.TryGetValue(heritageId, out var hg)
-                ? hg.Name
-                : ((HeritageGroup)heritageId).ToString();
+            var heritageName = AppraisalSystem.HeritageName((int)heritageId);
             // retail: gmStatManagementUI::UpdateCharacterInfo leaves out what the character has no property for.
             var genderName = genderId != 0 ? AppraisalSystem.GenderName(genderId) : null;
             sheet.HeritageGenderText = string.Join(' ', new[] { genderName, heritageId > 0 ? heritageName : null }.Where(part => part != null));
@@ -228,7 +223,7 @@ namespace Mag_ACClient
                 (PropertyAttribute.Self, "Self")
             };
             var attrTable = xpTable?.AttributeXpList;
-            var attrMaxRanks = attrTable != null && attrTable.Count > 0 ? attrTable.Count - 1 : 190;
+            var attrMaxRanks = attrTable != null && attrTable.Count > 0 ? attrTable.Count - 1 : 0;
             foreach (var (attr, label) in attrOrder)
             {
                 var st = ch.GetAttribute(attr);
@@ -250,7 +245,7 @@ namespace Mag_ACClient
             var endRaw = GetRawAttribute(ch, PropertyAttribute.Endurance, 10);
             var selfRaw = GetRawAttribute(ch, PropertyAttribute.Self, 10);
             var vitalTable = xpTable?.VitalXpList;
-            var vitalMaxRanks = vitalTable != null && vitalTable.Count > 0 ? vitalTable.Count - 1 : 196;
+            var vitalMaxRanks = vitalTable != null && vitalTable.Count > 0 ? vitalTable.Count - 1 : 0;
             var gearMaxHp = Math.Max(0, ch.GetInt(PropertyInt.GearMaxHealth) ?? 0);
             var enlightenment = Math.Max(0, ch.GetInt(PropertyInt.Enlightenment) ?? 0);
             var vitalDefs = new (PropertyAttribute2nd Vital, string Name, VitalState? State, int RawBaseAttr, int Cur, int Max)[]
@@ -295,7 +290,7 @@ namespace Mag_ACClient
                     var ranks = st.HasValue ? (int)st.Value.Ranks : 0;
                     var xpSpent = st.HasValue ? st.Value.ExperienceSpent : 0u;
                     var table = adv == SkillAdvancementClass.Specialized ? xpTable?.SpecializedSkillXpList : xpTable?.TrainedSkillXpList;
-                    var maxRanks = table != null && table.Count > 0 ? table.Count - 1 : (adv == SkillAdvancementClass.Specialized ? 226 : 208);
+                    var maxRanks = table != null && table.Count > 0 ? table.Count - 1 : 0;
                     var cost1 = adv == SkillAdvancementClass.Trained || adv == SkillAdvancementClass.Specialized
                         ? HudCharacterSheetState.ComputeXpCost(table, ranks, xpSpent, 1, out _)
                         : 0u;

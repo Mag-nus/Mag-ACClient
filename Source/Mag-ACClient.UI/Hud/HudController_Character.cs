@@ -636,17 +636,12 @@ namespace Mag_ACClient.UI
             charInfoTitleEl = charInfoPage.FindById(CharInfoTitleId);
             charInfoTextEl = charInfoPage.FindById(CharInfoTextId);
             charInfoScrollEl = charInfoPage.FindById(CharInfoScrollId);
-            if (charInfoTitleEl != null && string.IsNullOrWhiteSpace(charInfoTitleEl.Text))
-                charInfoTitleEl.Text = "Character Information";
             if (charInfoTextEl != null)
             {
                 charInfoTextEl.ClipChildren = true;
-                charInfoTextEl.HorizontalJustification = 1u;
                 charInfoTextEl.VerticalJustification = 0u;
                 BindScroll(charInfoTextEl, charInfoScrollEl, charInfoTextEl.TextScroll);
             }
-            if (charInfoScrollEl != null)
-                charInfoScrollEl.Visible = false;
         }
     }
 }
