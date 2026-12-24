@@ -659,7 +659,7 @@ void main()
             if (!UseOffscreenBuffer)
             {
                 input = window.CreateInput();
-                foreach (var mouse in input.Mice)
+                foreach (var mouse in input.Mice.Append(automationMouse))
                 {
                     mouse.MouseDown += (m, button) =>
                     {
@@ -1523,20 +1523,20 @@ void main()
 
         internal string GetClipboardText()
         {
-            var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            var kb = Keyboard;
             return kb?.ClipboardText ?? string.Empty;
         }
 
         internal void SetClipboardText(string text)
         {
-            var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            var kb = Keyboard;
             if (kb != null)
                 kb.ClipboardText = text ?? string.Empty;
         }
 
         private ModKeyModifiers GetCurrentKeyModifiers()
         {
-            var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            var kb = Keyboard;
             if (kb == null)
                 return ModKeyModifiers.None;
 

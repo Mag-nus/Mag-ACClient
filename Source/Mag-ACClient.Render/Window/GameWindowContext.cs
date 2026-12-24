@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
+using Silk.NET.Input;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
@@ -82,6 +83,15 @@ namespace Mag_ACClient.Render
 
         public bool DispatchSpecialKey(string keyName) =>
             viewer.DispatchSpecialKey(keyName);
+
+        public bool SetAutomationKey(string keyName, bool down) =>
+            viewer.SetAutomationKey(keyName, down);
+
+        public void MoveAutomationMouse(int x, int y) =>
+            viewer.MoveAutomationMouse(x, y);
+
+        public void SetAutomationButton(MouseButton button, bool down) =>
+            viewer.SetAutomationButton(button, down);
 
         public void SetScreen(IUiScreen screen, bool renderWorld, HudController activeHud = null) =>
             viewer.SetActiveScreen(screen, renderWorld, activeHud);

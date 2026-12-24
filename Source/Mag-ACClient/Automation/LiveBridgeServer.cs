@@ -3,12 +3,15 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+
+using Silk.NET.Input;
 
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
@@ -33,6 +36,7 @@ namespace Mag_ACClient
 
         private readonly int port;
         private readonly Func<string> getPhaseName;
+        private readonly Func<object> describeGame;
         private readonly ConcurrentQueue<PendingCommand> pending = new ConcurrentQueue<PendingCommand>();
         private readonly Dictionary<uint, UiFont> dumpFontCache = new Dictionary<uint, UiFont>();
         private TcpListener listener;
@@ -40,8 +44,9 @@ namespace Mag_ACClient
         private volatile bool running;
         private PendingCommand activeCommand;
 
-        public LiveBridgeServer(int port, Func<string> getPhaseName = null)
+        public LiveBridgeServer(int port, Func<string> getPhaseName = null, Func<object> describeGame = null)
         {
+            this.describeGame = describeGame;
             this.port = port;
             this.getPhaseName = getPhaseName ?? (() => "Offline");
         }
@@ -261,6 +266,26 @@ namespace Mag_ACClient
                         return false;
                     }
 
+                    case "chat_log":
+                    {
+                        if (ctx.ActiveScreen is not HudController hud)
+                        {
+                            cmd.Response = ErrorJson("not in the world");
+                            return false;
+                        }
+                        var count = GetInt(root, "count", 20);
+                        cmd.Response = JsonSerializer.Serialize(new
+                        {
+                            ok = true,
+                            windows = hud.Chat.Tabs.Select(tab => new
+                            {
+                                name = tab.Name,
+                                lines = tab.Lines.TakeLast(count).Select(line => new { text = line.Text, type = line.Type.ToString(), color = $"{line.Color.R:X2}{line.Color.G:X2}{line.Color.B:X2}" })
+                            })
+                        });
+                        return false;
+                    }
+
                     case "click_xy":
                     {
                         var x = GetInt(root, "x", 0);
@@ -341,6 +366,33 @@ namespace Mag_ACClient
                             cmd.Response = ErrorJson($"unknown key '{key}'");
                         else
                             cmd.Response = JsonSerializer.Serialize(new { ok = true, key });
+                        return false;
+                    }
+
+                    case "key_down":
+                    case "key_up":
+                    {
+                        var key = GetString(root, "key");
+                        if (string.IsNullOrEmpty(key) || !ctx.SetAutomationKey(key, name == "key_down"))
+                            cmd.Response = ErrorJson($"unknown key '{key}'");
+                        else
+                            cmd.Response = JsonSerializer.Serialize(new { ok = true, key });
+                        return false;
+                    }
+
+                    case "mouse_move":
+                    case "mouse_down":
+                    case "mouse_up":
+                    {
+                        var x = GetInt(root, "x", 0);
+                        var y = GetInt(root, "y", 0);
+                        ctx.MoveAutomationMouse(x, y);
+                        if (name != "mouse_move")
+                        {
+                            var button = string.Equals(GetString(root, "button"), "right", StringComparison.OrdinalIgnoreCase) ? MouseButton.Right : MouseButton.Left;
+                            ctx.SetAutomationButton(button, name == "mouse_down");
+                        }
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, x, y });
                         return false;
                     }
 
@@ -555,6 +607,7 @@ namespace Mag_ACClient
                 client = "mag",
                 phase,
                 inWorld = phase == "InWorld",
+                game = describeGame?.Invoke(),
                 camera = new
                 {
                     cell = $"{cell:X8}",

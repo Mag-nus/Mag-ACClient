@@ -180,7 +180,7 @@ namespace Mag_ACClient.Render
 
             if (key == Key.Escape)
             {
-                var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                var keyboard = Keyboard;
                 var shiftHeld = keyboard != null && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight));
                 var endsSession = options.Hud == null
                     ? shiftHeld
@@ -238,7 +238,7 @@ namespace Mag_ACClient.Render
 
             if (options.PlayerBody != null && followCamera != null)
             {
-                var combatKb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                var combatKb = Keyboard;
                 var shiftHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ShiftLeft) || combatKb.IsKeyPressed(Key.ShiftRight));
                 var ctrlHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ControlLeft) || combatKb.IsKeyPressed(Key.ControlRight));
                 var altHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.AltLeft) || combatKb.IsKeyPressed(Key.AltRight));
@@ -938,10 +938,21 @@ namespace Mag_ACClient.Render
 
         internal bool DispatchSpecialKey(string keyName)
         {
-            if (string.IsNullOrEmpty(keyName))
+            var parsed = ParseKey(keyName);
+            if (!parsed.HasValue)
                 return false;
 
-            Key? parsed = keyName.ToLowerInvariant() switch
+            OnKeyDown(parsed.Value);
+            OnKeyUp(parsed.Value);
+            return true;
+        }
+
+        private static Key? ParseKey(string keyName)
+        {
+            if (string.IsNullOrEmpty(keyName))
+                return null;
+
+            return keyName.ToLowerInvariant() switch
             {
                 "enter" or "return" => Key.Enter,
                 "escape" or "esc" => Key.Escape,
@@ -968,12 +979,6 @@ namespace Mag_ACClient.Render
                 "9" => Key.Number9,
                 _ => Enum.TryParse<Key>(keyName, ignoreCase: true, out var k) ? k : (Key?)null
             };
-            if (!parsed.HasValue)
-                return false;
-
-            OnKeyDown(parsed.Value);
-            OnKeyUp(parsed.Value);
-            return true;
         }
     }
 }

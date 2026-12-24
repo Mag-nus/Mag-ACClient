@@ -174,6 +174,27 @@ namespace Mag_ACClient
         public ClientConnectionStatistics? GetNetworkStatistics() =>
             client?.Session.Connection.GetStatistics();
 
+        /// <summary>
+        /// Where the character is and what is selected, for the automation bridge: null before the character is in the world.
+        /// </summary>
+        public object DescribeGame()
+        {
+            if (!playerBodyInitialized)
+                return null;
+
+            client.Objects.TryGet(selectedTargetId, out var selected);
+            var origin = playerBody.Origin;
+            var turn = playerBody.Orientation;
+            return new
+            {
+                selectedId = $"{selectedTargetId:X8}",
+                selectedName = selected?.Name,
+                cell = $"{playerBody.CellId:X8}",
+                origin = new[] { origin.X, origin.Y, origin.Z },
+                orientationWXYZ = new[] { turn.W, turn.X, turn.Y, turn.Z }
+            };
+        }
+
         public LiveSessionController(LiveSessionOptions options)
         {
             this.options = options ?? throw new ArgumentNullException(nameof(options));

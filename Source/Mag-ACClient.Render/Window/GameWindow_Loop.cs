@@ -135,7 +135,7 @@ namespace Mag_ACClient.Render
                         objectLayer.DegradeBias = autoDegradeBias = next;
                 }
             }
-            var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            var keyboard = Keyboard;
             StepTextKeyRepeat(deltaTime, keyboard);
             StepMouseLook();
             StepWorldHover();
@@ -145,7 +145,7 @@ namespace Mag_ACClient.Render
             {
                 // retail lets go of the keys only when the window loses focus. While a text field or portal space
                 // has the input, a held key stays held until it is let go, and no new one is taken.
-                var hasFocus = windowFocused;
+                var hasFocus = TakesInput;
                 var typing = chatFocused || inPortalSpace;
                 bool Held(bool down, bool wasDown) => hasFocus && down && (!typing || wasDown);
 
@@ -266,7 +266,7 @@ namespace Mag_ACClient.Render
             {
                 if (options.OnHostPlayerInput != null)
                 {
-                    if (!chatFocused && windowFocused && !inPortalSpace)
+                    if (!chatFocused && TakesInput && !inPortalSpace)
                         ApplyCameraNumpadControls(keyboard, (float)deltaTime);
 
                     if (options.PlayerVisual != null)
@@ -289,7 +289,7 @@ namespace Mag_ACClient.Render
                 }
 
                 MovementInput moveInput;
-                if (chatFocused || !windowFocused)
+                if (chatFocused || !TakesInput)
                 {
                     moveInput = default;
                     mouseTurnSpeed = 0f;
