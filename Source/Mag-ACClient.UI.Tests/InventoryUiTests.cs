@@ -25,6 +25,8 @@ namespace Mag_ACClient.UI.Tests
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotStructureBarId });
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotGhostId });
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotNumeralId });
+            typeof(UiElement).GetProperty(nameof(UiElement.ShortcutNumeralTextures))
+                .SetValue(slot.FindById(UiElement.ItemSlotNumeralId), new uint[] { 0x060019EDu, 0x060019EEu, 0x060019EFu, 0x060019F0u });
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotDragAcceptId });
 
             UiElement.SetItemSlotContent(

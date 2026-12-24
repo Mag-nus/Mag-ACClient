@@ -368,6 +368,42 @@ namespace Mag_ACClient.Assets
         public (Vector3 Center, float Radius) GetWorldSelectionSphere() =>
             GetSelectionSphere(WorldOrigin);
 
+        /// <summary>
+        /// The box around the parts' vertices in the current pose, about the object's own origin and unturned.
+        /// retail: CPartArray::GetBoundingBox
+        /// </summary>
+        public (Vector3 Min, Vector3 Max) GetBoundingBox()
+        {
+            var min = new Vector3(float.PositiveInfinity);
+            var max = new Vector3(float.NegativeInfinity);
+            for (var i = 0; i < resolvedParts.Count; i++)
+            {
+                var vertices = DatManager.PortalDat.ReadFromDat<GfxObj>(resolvedParts[i].GfxId)?.VertexArray?.Vertices;
+                if (vertices == null || vertices.Count == 0)
+                    continue;
+
+                var partMin = new Vector3(float.PositiveInfinity);
+                var partMax = new Vector3(float.NegativeInfinity);
+                foreach (var vertex in vertices.Values)
+                {
+                    partMin = Vector3.Min(partMin, vertex.Origin);
+                    partMax = Vector3.Max(partMax, vertex.Origin);
+                }
+
+                var scaling = resolvedParts[i].DefaultScale * EffectiveScale;
+                var (origin, orientation) = GetPartWorldPose(i, Vector3.Zero, Quaternion.Identity, EffectiveScale);
+                for (var corner = 0; corner < 8; corner++)
+                {
+                    var local = new Vector3((corner & 1) == 0 ? partMin.X : partMax.X, (corner & 2) == 0 ? partMin.Y : partMax.Y, (corner & 4) == 0 ? partMin.Z : partMax.Z);
+                    var point = origin + Vector3.Transform(local * scaling, orientation);
+                    min = Vector3.Min(min, point);
+                    max = Vector3.Max(max, point);
+                }
+            }
+
+            return min.X <= max.X ? (min, max) : (Vector3.Zero, Vector3.Zero);
+        }
+
         public (Vector3 Center, float Radius) GetSelectionSphere(Vector3 rootOrigin)
         {
             var effScale = EffectiveScale;

@@ -990,6 +990,8 @@ namespace Mag_ACClient
             SyncPaperdollPreview(ctx, player);
         }
 
+        private (uint ObjectId, float Aspect, Vector3 Camera) examineFraming;
+
         private void SyncPaperdollPreview(GameWindowContext ctx, KnownObject player)
         {
             if (player == null)
@@ -1032,15 +1034,18 @@ namespace Mag_ACClient
                 && bridge.TryGetVisual(hud.CurrentExamine.ObjectId, out var examineVisual)
                 && examineVisual.SetupId != 0)
             {
-                // Retail BasicCreatureExamineUI::Init (gmExaminationUI.c:431): auto-frame camera from bounding box and viewport aspect.
+                // retail: BasicCreatureExamineUI::Init frames the camera from the model's box once, so it holds still while the creature moves
                 var rect = hud.ExamineCreatureViewportRect;
                 var aspect = rect.Width > 0 ? (float)rect.Height / rect.Width : 1f;
-                var (_, radius) = examineVisual.GetWorldSelectionSphere();
-                var h = Math.Max(0.8f, radius * 1.8f);
-                var w = Math.Max(0.6f, radius * 1.2f);
-                var fit = (h / w >= aspect) ? h : w * aspect;
-                var dist = Math.Clamp(fit * 1.2071068f + w * 0.5f, 1.4f, 12.0f);
-                var camPos = new Vector3(0f, -dist, h * 0.5f);
+                if (examineFraming.ObjectId != hud.CurrentExamine.ObjectId || examineFraming.Aspect != aspect)
+                {
+                    var (min, max) = examineVisual.GetBoundingBox();
+                    var size = max - min;
+                    var fit = size.Z >= size.X * aspect ? size.Z : size.X * aspect;
+                    var camera = (min + max) * 0.5f;
+                    camera.Y -= fit * 1.2071068f + size.Y * 0.5f;
+                    examineFraming = (hud.CurrentExamine.ObjectId, aspect, camera);
+                }
                 uint examineMtable = 0;
                 if (client.Objects.TryGet(hud.CurrentExamine.ObjectId, out var examineObj))
                     examineMtable = examineObj.Physics.MotionTableId ?? 0;
@@ -1053,7 +1058,7 @@ namespace Mag_ACClient
                     AppearanceVersion: examineVisual.AppearanceVersion,
                     Appearance: examineVisual.Appearance,
                     HeadingDegrees: hud.ExamineCurrentHeading,
-                    CameraPosition: camPos,
+                    CameraPosition: examineFraming.Camera,
                     IsOlthoi: false,
                     InlineElementId: HudController.ExamineCreatureViewportElementId,
                     MotionTableId: examineMtable));

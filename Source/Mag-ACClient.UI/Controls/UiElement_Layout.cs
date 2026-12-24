@@ -196,11 +196,7 @@ namespace Mag_ACClient.UI
                     var arr = useAltNumeral && numeral.ShortcutNumeralAltTextures is { Length: > 0 }
                         ? numeral.ShortcutNumeralAltTextures
                         : numeral.ShortcutNumeralTextures;
-                    uint texId;
-                    if (arr != null && arr.Length > 0)
-                        texId = arr[Math.Min(idx, arr.Length - 1)];
-                    else
-                        texId = idx < 9 ? 0x060019EDu + (uint)idx : 0x060074D1u;
+                    var texId = arr is { Length: > 0 } ? arr[Math.Min(idx, arr.Length - 1)] : 0u;
                     numeral.ImageTextureId = texId;
                     numeral.Visible = texId != 0;
                 }
