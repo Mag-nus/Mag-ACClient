@@ -1190,6 +1190,19 @@ namespace Mag_ACClient
             return new string(chars);
         }
 
+        // retail: GameTime::CalcDayBegin, CalcTimeOfDay and GetDateTimeString
+        private static string FormatMapDateTime(ACE.DatLoader.Entity.GameTime calendar, double time)
+        {
+            var total = time + calendar.ZeroTimeOfYear;
+            var yearLength = (double)calendar.DayLength * calendar.DaysPerYear;
+            var year = Math.Floor(total / yearLength);
+            var days = (total - year * yearLength) / calendar.DayLength;
+            var day = (int)days;
+            var season = calendar.Seasons.FindLast(s => s.StartDate <= day) ?? calendar.Seasons[0];
+            var timeOfDay = calendar.TimesOfDay.FindLast(t => t.Start <= days - day) ?? calendar.TimesOfDay[0];
+            return $"Date: {season.Name} {day - season.StartDate + 1}, {calendar.ZeroYear + year} {calendar.YearSpec}\nTime: {timeOfDay.Name}";
+        }
+
         private void SyncMapState(Vector3 playerOrigin, bool isIndoors)
         {
             if (hud == null || client == null)
@@ -1206,11 +1219,8 @@ namespace Mag_ACClient
             else
                 map.HasPlayerPosition = false;
 
-            if (client.Session.Connection.ServerTime is double st)
-            {
-                var ddt = new DerethDateTime(st);
-                map.DateTimeText = $"Date: {ddt.MonthNameToString()} {ddt.Day}, {ddt.Year} P.Y.\nTime: {ddt.TimeToString()}";
-            }
+            if (client.Session.Connection.ServerTime is double serverTime && DatManager.PortalDat?.RegionDesc?.GameTime is { DaysPerYear: > 0 } calendar)
+                map.DateTimeText = FormatMapDateTime(calendar, serverTime);
 
             if (client.Character.House is HouseData house && house.Type != HouseType.Apartment && house.Position.Cell != 0 && TryOutsideCoords(house.Position, out var hx, out var hy))
             {

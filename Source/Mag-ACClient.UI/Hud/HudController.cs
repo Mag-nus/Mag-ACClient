@@ -108,6 +108,8 @@ namespace Mag_ACClient.UI
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
         public bool ShowFramerateDisplay { get; set; }
         public float CurrentFps { get; private set; }
+        public float DegradeBias { get; set; }
+        private UiElement framerateEl;
         private double fpsAccumSeconds;
         private int fpsAccumFrames;
         public double ServerClockSeconds { get; set; }
@@ -156,6 +158,7 @@ namespace Mag_ACClient.UI
             MountEnvironmentPanel();
             MountCombatBar();
             MountPowerBar();
+            MountFramerateDisplay();
             MountIndicators();
             MountExaminePanel();
             MountStandaloneTrade();
@@ -661,7 +664,6 @@ namespace Mag_ACClient.UI
             currentFontResolver = cachedResolveFontDelegate;
             var fullClip = new UiRect(0, 0, viewportWidth, viewportHeight);
             var overlayFont = ResolveFontCached(DefaultFontId);
-            DrawFramerateOverlay(list, overlayFont, fullClip);
             UI.TargetIndicator.Emit(list, TargetIndicator, viewportWidth, viewportHeight);
             root.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
 
@@ -709,22 +711,26 @@ namespace Mag_ACClient.UI
                 list.AddSolid(dest, new UiColor(64, 72, 92, 220), fullClip);
         }
 
-        private void DrawFramerateOverlay(UiDrawList list, UiFont font, UiRect fullClip)
+        // retail: gmSmartBoxUI::UpdateFPSMeter
+        private void SyncFramerateDisplay()
         {
-            if (!ShowFramerateDisplay || font == null)
+            if (framerateEl == null)
                 return;
 
-            // Retail SceneTool renders FPS at viewport (1, 1) before the UI layer, even if covered by default top-left Indicators.
-            var fpsInt = Math.Max(0, (int)CurrentFps);
-            var fpsColor = fpsInt >= 30
-                ? new UiColor(217, 217, 242, 255)
-                : fpsInt >= 20
-                    ? new UiColor(230, 230, 51, 255)
-                    : fpsInt >= 10
-                        ? new UiColor(230, 128, 51, 255)
-                        : new UiColor(255, 51, 51, 255);
-            font.EmitText(list, "FPS:", 1, 1, 40, new UiColor(170, 204, 224, 255), UiColor.Black, fullClip, oneLine: true);
-            font.EmitText(list, fpsInt.ToString(CultureInfo.InvariantCulture), 35, 1, 80, fpsColor, UiColor.Black, fullClip, oneLine: true);
+            framerateEl.Visible = ShowFramerateDisplay;
+            if (ShowFramerateDisplay)
+                framerateEl.Text = UiElement.FormatStringTableText(0x23000001u, 0x0DCFFF73u, new[] { CurrentFps.ToString("F2", CultureInfo.InvariantCulture), DegradeBias.ToString("F2", CultureInfo.InvariantCulture) }, string.Empty);
+        }
+
+        private void MountFramerateDisplay()
+        {
+            framerateEl = UiElement.FromLayoutChild(0x2100000Fu, 0x10000047u);
+            if (framerateEl == null)
+                return;
+
+            framerateEl.ZLevel = 9;
+            framerateEl.Visible = false;
+            root.AddChild(framerateEl);
         }
 
         public UiElement RootElement => root;
@@ -734,6 +740,7 @@ namespace Mag_ACClient.UI
         private void SyncLiveElements()
         {
             SyncVitalsElements();
+            SyncFramerateDisplay();
             if (radarCoords != null)
                 radarCoords.Text = CoordinatesText;
             SyncChatElements();

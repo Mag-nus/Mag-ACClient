@@ -298,6 +298,7 @@ void main()
         private bool automaticDegrades;
         private float graphicsPerformance;
         private float autoDegradeBias;
+        internal float DegradeBias => objectLayer?.DegradeBias ?? 0f;
         private double degradeFpsAccumSeconds;
         private int degradeFpsAccumFrames;
         private float measuredFps;

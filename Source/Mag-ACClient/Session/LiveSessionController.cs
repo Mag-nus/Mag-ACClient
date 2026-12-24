@@ -390,6 +390,7 @@ namespace Mag_ACClient
 
             if (!inPortalSpace && teleportAnim.State == TeleportAnimState.Off)
                 inWorldSeconds += dt;
+            hud.DegradeBias = ctx.DegradeBias;
             hud.Update(dt);
             DrainInboundMessages(ctx);
             if (phase != Phase.InWorld)

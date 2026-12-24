@@ -172,8 +172,6 @@ namespace Mag_ACClient.UI
                         powerBarRecklessnessEl.Visible = activePowerBarMode == HudPowerBarMode.AdvancedCombat && CurrentCombatMode == CombatMode.Melee && RecklessnessTrained;
                     if (powerBarMeterEl != null)
                         powerBarMeterEl.SetMeterTarget(Math.Clamp(powerBarLevel, 0f, 1f));
-                    if (powerBarTextEl != null)
-                        powerBarTextEl.Text = activePowerBarMode == HudPowerBarMode.Jump ? "Jump" : CurrentCombatMode == CombatMode.Missile ? "Accuracy" : "Power";
                 }
             }
 
@@ -201,7 +199,6 @@ namespace Mag_ACClient.UI
         private const uint PowerBarRootId = 0x10000613u;
 
         private const uint PowerBarMeterId = 0x10000034u;
-        private const uint PowerBarTextId = 0x10000035u;
         private const uint PowerBarRecklessnessId = 0x100005EEu;
         private const uint PowerBarStateJump = 0x10000042u;
         private const uint PowerBarStateAdvMelee = 0x10000043u;
@@ -230,7 +227,6 @@ namespace Mag_ACClient.UI
 
         private UiElement powerBarPanel;
         private UiElement powerBarMeterEl;
-        private UiElement powerBarTextEl;
         private UiElement powerBarRecklessnessEl;
 
         private HudPowerBarMode activePowerBarMode;
@@ -313,7 +309,6 @@ namespace Mag_ACClient.UI
                 pbar.ApplyFloatyLockState(LockUi);
 
                 powerBarMeterEl = pbar.FindById(PowerBarMeterId);
-                powerBarTextEl = pbar.FindById(PowerBarTextId);
                 powerBarRecklessnessEl = pbar.FindById(PowerBarRecklessnessId);
                 if (powerBarRecklessnessEl != null)
                     powerBarRecklessnessEl.Visible = false;

@@ -27,6 +27,7 @@ namespace Mag_ACClient.Render
         public Vector3 CameraPosition => viewer.CameraPosition;
         public Vector3 CameraForward => viewer.CameraForward;
         public uint CameraCell => viewer.CurrentCameraCell;
+        public float DegradeBias => viewer.DegradeBias;
         public Quaternion CameraOrientation => viewer.CurrentCameraOrientation;
         public float FieldOfViewDegrees => viewer.CurrentFieldOfViewDegrees;
         public SkyState CurrentSky => viewer.CurrentSkyState;
