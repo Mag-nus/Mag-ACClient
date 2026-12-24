@@ -785,5 +785,116 @@ namespace Mag_ACClient.UI
                 x += Step;
             }
         }
+
+        // Retail Vendor panel (<ENVP> -> 0x10000062).
+        private const uint VendorPageId = 0x10000062u;
+
+        private const uint VendorTabItemsId = 0x100000B9u;
+        private const uint VendorTabBuyingId = 0x100000BAu;
+        private const uint VendorTabSellingId = 0x100000BBu;
+        private const uint VendorPageItemsId = 0x100000BCu;
+        private const uint VendorStockListId = 0x100000BDu;
+        private const uint VendorStockScrollId = 0x100000BEu;
+        private const uint VendorCategoryMenuId = 0x100000BFu;
+        private const uint VendorCategoryDisplayId = 0x1000034Du;
+        private const uint VendorSelectedNameId = 0x100000C0u;
+        private const uint VendorSelectedCostId = 0x100000C1u;
+        private const uint VendorBuyNowBtnId = 0x100000C2u;
+        private const uint VendorAddToBuyBtnId = 0x100000C3u;
+        private const uint VendorPageBuyingId = 0x100000C4u;
+        private const uint VendorBuyListId = 0x100000C5u;
+        private const uint VendorBuyScrollId = 0x100000C6u;
+        private const uint VendorBuyTotalId = 0x100000C7u;
+        private const uint VendorBuyPurseId = 0x100000C8u;
+        private const uint VendorBuyItemBtnId = 0x100000C9u;
+        private const uint VendorBuyAllBtnId = 0x100000CAu;
+        private const uint VendorBuyClearItemBtnId = 0x100000CBu;
+        private const uint VendorBuyClearListBtnId = 0x100000CCu;
+        private const uint VendorPageSellingId = 0x100000CDu;
+        private const uint VendorSellListId = 0x100000CEu;
+        private const uint VendorSellScrollId = 0x100000CFu;
+        private const uint VendorSellTotalId = 0x100000D0u;
+        private const uint VendorSellPurseId = 0x100000D1u;
+        private const uint VendorSellItemBtnId = 0x100000D2u;
+        private const uint VendorSellAllBtnId = 0x100000D3u;
+        private const uint VendorSellClearItemBtnId = 0x100000D4u;
+        private const uint VendorSellClearListBtnId = 0x100000D5u;
+        private const uint VendorCloseBtnId = 0x100000D6u;
+
+        // Retail Secure Trade (<ENVP> -> 0x1000005F / standalone 0x2100000D root 0x1000007A).
+        private const uint SecureTradePageId = 0x1000005Fu;
+
+        private const uint TradeRootId = 0x1000007Au;
+        private const uint TradePartnerNameId = 0x1000007Eu;
+        private const uint TradePartnerIndicatorId = 0x1000007Fu;
+        private const uint TradePartnerTotalId = 0x10000080u;
+        private const uint TradePartnerListId = 0x10000081u;
+        private const uint TradeAcceptButtonId = 0x10000086u;
+        private const uint TradeSelfTotalId = 0x10000087u;
+        private const uint TradeSelfListId = 0x10000088u;
+        private const uint TradeClearAllId = 0x1000008Au;
+        private const uint TradeCloseId = 0x1000008Bu;
+
+        private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorStockSlots = new List<(UiElement, UiRect, int)>();
+        private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorBuySlots = new List<(UiElement, UiRect, int)>();
+        private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
+
+        private UiElement vendorPage;
+        private UiElement vendorTabItemsBtn;
+        private UiElement vendorTabBuyingBtn;
+        private UiElement vendorTabSellingBtn;
+        private UiElement vendorPageItems;
+        private UiElement vendorPageBuying;
+        private UiElement vendorPageSelling;
+        private UiElement vendorStockListEl;
+        private UiElement vendorStockScrollEl;
+        private UiElement vendorCategoryMenuEl;
+        private UiElement vendorCategoryLabelEl;
+        private UiElement vendorSelectedNameEl;
+        private UiElement vendorSelectedCostEl;
+        private UiElement vendorBuyNowBtn;
+        private UiElement vendorAddToBuyBtn;
+        private UiElement vendorBuyListEl;
+        private UiElement vendorBuyScrollEl;
+        private UiElement vendorBuyTotalEl;
+        private UiElement vendorBuyPurseEl;
+        private UiElement vendorBuyItemBtn;
+        private UiElement vendorBuyAllBtn;
+        private UiElement vendorBuyClearItemBtn;
+        private UiElement vendorBuyClearListBtn;
+        private UiElement vendorSellListEl;
+        private UiElement vendorSellScrollEl;
+        private UiElement vendorSellTotalEl;
+        private UiElement vendorSellPurseEl;
+        private UiElement vendorSellItemBtn;
+        private UiElement vendorSellAllBtn;
+        private UiElement vendorSellClearItemBtn;
+        private UiElement vendorSellClearListBtn;
+        private readonly ScrollState vendorStockScroll = new ScrollState();
+        private readonly ScrollState vendorBuyScroll = new ScrollState();
+        private readonly ScrollState vendorSellScroll = new ScrollState();
+        private uint lastVendorId;
+        private UiElement tradePartnerListEl;
+        private UiElement tradeSelfListEl;
+
+        private UiElement tradePanel;
+
+        private double lastVendorStockClickTime = -10.0;
+        private uint lastVendorStockClickId;
+        private double lastVendorBuyClickTime = -10.0;
+        private uint lastVendorBuyClickId;
+        private double lastVendorSellClickTime = -10.0;
+        private uint lastVendorSellClickId;
+
+        public VendorState Vendor { get; } = new VendorState();
+        public SecureTradeState Trade { get; } = new SecureTradeState();
+
+        public Action<uint, IReadOnlyList<(uint ObjectId, int Count)>> VendorBuyRequested { get; set; }
+        public Action<uint, IReadOnlyList<(uint ObjectId, int Count)>> VendorSellRequested { get; set; }
+        public Action VendorClosed { get; set; }
+
+        public Action<bool> TradeAcceptToggled { get; set; }
+        public Action TradeResetRequested { get; set; }
+        public Action TradeCloseRequested { get; set; }
     }
 }
