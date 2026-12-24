@@ -784,27 +784,6 @@ namespace Mag_ACClient.UI
             return ContainsPoint(x, y);
         }
 
-        /// <summary>
-        /// A left press on a vitals window switches that window between numbers and icons. The first gives numbers, which is what it shows anyway.
-        /// retail: gmVitalsUI::ListenToElementMessage
-        /// </summary>
-        private void ToggleVitalsDisplayState(UiElement hit)
-        {
-            const uint NumbersState = 0x10000006u;
-            const uint IconsState = 0x10000007u;
-
-            var window = hit == null ? null
-                : vitalsPanel != null && UiAutomation.IsDescendantOrSelf(hit, vitalsPanel) ? vitalsPanel
-                : sideVitalsPanel != null && UiAutomation.IsDescendantOrSelf(hit, sideVitalsPanel) ? sideVitalsPanel
-                : null;
-            if (window == null)
-                return;
-
-            var next = window.StateId == NumbersState ? IconsState : NumbersState;
-            if (window.HasState(next))
-                window.SetState(next);
-        }
-
         private void BringFloatyPanelToFront(UiElement hit)
         {
             if (hit == null || root == null)

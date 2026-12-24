@@ -44,17 +44,6 @@ namespace Mag_ACClient.UI
         public const uint BarberViewportElementId = 0x1000059Bu;
         public const uint ExamineCreatureViewportElementId = 0x10000148u;
 
-        // Retail child ElementIds inside the EoR floaty layouts.
-        private const uint VitalsRootId = 0x100005F9u;
-        private const uint SideBySideVitalsRootId = 0x100006D4u;
-        private const uint HpMeterId = 0x100000E6u;
-        private const uint StamMeterId = 0x100000ECu;
-        private const uint ManaMeterId = 0x100000EEu;
-        private const uint MeterFillId = 0x2u;
-        private const uint HpTextId = 0x100000EBu;
-        private const uint StamTextId = 0x100000EDu;
-        private const uint ManaTextId = 0x100000EFu;
-
         // Retail Examine (0x2100006B), Book (0x10000182), Vendor (0x10000062), and SecureTrade (0x1000005F / 0x2100000D) ElementIds.
         private const uint ExamineRootId = 0x100005F2u;
         private const uint ExamineTitleId = 0x1000012Du;
@@ -739,21 +728,6 @@ namespace Mag_ACClient.UI
 
         private readonly UiElement root;
 
-        private UiElement vitalsPanel;
-        private UiElement hpFill;
-        private UiElement stamFill;
-        private UiElement manaFill;
-        private UiElement hpText;
-        private UiElement stamText;
-        private UiElement manaText;
-        private UiElement sideVitalsPanel;
-        private UiElement sideHpFill;
-        private UiElement sideStamFill;
-        private UiElement sideManaFill;
-        private UiElement sideHpText;
-        private UiElement sideStamText;
-        private UiElement sideManaText;
-
         private UiElement radarPanel;
         private UiElement radarDiscEl;
         private UiElement radarCoords;
@@ -1243,15 +1217,6 @@ namespace Mag_ACClient.UI
         private Func<uint, (int Width, int Height)> activeGetTextureSize;
         private Func<uint, UiFont> activeFontResolver;
         private readonly Func<uint, UiFont> cachedResolveFontDelegate;
-        private int lastHp = int.MinValue;
-        private int lastMaxHp = int.MinValue;
-        private int lastStam = int.MinValue;
-        private int lastMaxStam = int.MinValue;
-        private int lastMana = int.MinValue;
-        private int lastMaxMana = int.MinValue;
-        private string cachedHpText = string.Empty;
-        private string cachedStamText = string.Empty;
-        private string cachedManaText = string.Empty;
 
         public int ViewportWidth => viewportWidth;
         public int ViewportHeight => viewportHeight;
@@ -1278,8 +1243,6 @@ namespace Mag_ACClient.UI
         public Action LayoutChanged { get; set; }
         public string CharacterName { get; set; } = "Character";
         public int BurdenPercent { get; set; }
-        public HudVitals Vitals { get; set; } = new HudVitals(100, 100, 100, 100, 100, 100);
-        public bool SideBySideVitals { get; set; }
         public string TargetName { get; set; }
         public float TargetHealthFraction { get; set; } = 1f;
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
