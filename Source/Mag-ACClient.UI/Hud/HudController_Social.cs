@@ -333,7 +333,7 @@ namespace Mag_ACClient.UI
             // retail: gmAllegianceUI::UpdateSwearButton, UpdateBreakButton and the kick button's selection
             allegSwearBtn?.SyncButtonState(CanSwear(), ReferenceEquals(hoveredElement, allegSwearBtn), ReferenceEquals(pressedElement, allegSwearBtn));
             allegBreakBtn?.SyncButtonState(s.Patron.HasValue, ReferenceEquals(hoveredElement, allegBreakBtn), ReferenceEquals(pressedElement, allegBreakBtn));
-            SyncListRows(allegVassalsListEl, allegVassalsScrollEl, socialVassalScroll, s.Vassals, LayoutVassalRows, VassalRowId,
+            SyncListRows(allegVassalsListEl, allegVassalsScrollEl, socialVassalScroll, s.Vassals, 
                 v => v.CharacterId == s.SelectedVassalId, (row, v) =>
                 {
                     SetChildText(row, VassalRowNameId, string.IsNullOrEmpty(v.RankTitle) ? v.Name : $"{v.RankTitle} {v.Name}");
@@ -377,7 +377,7 @@ namespace Mag_ACClient.UI
                 s.SelectedFellowId = 0;
             fellowSelectionTarget = s.WorldTargetId;
 
-            SyncListRows(fellowListEl, fellowScrollEl, socialFellowScroll, s.Fellows, LayoutFellowRows, FellowRowId,
+            SyncListRows(fellowListEl, fellowScrollEl, socialFellowScroll, s.Fellows, 
                 f => f.CharacterId == s.SelectedFellowId, (row, f) =>
                 {
                     SetChildText(row, FellowRowNameId, f.Name);
@@ -410,7 +410,7 @@ namespace Mag_ACClient.UI
             if (s.SelectedFriendId != 0 && !s.Friends.Exists(f => f.CharacterId == s.SelectedFriendId))
                 s.SelectedFriendId = 0;
 
-            SyncListRows(friendsListEl, friendsScrollEl, socialFriendScroll, s.Friends, LayoutFriendRows, FriendRowId,
+            SyncListRows(friendsListEl, friendsScrollEl, socialFriendScroll, s.Friends, 
                 f => f.CharacterId == s.SelectedFriendId, (row, f) =>
                 {
                     if (row.FindById(FriendRowNameId) is not { } name)
@@ -435,7 +435,7 @@ namespace Mag_ACClient.UI
             var s = Social;
             if (s.SelectedSquelchIndex < 0 || s.SelectedSquelchIndex >= s.Squelches.Count)
                 s.SelectedSquelchIndex = -1;
-            SyncListRows(squelchListEl, squelchScrollEl, socialSquelchScroll, s.Squelches, LayoutSquelchRows, SquelchRowId,
+            SyncListRows(squelchListEl, squelchScrollEl, socialSquelchScroll, s.Squelches, 
                 sq => s.SelectedSquelchIndex >= 0 && s.Squelches[s.SelectedSquelchIndex].Equals(sq), (row, sq) =>
                 {
                     if (row.FindById(SquelchRowNameId) is not { } name)
@@ -676,7 +676,6 @@ namespace Mag_ACClient.UI
         private const uint SquelchCharBtnId = 0x1000054Bu;
         private const uint SquelchAccountBtnId = 0x1000054Cu;
 
-        private const uint FellowRowId = 0x10000281u;
         private const uint FellowRowNameId = 0x10000283u;
         private const uint FellowRowStatsId = 0x10000284u;
         private const uint FellowRowHealthId = 0x10000285u;
@@ -686,17 +685,14 @@ namespace Mag_ACClient.UI
         private const uint FellowRowManaId = 0x10000289u;
         private const uint FellowRowManaTextId = 0x1000028Au;
 
-        private const uint VassalRowId = 0x10000266u;
         private const uint VassalRowNameId = 0x10000268u;
         private const uint VassalRowXpId = 0x10000269u;
         private const uint VassalRowOfflineId = 0x100004AAu;
 
-        private const uint FriendRowId = 0x10000519u;
         private const uint FriendRowNameId = 0x1000051Au;
         private const uint FriendOnlineState = 0x10000014u;
         private const uint FriendOfflineState = 0x10000015u;
 
-        private const uint SquelchRowId = 0x10000541u;
         private const uint SquelchRowNameId = 0x10000542u;
         private const uint SquelchCharacterState = 0x10000016u;
         private const uint SquelchAccountState = 0x10000017u;

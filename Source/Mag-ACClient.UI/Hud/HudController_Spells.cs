@@ -122,7 +122,8 @@ namespace Mag_ACClient.UI
                 return;
 
             // from the template, as the rows are not built while the page is hidden
-            var rowHeight = UiElement.FromLayoutElement(LayoutSpellRow, SpellRowTemplateId)?.AuthoredHeight ?? 0;
+            var (layoutId, rowId) = spellbookListEl.RowTemplate(0);
+            var rowHeight = UiElement.FromLayoutElement(layoutId, rowId)?.AuthoredHeight ?? 0;
             spellbookScroll.Measure(filtered.Count * rowHeight, rowHeight, spellbookListEl.AuthoredHeight);
             spellbookScroll.Show(index * rowHeight, rowHeight);
         }
@@ -653,7 +654,7 @@ namespace Mag_ACClient.UI
             if (spellbookPanelEl?.Visible == true)
             {
                 spellbookRows = GetFilteredSpellbookEntries();
-                SyncListRows(spellbookListEl, spellbookScrollEl, spellbookScroll, spellbookRows, LayoutSpellRow, SpellRowTemplateId,
+                SyncListRows(spellbookListEl, spellbookScrollEl, spellbookScroll, spellbookRows,
                     _ => false, FillSpellRow);
             }
 
@@ -661,8 +662,8 @@ namespace Mag_ACClient.UI
                 return;
 
             BuildComponentRows();
-            SyncListRows(spellComponentListEl, spellComponentScrollEl, componentScroll, componentRows, LayoutComponentRow,
-                r => r.Component == null ? ComponentHeaderTemplateId : ComponentRowTemplateId,
+            SyncListRows(spellComponentListEl, spellComponentScrollEl, componentScroll, componentRows,
+                r => r.Component == null ? ComponentHeaderTemplate : ComponentRowTemplate,
                 r => r.Component != null && ((r.Component.SampleObjectId != 0 && r.Component.SampleObjectId == selectedItemObjectId)
                     || (SelectedItemWeenieClassId != 0 && r.Component.WeenieClassId == SelectedItemWeenieClassId)),
                 FillComponentRow);
@@ -772,7 +773,6 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private const uint ExamineSpellComponentTemplateId = 0x1000032Eu;
         private const uint ExamineSpellComponentGhostId = 0x10000330u;
 
         private const uint SpellcastingPageId = 0x10000061u;
@@ -785,14 +785,12 @@ namespace Mag_ACClient.UI
         private const uint SpellComponentListId = 0x10000464u;
         private const uint SpellComponentScrollId = 0x10000465u;
 
-        private const uint LayoutSpellRow = 0x21000037u;
-        private const uint SpellRowTemplateId = 0x10000343u;
         private const uint SpellRowSelectedId = 0x10000342u;
         private const uint SpellRowIconId = 0x1000033Bu;
         private const uint SpellRowNameId = 0x10000344u;
-        private const uint LayoutComponentRow = 0x21000033u;
-        private const uint ComponentHeaderTemplateId = 0x10000466u;
-        private const uint ComponentRowTemplateId = 0x10000467u;
+        // the places of the component list's row templates
+        private const int ComponentHeaderTemplate = 0;
+        private const int ComponentRowTemplate = 1;
         private const uint ComponentIconId = 0x10000468u;
         private const uint ComponentNameId = 0x10000469u;
         private const uint ComponentCountId = 0x1000046Au;

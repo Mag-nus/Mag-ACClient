@@ -46,14 +46,6 @@ namespace Mag_ACClient.UI
 
         public const uint SmallFontId = 0x40000008u;
 
-        // row templates of the panels' lists and their parts
-        private const uint LayoutFellowRows = 0x21000030u;
-        private const uint LayoutVassalRows = 0x2100002Fu;
-        private const uint LayoutFriendRows = 0x2100005Du;
-        private const uint LayoutSquelchRows = 0x21000060u;
-        private const uint LayoutContractRows = 0x21000069u;
-        private const uint LayoutPageListRows = 0x21000067u;
-
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly Dictionary<uint, List<HudItemEntry>> sidePackContents = new Dictionary<uint, List<HudItemEntry>>();
 
@@ -781,16 +773,16 @@ namespace Mag_ACClient.UI
             scrollEl?.SyncScrollbar(scroll);
         }
 
-        // retail: UIElement_ListBox, a copy of the dat's row template per entry and the selected one in state 6
+        // retail: UIElement_ListBox, a copy of the list's row template per entry and the selected one in state 6
         private static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
-            uint layoutId, uint rowId, Predicate<T> isSelected, Action<UiElement, T> fill)
+            Predicate<T> isSelected, Action<UiElement, T> fill)
         {
-            SyncListRows(listEl, scrollEl, scroll, entries, layoutId, _ => rowId, isSelected, fill);
+            SyncListRows(listEl, scrollEl, scroll, entries, _ => 0, isSelected, fill);
         }
 
         // For a list whose entries take different templates, all of one height.
         private static void SyncListRows<T>(UiElement listEl, UiElement scrollEl, ScrollState scroll, IReadOnlyList<T> entries,
-            uint layoutId, Func<T, uint> rowIdOf, Predicate<T> isSelected, Action<UiElement, T> fill)
+            Func<T, int> templateOf, Predicate<T> isSelected, Action<UiElement, T> fill)
         {
             if (listEl == null)
                 return;
@@ -799,7 +791,7 @@ namespace Mag_ACClient.UI
                 listEl.Children.RemoveRange(entries.Count, listEl.Children.Count - entries.Count);
             for (var i = 0; i < entries.Count; i++)
             {
-                var rowId = rowIdOf(entries[i]);
+                var (layoutId, rowId) = listEl.RowTemplate(templateOf(entries[i]));
                 if (i < listEl.Children.Count && listEl.Children[i].ElementId == rowId)
                     continue;
                 var row = UiElement.FromLayoutElement(layoutId, rowId);

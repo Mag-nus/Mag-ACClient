@@ -166,7 +166,7 @@ namespace Mag_ACClient.UI
         {
             SyncStatManagementHeader(charAttrPageEl);
             var sheet = CharacterSheet;
-            SyncListRows(charAttrListEl, charAttrScrollEl, charAttrScroll, sheet.Attributes, LayoutStatRow, StatRowTemplateId,
+            SyncListRows(charAttrListEl, charAttrScrollEl, charAttrScroll, sheet.Attributes,
                 a => sheet.SelectedAttributeIndex == sheet.Attributes.IndexOf(a),
                 (row, a) => FillStatRow(row, a.IconId, a.Name, a.IsVital ? $"{a.CurrentValue}/{a.EffectiveValue}" : a.EffectiveValue.ToString(), a.Tone));
 
@@ -247,7 +247,7 @@ namespace Mag_ACClient.UI
         {
             SyncStatManagementHeader(charSkillPageEl);
             BuildCharacterSkillRows();
-            SyncListRows(charSkillListEl, charSkillScrollEl, charSkillScroll, charSkillRows, LayoutStatRow, r => r.TemplateId,
+            SyncListRows(charSkillListEl, charSkillScrollEl, charSkillScroll, charSkillRows, r => r.Template,
                 r => r.Skill.SkillId != 0 && r.Skill.SkillId == CharacterSheet.SelectedSkillId,
                 (row, r) =>
                 {
@@ -374,7 +374,7 @@ namespace Mag_ACClient.UI
         private void SyncCharacterTitlesPage()
         {
             var sheet = CharacterSheet;
-            SyncListRows(charTitleListEl, charTitleScrollEl, charTitleScroll, sheet.Titles, LayoutTitleRow, TitleRowTemplateId,
+            SyncListRows(charTitleListEl, charTitleScrollEl, charTitleScroll, sheet.Titles,
                 t => t.TitleId == sheet.SelectedTitleId,
                 (row, t) => SetChildText(row, TitleRowTextId, t.Name));
             if (charCurrentTitleEl != null)
@@ -508,18 +508,18 @@ namespace Mag_ACClient.UI
         private void BuildCharacterSkillRows()
         {
             charSkillRows.Clear();
-            void AddGroup(uint headerId, SkillAdvancementClass cls)
+            void AddGroup(int header, SkillAdvancementClass cls)
             {
-                charSkillRows.Add((headerId, default));
+                charSkillRows.Add((header, default));
                 foreach (var skill in CharacterSheet.Skills)
                     if (skill.Advancement == cls)
-                        charSkillRows.Add((StatRowTemplateId, skill));
+                        charSkillRows.Add((StatRowTemplate, skill));
             }
 
-            AddGroup(SpecializedHeaderTemplateId, SkillAdvancementClass.Specialized);
-            AddGroup(TrainedHeaderTemplateId, SkillAdvancementClass.Trained);
-            AddGroup(UntrainedHeaderTemplateId, SkillAdvancementClass.Untrained);
-            AddGroup(UnusableHeaderTemplateId, SkillAdvancementClass.Inactive);
+            AddGroup(SpecializedHeaderTemplate, SkillAdvancementClass.Specialized);
+            AddGroup(TrainedHeaderTemplate, SkillAdvancementClass.Trained);
+            AddGroup(UntrainedHeaderTemplate, SkillAdvancementClass.Untrained);
+            AddGroup(UnusableHeaderTemplate, SkillAdvancementClass.Inactive);
         }
 
         private bool TryFindAttributeRowAt(int x, int y, out int attrIdx)
@@ -550,17 +550,15 @@ namespace Mag_ACClient.UI
         private const uint CharHeaderXpRemainId = 0x10000238u;
         private const uint CharHeaderLevelId = 0x1000023Bu;
         private const uint CharStatListId = 0x1000023Du;
-        private const uint LayoutStatRow = 0x21000045u;
-        private const uint StatRowTemplateId = 0x10000248u;
+        // the places of the stat lists row templates
+        private const int StatRowTemplate = 0;
+        private const int SpecializedHeaderTemplate = 1;
+        private const int TrainedHeaderTemplate = 2;
+        private const int UntrainedHeaderTemplate = 3;
+        private const int UnusableHeaderTemplate = 4;
         private const uint StatRowIconId = 0x10000129u;
         private const uint StatRowNameId = 0x1000012Au;
         private const uint StatRowValueId = 0x1000012Bu;
-        private const uint SpecializedHeaderTemplateId = 0x10000249u;
-        private const uint TrainedHeaderTemplateId = 0x1000024Au;
-        private const uint UntrainedHeaderTemplateId = 0x1000024Bu;
-        private const uint UnusableHeaderTemplateId = 0x1000024Cu;
-        private const uint LayoutTitleRow = 0x2100005Eu;
-        private const uint TitleRowTemplateId = 0x10000536u;
         private const uint TitleRowTextId = 0x10000537u;
         private const uint CharStatScrollId = 0x1000023Eu;
         private const uint CharFooterDefaultContainerId = 0x10000240u;
@@ -586,7 +584,7 @@ namespace Mag_ACClient.UI
         private const uint CharInfoScrollId = 0x1000011Eu;
 
         // kept as last laid out, so that a click finds the skill shown under it
-        private readonly List<(uint TemplateId, HudSkillEntry Skill)> charSkillRows = new List<(uint, HudSkillEntry)>();
+        private readonly List<(int Template, HudSkillEntry Skill)> charSkillRows = new List<(int, HudSkillEntry)>();
 
         // retail: gmStatManagementUI::m_bAwaitingRaise; true once the raised stat has changed, null while no raise is out.
         private Func<bool> statRaiseAnswered;

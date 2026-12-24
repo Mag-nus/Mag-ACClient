@@ -267,6 +267,16 @@ namespace Mag_ACClient.UI
         public (uint LayoutId, uint ElementId)[] RowTemplates { get; private set; }
         public uint[] BoardPieceTextures { get; private set; }
 
+        /// <summary>
+        /// A row template the list's dat entry names. An item list names its one by element alone.
+        /// </summary>
+        public (uint LayoutId, uint ElementId) RowTemplate(int index)
+        {
+            if (index < RowTemplates?.Length)
+                return RowTemplates[index];
+            return index == 0 && ItemSlotTemplateId != 0 ? (LayoutItemSlot, ItemSlotTemplateId) : default;
+        }
+
         public UiRect Bounds { get; private set; }
         public UiElement Parent { get; private set; }
         public List<UiElement> Children { get; } = new List<UiElement>();

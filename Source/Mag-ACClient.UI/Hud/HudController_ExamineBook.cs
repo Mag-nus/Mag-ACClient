@@ -450,7 +450,8 @@ namespace Mag_ACClient.UI
 
             foreach (var component in CurrentExamine.SpellComponents)
             {
-                var icon = UiElement.FromLayoutChild(LayoutExamine, ExamineSpellComponentTemplateId);
+                var (layoutId, rowId) = examineSpellFormulaEl.RowTemplate(0);
+                var icon = UiElement.FromLayoutChild(layoutId, rowId);
                 if (icon == null)
                     return;
 

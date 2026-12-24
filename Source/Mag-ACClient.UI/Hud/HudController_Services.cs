@@ -148,7 +148,8 @@ namespace Mag_ACClient.UI
                 houseTextListEl.Children.Clear();
                 foreach (var line in lines)
                 {
-                    var row = UiElement.FromLayoutElement(LayoutHouse, HouseTextRowId);
+                    var (layoutId, rowId) = houseTextListEl.RowTemplate(0);
+                    var row = UiElement.FromLayoutElement(layoutId, rowId);
                     if (row == null)
                         return;
 
@@ -589,8 +590,8 @@ namespace Mag_ACClient.UI
                     cur.Visible = true;
                 chessBoardGridEl.ClipChildren = true;
                 chessBoardGridEl.CustomDraw = DrawChessBoardGrid;
-                if (chessBoardGridEl.RowTemplates is { Length: > 0 } squares)
-                    chessSelectedSquareImage = UiElement.FromLayoutElement(squares[0].LayoutId, squares[0].ElementId)?.FindById(ChessSquareSelectedId)?.ImageTextureId ?? 0;
+                var (squareLayoutId, squareId) = chessBoardGridEl.RowTemplate(0);
+                chessSelectedSquareImage = UiElement.FromLayoutElement(squareLayoutId, squareId)?.FindById(ChessSquareSelectedId)?.ImageTextureId ?? 0;
                 chessBoardGridEl.Clicked = el => HandleChessBoardClick(el, lastMouseX, lastMouseY);
             }
 
@@ -735,7 +736,6 @@ namespace Mag_ACClient.UI
         private const uint SlumlordMaintListId = 0x1000009Cu;
         private const uint SlumlordMaintScrollId = 0x1000009Du;
         private const uint SlumlordCloseBtnId = 0x1000009Eu;
-        private const uint HouseTextRowId = 0x100001E7u;
         private const uint BarberRootId = 0x10000599u;
         private const uint BarberColorWheelId = 0x1000059Cu;
         private const uint BarberHairSpinId = 0x1000059Eu;

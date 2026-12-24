@@ -336,7 +336,7 @@ namespace Mag_ACClient.UI
 
         private void SyncContractsPage()
         {
-            SyncListRows(contractListEl, contractScrollEl, contractScroll, Contracts.GetSortedContracts(), LayoutContractRows, ContractRowId,
+            SyncListRows(contractListEl, contractScrollEl, contractScroll, Contracts.GetSortedContracts(), 
                 c => c.ContractId == Contracts.SelectedContractId, (row, c) =>
                 {
                     SetChildText(row, ContractRowNameId, c.Name);
@@ -434,7 +434,7 @@ namespace Mag_ACClient.UI
         {
             SyncTextField(HudTextField.JournalSearch, Journal.SearchQuery);
             var nowClock = JournalClockSeconds;
-            SyncListRows(pageListBoxEl, pageListScrollEl, pageListScroll, Journal.GetFilteredSortedPages(nowClock), LayoutPageListRows, PageListRowId,
+            SyncListRows(pageListBoxEl, pageListScrollEl, pageListScroll, Journal.GetFilteredSortedPages(nowClock), 
                 p => p.PageNumber == Journal.SelectedListPageNumber, (row, p) =>
                 {
                     SetChildText(row, PageListRowNumberId, p.PageNumber.ToString(CultureInfo.InvariantCulture));
@@ -465,11 +465,9 @@ namespace Mag_ACClient.UI
         private const uint ContractSortNameBtnId = 0x100005CEu;
         private const uint ContractSortStatusBtnId = 0x100005D6u;
 
-        private const uint ContractRowId = 0x100005D7u;
         private const uint ContractRowNameId = 0x100005D1u;
         private const uint ContractRowStatusId = 0x100005D2u;
 
-        private const uint PageListRowId = 0x10000589u;
         private const uint PageListRowNumberId = 0x1000058Au;
         private const uint PageListRowTitleId = 0x1000058Bu;
         private const uint PageListRowTimerId = 0x1000058Cu;

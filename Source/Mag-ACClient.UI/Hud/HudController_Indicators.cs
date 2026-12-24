@@ -176,9 +176,8 @@ namespace Mag_ACClient.UI
             var entries = buffs ? beneficialEnchantments : harmfulEnchantments;
             var selectedId = buffs ? selectedBuffSpellId : selectedDebuffSpellId;
             SyncEffectsInfoText(buffs ? buffsInfoEl : debuffsInfoEl, buffs ? buffsInfoScrollEl : debuffsInfoScrollEl, entries, selectedId);
-            if (listEl.RowTemplates is { Length: > 0 } templates)
-                SyncListRows(listEl, buffs ? buffsScrollEl : debuffsScrollEl, buffs ? buffsScroll : debuffsScroll, entries,
-                    templates[0].LayoutId, templates[0].ElementId, e => e.SpellId == selectedId, FillEffectRow);
+            SyncListRows(listEl, buffs ? buffsScrollEl : debuffsScrollEl, buffs ? buffsScroll : debuffsScroll, entries,
+                e => e.SpellId == selectedId, FillEffectRow);
         }
 
         private void FillEffectRow(UiElement row, HudEnchantmentEntry effect)
