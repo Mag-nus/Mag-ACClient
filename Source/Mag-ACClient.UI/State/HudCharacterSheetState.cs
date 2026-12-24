@@ -68,6 +68,20 @@ namespace Mag_ACClient.UI
         public const uint TitleEnumMapperId = 0x22000041u;
         public const uint TitleStringTableId = 0x2300000Eu;
         private const uint CharacterStringTableId = 0x23000001u;
+
+        // The row tooltips of the attributes and vitals. retail: SkillSystem::InqAttributeDescription and InqAttribute2ndDescription
+        public static readonly IReadOnlyDictionary<string, string> AttributeDescriptions = new Dictionary<string, string>
+        {
+            ["Strength"] = "Measures your character's muscular power.",
+            ["Endurance"] = "Measures how healthy your character is.",
+            ["Coordination"] = "Measures your character's reflexes",
+            ["Quickness"] = "Measures how fast your character is.",
+            ["Focus"] = "Measures your character's mind and senses.",
+            ["Self"] = "Measures your character's willpower.",
+            ["Health"] = "(Endurance/2)\nIf you run out of health, you will die!",
+            ["Stamina"] = "(Endurance)\nAffects your actions and movement.",
+            ["Mana"] = "(Self)\nAffects how much magic you can cast."
+        };
         private const uint DurationStringTableId = 0x23000006u;
 
         private static Dictionary<uint, uint> cachedAttrIcons;

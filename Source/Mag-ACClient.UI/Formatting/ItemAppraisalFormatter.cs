@@ -87,14 +87,6 @@ namespace Mag_ACClient.UI
     {
         public const int VoidMagicSkillId = 43;
 
-        public static UiColor ToneColor(AppraisalTone tone) => tone switch
-        {
-            AppraisalTone.ModHigh => new UiColor(0, 255, 0, 255),
-            AppraisalTone.ModLow => new UiColor(255, 0, 0, 255),
-            AppraisalTone.AssessFailed => new UiColor(255, 255, 0, 255),
-            _ => UiColor.White
-        };
-
         public static string FormatSkillName(int skillId, string datName)
         {
             if (skillId == VoidMagicSkillId && string.IsNullOrEmpty(datName))

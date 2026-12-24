@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
@@ -215,7 +216,13 @@ namespace Mag_ACClient.UI
             if (!ReferenceEquals(CurrentExamine, lastExamineData))
             {
                 if (lastExamineData == null || CurrentExamine.ObjectId != lastExamineData.ObjectId)
-                    examineScroll.Offset = 0;
+                {
+                    examineCreatureScroll.Offset = 0;
+                    if (examineBodyEl != null)
+                        examineBodyEl.TextScroll.Offset = 0;
+                    if (examineSpellTextEl != null)
+                        examineSpellTextEl.TextScroll.Offset = 0;
+                }
                 lastExamineData = CurrentExamine;
                 inscriptionEditText = CurrentExamine.Inscription ?? string.Empty;
                 InscriptionFocused = false;
@@ -237,6 +244,7 @@ namespace Mag_ACClient.UI
 
             if (kind == AppraisalKind.Item)
             {
+                SyncExamineBody();
                 // retail: ItemExamineUI::SetInscription; what can't be inscribed has an empty box, which a click explains.
                 var inscribable = CurrentExamine.IsInscribable;
                 if (examineInscriptionEl != null)
@@ -263,6 +271,7 @@ namespace Mag_ACClient.UI
             }
             else if (kind == AppraisalKind.Creature)
             {
+                SyncExamineCreatureLists();
                 if (examineCreatureLevelEl != null)
                     examineCreatureLevelEl.Text = CurrentExamine.Level.HasValue ? CurrentExamine.Level.Value.ToString() : "???";
                 if (examineCreatureSubpanelEl != null)
@@ -282,6 +291,7 @@ namespace Mag_ACClient.UI
             }
             else if (kind == AppraisalKind.Spell)
             {
+                SyncExamineSpellText();
                 if (examineSpellSchoolEl != null)
                     examineSpellSchoolEl.Text = !string.IsNullOrEmpty(CurrentExamine.SpellSchoolName) ? $"School: {CurrentExamine.SpellSchoolName}" : string.Empty;
                 if (examineSpellIconEl != null)
@@ -337,110 +347,69 @@ namespace Mag_ACClient.UI
                 bookTextEl.TextScroll.Offset = 0;
         }
 
-        private void DrawExamineBody(UiElement el, UiDrawList list, UiRect clip)
+        // A text element's colour for a tone: retail passes the tone as an index into the element's own colours.
+        private static UiColor ExamineColor(UiElement text, AppraisalTone tone) =>
+            text.FontColors is { Count: > 0 } colors ? colors[(int)tone < colors.Count ? (int)tone : 0] : text.TextColor;
+
+        // retail: ItemExamineUI::AddItemInfo
+        private void SyncExamineBody()
         {
-            if (CurrentExamine == null)
+            if (examineBodyEl == null)
                 return;
 
-            var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
-            if (font == null)
-                return;
-
-            var lineH = Math.Max(12, font.LineHeight);
-            var y = el.Bounds.Y + 4 - examineScroll.Offset;
-            var maxW = Math.Max(0, el.Bounds.Width - 8);
-            if (examineTitleEl == null && !string.IsNullOrEmpty(CurrentExamine.DisplayTitle))
-            {
-                var h = Math.Max(lineH, font.Measure(CurrentExamine.DisplayTitle, maxW).Height);
-                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
-                    font.EmitText(list, CurrentExamine.DisplayTitle, el.Bounds.X + 4, y, maxW, new UiColor(245, 225, 130, 255), null, clip);
-                y += h + 2;
-            }
-
+            var text = new StringBuilder();
+            var runs = new List<(int Start, int Length, UiColor Color)>();
             foreach (var line in ItemAppraisalFormatter.Format(CurrentExamine))
             {
-                var h = Math.Max(lineH, font.Measure(line.Text, maxW).Height);
-                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
-                    font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, ItemAppraisalFormatter.ToneColor(line.Tone), null, clip);
-                y += h;
+                if (text.Length > 0)
+                    text.Append('\n');
+                if (line.Tone != AppraisalTone.Normal)
+                    runs.Add((text.Length, line.Text.Length, ExamineColor(examineBodyEl, line.Tone)));
+                text.Append(line.Text);
             }
-            SyncScroll(examineScroll, examineBodyScrollEl, y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
+            examineBodyEl.Text = text.ToString();
+            examineBodyEl.TextColorRuns = runs.Count > 0 ? runs : null;
         }
 
-        private void DrawExamineCreatureStats(UiElement el, UiDrawList list, UiRect clip)
+        private void SyncExamineSpellText()
         {
-            if (CurrentExamine == null)
+            if (examineSpellTextEl == null)
                 return;
 
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
-                return;
-
-            var rowH = Math.Max(15, font.LineHeight + 2);
-            var y = el.Bounds.Y + 2;
-            var maxW = Math.Max(0, el.Bounds.Width - 8);
-            foreach (var stat in CurrentExamine.CreatureStats)
-            {
-                if (y + rowH > el.Bounds.Bottom)
-                    break;
-                var valW = Math.Max(42, font.Measure(stat.Value, maxW, oneLine: true).Width + 4);
-                font.EmitText(list, stat.Label, el.Bounds.X + 4, y, Math.Max(16, maxW - valW), UiColor.White, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, stat.Value, el.Bounds.Right - valW - 2, y, valW, ItemAppraisalFormatter.ToneColor(stat.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-                y += rowH;
-            }
-        }
-
-        private void DrawExamineCreatureExtra(UiElement el, UiDrawList list, UiRect clip)
-        {
-            if (CurrentExamine == null)
-                return;
-
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
-                return;
-
-            var lineH = Math.Max(13, font.LineHeight);
-            var y = el.Bounds.Y + 2 - examineScroll.Offset;
-            var maxW = Math.Max(0, el.Bounds.Width - 8);
-            foreach (var row in CurrentExamine.CreatureRows)
-            {
-                var valueWidth = row.Value.Length == 0 ? 0 : font.Measure(row.Value, maxW, oneLine: true).Width + 4;
-                if (y + lineH >= el.Bounds.Y && y < el.Bounds.Bottom)
-                {
-                    var color = ItemAppraisalFormatter.ToneColor(row.Tone);
-                    font.EmitText(list, row.Label, el.Bounds.X + 4, y, Math.Max(16, maxW - valueWidth), color, UiColor.Black, clip, oneLine: true);
-                    if (valueWidth > 0)
-                        font.EmitText(list, row.Value, el.Bounds.Right - valueWidth - 2, y, valueWidth, color, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-                }
-                y += lineH;
-            }
-            examineScroll.Measure(y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
-        }
-
-        private void DrawExamineSpellText(UiElement el, UiDrawList list, UiRect clip)
-        {
-            if (CurrentExamine == null)
-                return;
-
-            var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
-            if (font == null)
-                return;
-
-            var lineH = Math.Max(12, font.LineHeight);
-            var maxW = Math.Max(0, el.Bounds.Width - 8);
-            var y = el.Bounds.Y + 4 - examineScroll.Offset;
             var text = CurrentExamine.Description ?? string.Empty;
             if (CurrentExamine.SpellComponents.Count > 0)
                 text += "\n\nCOMPONENTS:\n" + string.Join("\n", CurrentExamine.SpellComponents.Select(c => "     " + c.Name));
+            examineSpellTextEl.Text = text;
+        }
 
-            foreach (var part in text.Split('\n'))
+        // retail: the InfoRegion rows of BasicCreatureExamineUI and BasicCreatureExamineUI::AddLineToMiscInfo
+        private void SyncExamineCreatureLists()
+        {
+            SyncListRows(examineCreatureStatsEl, null, examineStatScroll, CurrentExamine.CreatureStats, _ => false, (row, stat) =>
             {
-                var h = Math.Max(lineH, font.Measure(part, maxW).Height);
-                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
-                    font.EmitText(list, part, el.Bounds.X + 4, y, maxW, UiColor.White, UiColor.Black, clip);
-                y += h;
+                row.TooltipText = HudCharacterSheetState.AttributeDescriptions.GetValueOrDefault(stat.Label);
+                FillExamineRow(row, stat, colorLabel: false);
+            });
+            SyncListRows(examineCreatureExtraEl, null, examineCreatureScroll, CurrentExamine.CreatureRows, _ => false,
+                (row, line) => FillExamineRow(row, line, colorLabel: true));
+        }
+
+        private static void FillExamineRow(UiElement row, AppraisalStatRow entry, bool colorLabel)
+        {
+            if (row.FindById(ExamineRowLabelId) is { } label)
+            {
+                // the mouse goes through to the row, which has the tooltip
+                label.MouseVisible = false;
+                label.Text = entry.Label;
+                if (colorLabel)
+                    label.TextColor = ExamineColor(label, entry.Tone);
             }
-            SyncScroll(examineScroll, examineSpellScrollEl, y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
+            if (row.FindById(ExamineRowValueId) is { } value)
+            {
+                value.MouseVisible = false;
+                value.Text = entry.Value;
+                value.TextColor = ExamineColor(value, entry.Tone);
+            }
         }
 
         // retail: SpellExamineUI::ExamineSpell, a row of component icons centred on where the dat puts the one-icon list.
@@ -528,6 +497,8 @@ namespace Mag_ACClient.UI
         private const uint ExamineSpellDurationId = 0x10000161u;
         private const uint ExamineSpellRangeId = 0x10000162u;
         private const uint ExamineSpellTextId = 0x10000163u;
+        private const uint ExamineRowLabelId = 0x1000012Au;
+        private const uint ExamineRowValueId = 0x1000012Bu;
         private const uint ExamineSpellFormulaListId = 0x1000032Du;
         private const uint ExamineScrollGutterId = 0x100005F8u;
 
@@ -579,10 +550,10 @@ namespace Mag_ACClient.UI
         private UiElement examineSpellFormulaEl;
         private int spellFormulaListX;
         private int spellFormulaIconWidth;
-        private readonly ScrollState examineScroll = new ScrollState(isText: true);
-        private UiElement examineBodyScrollEl;
+        private readonly ScrollState examineCreatureScroll = new ScrollState();
+        // The attribute rows all fit, so nothing scrolls them.
+        private readonly ScrollState examineStatScroll = new ScrollState();
         private UiElement examineInscriptionScrollEl;
-        private UiElement examineSpellScrollEl;
         private UiElement bookScrollEl;
         private AppraisalData lastExamineData;
         private string inscriptionEditText = string.Empty;
@@ -666,10 +637,7 @@ namespace Mag_ACClient.UI
                 examineBodyEl = examine.FindById(ExamineBodyTextId);
                 if (examineBodyEl != null)
                 {
-                    examineBodyEl.ClipChildren = true;
-                    examineBodyEl.PostCustomDraw = DrawExamineBody;
-                    examineBodyScrollEl = examine.FindById(ExamineBodyScrollId);
-                    BindScroll(examineBodyEl, examineBodyScrollEl, examineScroll);
+                    BindScroll(examineBodyEl, examine.FindById(ExamineBodyScrollId), examineBodyEl.TextScroll);
                 }
                 examineInscriptionEl = examine.FindById(ExamineInscriptionBoxId);
                 examineInscriptionScrollEl = examine.FindById(ExamineInscriptionScrollId);
@@ -684,16 +652,12 @@ namespace Mag_ACClient.UI
                         examineCreatureViewportEl.CustomDraw = (el, list, clip) => list.AddViewport(ExamineCreatureViewportElementId, el.Bounds, clip);
                     examineCreatureStatsEl = examineCreaturePage.FindById(ExamineCreatureStatsListId);
                     if (examineCreatureStatsEl != null)
-                    {
                         examineCreatureStatsEl.ClipChildren = true;
-                        examineCreatureStatsEl.CustomDraw = DrawExamineCreatureStats;
-                    }
                     examineCreatureExtraEl = examineCreaturePage.FindById(ExamineCreatureExtraListId);
                     if (examineCreatureExtraEl != null)
                     {
                         examineCreatureExtraEl.ClipChildren = true;
-                        examineCreatureExtraEl.CustomDraw = DrawExamineCreatureExtra;
-                        BindScroll(examineCreatureExtraEl, null, examineScroll);
+                        BindScroll(examineCreatureExtraEl, null, examineCreatureScroll);
                     }
                     examineCreatureSubpanelEl = examineCreaturePage.FindById(ExamineCreatureSubpanelId);
                     examineCreatureSpeciesEl = examineCreaturePage.FindById(ExamineCreatureSpeciesId);
@@ -714,10 +678,7 @@ namespace Mag_ACClient.UI
                     examineSpellTextEl = examineSpellPage.FindById(ExamineSpellTextId);
                     if (examineSpellTextEl != null)
                     {
-                        examineSpellTextEl.ClipChildren = true;
-                        examineSpellTextEl.CustomDraw = DrawExamineSpellText;
-                        examineSpellScrollEl = examineSpellPage.FindById(ExamineSpellScrollId);
-                        BindScroll(examineSpellTextEl, examineSpellScrollEl, examineScroll);
+                        BindScroll(examineSpellTextEl, examineSpellPage.FindById(ExamineSpellScrollId), examineSpellTextEl.TextScroll);
                     }
                     examineSpellFormulaEl = examineSpellPage.FindById(ExamineSpellFormulaListId);
                     if (examineSpellFormulaEl != null)

@@ -218,19 +218,18 @@ namespace Mag_ACClient
             }
 
             sheet.Attributes.Clear();
-            // retail: SkillSystem::InqAttributeDescription and InqAttribute2ndDescription
-            var attrOrder = new (PropertyAttribute Attr, string Name, string Description)[]
+            var attrOrder = new (PropertyAttribute Attr, string Name)[]
             {
-                (PropertyAttribute.Strength, "Strength", "Measures your character's muscular power."),
-                (PropertyAttribute.Endurance, "Endurance", "Measures how healthy your character is."),
-                (PropertyAttribute.Coordination, "Coordination", "Measures your character's reflexes"),
-                (PropertyAttribute.Quickness, "Quickness", "Measures how fast your character is."),
-                (PropertyAttribute.Focus, "Focus", "Measures your character's mind and senses."),
-                (PropertyAttribute.Self, "Self", "Measures your character's willpower.")
+                (PropertyAttribute.Strength, "Strength"),
+                (PropertyAttribute.Endurance, "Endurance"),
+                (PropertyAttribute.Coordination, "Coordination"),
+                (PropertyAttribute.Quickness, "Quickness"),
+                (PropertyAttribute.Focus, "Focus"),
+                (PropertyAttribute.Self, "Self")
             };
             var attrTable = xpTable?.AttributeXpList;
             var attrMaxRanks = attrTable != null && attrTable.Count > 0 ? attrTable.Count - 1 : 190;
-            foreach (var (attr, label, description) in attrOrder)
+            foreach (var (attr, label) in attrOrder)
             {
                 var st = ch.GetAttribute(attr);
                 var baseVal = st.HasValue ? (int)(st.Value.Initial + st.Value.Ranks) : 10;
@@ -243,7 +242,7 @@ namespace Mag_ACClient
                 var tone = buffDelta > 0 ? HudStatTone.Buffed : buffDelta < 0 ? HudStatTone.Debuffed : HudStatTone.Base;
                 sheet.Attributes.Add(new HudAttributeEntry(
                     (uint)attr, false, label, HudCharacterSheetState.ResolveStatIcon(false, (uint)attr),
-                    baseVal, effVal, effVal, ranks, xpSpent, cost1, cost10, attrMaxRanks, tone, description,
+                    baseVal, effVal, effVal, ranks, xpSpent, cost1, cost10, attrMaxRanks, tone, HudCharacterSheetState.AttributeDescriptions[label],
                     VitaeDelta: 0, BuffDelta: buffDelta));
             }
 
@@ -254,13 +253,13 @@ namespace Mag_ACClient
             var vitalMaxRanks = vitalTable != null && vitalTable.Count > 0 ? vitalTable.Count - 1 : 196;
             var gearMaxHp = Math.Max(0, ch.GetInt(PropertyInt.GearMaxHealth) ?? 0);
             var enlightenment = Math.Max(0, ch.GetInt(PropertyInt.Enlightenment) ?? 0);
-            var vitalDefs = new (PropertyAttribute2nd Vital, string Name, string Description, VitalState? State, int RawBaseAttr, int Cur, int Max)[]
+            var vitalDefs = new (PropertyAttribute2nd Vital, string Name, VitalState? State, int RawBaseAttr, int Cur, int Max)[]
             {
-                (PropertyAttribute2nd.MaxHealth, "Health", "(Endurance/2)\nIf you run out of health, you will die!", ch.Health, (endRaw + 1) / 2 + gearMaxHp + 2 * enlightenment, vitals.Health, vitals.MaxHealth),
-                (PropertyAttribute2nd.MaxStamina, "Stamina", "(Endurance)\nAffects your actions and movement.", ch.Stamina, endRaw, vitals.Stamina, vitals.MaxStamina),
-                (PropertyAttribute2nd.MaxMana, "Mana", "(Self)\nAffects how much magic you can cast.", ch.Mana, selfRaw, vitals.Mana, vitals.MaxMana)
+                (PropertyAttribute2nd.MaxHealth, "Health", ch.Health, (endRaw + 1) / 2 + gearMaxHp + 2 * enlightenment, vitals.Health, vitals.MaxHealth),
+                (PropertyAttribute2nd.MaxStamina, "Stamina", ch.Stamina, endRaw, vitals.Stamina, vitals.MaxStamina),
+                (PropertyAttribute2nd.MaxMana, "Mana", ch.Mana, selfRaw, vitals.Mana, vitals.MaxMana)
             };
-            foreach (var (vital, label, description, st, rawBaseAttr, cur, max) in vitalDefs)
+            foreach (var (vital, label, st, rawBaseAttr, cur, max) in vitalDefs)
             {
                 var ranks = st.HasValue ? (int)st.Value.Ranks : 0;
                 var xpSpent = st.HasValue ? st.Value.ExperienceSpent : 0u;
@@ -273,7 +272,7 @@ namespace Mag_ACClient
                 var tone = buffDelta > 0 ? HudStatTone.Buffed : buffDelta < 0 ? HudStatTone.Debuffed : HudStatTone.Base;
                 sheet.Attributes.Add(new HudAttributeEntry(
                     (uint)vital, true, label, HudCharacterSheetState.ResolveStatIcon(true, (uint)vital),
-                    baseMax, max, cur, ranks, xpSpent, cost1, cost10, vitalMaxRanks, tone, description,
+                    baseMax, max, cur, ranks, xpSpent, cost1, cost10, vitalMaxRanks, tone, HudCharacterSheetState.AttributeDescriptions[label],
                     VitaeDelta: vitaeDelta, BuffDelta: buffDelta));
             }
 
