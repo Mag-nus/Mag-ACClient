@@ -461,10 +461,10 @@ namespace Mag_ACClient.UI
                     var caretClip = effectiveClip.Intersect(Bounds);
                     if (caretFont != null && !caretClip.IsEmpty)
                     {
-                        var mt = Math.Min(Math.Max(0, MarginTop > 0 ? MarginTop : TextPaddingY), Math.Max(0, Bounds.Height));
-                        var mb = Math.Min(Math.Max(0, MarginBottom > 0 ? MarginBottom : TextPaddingY), Math.Max(0, Bounds.Height - mt));
-                        var ml = Math.Min(Math.Max(0, MarginLeft > 0 ? MarginLeft : TextPaddingX), Math.Max(0, Bounds.Width));
-                        var mr = Math.Min(Math.Max(0, MarginRight > 0 ? MarginRight : TextPaddingX), Math.Max(0, Bounds.Width - ml));
+                        var mt = Math.Min(Math.Max(0, MarginTop), Math.Max(0, Bounds.Height));
+                        var mb = Math.Min(Math.Max(0, MarginBottom), Math.Max(0, Bounds.Height - mt));
+                        var ml = Math.Min(Math.Max(0, MarginLeft), Math.Max(0, Bounds.Width));
+                        var mr = Math.Min(Math.Max(0, MarginRight), Math.Max(0, Bounds.Width - ml));
                         var availW = Math.Max(0, Bounds.Width - ml - mr);
                         var scrollableH = caretFont.LineHeight + mt + mb;
                         var paperH = Math.Max(scrollableH, Bounds.Height);
@@ -485,10 +485,10 @@ namespace Mag_ACClient.UI
                 if (font != null)
                 {
                     // Retail UIElement_Text::DetermineMarginValues (acclient.c:161057): clamp margins to box dimensions.
-                    var mt = Math.Min(Math.Max(0, MarginTop > 0 ? MarginTop : TextPaddingY), Math.Max(0, Bounds.Height));
-                    var mb = Math.Min(Math.Max(0, MarginBottom > 0 ? MarginBottom : TextPaddingY), Math.Max(0, Bounds.Height - mt));
-                    var ml = Math.Min(Math.Max(0, MarginLeft > 0 ? MarginLeft : TextPaddingX), Math.Max(0, Bounds.Width));
-                    var mr = Math.Min(Math.Max(0, MarginRight > 0 ? MarginRight : TextPaddingX), Math.Max(0, Bounds.Width - ml));
+                    var mt = Math.Min(Math.Max(0, MarginTop), Math.Max(0, Bounds.Height));
+                    var mb = Math.Min(Math.Max(0, MarginBottom), Math.Max(0, Bounds.Height - mt));
+                    var ml = Math.Min(Math.Max(0, MarginLeft), Math.Max(0, Bounds.Width));
+                    var mr = Math.Min(Math.Max(0, MarginRight), Math.Max(0, Bounds.Width - ml));
                     var availW = Math.Max(0, Bounds.Width - ml - mr);
                     var availH = Math.Max(0, Bounds.Height - mt - mb);
                     var wrappedLines = font.WrapLinesIntoScratch(Text, availW, TextOneLine);

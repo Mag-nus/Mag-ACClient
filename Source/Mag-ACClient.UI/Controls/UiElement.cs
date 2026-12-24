@@ -240,8 +240,6 @@ namespace Mag_ACClient.UI
         public bool CaretVisible { get; set; }
         public bool TextOutlineEnabled { get; set; }
         public UiColor? TextOutlineColor { get; set; } = UiColor.Black;
-        public int TextPaddingX { get; set; }
-        public int TextPaddingY { get; set; }
         public uint HorizontalJustification { get; set; } = 2u;
         public uint VerticalJustification { get; set; } = 4u;
         public int MarginLeft { get; set; }

@@ -224,10 +224,10 @@ namespace Mag_ACClient.UI
                 if (font == null)
                     continue;
 
-                var ml = el.MarginLeft > 0 ? el.MarginLeft : el.TextPaddingX;
-                var mt = el.MarginTop > 0 ? el.MarginTop : el.TextPaddingY;
-                var mr = el.MarginRight > 0 ? el.MarginRight : el.TextPaddingX;
-                var mb = el.MarginBottom > 0 ? el.MarginBottom : el.TextPaddingY;
+                var ml = Math.Max(0, el.MarginLeft);
+                var mt = Math.Max(0, el.MarginTop);
+                var mr = Math.Max(0, el.MarginRight);
+                var mb = Math.Max(0, el.MarginBottom);
                 var availW = Math.Max(0, el.Bounds.Width - ml - mr);
                 var availH = Math.Max(0, el.Bounds.Height - mt - mb);
                 var (_, th) = font.Measure(el.Text, availW, oneLine: false);
@@ -289,8 +289,8 @@ namespace Mag_ACClient.UI
                 var font = getFont(el.FontId);
                 if (font != null)
                 {
-                    var ml = el.MarginLeft > 0 ? el.MarginLeft : el.TextPaddingX;
-                    var mr = el.MarginRight > 0 ? el.MarginRight : el.TextPaddingX;
+                    var ml = Math.Max(0, el.MarginLeft);
+                    var mr = Math.Max(0, el.MarginRight);
                     (_, measuredH) = font.Measure(el.Text, Math.Max(0, el.Bounds.Width - ml - mr), el.TextOneLine);
                 }
             }

@@ -520,10 +520,10 @@ namespace Mag_ACClient
                 var outlineArgb = ((uint)oc.A << 24) | ((uint)oc.R << 16) | ((uint)oc.G << 8) | oc.B;
                 var parentId = el.Parent != null ? el.Parent.ElementId : 0u;
                 var blitMode = el.ImageDrawMode == 2u ? 1 : (el.ImageDrawMode == 3u ? 2 : 0);
-                var mt = Math.Min(Math.Max(0, el.MarginTop > 0 ? el.MarginTop : el.TextPaddingY), Math.Max(0, el.Bounds.Height));
-                var mb = Math.Min(Math.Max(0, el.MarginBottom > 0 ? el.MarginBottom : el.TextPaddingY), Math.Max(0, el.Bounds.Height - mt));
-                var ml = Math.Min(Math.Max(0, el.MarginLeft > 0 ? el.MarginLeft : el.TextPaddingX), Math.Max(0, el.Bounds.Width));
-                var mr = Math.Min(Math.Max(0, el.MarginRight > 0 ? el.MarginRight : el.TextPaddingX), Math.Max(0, el.Bounds.Width - ml));
+                var mt = Math.Min(Math.Max(0, el.MarginTop), Math.Max(0, el.Bounds.Height));
+                var mb = Math.Min(Math.Max(0, el.MarginBottom), Math.Max(0, el.Bounds.Height - mt));
+                var ml = Math.Min(Math.Max(0, el.MarginLeft), Math.Max(0, el.Bounds.Width));
+                var mr = Math.Min(Math.Max(0, el.MarginRight), Math.Max(0, el.Bounds.Width - ml));
 
                 object[] linesObj = null;
                 int? scrollableH = null;
