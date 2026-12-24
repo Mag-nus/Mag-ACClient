@@ -190,8 +190,7 @@ namespace Mag_ACClient
             {
                 PendingSplitTarget.VendorSell => ($"Splitting the {known.AppropriateName} before selling them", "Cannot split the stack to sell it"),
                 PendingSplitTarget.SecureTrade => ($"Splitting the {known.AppropriateName} before trading them", "Cannot split the stack to trade it"),
-                PendingSplitTarget.Slumlord => ($"Splitting the {known.AppropriateName} before adding to housing panel", "Cannot split the stack for dwelling costs"),
-                _ => (null, $"Could not split {known.Name}.")
+                _ => ($"Splitting the {known.AppropriateName} before adding to housing panel", "Cannot split the stack for dwelling costs")
             };
             EnqueueFeedback(splitting);
 

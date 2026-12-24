@@ -608,7 +608,7 @@ namespace Mag_ACClient.Core
             var playerId = session.CharacterId;
 
             if (!objects.TryGet(itemId, out var item) || item.WielderId != playerId)
-                return EquipResult.Declined("The character isn't wearing or wielding that.");
+                return EquipResult.Declined(null);
 
             return EquipResult.From(await PlaceAsync(itemId, playerId, preferredContainerId, merge: true, splitAmount: splitAmount).ConfigureAwait(false));
         }
