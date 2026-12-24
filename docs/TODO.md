@@ -56,7 +56,11 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
 - [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.
 - [x] Scripts: `give` and `cast`.
-- [ ] Run `give` and `cast` against an ACE server, the second with a character that has no focus too.
+- [x] Run `give` and `cast` against an ACE server (2026-12-24).
+- [ ] Run against an ACE server: `give` of part of a stack that is taken and to a player, `follow`, jumps.
+- [x] Scripts: corpses and chests, the `kill` event, the most each vital can be, enchantments and their time left, and `scripts/hunting/hunt.lua`.
+- [x] Run against an ACE server: looting a corpse and a chest, `character.time_left`, and `scripts/hunting/hunt.lua` (2026-12-24).
+- [ ] Run against an ACE server: a locked chest, and a corpse the character may not loot.
 - [ ] Scripts: missile attacks, fellowship, the rest of trading (opening a trade, offering, declining) and vendors, each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
@@ -96,7 +100,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Object model: velocity and other property changes.
 - [x] Player state: properties, attributes, skills and vitals, kept up to date (`CharacterState`).
 - [x] Player state: spells and enchantments, kept up to date.
-- [ ] Player state: the most each vital can be, and values with enchantments applied (both need the dats). The run and jump skills have them (`CharacterAbilities`).
+- [x] Player state: the most each vital can be (`MaximumVitals`, with the dats), and how long an enchantment has left.
+- [ ] Player state: attributes and skills with enchantments applied. The run and jump skills have them (`CharacterAbilities`).
 - [x] Position and movement updates, when there are dat files (`CharacterWorld`).
 - [x] Chat: read and write every chat message (`ChatMessage`, `Chat`).
 - [x] Chat: the retail client's command words, and the commands that send something (`Chat.Submit`).
@@ -109,10 +114,12 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: put in a pack, pick up, wield and drop, one request at a time (`GameClient.Inventory`).
 - [x] Appraise an object (`GameClient.AppraiseAsync`).
 - [x] Items: use, alone or on a target (`GameClient.ItemUse`).
-- [ ] Use: taking from a container on the ground once it is open, the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading and vendors.
-- [ ] Items: refuse a move while an attack is beginning, as the retail client does and as `ItemUse` does ("You cannot move or use an item while attacking").
+- [x] Containers: open a corpse or a chest, take from it and close it (`GameClient.Container`).
+- [ ] Containers: hooks and a house's storage, and unlocking a chest.
+- [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading and vendors.
+- [ ] Items: refuse a drop, a wield and a move between packs while an attack is beginning, as the retail client does and as picking up, giving and `ItemUse` do ("You cannot move or use an item while attacking").
 - [x] Items: give, the whole stack or part of it (`Inventory.GiveAsync`).
-- [ ] Items: split and merge stacks.
+- [ ] Items: split stacks, and merge two the character carries. What it picks up is merged.
 - [x] Combat: melee attacks (`GameClient.Combat`).
 - [x] Spellcasting (`GameClient.Spellcasting`).
 - [ ] Missile attacks, and the spells a wand casts when it is used.

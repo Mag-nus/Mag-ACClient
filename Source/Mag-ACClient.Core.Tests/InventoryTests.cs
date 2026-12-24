@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
+using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
@@ -31,6 +32,8 @@ namespace Mag_ACClient.Core.Tests
             {
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
+                await TestWorld.GiveRoomAsync(server, client);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Sword", Character), GameMessageGroup.SmartboxQueue);
                 Assert.IsFalse(client.Inventory.IsRequestPending);
 
                 // Into a side pack, at its third slot.

@@ -48,6 +48,7 @@ namespace Mag_ACClient.Core
         private readonly ObjectTable objects;
         private readonly Inventory inventory;
         private readonly Combat combat;
+        private readonly GroundContainer container;
         private readonly TimeProvider timeProvider;
         private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
@@ -57,12 +58,13 @@ namespace Mag_ACClient.Core
 
         private TimeSpan? lastUse;
 
-        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, TimeProvider timeProvider)
+        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, GroundContainer container, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
             this.inventory = inventory;
             this.combat = combat;
+            this.container = container;
             this.timeProvider = timeProvider;
             startTimestamp = timeProvider.GetTimestamp();
         }
@@ -91,7 +93,10 @@ namespace Mag_ACClient.Core
             if ((UsableOf(item) & Usable.No) != 0)
                 return UseResult.Declined($"The {item.Name} cannot be used");
 
-            return await SendAsync(new GameActionUse(objectId), new Request(), cancellationToken).ConfigureAwait(false);
+            // retail: CPlayerSystem::UsingItem, which comes after the use has gone out.
+            Action sent = item.IsContainer && !IsOwnedByPlayer(item) ? () => container.OnUsed(item) : null;
+
+            return await SendAsync(new GameActionUse(objectId), new Request(), cancellationToken, sent).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -256,8 +261,8 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// What the retail client does when its player uses a thing: 0 nothing, 1 uses it, 2 puts it in the pack, 3 wields it, 4 wears it,
         /// 6 opens the salvaging panel, 7 begins a game, 8 wields it in the left hand.
-        /// What isn't here: a container on the ground that is open, whose items the retail client takes; a pack of spell components, which it
-        /// tells from other packs by the dat files; and 5, trading with another player, which is 0 here.
+        /// What isn't here: a pack of spell components, which it tells from other packs by the dat files; and 5, trading with another player,
+        /// which is 0 here.
         /// For 8 the retail client also uses the thing, if it can be used. Here it is only put on, like 3.
         /// retail: ItemHolder::DetermineUseResult
         /// </summary>
@@ -265,11 +270,11 @@ namespace Mag_ACClient.Core
         {
             var playerId = session.CharacterId;
             var weenie = item.Weenie;
-            var isPack = (weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || (weenie.ItemsCapacity ?? 0) != 0 || (weenie.ContainersCapacity ?? 0) != 0;
             var valid = weenie.ValidLocations ?? EquipMask.None;
 
-            // Something loose in the world, or on the character.
-            if (item.ContainerId == 0 && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 && (item.WielderId == 0 || item.WielderId == playerId) && !isPack)
+            // Something loose in the world, in the container that is open, or on the character.
+            var isWithinReach = item.ContainerId == 0 && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 || container.IsGround(item.ContainerId);
+            if (isWithinReach && (item.WielderId == 0 || item.WielderId == playerId) && !item.IsContainer)
                 return 2;
 
             if (IsOwnedByPlayer(item))
@@ -384,7 +389,8 @@ namespace Mag_ACClient.Core
             return thing.ContainerId != 0 && objects.TryGet(thing.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
-        private async Task<UseResult> SendAsync<T>(T action, Request request, CancellationToken cancellationToken) where T : IGameAction<T>
+        /// <param name="sent">What to do as soon as it has gone out, or null.</param>
+        private async Task<UseResult> SendAsync<T>(T action, Request request, CancellationToken cancellationToken, Action sent = null) where T : IGameAction<T>
         {
             lock (gate)
                 pending.Add(request);
@@ -392,6 +398,7 @@ namespace Mag_ACClient.Core
             try
             {
                 session.SendAction(action);
+                sent?.Invoke();
                 return await request.Answer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
             catch

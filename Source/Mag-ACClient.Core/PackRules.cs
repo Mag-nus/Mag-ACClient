@@ -1,0 +1,108 @@
+using System;
+using System.Collections.Generic;
+
+using ACE.Entity.Enum;
+
+namespace Mag_ACClient.Core
+{
+    /// <summary>
+    /// Where in the character's packs the retail client puts an item that its player picks up.<para />
+    /// It tries the stacks and the side packs in the order its player has them in. The object table doesn't keep that order, so where more than
+    /// one would do, this may choose another.
+    /// </summary>
+    internal static class PackRules
+    {
+        /// <summary>
+        /// Why the retail client wouldn't put an item in the character's packs, or null.
+        /// retail: ItemHolder::AttemptToPlaceInContainer_IsItemLegal
+        /// </summary>
+        public static string WhyNotPlaced(KnownObject item, uint playerId)
+        {
+            if (item.Id == playerId)
+                return "You cannot place yourself within a container!";
+
+            if (item.Weenie.Type == ItemType.Creature)
+                return "You cannot pick up creatures!";
+
+            if ((item.Weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) != 0 && item.ContainerId == 0 && item.WielderId == 0)
+                return $"The {item.Name} cannot be picked up!";
+
+            if (item.WielderId != 0 && item.WielderId != playerId)
+                return $"The {item.Name} is being wielded by someone else!";
+
+            // A container that can hold containers.
+            if ((item.Weenie.ContainersCapacity ?? 0) != 0)
+                return $"The {item.Name} can't be picked up!";
+
+            return null;
+        }
+
+        /// <summary>
+        /// The stack in the character's packs that an item is added to: one of its kind, with room for all of it. Null when there is none.
+        /// retail: ItemHolder::AttemptAutoMerge, ItemHolder::IsMergeAttemptLegal
+        /// </summary>
+        /// <param name="traded">What the character offers in a trade, which nothing is added to.</param>
+        public static KnownObject FindStack(ObjectTable objects, KnownObject player, KnownObject item, uint[] traded)
+        {
+            if ((item.Weenie.MaxStackSize ?? 0) <= 1)
+                return null;
+
+            var amount = Math.Max(1, item.StackSize);
+
+            foreach (var pack in GetPacks(objects, player))
+            {
+                foreach (var stack in objects.GetContents(pack.Id))
+                {
+                    var most = stack.Weenie.MaxStackSize ?? 0;
+
+                    if (stack.Id != item.Id && most > 1 && stack.Weenie.ClassId == item.Weenie.ClassId && Math.Max(1, stack.StackSize) + amount <= most
+                        && Array.IndexOf(traded, stack.Id) < 0)
+                        return stack;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// The pack that an item goes in: the main pack, or else the first side pack with room. Null when all are full.
+        /// retail: ItemHolder::AttemptToPlaceInContainer, ItemHolder::WillItemFitInContainer
+        /// </summary>
+        public static KnownObject FindPack(ObjectTable objects, KnownObject player, KnownObject item)
+        {
+            foreach (var pack in GetPacks(objects, player))
+            {
+                if (pack.Id != player.Id && (pack.Weenie.ObjectFlags & ObjectDescriptionFlag.Openable) == 0)
+                    continue;
+
+                // The packs in a pack are counted apart from the rest.
+                var capacity = (item.IsContainer ? pack.Weenie.ContainersCapacity : pack.Weenie.ItemsCapacity) ?? 0;
+                var held = 0;
+
+                foreach (var other in objects.GetContents(pack.Id))
+                {
+                    if (other.IsContainer == item.IsContainer)
+                        held++;
+                }
+
+                if (held < capacity)
+                    return pack;
+            }
+
+            return null;
+        }
+
+        private static List<KnownObject> GetPacks(ObjectTable objects, KnownObject player)
+        {
+            var packs = new List<KnownObject> { player };
+
+            foreach (var carried in objects.GetContents(player.Id))
+            {
+                if (carried.IsContainer)
+                    packs.Add(carried);
+            }
+
+            return packs;
+        }
+    }
+}

@@ -93,12 +93,21 @@ namespace Mag_ACClient.Core
 
         public string Name => Weenie.Name;
 
+        /// <summary>
+        /// Whether the object can hold others: a pack, a chest, a corpse, and a player too.
+        /// retail: ACCWeenieObject::IsContainer
+        /// </summary>
+        public bool IsContainer => (Weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || (Weenie.ItemsCapacity ?? 0) != 0 ||
+            (Weenie.ContainersCapacity ?? 0) != 0;
+
         // The last sequence applied to each of the values that have one, or null before the first.
         internal byte? ContainerSequence { get; private set; }
 
         internal byte? WielderSequence { get; private set; }
 
         internal byte? StackSequence { get; private set; }
+
+        internal byte? LockSequence { get; private set; }
 
         internal ushort StateSequence { get; private set; }
 
@@ -233,6 +242,7 @@ namespace Mag_ACClient.Core
             again.ContainerSequence = null;
             again.WielderSequence = null;
             again.StackSequence = null;
+            again.LockSequence = null;
 
             // retail: SmartBox::UpdateVisualDesc
             if (ObjectSequences.IsNewer(AppearanceSequence, sequences.Appearance))
@@ -321,6 +331,20 @@ namespace Mag_ACClient.Core
             held.WielderId = wielderId;
             held.WielderSequence = sequence;
             return held;
+        }
+
+        /// <summary>
+        /// The same object, locked or not.
+        /// retail: ACCWeenieObject::SetOpenable
+        /// </summary>
+        internal KnownObject WithLock(bool isLocked, byte sequence)
+        {
+            var flags = Weenie.ObjectFlags & ~ObjectDescriptionFlag.Openable;
+
+            var changed = (KnownObject)MemberwiseClone();
+            changed.Weenie = Weenie with { ObjectFlags = isLocked ? flags : flags | ObjectDescriptionFlag.Openable };
+            changed.LockSequence = sequence;
+            return changed;
         }
 
         /// <summary>

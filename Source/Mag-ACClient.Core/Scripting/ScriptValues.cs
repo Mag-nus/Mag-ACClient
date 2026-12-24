@@ -117,6 +117,41 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// Something the character has killed. The server says it in a line of text and doesn't name the object, so the creature is there only
+        /// when it is the one the character has selected, as what it attacks or casts on is.
+        /// </summary>
+        public static LuaTable FromKill(GameEventKillerNotification kill, GameClient client)
+        {
+            var table = new LuaTable();
+            table["text"] = kill.Text ?? string.Empty;
+
+            if (client.Objects.TryGet(client.Combat.SelectedId, out var selected) && !string.IsNullOrEmpty(selected.Name) && kill.Text != null
+                && kill.Text.Contains(selected.Name, StringComparison.OrdinalIgnoreCase))
+                SetObject(table, "creature", client.Objects, selected.Id);
+
+            return table;
+        }
+
+        /// <summary>
+        /// An enchantment on the character, with its name when the client has the dat files.
+        /// </summary>
+        public static LuaTable FromEnchantment(in Enchantment enchantment, GameClient client)
+        {
+            var table = new LuaTable();
+            table["spell"] = enchantment.SpellId;
+            table["power"] = enchantment.PowerLevel;
+            table["beneficial"] = (enchantment.StatModType & EnchantmentTypeFlags.Beneficial) != 0;
+
+            if (client.Spellcasting.Spells != null && client.Spellcasting.Spells.TryGet(enchantment.SpellId, out var spell))
+                table["name"] = spell.Name;
+
+            if (client.Character.GetTimeLeft(enchantment) is double left)
+                table["time_left"] = left;
+
+            return table;
+        }
+
+        /// <summary>
         /// A change to the character's trade. Players and items have their names when the client knows the objects.
         /// </summary>
         public static LuaTable FromTrade(TradeUpdate update, ObjectTable objects)

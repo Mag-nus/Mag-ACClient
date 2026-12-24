@@ -384,6 +384,21 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
+        /// The gap between the character and an object, in meters, or null when either has no body in the world.
+        /// retail: CPhysicsObj::get_distance_to_object, by their radii
+        /// </summary>
+        public float? GetGapTo(uint objectId)
+        {
+            lock (gate)
+            {
+                if (player?.CurCell == null || BodyInWorld(objectId) is not PhysicsObj body)
+                    return null;
+
+                return (float)WorldPosition.CylinderDistance(player.GetRadius(), player.GetHeight(), player.Position, body.GetRadius(), body.GetHeight(), body.Position);
+            }
+        }
+
+        /// <summary>
         /// Lists every object that has a place of its own in the world, the character among them, as it is this moment.
         /// What is carried, worn or wielded is left out.
         /// </summary>

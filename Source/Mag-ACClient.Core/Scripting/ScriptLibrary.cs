@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Lua;
 using Microsoft.Extensions.Logging;
 
+using ACE.DatLoader.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using Mag_ACClient.Core.Movement;
@@ -30,9 +31,12 @@ namespace Mag_ACClient.Core.Scripting
         // How long the server has to answer a use before the script stops waiting, unless the script says.
         private const double DefaultUseTimeout = 10;
 
-        // The same for a cast, which in the retail captures took up to 14 s, and for a give, for which the server may first walk the character over.
+        // The same for a cast, which in the retail captures took up to 14 s, and for what the server may first walk the character over to: someone
+        // to give to, an item to take, a container.
         private const double DefaultCastTimeout = 30;
         private const double DefaultGiveTimeout = 30;
+        private const double DefaultPickUpTimeout = 30;
+        private const double DefaultContainerTimeout = 30;
 
         // How near the character comes to an object it goes to, how near it keeps to one it follows, and how long the way to one may take,
         // unless the script says.
@@ -99,6 +103,11 @@ namespace Mag_ACClient.Core.Scripting
             character["health"] = new LuaFunction("character.health", (context, _) => Done(Return(context, client.Character.Health?.Current)));
             character["stamina"] = new LuaFunction("character.stamina", (context, _) => Done(Return(context, client.Character.Stamina?.Current)));
             character["mana"] = new LuaFunction("character.mana", (context, _) => Done(Return(context, client.Character.Mana?.Current)));
+            character["max_health"] = new LuaFunction("character.max_health", (context, _) => Done(Return(context, client.MaximumVitals.Health)));
+            character["max_stamina"] = new LuaFunction("character.max_stamina", (context, _) => Done(Return(context, client.MaximumVitals.Stamina)));
+            character["max_mana"] = new LuaFunction("character.max_mana", (context, _) => Done(Return(context, client.MaximumVitals.Mana)));
+            character["enchantments"] = new LuaFunction("character.enchantments", CharacterEnchantments);
+            character["time_left"] = new LuaFunction("character.time_left", CharacterTimeLeft);
             character["position"] = new LuaFunction("character.position", CharacterPosition);
             character["in_portal_space"] = new LuaFunction("character.in_portal_space", (context, _) => Done(context.Return(client.Session.IsTeleporting)));
             character["attribute"] = new LuaFunction("character.attribute", CharacterAttribute);
@@ -125,6 +134,14 @@ namespace Mag_ACClient.Core.Scripting
             inventory["equip"] = new LuaFunction("inventory.equip", InventoryEquip);
             inventory["dequip"] = new LuaFunction("inventory.dequip", InventoryDequip);
             globals["inventory"] = inventory;
+
+            var container = new LuaTable();
+            container["open"] = new LuaFunction("container.open", ContainerOpen);
+            container["current"] = new LuaFunction("container.current", ContainerCurrent);
+            container["items"] = new LuaFunction("container.items", ContainerItems);
+            container["take"] = new LuaFunction("container.take", ContainerTake);
+            container["close"] = new LuaFunction("container.close", ContainerClose);
+            globals["container"] = container;
 
             var combat = new LuaTable();
             combat["mode"] = new LuaFunction("combat.mode", CombatModeFunction);
@@ -414,6 +431,42 @@ namespace Mag_ACClient.Core.Scripting
             return Done(context.Return(client.Character.KnowsSpell((uint)Number(context, 0, "character.knows_spell"))));
         }
 
+        /// <summary>
+        /// character.enchantments() lists the enchantments that do something to the character now.
+        /// </summary>
+        private ValueTask<int> CharacterEnchantments(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(ScriptValues.FromObjects(client.Character.GetEnchantmentsInEffect(), one => ScriptValues.FromEnchantment(one, client))));
+        }
+
+        /// <summary>
+        /// character.time_left(spell): for how many more seconds the character has what the spell does, from the spell itself or from one of its kind
+        /// that is as strong or stronger. It is 0 when the character doesn't have it, and math.huge when it doesn't end.
+        /// </summary>
+        private ValueTask<int> CharacterTimeLeft(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetSpell(context, 0, "character.time_left", out var spellId, out var problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            var spells = client.Spellcasting.Spells;
+            if (spells == null && context.GetArgument(0).Type == LuaValueType.String)
+                return Done(context.Return(LuaValue.Nil, "a spell's name needs the dat files"));
+
+            // Without the dat files, only the spell itself.
+            SpellBase spell = null;
+            spells?.TryGet(spellId, out spell);
+
+            var longest = 0.0;
+
+            foreach (var enchantment in client.Character.GetEnchantmentsInEffect())
+            {
+                if (enchantment.SpellId == spellId || spell != null && enchantment.SpellCategory == spell.Category && enchantment.PowerLevel >= spell.Power)
+                    longest = Math.Max(longest, client.Character.GetTimeLeft(enchantment) ?? double.PositiveInfinity);
+            }
+
+            return Done(context.Return(longest));
+        }
+
         private ValueTask<int> CharacterOption(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             if (!CharacterOptionNames.TryParse(Text(context, 0, "character.option"), out var first, out var second))
@@ -647,7 +700,7 @@ namespace Mag_ACClient.Core.Scripting
                 if (result.Succeeded)
                     return context.Return(true);
 
-                return context.Return(false, result.Sent ? Describe(result.Error) : result.Message);
+                return context.Return(false, result.Message ?? Describe(result.Error));
             }
             catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
             {
@@ -717,13 +770,15 @@ namespace Mag_ACClient.Core.Scripting
             return Done(found == null ? context.Return(LuaValue.Nil) : context.Return(ScriptValues.FromObject(found, null)));
         }
 
-        private ValueTask<int> InventoryPickUp(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        private async ValueTask<int> InventoryPickUp(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
+            var timeout = Timeout(context, 1, "inventory.pick_up", DefaultPickUpTimeout);
+
             // By name, it is the nearest such item lying about.
             if (!TryGetItem(context, 0, "inventory.pick_up", NearbyItems, "nothing nearby", out var id, out var problem))
-                return Done(context.Return(false, problem));
+                return context.Return(false, problem);
 
-            return MoveItem(context, () => client.Inventory.PickUpAsync(id));
+            return await ReturnMoveAsync(context, timeout, () => client.Inventory.PickUpAsync(id)).ConfigureAwait(false);
         }
 
         private ValueTask<int> InventoryDrop(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -773,16 +828,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 1, "give", NearbyCreatures, "nobody nearby", out var targetId, out problem))
                 return context.Return(false, problem);
 
-            await script.PaceAsync().ConfigureAwait(false);
-
-            try
-            {
-                return Return(context, await WaitAtMostAsync(timeout, token => client.Inventory.GiveAsync(id, targetId, amount).WaitAsync(token)).ConfigureAwait(false));
-            }
-            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
-            {
-                return context.Return(false, "timed out");
-            }
+            return await ReturnMoveAsync(context, timeout, () => client.Inventory.GiveAsync(id, targetId, amount)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -810,6 +856,23 @@ namespace Mag_ACClient.Core.Scripting
             return Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.UnequipAsync(id).WaitAsync(token)).ConfigureAwait(false));
         }
 
+        /// <summary>
+        /// Asks in its turn for an item to be moved, waits for the server's answer, and returns true, or false and why.
+        /// </summary>
+        private async ValueTask<int> ReturnMoveAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<Task<EquipResult>> request)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                return Return(context, await WaitAtMostAsync(timeout, token => request().WaitAsync(token)).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(false, "timed out");
+            }
+        }
+
         private static int Return(LuaFunctionExecutionContext context, EquipResult result)
         {
             switch (result.Outcome)
@@ -826,6 +889,83 @@ namespace Mag_ACClient.Core.Scripting
                 default:
                     return context.Return(false, Describe(result.Error));
             }
+        }
+
+        // ---------------------------------------------------------------- a corpse or a chest
+
+        /// <summary>
+        /// container.open(object, options) opens a corpse or a chest, and waits until what is in it is known.
+        /// By name, it is the nearest such container.
+        /// </summary>
+        private async ValueTask<int> ContainerOpen(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "container.open", DefaultContainerTimeout);
+
+            if (!TryGetItem(context, 0, "container.open", NearbyContainers, "no container nearby", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Container.OpenAsync(id, token)).ConfigureAwait(false);
+        }
+
+        private ValueTask<int> ContainerCurrent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!client.Objects.TryGet(client.Container.OpenId, out var open))
+                return Done(context.Return(LuaValue.Nil));
+
+            var player = client.Objects.Player;
+            float? distance = player != null && player.Position.IsInWorld && open.Position.IsInWorld ? WorldGeometry.GetDistance(player.Position, open.Position) : null;
+
+            return Done(context.Return(ScriptValues.FromObject(open, distance)));
+        }
+
+        private ValueTask<int> ContainerItems(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(ScriptValues.FromObjects(client.Container.GetItems(), known => ScriptValues.FromObject(known, null))));
+        }
+
+        /// <summary>
+        /// container.take(item, options) takes something out of the container that is open, into the character's packs.
+        /// </summary>
+        private async ValueTask<int> ContainerTake(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "container.take", DefaultPickUpTimeout);
+
+            if (!TryGetItem(context, 0, "container.take", client.Container.GetItems, "nothing in the open container", out var id, out var problem))
+                return context.Return(false, client.Container.OpenId == 0 ? "no container is open" : problem);
+
+            if (!client.Container.GetItems().Exists(item => item.Id == id))
+                return context.Return(false, client.Container.OpenId == 0 ? "no container is open" : "that isn't in the open container");
+
+            return await ReturnMoveAsync(context, timeout, () => client.Inventory.PickUpAsync(id)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// container.close(options) closes the container that is open. With none open there is nothing to do, and that is as good.
+        /// </summary>
+        private async ValueTask<int> ContainerClose(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 0, "container.close", DefaultContainerTimeout);
+
+            if (client.Container.OpenId == 0)
+                return context.Return(true);
+
+            return await ReturnUseAsync(context, timeout, token => client.Container.CloseAsync(token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The containers around the character, nearest first.
+        /// </summary>
+        private List<KnownObject> NearbyContainers()
+        {
+            var containers = new List<KnownObject>();
+
+            foreach (var entry in ObjectSearch.GetNearby(client.Objects))
+            {
+                if (entry.Object.IsContainer && entry.Object.Weenie.Type != ItemType.Creature)
+                    containers.Add(entry.Object);
+            }
+
+            return containers;
         }
 
         // ---------------------------------------------------------------- moving about

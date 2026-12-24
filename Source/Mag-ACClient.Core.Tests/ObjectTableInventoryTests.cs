@@ -7,6 +7,7 @@ using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
 using ACE.Networking.Common;
+using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -212,6 +213,75 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(Player, Get(Pack).ContainerId);
             Assert.AreEqual(Pack, Get(Sword).ContainerId);
             Assert.AreEqual(Player, Get(Arrows).WielderId);
+        }
+
+        [TestMethod]
+        public void WhatIsInAClosedContainer_IsForgottenAfterAWhile()
+        {
+            Send(TestMessages.ObjectCreate(Chest, Here, Vector3.One, Quaternion.Identity, Sequences(instance: 1, position: 1), "Chest"));
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: Chest));
+            Send(TestMessages.ItemCreate(Pack, "Sack", containerId: Chest));
+            Send(TestMessages.ItemCreate(Arrows, "Arrows", containerId: Pack));
+
+            // As long as it is open, for good.
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(100));
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(200));
+
+            // Opened again in time, it is all kept.
+            table.CloseContents(Chest);
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(200));
+            Send(TestMessages.ViewContents(Player, 2, Chest, Sword, Pack));
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(230));
+
+            // What the character has taken by then is kept, and what is in the sack goes with it.
+            table.CloseContents(Chest);
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(300));
+            Send(TestMessages.ItemPutInContainer(Player, 3, Sword, Player));
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(324));
+            Assert.AreEqual(2, table.ForgetWhatIsOutOfView(326));
+            Assert.IsTrue(table.Contains(Sword));
+            Assert.IsTrue(table.Contains(Chest));
+            Assert.IsFalse(table.Contains(Arrows));
+        }
+
+        [TestMethod]
+        public void AListOfAContainer_IsAllThereIsInIt()
+        {
+            Send(TestMessages.ObjectCreate(Chest, Here, Vector3.One, Quaternion.Identity, Sequences(instance: 1, position: 1), "Chest"));
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: Chest));
+            Send(TestMessages.ItemCreate(Arrows, "Arrows", containerId: Chest));
+
+            // Somebody else has had the sword.
+            Send(TestMessages.ViewContents(Player, 2, Chest, Arrows));
+            Assert.IsFalse(table.Contains(Sword));
+            Assert.AreEqual(1, table.GetContents(Chest).Count);
+
+            // The character's own packs are followed move by move, and a list takes nothing out of them.
+            Send(TestMessages.ItemCreate(Pack, "Pack", containerId: Player));
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: Pack));
+            Send(TestMessages.ViewContents(Player, 3, Pack));
+            Assert.AreEqual(1, table.GetContents(Pack).Count);
+        }
+
+        [TestMethod]
+        public void ALock_ShowsInTheObjectsFlags()
+        {
+            Send(TestMessages.ObjectCreate(Chest, Here, Vector3.One, Quaternion.Identity, Sequences(instance: 1, position: 1), "Chest", ItemType.Container, ObjectDescriptionFlag.Stuck));
+
+            SetLocked(1, 0);
+            Assert.AreEqual(ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Openable, Get(Chest).Weenie.ObjectFlags);
+
+            SetLocked(3, 1);
+            Assert.AreEqual(ObjectDescriptionFlag.Stuck, Get(Chest).Weenie.ObjectFlags);
+
+            // Older than the last.
+            SetLocked(2, 0);
+            Assert.AreEqual(ObjectDescriptionFlag.Stuck, Get(Chest).Weenie.ObjectFlags);
+        }
+
+        private void SetLocked(byte sequence, uint value)
+        {
+            Send(TestMessages.PublicUpdate((uint)GameMessageOpcode.PublicUpdatePropertyBool, sequence, Chest, (uint)PropertyBool.Locked, writer => writer.Write(value)));
         }
 
         [TestMethod]

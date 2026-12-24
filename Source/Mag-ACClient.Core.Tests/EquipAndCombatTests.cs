@@ -57,6 +57,7 @@ namespace Mag_ACClient.Core.Tests
             {
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
+                await TestWorld.GiveRoomAsync(server, client);
 
                 // A sword and a shield in the hands and boots on the feet; a two-handed mace, better boots and a ring in the pack.
                 await server.SendAsync(TestMessages.ItemCreate(Sword, "Iron Sword", 0, Character, EquipMask.MeleeWeapon, validLocations: EquipMask.MeleeWeapon,

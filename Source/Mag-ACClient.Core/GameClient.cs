@@ -57,7 +57,8 @@ namespace Mag_ACClient.Core
             this.handler = handler;
 
             Objects = new ObjectTable(options.ObjectTracking);
-            Character = new CharacterState();
+            Character = new CharacterState(this.timeProvider);
+            MaximumVitals = new MaximumVitals(Character, options.Physics?.Data.PortalDat.SecondaryAttributeTable);
 
             CharacterWorld world = null;
             Session = new ClientSession(options.Session, OnMessage, this.timeProvider, logger, session =>
@@ -72,7 +73,9 @@ namespace Mag_ACClient.Core
             if (world != null)
                 world.Combat = Combat;
 
-            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
+            Container = new GroundContainer(Session, Objects, world, this.timeProvider);
+            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, this.timeProvider);
+            Container.Use = ItemUse.UseAsync;
             Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells);
 
             if (world != null)
@@ -98,6 +101,11 @@ namespace Mag_ACClient.Core
         public CharacterState Character { get; }
 
         /// <summary>
+        /// The most health, stamina and mana the character can have now.
+        /// </summary>
+        public MaximumVitals MaximumVitals { get; }
+
+        /// <summary>
         /// What the character says, and the chat rooms it can say it in.
         /// </summary>
         public Chat Chat { get; }
@@ -106,6 +114,11 @@ namespace Mag_ACClient.Core
         /// Moves the character's items.
         /// </summary>
         public Inventory Inventory { get; }
+
+        /// <summary>
+        /// The container in the world that the character has open.
+        /// </summary>
+        public GroundContainer Container { get; }
 
         /// <summary>
         /// The character's combat mode and its attacks.
@@ -223,6 +236,8 @@ namespace Mag_ACClient.Core
             Session.Logger.LogInformation("Back at character selection, {Count} characters: {Characters}", characters.Characters.Count,
                 CharacterChoice.DescribePlaces(characters.Characters));
 
+            Container.LeaveWorld();
+
             // What the client knew of the world was about that world session.
             Objects.Reset(0);
             Character.Reset(0);
@@ -266,6 +281,7 @@ namespace Mag_ACClient.Core
             Character.Process(message);
             Chat.Process(message);
             Inventory.Process(message);
+            Container.Process(message);
             Combat.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
@@ -337,6 +353,7 @@ namespace Mag_ACClient.Core
         private void ForgetRequests()
         {
             Inventory.Reset();
+            Container.Reset();
             Combat.Reset();
             ItemUse.Reset();
             Trade.Reset();

@@ -27,13 +27,61 @@ namespace Mag_ACClient.Core.Tests
         private const EnchantmentTypeFlags Vitae = EnchantmentTypeFlags.Vitae;
         private const EnchantmentTypeFlags Beneficial = EnchantmentTypeFlags.Beneficial;
 
-        private readonly CharacterState character = new CharacterState();
+        private readonly ManualTimeProvider clock = new ManualTimeProvider();
+        private CharacterState character;
         private uint stamp = 1;
 
         [TestInitialize]
         public void EnterWorld()
         {
+            character = new CharacterState(clock);
             character.Reset(Player);
+        }
+
+        [TestMethod]
+        public void TheTimeLeft_RunsDownFromTheServersStart()
+        {
+            clock.Advance(100);
+            Describe();
+
+            Assert.AreEqual(1800, Left(100), 0.001);
+            clock.Advance(300);
+            Assert.AreEqual(1500, Left(100), 0.001);
+
+            // One that began a while ago, as the server has it in the description of a character that comes back.
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 100, 1, Multiplicative | Beneficial, start: -600));
+            Assert.AreEqual(1200, Left(100), 0.001);
+
+            // It stays until the server says it has ended, with nothing left.
+            clock.Advance(1205);
+            Assert.AreEqual(0, Left(100));
+
+            // One that worn items give doesn't end.
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 300, 1, Additive, duration: -1));
+            Assert.IsNull(character.GetTimeLeft(character.GetEnchantments().Single(one => one.SpellId == 300)));
+        }
+
+        [TestMethod]
+        public void OnlyTheStrongestOfAKind_IsInEffect()
+        {
+            Describe();
+            Assert.AreEqual(1, character.GetEnchantmentsInEffect().Length, "both are of one kind, and the cooldown doesn't count");
+
+            // Of two as strong the later counts, by when each began and not by where it is in the list.
+            Send(GameEventType.MagicPurgeEnchantments);
+            clock.Advance(10);
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 101, 1, Additive, category: 5));
+            clock.Advance(10);
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 102, 1, Additive, category: 5));
+            CollectionAssert.AreEqual(new ushort[] { 102 }, InEffect());
+
+            // A weaker one changes nothing, one of another kind joins it, and a stronger one takes its place.
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 103, 1, Additive, power: 50, category: 5));
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 104, 1, Additive, category: 6));
+            CollectionAssert.AreEquivalent(new ushort[] { 102, 104 }, InEffect());
+
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 105, 1, Multiplicative, power: 150, category: 5));
+            CollectionAssert.AreEquivalent(new ushort[] { 105, 104 }, InEffect());
         }
 
         [TestMethod]
@@ -201,6 +249,16 @@ namespace Mag_ACClient.Core.Tests
         private void Send(GameEventType type, Action<BinaryWriter> write = null)
         {
             character.Process(Event(TestMessages.CharacterEvent(Player, ++stamp, type, write)));
+        }
+
+        private double Left(ushort spellId)
+        {
+            return character.GetTimeLeft(character.GetEnchantments().Single(one => one.SpellId == spellId)).Value;
+        }
+
+        private ushort[] InEffect()
+        {
+            return character.GetEnchantmentsInEffect().Select(one => one.SpellId).ToArray();
         }
 
         private uint[] Ids()

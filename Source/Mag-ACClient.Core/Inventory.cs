@@ -69,7 +69,6 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Puts an item in a container: the character's main pack, by the character's ID, or a side pack.
-        /// It is how an item on the ground is picked up, and how one that is worn or wielded is taken off.
         /// retail: ACCWeenieObject::UIAttemptPutInContainer
         /// </summary>
         /// <param name="slot">Where in the container, counting from 0.</param>
@@ -79,11 +78,38 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Picks an item up into the character's main pack.
+        /// Takes an item that isn't in the character's packs into them, as the retail client does when its player double-clicks it: one on the
+        /// ground, or in the container that is open (<see cref="GroundContainer"/>).
+        /// It goes on a stack of its kind that has room for all of it, and otherwise in the main pack, or in a side pack when that is full.
+        /// retail: CPlayerSystem::PlaceInBackpack, ItemHolder::AttemptToPlaceInContainer
         /// </summary>
-        public Task<InventoryResult> PickUpAsync(uint itemId)
+        public async Task<EquipResult> PickUpAsync(uint itemId)
         {
-            return PutInContainerAsync(itemId, session.CharacterId);
+            // retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
+            if (combat.IsAttackInProgress)
+                return EquipResult.Declined("You cannot move or use an item while attacking");
+
+            if (!objects.TryGet(itemId, out var item))
+                return EquipResult.Declined("The client doesn't know of that object.");
+
+            var player = objects.Player;
+            if (player == null)
+                return EquipResult.Declined("The character isn't in the world yet.");
+
+            if (item.WielderId != player.Id && IsCarried(item, player.Id))
+                return EquipResult.Declined($"The {item.Name} is in the character's packs already.");
+
+            var problem = PackRules.WhyNotPlaced(item, player.Id);
+            if (problem != null)
+                return EquipResult.Declined(problem);
+
+            if (PackRules.FindStack(objects, player, item, trade.GetOwnItems()) is KnownObject stack)
+                return EquipResult.From(await RequestAsync(itemId, new GameActionStackableMerge(itemId, stack.Id, (int)Math.Max(1, item.StackSize))).ConfigureAwait(false));
+
+            if (PackRules.FindPack(objects, player, item) is KnownObject pack)
+                return EquipResult.From(await PutInContainerAsync(itemId, pack.Id).ConfigureAwait(false));
+
+            return EquipResult.Declined(item.IsContainer ? $"{player.Name} can carry no more containers!" : $"{player.Name} is completely full!");
         }
 
         /// <summary>
@@ -158,7 +184,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Takes off something the character wears or wields, into its main pack, as the retail client does when its player uses the item.
+        /// Takes off something the character wears or wields, into its packs, as the retail client does when its player uses the item.
         /// retail: CPlayerSystem::PlaceInBackpack
         /// </summary>
         public async Task<EquipResult> UnequipAsync(uint itemId)
@@ -168,7 +194,7 @@ namespace Mag_ACClient.Core
             if (!objects.TryGet(itemId, out var item) || item.WielderId != playerId)
                 return EquipResult.Declined("The character isn't wearing or wielding that.");
 
-            return EquipResult.From(await PutInContainerAsync(itemId, playerId).ConfigureAwait(false));
+            return await PickUpAsync(itemId).ConfigureAwait(false);
         }
 
         /// <summary>

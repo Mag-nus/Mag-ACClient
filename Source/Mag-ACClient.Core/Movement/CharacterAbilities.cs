@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
@@ -15,9 +14,6 @@ namespace Mag_ACClient.Core.Movement
     /// </summary>
     internal sealed class CharacterAbilities
     {
-        // The attribute and the burden of a character that hasn't been described yet.
-        private const int DefaultStrength = 10;
-
         private readonly CharacterState character;
         private readonly SkillTable skills;
 
@@ -86,7 +82,7 @@ namespace Mag_ACClient.Core.Movement
             version = current;
 
             var enchantments = character.GetEnchantments();
-            var capacity = EncumbranceSystem.EncumbranceCapacity(GetAttribute(PropertyAttribute.Strength, enchantments),
+            var capacity = EncumbranceSystem.EncumbranceCapacity(EnchantmentRules.GetAttribute(character, PropertyAttribute.Strength, enchantments),
                 character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
 
             load = EncumbranceSystem.GetBurden(capacity, character.GetInt(PropertyInt.EncumbranceVal) ?? 0);
@@ -95,17 +91,6 @@ namespace Mag_ACClient.Core.Movement
             var isExhausted = character.Stamina is VitalState stamina && stamina.Current == 0;
             runSkill = isExhausted ? 0 : GetSkill(Skill.Run, enchantments);
             jumpSkill = isExhausted ? 0 : GetSkill(Skill.Jump, enchantments);
-        }
-
-        /// <summary>
-        /// retail: CACQualities::InqAttribute
-        /// </summary>
-        private int GetAttribute(PropertyAttribute attribute, Enchantment[] enchantments)
-        {
-            var value = character.GetAttribute(attribute) is AttributeState state ? (int)(state.Initial + state.Ranks) : DefaultStrength;
-            var least = value < 10 ? 1 : 10;
-
-            return Math.Max(least, Enchant(value, enchantments, EnchantmentTypeFlags.Attribute, (uint)attribute));
         }
 
         /// <summary>
@@ -125,8 +110,8 @@ namespace Mag_ACClient.Core.Movement
 
                 if (formula.Z != 0)
                 {
-                    var first = formula.X != 0 ? GetAttribute((PropertyAttribute)formula.Attr1, enchantments) : 0;
-                    var second = formula.Y != 0 ? GetAttribute((PropertyAttribute)formula.Attr2, enchantments) : 0;
+                    var first = formula.X != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr1, enchantments) : 0;
+                    var second = formula.Y != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr2, enchantments) : 0;
 
                     value = (int)Math.Floor((double)(formula.W + formula.X * first + formula.Y * second) / formula.Z + 0.5);
                 }
@@ -135,7 +120,7 @@ namespace Mag_ACClient.Core.Movement
             value += (int)(state?.Initial ?? 0) + (state?.Ranks ?? 0);
             value += Math.Max(0, character.GetInt(PropertyInt.LumAugAllSkills) ?? 0);
 
-            value = Enchant(value, enchantments, EnchantmentTypeFlags.Skill, (uint)skill);
+            value = EnchantmentRules.Enchant(value, enchantments, EnchantmentTypeFlags.Skill, (uint)skill);
 
             if ((character.GetInt(PropertyInt.AugmentationJackOfAllTrades) ?? 0) > 0)
                 value += 5;
@@ -144,70 +129,6 @@ namespace Mag_ACClient.Core.Movement
                 value += 2 * Math.Max(0, character.GetInt(PropertyInt.LumAugSkilledSpec) ?? 0);
 
             return value;
-        }
-
-        /// <summary>
-        /// A value with the enchantments on it: vitae, then what scales it, then what adds to it.
-        /// retail: CEnchantmentRegistry::EnchantSkill, CEnchantmentRegistry::EnchantAttribute
-        /// </summary>
-        private static int Enchant(int value, Enchantment[] enchantments, EnchantmentTypeFlags kind, uint key)
-        {
-            var result = (float)value;
-
-            if (kind == EnchantmentTypeFlags.Skill)
-            {
-                foreach (var enchantment in enchantments)
-                {
-                    if ((enchantment.StatModType & EnchantmentTypeFlags.Vitae) != 0)
-                        result *= enchantment.StatModValue;
-                }
-            }
-
-            foreach (var enchantment in Strongest(enchantments, kind, key))
-            {
-                if ((enchantment.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
-                    result *= enchantment.StatModValue;
-                else
-                    result += enchantment.StatModValue;
-            }
-
-            return result <= 0.5f ? 0 : (int)Math.Floor(result + 0.5f);
-        }
-
-        /// <summary>
-        /// The enchantments that count for a value: of each spell category only the strongest, and of two as strong the later.
-        /// retail: CEnchantmentRegistry::CullEnchantmentsFromList, Enchantment::Duel
-        /// </summary>
-        private static List<Enchantment> Strongest(Enchantment[] enchantments, EnchantmentTypeFlags kind, uint key)
-        {
-            // What scales comes before what adds, as the character's state gives them.
-            var strongest = new List<Enchantment>();
-
-            foreach (var enchantment in enchantments)
-            {
-                var flags = enchantment.StatModType;
-
-                if ((flags & kind) == 0 || (flags & (EnchantmentTypeFlags.Vitae | EnchantmentTypeFlags.Cooldown)) != 0)
-                    continue;
-
-                if ((flags & EnchantmentTypeFlags.MultipleStat) == 0 && enchantment.StatModKey != key)
-                    continue;
-
-                var rival = strongest.FindIndex(other => other.SpellCategory == enchantment.SpellCategory);
-
-                if (rival >= 0)
-                {
-                    var other = strongest[rival];
-                    if (other.PowerLevel > enchantment.PowerLevel || other.PowerLevel == enchantment.PowerLevel && other.StartTime > enchantment.StartTime)
-                        continue;
-
-                    strongest.RemoveAt(rival);
-                }
-
-                strongest.Add(enchantment);
-            }
-
-            return strongest;
         }
     }
 }

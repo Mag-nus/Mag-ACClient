@@ -29,9 +29,10 @@ namespace Mag_ACClient.Core.Scripting
         public const string ChatEvent = "chat";
         public const string ConfirmationEvent = "confirmation";
         public const string DeathEvent = "death";
+        public const string KillEvent = "kill";
         public const string TradeEvent = "trade";
 
-        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, TradeEvent };
+        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, KillEvent, TradeEvent };
 
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
         private const int MaxPendingEvents = 1000;
@@ -193,6 +194,7 @@ namespace Mag_ACClient.Core.Scripting
             bool answers;
             bool hearsQuestions;
             bool hearsDeath;
+            bool hearsKill;
             bool hearsTrade;
 
             lock (sync)
@@ -204,6 +206,7 @@ namespace Mag_ACClient.Core.Scripting
                 answers = handlers.ContainsKey(ConfirmationEvent);
                 hearsQuestions = answers || Listens(ConfirmationEvent);
                 hearsDeath = Listens(DeathEvent);
+                hearsKill = Listens(KillEvent);
                 hearsTrade = Listens(TradeEvent);
             }
 
@@ -218,6 +221,12 @@ namespace Mag_ACClient.Core.Scripting
                 if (hearsDeath)
                     events.Writer.TryWrite(new PendingEvent(DeathEvent, ScriptValues.FromDeath(death), null, null, default));
 
+                return false;
+            }
+
+            if (hearsKill && message.TryReadEvent(out GameEventKillerNotification kill))
+            {
+                events.Writer.TryWrite(new PendingEvent(KillEvent, ScriptValues.FromKill(kill, client), null, null, default));
                 return false;
             }
 

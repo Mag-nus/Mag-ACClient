@@ -17,7 +17,7 @@ namespace Mag_ACClient.Core
     /// They start as the description the server sends on entering the world, and follow the server's updates from then on.<para />
     /// So do the spells it knows and the enchantments acting on it.<para />
     /// The values are the character's own, before enchantments.
-    /// The most health, stamina or mana it can have isn't here: that takes a formula from the dat files.
+    /// The most health, stamina or mana it can have takes a formula from the dat files: <see cref="MaximumVitals"/>.
     /// </summary>
     public sealed class CharacterState
     {
@@ -26,6 +26,8 @@ namespace Mag_ACClient.Core
         private const CharacterOptions1 DefaultOptions1 = (CharacterOptions1)1355064650;
         private const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)9733888;
 
+        private readonly TimeProvider timeProvider;
+        private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
 
         private readonly Dictionary<PropertyInt, int> ints = new Dictionary<PropertyInt, int>();
@@ -58,8 +60,11 @@ namespace Mag_ACClient.Core
         private long version;
         private long staleUpdates;
 
-        internal CharacterState()
+        /// <param name="timeProvider">The clock the enchantments run by. By default, the system's.</param>
+        internal CharacterState(TimeProvider timeProvider = null)
         {
+            this.timeProvider = timeProvider ?? TimeProvider.System;
+            startTimestamp = this.timeProvider.GetTimestamp();
         }
 
         /// <summary>
@@ -227,7 +232,8 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Every enchantment acting on the character now: those that scale a value, those that add to one, cooldowns, and vitae if it has any.
+        /// Every enchantment on the character now: those that scale a value, those that add to one, cooldowns, and vitae if it has any.
+        /// Their times are on the client's own clock, which only <see cref="GetTimeLeft"/> knows how to read.
         /// </summary>
         public Enchantment[] GetEnchantments()
         {
@@ -243,6 +249,26 @@ namespace Mag_ACClient.Core
 
                 return all.ToArray();
             }
+        }
+
+        /// <summary>
+        /// The enchantments that do something to the character now: of several of one kind only the strongest works. Vitae and cooldowns aren't
+        /// among them.
+        /// retail: CEnchantmentRegistry::GetEnchantmentsInEffect
+        /// </summary>
+        public Enchantment[] GetEnchantmentsInEffect()
+        {
+            return EnchantmentRules.Strongest(GetEnchantments(), _ => true).ToArray();
+        }
+
+        /// <summary>
+        /// How many seconds one of the enchantments has left, or null for one that doesn't end by itself.
+        /// It stays on the character until the server says that it has ended: 10 to 16 s later, in the retail captures.
+        /// retail: CEnchantmentRegistry::OnCooldown, by Enchantment::_start_time and Enchantment::_duration
+        /// </summary>
+        public double? GetTimeLeft(in Enchantment enchantment)
+        {
+            return enchantment.Duration < 0 ? null : Math.Max(0, enchantment.StartTime + enchantment.Duration - Now);
         }
 
         /// <summary>
@@ -425,10 +451,16 @@ namespace Mag_ACClient.Core
 
                 if (described.Enchantments is EnchantmentRegistry registry)
                 {
-                    multiplicative.AddRange(registry.Multiplicative ?? []);
-                    additive.AddRange(registry.Additive ?? []);
-                    cooldowns.AddRange(registry.Cooldowns ?? []);
-                    vitae = registry.Vitae;
+                    foreach (var one in registry.Multiplicative ?? [])
+                        multiplicative.Add(OnOwnClock(one));
+
+                    foreach (var one in registry.Additive ?? [])
+                        additive.Add(OnOwnClock(one));
+
+                    foreach (var one in registry.Cooldowns ?? [])
+                        cooldowns.Add(OnOwnClock(one));
+
+                    vitae = registry.Vitae is Enchantment penalty ? OnOwnClock(penalty) : null;
                 }
             }
 
@@ -458,6 +490,8 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void UpdateEnchantment(Enchantment enchantment)
         {
+            enchantment = OnOwnClock(enchantment);
+
             var type = enchantment.StatModType;
             var isMultiplicative = (type & EnchantmentTypeFlags.Multiplicative) != 0;
             var isAdditive = (type & EnchantmentTypeFlags.Additive) != 0;
@@ -492,6 +526,18 @@ namespace Mag_ACClient.Core
                 Add(multiplicative, enchantment);
             else if (isAdditive)
                 Add(additive, enchantment);
+        }
+
+        private double Now => timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+
+        /// <summary>
+        /// The server gives an enchantment's times as seconds from now, so those before now are negative.
+        /// retail: Enchantment::UnPack
+        /// </summary>
+        private Enchantment OnOwnClock(in Enchantment enchantment)
+        {
+            var now = Now;
+            return enchantment with { StartTime = now + enchantment.StartTime, LastTimeDegraded = now + enchantment.LastTimeDegraded };
         }
 
         /// <summary>

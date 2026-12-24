@@ -71,7 +71,7 @@ In the 20-minute run, five characters averaged 2.9 MB after 200 s and 4.7 MB at 
 
 Not measured: many moving creatures, dungeons, and the whole client.
 
-**Not tried:** anything against a live server.
+**Against a live server** only this was tried, on 2026-12-24: `go_to` through a closed door and across the training academy, the walk the server asks for before a give, and turning.
 
 ## Retail client behavior: its own character
 

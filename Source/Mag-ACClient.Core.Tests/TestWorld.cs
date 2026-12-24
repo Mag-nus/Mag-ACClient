@@ -85,6 +85,19 @@ namespace Mag_ACClient.Core.Tests
         }
 
         /// <summary>
+        /// Describes the character again, with room in its main pack and for side packs, as a real server does from the start.
+        /// </summary>
+        /// <param name="place">Where it is: with the dat files, somewhere on the land, such as <see cref="OnTheLand"/>.</param>
+        public static async Task GiveRoomAsync(ScriptedServer server, GameClient client, byte items = 102, byte packs = 7, Vector3? place = null)
+        {
+            var character = Describe(Character, "First", place ?? Vector3.One, ObjectDescriptionFlag.Player | ObjectDescriptionFlag.Openable, instance: 100);
+            character = character with { Weenie = character.Weenie with { ItemsCapacity = items, ContainersCapacity = packs } };
+
+            await server.SendAsync(RecordingSender.Write(character), GameMessageGroup.SmartboxQueue);
+            await WorldScript.WaitForAsync(() => client.Objects.Player?.Weenie.ItemsCapacity == items, "the character's packs");
+        }
+
+        /// <summary>
         /// A creature or a player with a human's body, standing in the peaceful stance.
         /// </summary>
         public static GameMessageObjectCreate Describe(uint id, string name, Vector3 place, ObjectDescriptionFlag flags, ushort instance, uint cell = Here)
