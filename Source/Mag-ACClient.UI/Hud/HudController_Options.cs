@@ -521,10 +521,7 @@ namespace Mag_ACClient.UI
                 available, current, fileName =>
                 {
                     if (!Keyboard.LoadFromKeymapFile(Path.Combine(dir, fileName)))
-                    {
-                        ShowPopupNotice($"Could not load {fileName}.", modal: true, queue: DialogQueueKeymap);
                         return;
-                    }
                     Keyboard.KeymapFile = fileName;
                     Options.SavedPreferences.KeymapFile = fileName;
                     KeyboardBindingsSaved?.Invoke();
@@ -1043,7 +1040,8 @@ namespace Mag_ACClient.UI
             var height = 0;
             foreach (var row in listEl.Children)
                 height += row.AuthoredHeight;
-            SyncScroll(scroll, scrollEl, height, OptionScrollStep, listEl.AuthoredHeight);
+            // retail: UIElement_ListBox::InqScrollDelta steps by the average row, never more than the view
+            SyncScroll(scroll, scrollEl, height, Math.Min(height / listEl.Children.Count, listEl.AuthoredHeight), listEl.AuthoredHeight);
 
             var y = -scroll.Offset;
             foreach (var row in listEl.Children)
@@ -1055,9 +1053,6 @@ namespace Mag_ACClient.UI
             foreach (var sync in syncs)
                 sync();
         }
-
-        // the height of a row with one option
-        private const int OptionScrollStep = 20;
 
         // indices into the option lists' row templates
         private const int HeaderTemplate = 0;

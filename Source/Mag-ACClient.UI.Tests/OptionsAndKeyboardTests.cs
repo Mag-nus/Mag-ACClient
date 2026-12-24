@@ -201,9 +201,9 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(charApplied > 0);
         }
 
-        // A chat window's filters are one tall row of the list, which mustn't lengthen the scroll step.
+        // retail: UIElement_ListBox::InqScrollDelta steps a list by its average row.
         [TestMethod]
-        public void HudController_ChatOptions_WheelScrollsOneOptionRow()
+        public void HudController_ChatOptions_WheelScrollsByTheAverageRow()
         {
             if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
@@ -222,7 +222,7 @@ namespace Mag_ACClient.UI.Tests
             var list = hud.FindElement(0x1000050Du);
             Assert.IsTrue(hud.HandleScroll(list.Bounds.X + 10, list.Bounds.Y + 10, -1));
             Sync();
-            Assert.AreEqual(-20, list.Children[0].AuthoredY);
+            Assert.AreEqual(-(list.Children.Sum(row => row.AuthoredHeight) / list.Children.Count), list.Children[0].AuthoredY);
         }
 
         [TestMethod]

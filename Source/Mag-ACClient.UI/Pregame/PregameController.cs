@@ -1266,14 +1266,10 @@ namespace Mag_ACClient.UI
                         var (tw, th) = getTextureSize(creditsPictures[i]);
                         if (tw <= 0 || th <= 0)
                             (tw, th) = (picArea.Width, Math.Max(120, picArea.Width * 3 / 4));
-                        var drawW = Math.Min(tw, picArea.Width);
-                        var drawH = tw > 0 ? Math.Max(1, (int)MathF.Round(th * (drawW / (float)tw))) : th;
-                        if (y + drawH > picArea.Y)
-                        {
-                            var px = picArea.X + Math.Max(0, (picArea.Width - drawW) / 2);
-                            list.AddImage(creditsPictures[i], new UiRect(px, y, drawW, drawH), new Vector4(0f, 0f, 1f, 1f), UiColor.White, picArea);
-                        }
-                        y += drawH + 1;
+                        // retail: gmCreditsUI::CreateAndAddPicture puts each at the field's left edge, at its own size
+                        if (y + th > picArea.Y)
+                            list.AddImage(creditsPictures[i], new UiRect(picArea.X, y, tw, th), new Vector4(0f, 0f, 1f, 1f), UiColor.White, picArea);
+                        y += th + 1;
                     }
                 }
             }
@@ -1396,7 +1392,7 @@ namespace Mag_ACClient.UI
             if (idx >= 0 && idx < sortedCharacters.Count)
             {
                 var nowTicks = Environment.TickCount64;
-                var isDoubleClick = idx == lastClickedRowIndex && nowTicks - lastRowClickTicks <= 450;
+                var isDoubleClick = idx == lastClickedRowIndex && nowTicks - lastRowClickTicks <= InputSettings.DoubleClickSeconds * 1000.0;
                 lastClickedRowIndex = idx;
                 lastRowClickTicks = nowTicks;
                 SelectedRowIndex = idx;
