@@ -10,7 +10,7 @@ using Mag_ACClient.Assets;
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]
-    public class PlaytestRegressionTests
+    public class HudRegressionTests
     {
         private static (int Width, int Height) MockTexSize(uint id)
         {
@@ -1389,7 +1389,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void UiFidelityAuditRemediation_MatchesRetailLayoutAndStyling()
+        public void CreditsDialogsPanelsChatTitlesAndCharGen_MatchRetail()
         {
             if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
@@ -1472,7 +1472,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void Playtest3Fixes_ChatChannelOpacitySpellbookJournalHouseInventoryAndMapMode()
+        public void ChatSpellbookJournalHouseInventoryAndMapMode_MatchRetail()
         {
             if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");

@@ -66,7 +66,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 
 Both solutions have one platform, x64, as ACE's does. The libraries build as Any CPU, and the apps and test projects as x64. In a `.slnx` a project is Any CPU unless it says otherwise, whatever platforms the solution lists. So each x64 project needs a `<Platform Project="x64" />` line in every solution it is in; without it the project is built as Any CPU.
 
-`dotnet test Source/ACE.DatLoader.Tests`, `Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests`, `Source/Mag-ACClient-tui.Tests` and `Source/Mag-ACClient.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it. The movement tests also read `../resources/Dats/`.
+`dotnet test Source/ACE.DatLoader.Tests`, `Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests`, `Source/Mag-ACClient-tui.Tests` and `Source/Mag-ACClient.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it. The movement tests also read `../resources/Dats/`. Run `Mag-ACClient.Core.Tests` with `-c Release`: its movement replays are all computation and take a quarter of the time.
 
 To see the terminal client against a real server, set `MAG_ACCLIENT_LIVE_SERVER=<host:port>` and `MAG_ACCLIENT_LIVE_ACCOUNTS=<accounts file>` and run `LiveTests` in `Mag-ACClient-tui.Tests` with `--logger "console;verbosity=detailed"`. It uses the file's first account and prints the screen. Run it only when the user has said to connect.
 

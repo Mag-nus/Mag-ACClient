@@ -291,7 +291,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void RetailHud_Wave3Polish_EnvSizeHotbarMainPackIndiBookAuthorAndInscriptionColor()
+        public void VendorSizeHotbarMainPackLampBookAndInscription_MatchRetail()
         {
             if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");

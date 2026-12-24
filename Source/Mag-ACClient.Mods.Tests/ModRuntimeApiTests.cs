@@ -13,7 +13,7 @@ using Mag_ACClient.UI;
 namespace Mag_ACClient.Mods.Tests
 {
     [TestClass]
-    public sealed class ModPhase2ApiTests
+    public sealed class ModRuntimeApiTests
     {
         [TestCleanup]
         public void Cleanup()
