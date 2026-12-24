@@ -112,15 +112,6 @@ namespace Mag_ACClient.UI
             });
         }
 
-        public void FocusStackSplitEntry()
-        {
-            if (SelectedItemStackCount < 2)
-                return;
-
-            FocusTextField(HudTextField.StackSplit);
-            fieldEditor.SelectAll();
-        }
-
         public void FocusComponentKeepEntry(uint wcid, int currentDesired)
         {
             BlurTextInputs();

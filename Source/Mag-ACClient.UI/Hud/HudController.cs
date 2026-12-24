@@ -158,39 +158,6 @@ namespace Mag_ACClient.UI
         public const uint SmallFontId = 0x40000008u;
         public const uint LargeFontId = 0x4000000Cu;
 
-        private const uint ToolbarRootId = 0x10000602u;
-        private const uint TargetNameId = 0x1000019Fu;
-        private const uint TargetGlowId = 0x100001A0u;
-        private const uint TargetHealthId = 0x100001A1u;
-        private const uint TargetItemManaId = 0x100001A2u;
-        private const uint TargetStackEntryId = 0x100001A3u;
-        private const uint TargetStackSliderId = 0x100001A4u;
-        private const uint TabSocialId = 0x10000197u;
-        private const uint TabMagicId = 0x10000198u;
-        private const uint TabCharId = 0x10000199u;
-        private const uint TabJournalId = 0x1000055Au;
-        private const uint TabMapId = 0x1000019Au;
-        private const uint TabOptionsId = 0x1000019Bu;
-        private const uint TabInventoryId = 0x100001B1u;
-        private const uint ToolbarInvDragOverlayId = 0x1000046Cu;
-        private const uint ToolbarInvDragAcceptState = 0x10000046u;
-        private const uint ToolbarSelFieldId = 0x1000019Eu;
-        private const uint ToolbarSelFieldHealthState = 0x1000000Bu;
-        private const uint ToolbarSelFieldStackState = 0x1000000Cu;
-        private const uint ToolbarUseBtnId = 0x1000019Du;
-        private const uint ToolbarExamineBtnId = 0x100001A5u;
-        private const uint ToolbarStancePeaceId = 0x10000192u;
-        private const uint ToolbarStanceMeleeId = 0x10000193u;
-        private const uint ToolbarStanceMissileId = 0x10000194u;
-        private const uint ToolbarStanceMagicId = 0x10000195u;
-        private static readonly uint[] ToolbarShortcutSlotIds =
-        {
-            0x100001A7u, 0x100001A8u, 0x100001A9u, 0x100001AAu, 0x100001ABu,
-            0x100001ACu, 0x100001ADu, 0x100001AEu, 0x100001AFu,
-            0x100006B7u, 0x100006B8u, 0x100006B9u, 0x100006BAu, 0x100006BBu,
-            0x100006BCu, 0x100006BDu, 0x100006BEu, 0x100006BFu
-        };
-
         // Retail Combat Bar (<COMB> 0x100006B5 -> CombatWindow 0x1000005C & SpellcastingPanel 0x10000061).
         private const uint CombPanelRootId = 0x100006B5u;
         private const uint CombatWindowPageId = 0x1000005Cu;
@@ -687,7 +654,6 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<uint, List<HudItemEntry>> sidePackContents = new Dictionary<uint, List<HudItemEntry>>();
         private readonly Dictionary<EquipMask, HudItemEntry> equippedItems = new Dictionary<EquipMask, HudItemEntry>();
         private readonly List<HudItemEntry> equippedItemList = new List<HudItemEntry>();
-        private readonly HudShortcutEntry[] toolbarShortcuts = new HudShortcutEntry[18];
         private readonly List<SpellbookEntry> spellbookEntries = new List<SpellbookEntry>();
         private readonly Dictionary<uint, SpellbookEntry> spellbookById = new Dictionary<uint, SpellbookEntry>();
         private readonly List<SpellComponentEntry> spellComponents = new List<SpellComponentEntry>();
@@ -734,21 +700,10 @@ namespace Mag_ACClient.UI
         private bool statRaiseIsTen;
         private double awaitingStatRaiseElapsed;
 
-        private UiElement toolbarPanel;
-        private UiElement toolbarSelFieldEl;
-        private (bool HasTarget, uint ObjectId, bool IsStack) toolbarSelFieldShown;
-        private UiElement toolbarUseBtn;
-        private UiElement toolbarInvDragOverlayEl;
-        private UiElement targetNameEl;
-        private UiElement targetHealthEl;
-        private UiElement targetItemManaEl;
-        private UiElement targetStackEntryEl;
-        private UiElement targetStackSliderEl;
         private UiElement stancePeaceEl;
         private UiElement stanceMeleeEl;
         private UiElement stanceMissileEl;
         private UiElement stanceMagicEl;
-        private readonly UiElement[] toolbarShortcutEls = new UiElement[18];
 
         private UiElement combPanel;
         private UiElement combatWindowPage;
@@ -794,7 +749,6 @@ namespace Mag_ACClient.UI
         private UiElement spellbookScrollEl;
         private UiElement spellbookDeleteBtn;
         private UiElement chatScrollEl;
-        private readonly Dictionary<HudPanelTab, UiElement> toolbarTabButtons = new Dictionary<HudPanelTab, UiElement>();
         private readonly List<(UiElement Button, SpellBookFilterOptions Bit)> spellbookFilterButtons = new List<(UiElement, SpellBookFilterOptions)>();
         private UiElement spellComponentListEl;
         private UiElement spellComponentScrollEl;
@@ -1131,7 +1085,6 @@ namespace Mag_ACClient.UI
         private double hudElapsedSeconds;
         private double lastItemClickTime = -10.0;
         private uint lastItemClickObjectId;
-        private bool draggingStackSlider;
         private int sliderGrabOffset;
         private float sliderStartFraction = -1f;
         private PendingItemDrag? pendingItemDrag;
@@ -1219,8 +1172,6 @@ namespace Mag_ACClient.UI
         public Action LayoutChanged { get; set; }
         public string CharacterName { get; set; } = "Character";
         public int BurdenPercent { get; set; }
-        public string TargetName { get; set; }
-        public float TargetHealthFraction { get; set; } = 1f;
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
         public HudPanelTab ActiveTab { get; private set; } = HudPanelTab.Inventory;
         public bool ShowPanelsDock { get; set; }
@@ -1232,7 +1183,6 @@ namespace Mag_ACClient.UI
         public float CurrentFps { get; private set; }
         private double fpsAccumSeconds;
         private int fpsAccumFrames;
-        public TargetIndicatorState TargetIndicator { get; set; }
         public AppraisalData CurrentExamine { get; set; }
         public ItemIconSpec CurrentExamineIcon { get; set; }
         public VendorState Vendor { get; } = new VendorState();
@@ -1316,24 +1266,16 @@ namespace Mag_ACClient.UI
         public Action<string> TalkFocusSquelchToggled { get; set; }
         public HudChatTalkFocus ActiveTalkFocus { get; private set; } = HudChatTalkFocus.Say;
         public bool IsPlayerOlthoi { get; set; }
-        public Action ExamineTargetRequested { get; set; }
-        public Action UseSelectedRequested { get; set; }
         public Action PingRequested { get; set; }
-        public bool SelectedTargetUseable { get; set; } = true;
-        public bool TargetHasHealthBar { get; set; }
         public int? MissileAmmoCount { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<HudItemEntry> ItemRightClicked { get; set; }
         public Action<HudItemEntry> ItemActivated { get; set; }
         public Action<uint> GroundContainerClosed { get; set; }
         public Action<uint> GroundContainerSubPackSelected { get; set; }
-        /// <summary>A quick slot was chosen: its item is used, or only selected.</summary>
-        public Action<int, bool> ShortcutActivated { get; set; }
-        public Action<int> ShortcutRemoved { get; set; }
         public Action<HudItemDragPayload, uint, int> ItemDroppedOnContainer { get; set; }
         public Action<HudItemDragPayload, HudItemEntry> ItemDroppedOnItem { get; set; }
         public Action<HudItemDragPayload, EquipMask> ItemDroppedOnPaperdoll { get; set; }
-        public Action<HudItemDragPayload, int> ItemDroppedOnShortcut { get; set; }
         public Action<HudItemDragPayload, int, int> ItemDroppedOnWorld { get; set; }
         public Action<uint> UseTargetSelected { get; set; }
         public Action<uint> ActionTargetUseSelected { get; set; }
@@ -1419,7 +1361,6 @@ namespace Mag_ACClient.UI
         public IReadOnlyList<HudItemEntry> InventoryItems => inventoryItems;
         public IReadOnlyList<HudItemEntry> SidePacks => sidePacks;
         public IReadOnlyDictionary<EquipMask, HudItemEntry> EquippedItems => equippedItems;
-        public IReadOnlyList<HudShortcutEntry> ToolbarShortcuts => toolbarShortcuts;
         public HudGroundContainerState GroundContainer { get; } = new HudGroundContainerState();
         public bool ShowPaperdollBodySlots { get; set; }
         public bool IsPaperdollViewportActive => ShowPanelsDock && ActiveTab == HudPanelTab.Inventory && !ShowPaperdollBodySlots && paperdollViewportEl != null && paperdollViewportEl.Visible;
@@ -1429,9 +1370,6 @@ namespace Mag_ACClient.UI
         public float ExamineCurrentHeading { get; set; } = PaperdollHeadingDegrees;
 
         public int AetheriaSlotsMask { get; set; }
-        public float? TargetItemManaFraction { get; set; }
-        public int SelectedItemStackCount { get; private set; }
-        public int SelectedStackSplitAmount { get; set; } = 1;
         public HudUseTargetState? UseTarget => useTargetState;
         public bool IsUseTargetMode => useTargetState.HasValue;
         public bool StayInChatMode { get; set; }

@@ -1,0 +1,194 @@
+using System;
+using System.Collections.Generic;
+
+using ACE.Entity.Enum;
+
+namespace Mag_ACClient.UI
+{
+    public sealed partial class HudController
+    {
+        private const uint ToolbarRootId = 0x10000602u;
+        private const uint TargetNameId = 0x1000019Fu;
+        private const uint TargetGlowId = 0x100001A0u;
+        private const uint TargetHealthId = 0x100001A1u;
+        private const uint TargetItemManaId = 0x100001A2u;
+        private const uint TargetStackEntryId = 0x100001A3u;
+        private const uint TargetStackSliderId = 0x100001A4u;
+        private const uint TabSocialId = 0x10000197u;
+        private const uint TabMagicId = 0x10000198u;
+        private const uint TabCharId = 0x10000199u;
+        private const uint TabJournalId = 0x1000055Au;
+        private const uint TabMapId = 0x1000019Au;
+        private const uint TabOptionsId = 0x1000019Bu;
+        private const uint TabInventoryId = 0x100001B1u;
+        private const uint ToolbarInvDragOverlayId = 0x1000046Cu;
+        private const uint ToolbarInvDragAcceptState = 0x10000046u;
+        private const uint ToolbarSelFieldId = 0x1000019Eu;
+        private const uint ToolbarSelFieldHealthState = 0x1000000Bu;
+        private const uint ToolbarSelFieldStackState = 0x1000000Cu;
+        private const uint ToolbarUseBtnId = 0x1000019Du;
+        private const uint ToolbarExamineBtnId = 0x100001A5u;
+        private const uint ToolbarStancePeaceId = 0x10000192u;
+        private const uint ToolbarStanceMeleeId = 0x10000193u;
+        private const uint ToolbarStanceMissileId = 0x10000194u;
+        private const uint ToolbarStanceMagicId = 0x10000195u;
+
+        private static readonly uint[] ToolbarShortcutSlotIds =
+        {
+            0x100001A7u, 0x100001A8u, 0x100001A9u, 0x100001AAu, 0x100001ABu,
+            0x100001ACu, 0x100001ADu, 0x100001AEu, 0x100001AFu,
+            0x100006B7u, 0x100006B8u, 0x100006B9u, 0x100006BAu, 0x100006BBu,
+            0x100006BCu, 0x100006BDu, 0x100006BEu, 0x100006BFu
+        };
+
+        private readonly HudShortcutEntry[] toolbarShortcuts = new HudShortcutEntry[18];
+
+        private UiElement toolbarPanel;
+        private UiElement toolbarSelFieldEl;
+        private (bool HasTarget, uint ObjectId, bool IsStack) toolbarSelFieldShown;
+        private UiElement toolbarUseBtn;
+        private UiElement toolbarInvDragOverlayEl;
+        private UiElement targetNameEl;
+        private UiElement targetHealthEl;
+        private UiElement targetItemManaEl;
+        private UiElement targetStackEntryEl;
+        private UiElement targetStackSliderEl;
+
+        private readonly UiElement[] toolbarShortcutEls = new UiElement[18];
+
+        private readonly Dictionary<HudPanelTab, UiElement> toolbarTabButtons = new Dictionary<HudPanelTab, UiElement>();
+
+        private bool draggingStackSlider;
+
+        public string TargetName { get; set; }
+        public float TargetHealthFraction { get; set; } = 1f;
+
+        public TargetIndicatorState TargetIndicator { get; set; }
+
+        public Action ExamineTargetRequested { get; set; }
+        public Action UseSelectedRequested { get; set; }
+
+        public bool SelectedTargetUseable { get; set; } = true;
+        public bool TargetHasHealthBar { get; set; }
+
+        /// <summary>A quick slot was chosen: its item is used, or only selected.</summary>
+        public Action<int, bool> ShortcutActivated { get; set; }
+
+        public Action<int> ShortcutRemoved { get; set; }
+
+        public Action<HudItemDragPayload, int> ItemDroppedOnShortcut { get; set; }
+
+        public IReadOnlyList<HudShortcutEntry> ToolbarShortcuts => toolbarShortcuts;
+
+        public float? TargetItemManaFraction { get; set; }
+        public int SelectedItemStackCount { get; private set; }
+        public int SelectedStackSplitAmount { get; set; } = 1;
+
+        public void SetToolbarShortcuts(IEnumerable<HudShortcutEntry> shortcuts)
+        {
+            Array.Clear(toolbarShortcuts);
+            if (shortcuts == null)
+                return;
+
+            foreach (var entry in shortcuts)
+                if (entry != null && entry.SlotIndex >= 0 && entry.SlotIndex < toolbarShortcuts.Length)
+                    toolbarShortcuts[entry.SlotIndex] = entry;
+        }
+
+        public void ActivateShortcut(int slotIndex, bool use = true)
+        {
+            if (slotIndex < 0 || slotIndex >= toolbarShortcuts.Length)
+                return;
+            if (toolbarShortcuts[slotIndex] != null)
+                ShortcutActivated?.Invoke(slotIndex, use);
+            else
+                // retail: gmToolbarUI::UseShortcut ends the target mode on an empty slot too
+                CancelUseTargetMode();
+        }
+
+        public void SetSelectedItemDetails(uint objectId, int stackCount, float? manaFraction = null, bool updateManaFraction = true)
+        {
+            var changedItem = selectedItemObjectId != objectId;
+            var clampedCount = Math.Max(0, stackCount);
+            var changedStack = SelectedItemStackCount != clampedCount;
+            selectedItemObjectId = objectId;
+            SelectedItemStackCount = clampedCount;
+            if (updateManaFraction || changedItem)
+                TargetItemManaFraction = manaFraction;
+            if (SelectedItemStackCount < 2)
+            {
+                SelectedStackSplitAmount = 1;
+                StackSplitFocused = false;
+            }
+            else if (changedItem || changedStack || SelectedStackSplitAmount < 1 || SelectedStackSplitAmount > SelectedItemStackCount)
+            {
+                SelectedStackSplitAmount = SelectedItemStackCount;
+                if (changedItem)
+                    StackSplitFocused = false;
+            }
+        }
+
+        private int FindShortcutNumeralForItem(uint objectId)
+        {
+            if (objectId == 0)
+                return 0;
+            for (var i = 0; i < toolbarShortcuts.Length; i++)
+                if (toolbarShortcuts[i] != null && toolbarShortcuts[i].ObjectId == objectId)
+                    return i + 1;
+            return 0;
+        }
+
+        private void SyncToolbarShortcuts()
+        {
+            var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
+            var dragHoverEl = activeItemDrag.HasValue && TryFindItemSlotAt(lastMouseX, lastMouseY, out var hoverHit) ? hoverHit.SlotElement : null;
+
+            for (var i = 0; i < toolbarShortcutEls.Length; i++)
+            {
+                var host = toolbarShortcutEls[i];
+                if (host == null || host.Children.Count == 0)
+                    continue;
+
+                var slot = host.Children[0];
+                var entry = toolbarShortcuts[i];
+                if (entry != null)
+                {
+                    var dragAccept = ReferenceEquals(slot, dragHoverEl) ? UiElement.DragAcceptStateAccept : 0u;
+                    UiElement.SetItemSlotContent(
+                        slot,
+                        ResolveIcon(entry.Icon),
+                        ghosted: activeItemDrag.HasValue && activeItemDrag.Value.Source == HudItemDragSource.ToolbarShortcut && activeItemDrag.Value.SourceSlotIndex == i && entry.ObjectId == draggedId,
+                        shortcutNumeral: i + 1,
+                        dragAcceptState: dragAccept,
+                        tooltip: entry.StackCount > 1 ? $"{entry.StackCount} {entry.Name}" : entry.Name,
+                        cooldownPhase: CooldownPhaseOf(entry.ObjectId),
+                        useAltNumeral: CurrentCombatMode == CombatMode.Magic);
+                }
+                else
+                {
+                    UiElement.ResetItemSlotEmpty(slot);
+                    if (ReferenceEquals(slot, dragHoverEl))
+                        ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                }
+            }
+        }
+
+        private void UpdateStackSplitFromSlider()
+        {
+            if (targetStackSliderEl == null || SelectedItemStackCount < 2 || targetStackSliderEl.Bounds.Width <= 0)
+                return;
+
+            var frac = GetSliderFraction(targetStackSliderEl);
+            SelectedStackSplitAmount = Math.Min(1 + (int)(frac * SelectedItemStackCount), SelectedItemStackCount);
+        }
+
+        public void FocusStackSplitEntry()
+        {
+            if (SelectedItemStackCount < 2)
+                return;
+
+            FocusTextField(HudTextField.StackSplit);
+            fieldEditor.SelectAll();
+        }
+    }
+}

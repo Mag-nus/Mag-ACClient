@@ -94,50 +94,6 @@ namespace Mag_ACClient.UI
                 GroundContainerClosed?.Invoke(closedId);
         }
 
-        public void SetToolbarShortcuts(IEnumerable<HudShortcutEntry> shortcuts)
-        {
-            Array.Clear(toolbarShortcuts);
-            if (shortcuts == null)
-                return;
-
-            foreach (var entry in shortcuts)
-                if (entry != null && entry.SlotIndex >= 0 && entry.SlotIndex < toolbarShortcuts.Length)
-                    toolbarShortcuts[entry.SlotIndex] = entry;
-        }
-
-        public void ActivateShortcut(int slotIndex, bool use = true)
-        {
-            if (slotIndex < 0 || slotIndex >= toolbarShortcuts.Length)
-                return;
-            if (toolbarShortcuts[slotIndex] != null)
-                ShortcutActivated?.Invoke(slotIndex, use);
-            else
-                // retail: gmToolbarUI::UseShortcut ends the target mode on an empty slot too
-                CancelUseTargetMode();
-        }
-
-        public void SetSelectedItemDetails(uint objectId, int stackCount, float? manaFraction = null, bool updateManaFraction = true)
-        {
-            var changedItem = selectedItemObjectId != objectId;
-            var clampedCount = Math.Max(0, stackCount);
-            var changedStack = SelectedItemStackCount != clampedCount;
-            selectedItemObjectId = objectId;
-            SelectedItemStackCount = clampedCount;
-            if (updateManaFraction || changedItem)
-                TargetItemManaFraction = manaFraction;
-            if (SelectedItemStackCount < 2)
-            {
-                SelectedStackSplitAmount = 1;
-                StackSplitFocused = false;
-            }
-            else if (changedItem || changedStack || SelectedStackSplitAmount < 1 || SelectedStackSplitAmount > SelectedItemStackCount)
-            {
-                SelectedStackSplitAmount = SelectedItemStackCount;
-                if (changedItem)
-                    StackSplitFocused = false;
-            }
-        }
-
         public void BeginWorldItemDrag(HudItemEntry item, int splitAmount = 0)
         {
             if (item == null)
@@ -725,51 +681,6 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private int FindShortcutNumeralForItem(uint objectId)
-        {
-            if (objectId == 0)
-                return 0;
-            for (var i = 0; i < toolbarShortcuts.Length; i++)
-                if (toolbarShortcuts[i] != null && toolbarShortcuts[i].ObjectId == objectId)
-                    return i + 1;
-            return 0;
-        }
-
-        private void SyncToolbarShortcuts()
-        {
-            var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
-            var dragHoverEl = activeItemDrag.HasValue && TryFindItemSlotAt(lastMouseX, lastMouseY, out var hoverHit) ? hoverHit.SlotElement : null;
-
-            for (var i = 0; i < toolbarShortcutEls.Length; i++)
-            {
-                var host = toolbarShortcutEls[i];
-                if (host == null || host.Children.Count == 0)
-                    continue;
-
-                var slot = host.Children[0];
-                var entry = toolbarShortcuts[i];
-                if (entry != null)
-                {
-                    var dragAccept = ReferenceEquals(slot, dragHoverEl) ? UiElement.DragAcceptStateAccept : 0u;
-                    UiElement.SetItemSlotContent(
-                        slot,
-                        ResolveIcon(entry.Icon),
-                        ghosted: activeItemDrag.HasValue && activeItemDrag.Value.Source == HudItemDragSource.ToolbarShortcut && activeItemDrag.Value.SourceSlotIndex == i && entry.ObjectId == draggedId,
-                        shortcutNumeral: i + 1,
-                        dragAcceptState: dragAccept,
-                        tooltip: entry.StackCount > 1 ? $"{entry.StackCount} {entry.Name}" : entry.Name,
-                        cooldownPhase: CooldownPhaseOf(entry.ObjectId),
-                        useAltNumeral: CurrentCombatMode == CombatMode.Magic);
-                }
-                else
-                {
-                    UiElement.ResetItemSlotEmpty(slot);
-                    if (ReferenceEquals(slot, dragHoverEl))
-                        ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
-                }
-            }
-        }
-
         private const int MainPackCapacity = 102;
 
         // A container over an item list is refused.
@@ -817,15 +728,6 @@ namespace Mag_ACClient.UI
                 if ((item.EquipSlot & slotMask) != 0)
                     return item;
             return null;
-        }
-
-        private void UpdateStackSplitFromSlider()
-        {
-            if (targetStackSliderEl == null || SelectedItemStackCount < 2 || targetStackSliderEl.Bounds.Width <= 0)
-                return;
-
-            var frac = GetSliderFraction(targetStackSliderEl);
-            SelectedStackSplitAmount = Math.Min(1 + (int)(frac * SelectedItemStackCount), SelectedItemStackCount);
         }
 
         private void SelectHudItem(HudItemEntry selected)
