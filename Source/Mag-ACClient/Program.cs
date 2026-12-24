@@ -8,6 +8,7 @@ using System.Text.Json;
 
 using Serilog;
 using Serilog.Extensions.Logging;
+using Serilog.Sinks.SystemConsole.Themes;
 
 using ACE.Common.Logging;
 using ACE.DatLoader;
@@ -608,7 +609,8 @@ namespace Mag_ACClient
             const string template = "{Timestamp:yyyy-MM-dd HH:mm:ss,fff} {Level:u3} [{SourceContext}] {Message:lj}{NewLine}{Exception}";
             var logger = new LoggerConfiguration()
                 .MinimumLevel.Information()
-                .WriteTo.Console(outputTemplate: template)
+                // the console colours of ACE.Server's serilog.json
+                .WriteTo.Console(outputTemplate: template, theme: AnsiConsoleTheme.Sixteen)
                 // Shared and unbuffered: sessions share the folder, and the last lines must survive a crash.
                 .WriteTo.File(ClientPaths.LogPath, outputTemplate: template, shared: true, fileSizeLimitBytes: 10_000_000, rollOnFileSizeLimit: true, retainedFileCountLimit: 3)
                 .CreateLogger();

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Serilog;
 using Serilog.Debugging;
 using Serilog.Extensions.Logging;
+using Serilog.Sinks.SystemConsole.Themes;
 
 using ACE.Common.Logging;
 
@@ -74,7 +75,7 @@ namespace Mag_ACClient.Cli
 
             if (stopper.Logger == null)
             {
-                var console = new LoggerConfiguration().MinimumLevel.Information().WriteTo.Console(outputTemplate: FallbackTemplate);
+                var console = new LoggerConfiguration().MinimumLevel.Information().WriteTo.Console(outputTemplate: FallbackTemplate, theme: AnsiConsoleTheme.Sixteen);
                 stopper.Logger = Apply(console, level).CreateLogger();
             }
 
