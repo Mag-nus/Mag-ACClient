@@ -373,6 +373,10 @@ namespace Mag_ACClient.UI
             ShortcutNumeralAltTextures = null;
             ShortcutNumeralEmptyTextures = null;
             PanelTabPairs = null;
+            InputAction = 0;
+            ScrollbarId = 0;
+            RowTemplates = null;
+            BoardPieceTextures = null;
 
             ApplyVisual(baseVisual);
 
@@ -631,6 +635,19 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0xAu, out var pMenuRowLayout))
                 target.MenuRowTemplateLayoutId = pMenuRowLayout.ValueDataFile;
 
+            // 0x12 is the input action a button sends, 0x72 the scrollbar of a list or text, 0x64 a list's row templates (0x63 layout, 0x62 element).
+            if (state.Properties.TryGetValue(0x12u, out var pAction))
+                target.InputAction = pAction.ValueEnum;
+            if (state.Properties.TryGetValue(0x72u, out var pScrollbar))
+                target.ScrollbarId = pScrollbar.ValueEnum;
+            if (state.Properties.TryGetValue(0x64u, out var pTemplates) && pTemplates.ValueArray != null)
+                target.RowTemplates = pTemplates.ValueArray
+                    .Where(t => t.ValueStruct != null && t.ValueStruct.ContainsKey(0x63u) && t.ValueStruct.ContainsKey(0x62u))
+                    .Select(t => (t.ValueStruct[0x63u].ValueDataFile, t.ValueStruct[0x62u].ValueEnum))
+                    .ToArray();
+            if (state.Properties.TryGetValue(0x10000021u, out var pPieces))
+                target.BoardPieceTextures = ExtractDataFileArray(pPieces);
+
             // Retail UIElement_Scrollbar (Type 11) properties: 0x77 dec button, 0x78 inc button, 0x79 hideDisabled, 0x7B horizontal, 0x7C moveToTouched, 0x82 proportional, 0x89 minThumbSize.
             if (state.Properties.TryGetValue(0x77u, out var pScrollDec))
                 target.ScrollbarDecButtonId = pScrollDec.ValueEnum != 0 ? pScrollDec.ValueEnum : (uint)pScrollDec.ValueInt;
@@ -835,6 +852,14 @@ namespace Mag_ACClient.UI
                 ShortcutNumeralEmptyTextures = sv.ShortcutNumeralEmptyTextures;
             if (sv.PanelTabPairs != null)
                 PanelTabPairs = sv.PanelTabPairs;
+            if (sv.InputAction.HasValue)
+                InputAction = sv.InputAction.Value;
+            if (sv.ScrollbarId.HasValue)
+                ScrollbarId = sv.ScrollbarId.Value;
+            if (sv.RowTemplates != null)
+                RowTemplates = sv.RowTemplates;
+            if (sv.BoardPieceTextures != null)
+                BoardPieceTextures = sv.BoardPieceTextures;
         }
 
         // Retail StringInfo::InqString order: PSUtils::TrimExcessSpaces (strip leading whitespace + collapse space/tab runs unless {{keepspaces}}) before StringTableMetaLanguage::UnescapeString (\n/\r/\t/\q).

@@ -554,8 +554,6 @@ namespace Mag_ACClient.UI
             if (vitaeTextEl != null)
                 vitaeTextEl.Text = VitaePanelText;
 
-            SyncEffectsInfoText(buffsInfoEl, beneficialEnchantments, selectedBuffSpellId);
-            SyncEffectsInfoText(debuffsInfoEl, harmfulEnchantments, selectedDebuffSpellId);
 
             foreach (var (tabKey, tabBtn) in toolbarTabButtons)
                 SyncButtonSelected(tabBtn, ShowPanelsDock && ActiveTab == tabKey);
@@ -564,6 +562,7 @@ namespace Mag_ACClient.UI
                 SyncButtonSelected(btn, (SpellbookFilterMask & bit) != 0);
 
             SyncSpellPanel();
+            SyncEffectsPanel();
             SyncCharacterPanels();
             SyncSocialPanels();
             SyncRadarOverlay();
@@ -858,7 +857,6 @@ namespace Mag_ACClient.UI
         private List<SpellbookEntry> spellbookRows = new List<SpellbookEntry>();
         private readonly List<(int Category, SpellComponentEntry Component)> componentRows = new List<(int, SpellComponentEntry)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiElement, UiRect, uint, int)>();
-        private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
 
         private UiElement spellcastingPage;
 

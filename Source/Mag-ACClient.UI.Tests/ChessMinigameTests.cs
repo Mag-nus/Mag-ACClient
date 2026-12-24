@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
@@ -23,8 +24,8 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0, chess.Team);
             Assert.AreEqual(HudChessPieceKind.King, chess.GetPiece(4, 0).Kind);
             Assert.AreEqual(HudChessPieceKind.Pawn, chess.GetPiece(4, 1).Kind);
-            Assert.AreEqual(HudChessState.IconWhiteKing, HudChessState.GetPieceIconId(chess.GetPiece(4, 0)));
-            Assert.AreEqual(HudChessState.IconBlackKing, HudChessState.GetPieceIconId(chess.GetPiece(4, 7)));
+            Assert.AreEqual(5, HudChessState.GetPieceImageIndex(chess.GetPiece(4, 0)));
+            Assert.AreEqual(11, HudChessState.GetPieceImageIndex(chess.GetPiece(4, 7)));
 
             // White screen orientation: (col=4, row=7) -> board (4, 0) White King at bottom.
             Assert.AreEqual((4, 0), chess.ScreenToBoard(4, 7));
@@ -190,7 +191,7 @@ namespace Mag_ACClient.UI.Tests
             // Board draws all 32 starting piece icons.
             var pieceQuads = 0;
             for (var i = 0; i < drawList.Quads.Count; i++)
-                if (drawList.Quads[i].TextureId >= HudChessState.IconWhitePawn && drawList.Quads[i].TextureId <= HudChessState.IconBlackKing)
+                if (grid.BoardPieceTextures.Contains(drawList.Quads[i].TextureId))
                     pieceQuads++;
             Assert.AreEqual(32, pieceQuads, "Expected 32 retail chess piece icons drawn on initial board.");
 

@@ -589,6 +589,8 @@ namespace Mag_ACClient.UI
                     cur.Visible = true;
                 chessBoardGridEl.ClipChildren = true;
                 chessBoardGridEl.CustomDraw = DrawChessBoardGrid;
+                if (chessBoardGridEl.RowTemplates is { Length: > 0 } squares)
+                    chessSelectedSquareImage = UiElement.FromLayoutElement(squares[0].LayoutId, squares[0].ElementId)?.FindById(ChessSquareSelectedId)?.ImageTextureId ?? 0;
                 chessBoardGridEl.Clicked = el => HandleChessBoardClick(el, lastMouseX, lastMouseY);
             }
 
@@ -667,8 +669,9 @@ namespace Mag_ACClient.UI
                 ChessMoveRequested?.Invoke(fx, fy, tx, ty);
         }
 
-        // the square template's selection child, 0x10000179 in layout 0x2100001E
-        private const uint ChessSelectedSquareImage = 0x06004D09u;
+        // the square template's selection child
+        private const uint ChessSquareSelectedId = 0x10000179u;
+        private uint chessSelectedSquareImage;
 
         private void DrawChessBoardGrid(UiElement el, UiDrawList list, UiRect clip)
         {
@@ -692,13 +695,13 @@ namespace Mag_ACClient.UI
                     var piece = Chess.GetPiece(bx, by);
                     if (piece.Kind != HudChessPieceKind.None)
                     {
-                        var iconId = HudChessState.GetPieceIconId(piece);
-                        if (iconId != 0)
-                            list.AddImage(iconId, cellRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                        var index = HudChessState.GetPieceImageIndex(piece);
+                        if (index >= 0 && index < el.BoardPieceTextures?.Length)
+                            list.AddImage(el.BoardPieceTextures[index], cellRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                     }
 
-                    if (Chess.SelectedSquare is var (sx, sy) && sx == bx && sy == by)
-                        list.AddImage(ChessSelectedSquareImage, cellRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    if (chessSelectedSquareImage != 0 && Chess.SelectedSquare is var (sx, sy) && sx == bx && sy == by)
+                        list.AddImage(chessSelectedSquareImage, cellRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 }
         }
 

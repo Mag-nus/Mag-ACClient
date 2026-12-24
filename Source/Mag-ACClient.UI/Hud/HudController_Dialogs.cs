@@ -207,18 +207,6 @@ namespace Mag_ACClient.UI
                 if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
                     return $"{sb.Name}\nDouble-click to cast this spell";
 
-            foreach (var (rect, spellId, isBeneficial) in visibleEffectRows)
-                if (rect.Contains(x, y))
-                {
-                    var list = isBeneficial ? beneficialEnchantments : harmfulEnchantments;
-                    var eff = list.Find(e => e.SpellId == spellId);
-                    if (eff != null)
-                    {
-                        var dur = SpellFormulaResolver.FormatEnchantmentDuration(eff.RemainingSeconds, ShowSpellDurations);
-                        return string.IsNullOrEmpty(dur) ? eff.Name : $"{eff.Name} ({dur})";
-                    }
-                }
-
             if (TryFindAttributeRowAt(x, y, out var attrIdx))
             {
                 var attr = CharacterSheet.Attributes[attrIdx];

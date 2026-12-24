@@ -35,20 +35,6 @@ namespace Mag_ACClient.UI
     /// </summary>
     public sealed partial class HudChessState
     {
-        // Retail piece icons from LayoutDesc 0x2100001F property 0x10000021 (gmMiniGameUI.c:1190-1201).
-        public const uint IconWhitePawn = 0x06004CFDu;
-        public const uint IconWhiteBishop = 0x06004CFEu;
-        public const uint IconWhiteKnight = 0x06004CFFu;
-        public const uint IconWhiteRook = 0x06004D00u;
-        public const uint IconWhiteQueen = 0x06004D01u;
-        public const uint IconWhiteKing = 0x06004D02u;
-        public const uint IconBlackPawn = 0x06004D03u;
-        public const uint IconBlackBishop = 0x06004D04u;
-        public const uint IconBlackKnight = 0x06004D05u;
-        public const uint IconBlackRook = 0x06004D06u;
-        public const uint IconBlackQueen = 0x06004D07u;
-        public const uint IconBlackKing = 0x06004D08u;
-
         private const string JoinPrompt = "To join a game, select and use the game board.";
 
         private readonly HudChessPiece[,] board = new HudChessPiece[8, 8];
@@ -73,21 +59,20 @@ namespace Mag_ACClient.UI
 
         public static bool IsValidSquare(int x, int y) => x >= 0 && x < 8 && y >= 0 && y < 8;
 
-        public static uint GetPieceIconId(HudChessPiece piece)
+        // The piece's place in the board's image list (dat property 0x10000021): pawn, bishop, knight, rook, queen, king, white then black.
+        public static int GetPieceImageIndex(HudChessPiece piece)
         {
-            if (piece.Kind == HudChessPieceKind.None)
-                return 0u;
-            var black = piece.Team != 0;
-            return piece.Kind switch
+            var kind = piece.Kind switch
             {
-                HudChessPieceKind.Pawn => black ? IconBlackPawn : IconWhitePawn,
-                HudChessPieceKind.Bishop => black ? IconBlackBishop : IconWhiteBishop,
-                HudChessPieceKind.Knight => black ? IconBlackKnight : IconWhiteKnight,
-                HudChessPieceKind.Rook => black ? IconBlackRook : IconWhiteRook,
-                HudChessPieceKind.Queen => black ? IconBlackQueen : IconWhiteQueen,
-                HudChessPieceKind.King => black ? IconBlackKing : IconWhiteKing,
-                _ => 0u
+                HudChessPieceKind.Pawn => 0,
+                HudChessPieceKind.Bishop => 1,
+                HudChessPieceKind.Knight => 2,
+                HudChessPieceKind.Rook => 3,
+                HudChessPieceKind.Queen => 4,
+                HudChessPieceKind.King => 5,
+                _ => -1
             };
+            return kind < 0 || piece.Team == 0 ? kind : kind + 6;
         }
 
         /// <summary>

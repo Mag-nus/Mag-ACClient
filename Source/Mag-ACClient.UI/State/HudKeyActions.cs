@@ -36,7 +36,7 @@ namespace Mag_ACClient.UI
             { 0x00000039, "CameraCenter" }, { 0x0000003A, "CameraFirstPerson" }, { 0x0000003B, "CameraLookDown" }, { 0x0000003C, "CameraMapMode" },
             { 0x0000003D, "CameraMouseLook" }, { 0x0000003E, "CameraAlternate" }, { 0x00000055, "Screenshot" }, { 0x0000007B, "OpenHelp" },
             { 0x0000007C, "TogglePluginManager" }, { 0x10000003, "ToggleAbuse" }, { 0x10000005, "ToggleCharacterInfo" }, { 0x10000006, "TogglePositiveMagic" },
-            { 0x10000007, "ToggleNegativeMagic" }, { 0x10000009, "ToggleLinkStatus" }, { 0x1000000B, "ToggleUrgentAssistance" }, { 0x1000000C, "ToggleVitae" },
+            { 0x10000007, "ToggleNegativeMagic" }, { 0x10000009, "ToggleLinkStatus" }, { 0x1000000A, "ToggleMiniGame" }, { 0x1000000B, "ToggleUrgentAssistance" }, { 0x1000000C, "ToggleVitae" },
             { 0x1000000D, "ToggleSocial" }, { 0x1000000E, "ToggleAllegiance" }, { 0x1000000F, "ToggleFellowship" }, { 0x10000118, "ToggleFriends" },
             { 0x10000010, "ToggleSpellManagement" }, { 0x10000011, "ToggleSpellbook" }, { 0x10000012, "ToggleComponents" }, { 0x10000013, "ToggleCharacter" },
             { 0x10000014, "ToggleAttributes" }, { 0x10000015, "ToggleSkills" }, { 0x1000011A, "ToggleTitles" }, { 0x10000127, "ToggleQuest" },
@@ -70,6 +70,14 @@ namespace Mag_ACClient.UI
             { 0x10000052, "SelectShortcut5" }, { 0x10000053, "SelectShortcut6" }, { 0x10000054, "SelectShortcut7" }, { 0x10000055, "SelectShortcut8" },
             { 0x10000056, "SelectShortcut9" },
         };
+
+        /// <summary>
+        /// The name the key handlers know an input action by, or null.
+        /// </summary>
+        public static string ActionName(uint action)
+        {
+            return Names.GetValueOrDefault(action);
+        }
 
         // retail: ACCmdInterp::InitializeEmoteInputActionHash
         private static readonly (uint Action, MotionCommand Motion)[] Emotes =

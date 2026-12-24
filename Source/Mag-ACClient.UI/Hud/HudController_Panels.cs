@@ -110,11 +110,12 @@ namespace Mag_ACClient.UI
                 case "ToggleGameplayOptions": TogglePanelSubPage(HudPanelTab.Options, OptionsGameplayPageId); break;
                 case "ToggleCharacterOptions": TogglePanelSubPage(HudPanelTab.Options, OptionsCharPageId); break;
                 case "ToggleConfigOptions": TogglePanelSubPage(HudPanelTab.Options, OptionsConfigPageId); break;
-                case "ToggleCharacterInfo": ToggleDockTab(HudPanelTab.CharacterInfo); break;
-                case "TogglePositiveMagic": ToggleDockTab(HudPanelTab.Buffs); break;
-                case "ToggleNegativeMagic": ToggleDockTab(HudPanelTab.Debuffs); break;
-                case "ToggleVitae": ToggleDockTab(HudPanelTab.Vitae); break;
-                case "ToggleLinkStatus": ToggleDockTab(HudPanelTab.LinkStatus); break;
+                case "ToggleCharacterInfo": ToggleIndicatorPanel(HudPanelTab.CharacterInfo); break;
+                case "TogglePositiveMagic": ToggleIndicatorPanel(HudPanelTab.Buffs); break;
+                case "ToggleNegativeMagic": ToggleIndicatorPanel(HudPanelTab.Debuffs); break;
+                case "ToggleVitae": ToggleIndicatorPanel(HudPanelTab.Vitae); break;
+                case "ToggleLinkStatus": ToggleIndicatorPanel(HudPanelTab.LinkStatus); break;
+                case "ToggleMiniGame": ToggleIndicatorPanel(HudPanelTab.MiniGame); break;
                 case "ToggleKeyboard": SetKeyboardModalOpen(true); break;
                 case "OpenHelp": ShowHelp(); break;
                 case "ToggleUrgentAssistance": ShowUrgentAssistance(); break;

@@ -202,6 +202,50 @@ namespace Mag_ACClient.UI.Tests
             var buffsPanel = hud.FindElement(0x10000184u);
             Assert.IsTrue(buffsPanel.Visible);
             Assert.AreEqual("SELECT A SPELL", buffsPanel.FindById(0x10000126u).Text);
+
+            // The rows are the dat's effect row template: icon, name and time left.
+            void Click(UiElement el)
+            {
+                var x = el.Bounds.X + el.Bounds.Width / 2;
+                var y = el.Bounds.Y + el.Bounds.Height / 2;
+                hud.HandleMouseMove(x, y);
+                hud.HandleMouseDown(x, y);
+                hud.HandleMouseUp();
+                hud.Layout(1280, 720);
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            }
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var effects = buffsPanel.FindById(0x10000123u);
+            Assert.AreEqual(1, effects.Children.Count);
+            var effectRow = effects.Children[0];
+            Assert.AreEqual("Strength Self VIII", effectRow.FindById(0x1000012Au).Text);
+            Assert.AreEqual("2:00", effectRow.FindById(0x1000012Bu).Text);
+            Click(effectRow);
+            var info = buffsPanel.FindById(0x10000126u);
+            Assert.AreEqual("Strength Self VIII\n\nIncreases strength.", info.Text);
+            Assert.AreEqual(UiElement.StateSelected, effectRow.StateId);
+            Click(effectRow);
+            Assert.AreEqual("SELECT A SPELL", info.Text);
+            Assert.AreSame(info.TextScroll, buffsPanel.FindById(0x10000127u).ScrollbarTarget, "The info text's scrollbar is the sibling the dat names.");
+
+            // The scrollbar lies over the rows and still takes its own clicks.
+            var many = new List<HudEnchantmentEntry>();
+            for (var i = 0; i < 20; i++)
+                many.Add(new HudEnchantmentEntry { SpellId = (uint)(2000 + i), Name = $"Buff {i:D2}", IconId = 0x0600137Bu, RemainingSeconds = 60.0, IsBeneficial = true });
+            hud.SetActiveEnchantments(many);
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Click(buffsPanel.FindById(0x10000124u).FindById(0x10000071u));
+            Assert.IsTrue(effects.Children[0].AuthoredY < 0, "The down arrow scrolls the list.");
+
+            // A greyed lamp sends nothing.
+            hud.SetActiveEnchantments(Array.Empty<HudEnchantmentEntry>());
+            hud.ShowPanelsDock = false;
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Click(buffsLamp);
+            Assert.IsFalse(hud.ShowPanelsDock);
         }
 
         [TestMethod]

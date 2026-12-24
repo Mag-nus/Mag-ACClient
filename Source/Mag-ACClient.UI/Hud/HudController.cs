@@ -640,7 +640,6 @@ namespace Mag_ACClient.UI
             list.Clear();
             visibleTellLinks.Clear();
             visibleSpellbarSlots.Clear();
-            visibleEffectRows.Clear();
             visibleRadarBlips.Clear();
             visibleCharOptionRows.Clear();
             visibleChatOptionRows.Clear();

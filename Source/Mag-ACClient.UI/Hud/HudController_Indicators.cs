@@ -29,6 +29,10 @@ namespace Mag_ACClient.UI
         private const uint EffectsListBoxId = 0x10000123u;
         private const uint EffectsListScrollId = 0x10000124u;
         private const uint EffectsInfoTextId = 0x10000126u;
+        private const uint EffectRowIconId = 0x10000129u;
+        private const uint EffectRowNameId = 0x1000012Au;
+        private const uint EffectRowDurationId = 0x1000012Bu;
+        private const uint EffectsStringTableId = 0x23000001u;
         private const uint PanelsVitaeSlotId = 0x1000018Au;
         private const uint VitaeMainTextId = 0x100001C3u;
         private const uint PanelsLinkStatusSlotId = 0x10000187u;
@@ -52,6 +56,8 @@ namespace Mag_ACClient.UI
         private UiElement debuffsListEl;
         private UiElement debuffsScrollEl;
         private UiElement debuffsInfoEl;
+        private UiElement buffsInfoScrollEl;
+        private UiElement debuffsInfoScrollEl;
 
         private bool linkPingAnswered;
 
@@ -74,7 +80,7 @@ namespace Mag_ACClient.UI
 
         public float VitaeMultiplier { get; set; } = 1f;
         public int VitaePenaltyPercent { get; private set; }
-        public string VitaePanelText { get; private set; } = "Your Vitae, or life force, is at full strength.";
+        public string VitaePanelText { get; private set; } = CombatMessageFormatter.FormatVitaePanel(1f, 0, 0, 0).Text;
 
         public IReadOnlyList<HudEnchantmentEntry> BeneficialEnchantments => beneficialEnchantments;
         public IReadOnlyList<HudEnchantmentEntry> HarmfulEnchantments => harmfulEnchantments;
@@ -128,69 +134,59 @@ namespace Mag_ACClient.UI
             PingRequested?.Invoke();
         }
 
-        private static void SyncEffectsInfoText(UiElement infoEl, List<HudEnchantmentEntry> list, uint selectedId)
+        private static void SyncEffectsInfoText(UiElement infoEl, UiElement scrollEl, List<HudEnchantmentEntry> list, uint selectedId)
         {
             if (infoEl == null)
                 return;
 
-            if (list.Count == 0)
-            {
-                infoEl.Text = "NO SPELLS";
-                return;
-            }
-
+            scrollEl?.SyncScrollbar(infoEl.TextScroll);
             var selected = selectedId != 0 ? list.Find(e => e.SpellId == selectedId) : null;
-            if (selected == null)
-            {
-                infoEl.Text = "SELECT A SPELL";
-                return;
-            }
-
-            infoEl.Text = string.IsNullOrEmpty(selected.Description)
-                ? selected.Name
+            var text = list.Count == 0 ? EffectsText("ID_Effects_Info_NoSpells")
+                : selected == null ? EffectsText("ID_Effects_Info_SelectASpell")
+                : string.IsNullOrEmpty(selected.Description) ? selected.Name
                 : $"{selected.Name}\n\n{selected.Description}";
+            if (infoEl.Text == text)
+                return;
+
+            infoEl.Text = text;
+            infoEl.TextScroll.Offset = 0;
         }
 
-        private void DrawEffectsList(List<HudEnchantmentEntry> entries, bool isBeneficial, UiElement el, UiDrawList list, UiRect clip)
+        private static string EffectsText(string id)
         {
-            var scrollEl = isBeneficial ? buffsScrollEl : debuffsScrollEl;
-            var scroll = isBeneficial ? buffsScroll : debuffsScroll;
-            const int RowH = 22;
-            SyncScroll(scroll, scrollEl, entries.Count * RowH, RowH, el.Bounds.Height);
+            return UiElement.ResolveStringTableText(EffectsStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash(id), string.Empty);
+        }
 
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null || entries.Count == 0)
+        // The effects list on screen, or null.
+        private UiElement ShownEffectsList()
+        {
+            if (!ShowPanelsDock)
+                return null;
+            return ActiveTab == HudPanelTab.Buffs ? buffsListEl : ActiveTab == HudPanelTab.Debuffs ? debuffsListEl : null;
+        }
+
+        // retail: gmEffectsUI::RebuildList, a row per spell from the first template the list names
+        private void SyncEffectsPanel()
+        {
+            var listEl = ShownEffectsList();
+            if (listEl == null)
                 return;
 
-            var selectedId = isBeneficial ? selectedBuffSpellId : selectedDebuffSpellId;
-            var y = el.Bounds.Y - scroll.Offset % RowH;
-            for (var i = scroll.Offset / RowH; i < entries.Count && y < el.Bounds.Bottom; i++)
-            {
-                var eff = entries[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                var selected = selectedId == eff.SpellId;
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+            var buffs = listEl == buffsListEl;
+            var entries = buffs ? beneficialEnchantments : harmfulEnchantments;
+            var selectedId = buffs ? selectedBuffSpellId : selectedDebuffSpellId;
+            SyncEffectsInfoText(buffs ? buffsInfoEl : debuffsInfoEl, buffs ? buffsInfoScrollEl : debuffsInfoScrollEl, entries, selectedId);
+            if (listEl.RowTemplates is { Length: > 0 } templates)
+                SyncListRows(listEl, buffs ? buffsScrollEl : debuffsScrollEl, buffs ? buffsScroll : debuffsScroll, entries,
+                    templates[0].LayoutId, templates[0].ElementId, e => e.SpellId == selectedId, FillEffectRow);
+        }
 
-                var effIconId = ResolveSpellIcon(eff.SpellId, eff.IconId);
-                if (effIconId != 0)
-                    list.AddImage(effIconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-
-                var durText = SpellFormulaResolver.FormatEnchantmentDuration(eff.RemainingSeconds, ShowSpellDurations);
-                var durW = string.IsNullOrEmpty(durText) ? 0 : Math.Max(42, font.Measure(durText, 72, oneLine: true).Width + 4);
-                var nameW = Math.Max(20, rowRect.Width - 28 - durW);
-                var nameColor = selected
-                    ? new UiColor(255, 240, 175, 255)
-                    : isBeneficial ? new UiColor(210, 245, 215, 255) : new UiColor(255, 185, 185, 255);
-                font.EmitText(list, eff.Name, rowRect.X + 26, y + 3, nameW, nameColor, UiColor.Black, clip, oneLine: true);
-                if (!string.IsNullOrEmpty(durText))
-                    font.EmitText(list, durText, rowRect.Right - durW, y + 3, durW - 2, new UiColor(235, 220, 165, 255), UiColor.Black, clip, oneLine: true);
-
-                var clipped = rowRect.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleEffectRows.Add((clipped, eff.SpellId, isBeneficial));
-                y += RowH;
-            }
+        private void FillEffectRow(UiElement row, HudEnchantmentEntry effect)
+        {
+            if (row.FindById(EffectRowIconId) is { } iconEl)
+                iconEl.ImageTextureId = ResolveSpellIcon(effect.SpellId, effect.IconId);
+            SetChildText(row, EffectRowNameId, effect.Name);
+            SetChildText(row, EffectRowDurationId, SpellFormulaResolver.FormatEnchantmentDuration(effect.RemainingSeconds, ShowSpellDurations));
         }
 
         private void BindEffectsPanelElements()
@@ -204,8 +200,13 @@ namespace Mag_ACClient.UI
                 if (buffsListEl != null)
                 {
                     buffsListEl.ClipChildren = true;
-                    buffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(beneficialEnchantments, isBeneficial: true, el, list, clip);
                     BindScroll(buffsListEl, buffsScrollEl, buffsScroll);
+                }
+                // the text's dat property names its scrollbar, which is beside it and not in it
+                if (buffsInfoEl != null)
+                {
+                    buffsInfoScrollEl = buffsPage.FindById(buffsInfoEl.ScrollbarId);
+                    BindScroll(buffsInfoEl, buffsInfoScrollEl, buffsInfoEl.TextScroll);
                 }
             }
             if (panelPages.TryGetValue(HudPanelTab.Debuffs, out var debuffsPage))
@@ -217,8 +218,13 @@ namespace Mag_ACClient.UI
                 if (debuffsListEl != null)
                 {
                     debuffsListEl.ClipChildren = true;
-                    debuffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(harmfulEnchantments, isBeneficial: false, el, list, clip);
                     BindScroll(debuffsListEl, debuffsScrollEl, debuffsScroll);
+                }
+                // the text's dat property names its scrollbar, which is beside it and not in it
+                if (debuffsInfoEl != null)
+                {
+                    debuffsInfoScrollEl = debuffsPage.FindById(debuffsInfoEl.ScrollbarId);
+                    BindScroll(debuffsInfoEl, debuffsInfoScrollEl, debuffsInfoEl.TextScroll);
                 }
             }
         }
@@ -235,23 +241,14 @@ namespace Mag_ACClient.UI
                 indi.ApplyFloatyLockState(LockUi);
 
                 linkLampEl = indi.FindById(LinkLampId);
-                if (linkLampEl != null)
-                    linkLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.LinkStatus);
                 buffsLampEl = indi.FindById(BuffsLampId);
-                if (buffsLampEl != null)
-                    buffsLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Buffs);
                 debuffsLampEl = indi.FindById(DebuffsLampId);
-                if (debuffsLampEl != null)
-                    debuffsLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Debuffs);
                 vitaeLampEl = indi.FindById(VitaeLampId);
-                if (vitaeLampEl != null)
-                    vitaeLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Vitae);
                 burdenLampEl = indi.FindById(BurdenLampId);
-                if (burdenLampEl != null)
-                    burdenLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.CharacterInfo);
                 miniGameLampEl = indi.FindById(MiniGameLampId);
-                if (miniGameLampEl != null)
-                    miniGameLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.MiniGame);
+                foreach (var lamp in new[] { linkLampEl, buffsLampEl, debuffsLampEl, vitaeLampEl, burdenLampEl, miniGameLampEl })
+                    if (lamp != null)
+                        lamp.Clicked = el => HandlePanelKey(HudKeyActions.ActionName(el.InputAction));
                 var logoutBtn = indi.FindById(IndicatorsLogoutBtnId);
                 if (logoutBtn != null)
                     logoutBtn.Clicked = _ => RequestLogoffWithConfirmation();
@@ -261,30 +258,21 @@ namespace Mag_ACClient.UI
 
         private bool HandleEffectRowMouseDown(int x, int y)
         {
-            foreach (var (rect, spellId, isBeneficial) in visibleEffectRows)
-            {
-                if (!rect.Contains(x, y))
-                    continue;
+            var listEl = ShownEffectsList();
+            var buffs = listEl == buffsListEl;
+            // the rows run under the scrollbar beside the list
+            var scrollEl = buffs ? buffsScrollEl : debuffsScrollEl;
+            if (listEl == null || !listEl.Bounds.Contains(x, y) || (scrollEl is { Visible: true } && scrollEl.Bounds.Contains(x, y)))
+                return false;
 
-                ChatFocused = false;
-                if (isBeneficial)
-                    selectedBuffSpellId = selectedBuffSpellId == spellId ? 0u : spellId;
-                else
-                    selectedDebuffSpellId = selectedDebuffSpellId == spellId ? 0u : spellId;
-                return true;
-            }
-
-            // retail: a click on the list's empty space deselects.
-            var effectsList = ActiveTab == HudPanelTab.Buffs ? buffsListEl : debuffsListEl;
-            if (effectsList != null && effectsList.Bounds.Contains(x, y))
-            {
-                if (ActiveTab == HudPanelTab.Buffs)
-                    selectedBuffSpellId = 0;
-                else
-                    selectedDebuffSpellId = 0;
-                return true;
-            }
-            return false;
+            var entries = buffs ? beneficialEnchantments : harmfulEnchantments;
+            var row = ListRowAt(listEl, x, y);
+            // retail: a click on the selected row or on the list's empty space deselects.
+            var spellId = row >= 0 && row < entries.Count ? entries[row].SpellId : 0u;
+            ref var selected = ref buffs ? ref selectedBuffSpellId : ref selectedDebuffSpellId;
+            selected = selected == spellId ? 0u : spellId;
+            ChatFocused = false;
+            return true;
         }
     }
 }

@@ -137,6 +137,10 @@ namespace Mag_ACClient.UI
             public uint[] ShortcutNumeralAltTextures;
             public uint[] ShortcutNumeralEmptyTextures;
             public List<(uint TabId, uint PageId, bool DefaultOpen)> PanelTabPairs;
+            public uint? InputAction;
+            public uint? ScrollbarId;
+            public (uint LayoutId, uint ElementId)[] RowTemplates;
+            public uint[] BoardPieceTextures;
             public List<(uint TableOrWaveId, uint SoundType)> Sounds;
         }
 
@@ -258,6 +262,10 @@ namespace Mag_ACClient.UI
         public uint[] ShortcutNumeralAltTextures { get; private set; }
         public uint[] ShortcutNumeralEmptyTextures { get; private set; }
         public List<(uint TabId, uint PageId, bool DefaultOpen)> PanelTabPairs { get; private set; }
+        public uint InputAction { get; set; }
+        public uint ScrollbarId { get; set; }
+        public (uint LayoutId, uint ElementId)[] RowTemplates { get; private set; }
+        public uint[] BoardPieceTextures { get; private set; }
 
         public UiRect Bounds { get; private set; }
         public UiElement Parent { get; private set; }
