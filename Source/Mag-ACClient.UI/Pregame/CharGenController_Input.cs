@@ -22,18 +22,8 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            // Custom-drawn inline regions (skill +/- arrows, fallback controls) take priority if hit.
-            for (var i = regions.Count - 1; i >= 0; i--)
-                if (regions[i].Rect.Contains(x, y))
-                {
-                    regions[i].OnClick();
-                    return true;
-                }
-
             // Retail gmCGSummaryPage 3D preview is fixed at 180 deg and non-draggable; only Appearance turntable drags.
-            var activePreviewRect = RetailLayoutsLoaded
-                ? (CurrentPage == CharGenPage.Appearance ? appViewportEl?.Bounds ?? default : default)
-                : (CurrentPage == CharGenPage.Appearance ? previewViewportRect : default);
+            var activePreviewRect = CurrentPage == CharGenPage.Appearance ? appViewportEl?.Bounds ?? default : default;
             if (!activePreviewRect.IsEmpty && activePreviewRect.Contains(x, y))
             {
                 rotateDirection = 0;

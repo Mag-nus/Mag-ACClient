@@ -7,6 +7,10 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class TargetIndicatorTests
     {
+        // the image ids come from the dats
+        [ClassInitialize]
+        public static void LoadDats(TestContext _) => RetailDats.TryLoad();
+
         [TestMethod]
         public void SelectArrowTexture_MatchesRetailEightSectorBoundaries()
         {

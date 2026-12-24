@@ -43,24 +43,6 @@ namespace Mag_ACClient.UI
         public HudVitals Vitals { get; set; } = new HudVitals(100, 100, 100, 100, 100, 100);
         public bool SideBySideVitals { get; set; }
 
-        private void DrawFallbackVitals(UiElement el, UiDrawList list, UiRect clip)
-        {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            DrawBar(list, font, el.Bounds.X + 8, el.Bounds.Y + 8, el.Bounds.Width - 16, 14, Vitals.Health, Vitals.MaxHealth, new UiColor(190, 42, 42, 240), "HP", clip);
-            DrawBar(list, font, el.Bounds.X + 8, el.Bounds.Y + 27, el.Bounds.Width - 16, 14, Vitals.Stamina, Vitals.MaxStamina, new UiColor(195, 170, 40, 240), "ST", clip);
-            DrawBar(list, font, el.Bounds.X + 8, el.Bounds.Y + 46, el.Bounds.Width - 16, 14, Vitals.Mana, Vitals.MaxMana, new UiColor(45, 95, 200, 240), "MN", clip);
-        }
-
-        private static void DrawBar(UiDrawList list, UiFont font, int x, int y, int w, int h, int value, int max, UiColor fill, string label, UiRect clip)
-        {
-            list.AddSolid(new UiRect(x, y, w, h), new UiColor(24, 24, 30, 230), clip);
-            var frac = max > 0 ? Math.Clamp(value / (float)max, 0f, 1f) : 0f;
-            var fillW = (int)MathF.Round(w * frac);
-            if (fillW > 0)
-                list.AddSolid(new UiRect(x, y, fillW, h), fill, clip);
-            font?.EmitText(list, $"{label} {value}/{max}", x + 4, y, w - 8, UiColor.White, UiColor.Black, clip);
-        }
-
         /// <summary>
         /// A left press on a vitals window switches that window between numbers and icons. The first gives numbers, which is what it shows anyway.
         /// retail: gmVitalsUI::ListenToElementMessage

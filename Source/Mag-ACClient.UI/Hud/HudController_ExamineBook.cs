@@ -622,9 +622,7 @@ namespace Mag_ACClient.UI
             if (examine != null)
             {
                 examinePanel = examine;
-                // Where the main HUD's layout 0x21000005 puts it, left of the dock.
-                examine.AuthoredX = 180;
-                examine.AuthoredY = 128;
+                PlaceAsInMainHud(examine, 0x100005F7u);
                 examine.LeftEdge = 2;
                 examine.TopEdge = 2;
                 examine.RightEdge = 1;

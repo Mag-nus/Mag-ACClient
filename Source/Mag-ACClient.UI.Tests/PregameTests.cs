@@ -39,18 +39,9 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void FormatDeleteCountdown_FormatsHoursMinutesAndSeconds()
-        {
-            Assert.AreEqual(string.Empty, PregameController.FormatDeleteCountdown(0));
-            Assert.AreEqual("0:45", PregameController.FormatDeleteCountdown(45));
-            Assert.AreEqual("59:05", PregameController.FormatDeleteCountdown(59 * 60 + 5));
-            Assert.AreEqual("1:02:03", PregameController.FormatDeleteCountdown(3600 + 120 + 3));
-        }
-
-        [TestMethod]
         public void Update_SortsPendingDeleteToBottomAndDecrementsCountdownWithoutClearingPendingDelete()
         {
-            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
+            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
             pregame.SetCharacters(new[]
             {
                 new CharacterSlotInfo(1u, "Aldric", 0, SecondsGreyedOut: 5),
@@ -90,7 +81,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void SetCharacters_SelectsTheFirstCharacterInServerOrderThatCanEnter()
         {
-            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
+            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
             pregame.SetCharacters(new[]
             {
                 new CharacterSlotInfo(1u, "Zed", 0),
@@ -98,7 +89,7 @@ namespace Mag_ACClient.UI.Tests
             });
             Assert.AreEqual("Zed", pregame.SelectedCharacter?.Name);
 
-            var gone = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
+            var gone = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
             gone.SetCharacters(new[]
             {
                 new CharacterSlotInfo(1u, "Zed", 0, SecondsGreyedOut: 5),
@@ -110,7 +101,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void DeleteConfirmationModal_RequiresTypedDeleteAndAllowsCancelOrBackspace()
         {
-            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
+            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
             var target = new CharacterSlotInfo(7u, "Cassia", 0);
             pregame.SetCharacters(new[] { target });
 
@@ -149,7 +140,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void CharacterSelect_CreditsExitConfirmAndErrorDialogLifecycle()
         {
-            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
+            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
             pregame.SetCharacters(new[]
             {
                 new CharacterSlotInfo(1u, "Alpha", 0),
@@ -199,7 +190,7 @@ namespace Mag_ACClient.UI.Tests
         public void DisconnectedScreen_QuitOnlyMatchesRetail()
         {
             var exited = false;
-            var disc = new PregameController(PregameScreenMode.Disconnected, loadRetailLayouts: false)
+            var disc = new PregameController(PregameScreenMode.Disconnected, loadRetailLayouts: true)
             {
                 ExitRequested = () => exited = true
             };

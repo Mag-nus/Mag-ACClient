@@ -100,6 +100,7 @@ namespace Mag_ACClient.UI
             public UiColor? TextColor;
             public IReadOnlyList<UiColor> FontColors;
             public int? MaxTextLength;
+            public Dictionary<uint, int> GameIntegers;
             public bool? TextOneLine;
             public bool? TextEditable;
             public bool? TextSelectable;
@@ -223,6 +224,11 @@ namespace Mag_ACClient.UI
         /// </summary>
         public IReadOnlyList<UiColor> FontColors { get; private set; }
         public int MaxTextLength { get; private set; }
+        /// <summary>
+        /// The integer properties the game's screens define for themselves (ids from 0x10000000), by id.
+        /// </summary>
+        public Dictionary<uint, int> GameIntegers { get; private set; }
+        public int GameInteger(uint id, int fallback) => GameIntegers != null && GameIntegers.TryGetValue(id, out var value) ? value : fallback;
         public bool TextOneLine { get; set; }
         public bool TextEditable { get; set; }
         public bool TextSelectable { get; set; }

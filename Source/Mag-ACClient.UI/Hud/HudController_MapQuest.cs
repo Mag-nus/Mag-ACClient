@@ -13,9 +13,7 @@ namespace Mag_ACClient.UI
             mapImageEl = mapPage.FindById(MapImageId);
             if (mapImageEl != null)
             {
-                // The box the map names is retail's template for a town note; the notes show their name in this one.
-                mapImageEl.TooltipRootId = RetailTooltip.MapNoteRootId;
-                mapImageEl.TooltipLayoutId = RetailTooltip.LayoutTooltips;
+                HudMapState.ReadMapBox(mapImageEl);
                 AddMapNotes();
             }
             mapPlayerIconEl = mapPage.FindById(MapPlayerIconId);
@@ -58,7 +56,7 @@ namespace Mag_ACClient.UI
                 note.LeftEdge = note.TopEdge = note.RightEdge = note.BottomEdge = 0;
                 note.AuthoredX = place.X;
                 note.AuthoredY = place.Y;
-                note.ResizeTo(place.Width, place.Height);
+                note.ResizeAuthored(place.Width, place.Height);
                 note.TooltipText = place.Name;
                 note.SetState(UiElement.StateNormal);
                 // under the markers
@@ -181,15 +179,6 @@ namespace Mag_ACClient.UI
                         Journal.AddNewPage();
                         JournalChanged?.Invoke();
                     };
-
-                foreach (var timerEl in new[] { journalDaysEntryEl, journalHoursEntryEl, journalMinutesEntryEl })
-                    if (timerEl != null)
-                    {
-                        // DAT 20x18 timer boxes with 3px side margins clip the second digit; tighten side margins so 2-digit values fit.
-                        timerEl.MarginLeft = 1;
-                        timerEl.MarginRight = 1;
-                        timerEl.HorizontalJustification = 1u;
-                    }
 
                 if (recordBtn != null)
                     recordBtn.Clicked = _ =>

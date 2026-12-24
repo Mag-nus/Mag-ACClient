@@ -12,6 +12,7 @@ namespace Mag_ACClient.UI
     {
         private const uint RadarRootId = 0x100006D3u;
         private const uint RadarDiscId = 0x1000003Fu;
+        private const uint RadarRadiusPropertyId = 0x1000002Du;
         private const uint RadarCoordsId = 0x1000003Eu;
         private const uint RadarNorthId = 0x10000040u;
         private const uint RadarEastId = 0x10000041u;
@@ -113,7 +114,8 @@ namespace Mag_ACClient.UI
             var cx = disc.X + disc.Width / 2;
             var cy = disc.Y + disc.Height / 2;
             var range = MathF.Max(1f, RadarRangeMeters);
-            var radius = MathF.Max(10f, Math.Min(disc.Width, disc.Height) * 0.5f - 10f);
+            // retail: gmRadarUI::PostInit
+            var radius = (float)radarPanel.GameInteger(RadarRadiusPropertyId, Math.Min(disc.Width, disc.Height) / 2 - 10);
             var scale = radius / range;
             var maxDistSq = (range - 1f) * (range - 1f);
 
@@ -193,10 +195,7 @@ namespace Mag_ACClient.UI
             if (radar != null)
             {
                 radarPanel = radar;
-                radar.AuthoredX = 680;
-                radar.AuthoredY = 0;
-                radar.AuthoredWidth = 120;
-                radar.AuthoredHeight = 140;
+                PlaceAsInMainHud(radar, 0x100006D2u);
                 radar.LeftEdge = 2;
                 radar.TopEdge = 1;
                 radar.RightEdge = 1;

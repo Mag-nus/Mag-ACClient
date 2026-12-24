@@ -298,34 +298,15 @@ namespace Mag_ACClient.UI
         public bool IsFloatingChatWindowOpen(int tabIndex) =>
             tabIndex >= 1 && tabIndex <= floatingChatPanels.Length && floatingChatPanels[tabIndex - 1]?.Visible == true;
 
-        private void MountFloatingChatWindows(bool loadRetailLayouts)
+        private void MountFloatingChatWindows()
         {
             for (var i = 0; i < floatingChatPanels.Length; i++)
             {
                 var idx = i;
                 var tabIdx = i + 1;
-                UiElement panel = null;
-                if (loadRetailLayouts)
-                    panel = UiElement.FromLayoutChild(LayoutMainHud, FloatingChatRootIds[i]);
-
+                var panel = UiElement.FromLayoutChild(LayoutMainHud, FloatingChatRootIds[i]);
                 if (panel == null)
-                {
-                    panel = new UiElement
-                    {
-                        ElementId = FloatingChatRootIds[i],
-                        AuthoredX = 12 + i * 24,
-                        AuthoredY = 260 - i * 20,
-                        AuthoredWidth = 340,
-                        AuthoredHeight = 110,
-                        ZLevel = 9,
-                        ClipChildren = true,
-                        Draggable = true,
-                        MinWidth = 180,
-                        MinHeight = 70,
-                        BackgroundColor = new UiColor(12, 14, 18, 195),
-                        BorderColor = new UiColor(120, 105, 72, 230)
-                    };
-                }
+                    continue;
 
                 panel.Visible = false;
                 panel.ZLevel = 9;
@@ -838,10 +819,7 @@ namespace Mag_ACClient.UI
             if (chat != null)
             {
                 chatPanel = chat;
-                chat.AuthoredX = 0;
-                chat.AuthoredY = 500;
-                chat.AuthoredWidth = 410;
-                chat.AuthoredHeight = 100;
+                PlaceAsInMainHud(chat, 0x10000601u);
                 chat.LeftEdge = 1;
                 chat.TopEdge = 2;
                 chat.RightEdge = 0;
@@ -892,6 +870,8 @@ namespace Mag_ACClient.UI
                 }
 
                 chatInputBox = chat.FindById(ChatEntryId);
+                if (chatInputBox?.MaxTextLength > 0)
+                    Chat.Input.MaxLength = chatInputBox.MaxTextLength;
                 root.AddChild(chat);
             }
         }

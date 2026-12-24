@@ -85,16 +85,6 @@ namespace Mag_ACClient.UI
     /// </summary>
     public static class ItemAppraisalFormatter
     {
-        public const int VoidMagicSkillId = 43;
-
-        public static string FormatSkillName(int skillId, string datName)
-        {
-            if (skillId == VoidMagicSkillId && string.IsNullOrEmpty(datName))
-                return "Void Magic";
-
-            return datName ?? string.Empty;
-        }
-
         /// <summary>The body lines of an item's page; empty for the other pages.</summary>
         public static List<AppraisalLine> Format(AppraisalData data) =>
             data?.Appraisal is { } appraisal && data.EffectiveKind == AppraisalKind.Item

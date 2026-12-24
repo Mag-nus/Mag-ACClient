@@ -7,10 +7,20 @@ namespace Mag_ACClient.UI
 
     public sealed class HudMapState
     {
-        public const int MapBoxX0 = 6;
-        public const int MapBoxX1 = 247;
-        public const int MapBoxY0 = 8;
-        public const int MapBoxY1 = 258;
+        // The part of the map image that the markers are in, from the map element's properties.
+        public static int MapBoxX0 { get; private set; } = 6;
+        public static int MapBoxX1 { get; private set; } = 247;
+        public static int MapBoxY0 { get; private set; } = 8;
+        public static int MapBoxY1 { get; private set; } = 258;
+
+        // retail: gmMapUI::PostInit
+        public static void ReadMapBox(UiElement map)
+        {
+            MapBoxX0 = map.GameInteger(0x1000004Eu, MapBoxX0);
+            MapBoxX1 = map.GameInteger(0x1000004Fu, MapBoxX1);
+            MapBoxY0 = map.GameInteger(0x10000050u, MapBoxY0);
+            MapBoxY1 = map.GameInteger(0x10000051u, MapBoxY1);
+        }
 
         public static readonly HudMapLocation[] Locations =
         {

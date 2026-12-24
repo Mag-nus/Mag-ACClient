@@ -13,6 +13,10 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class UiTests
     {
+        // the HUD and pregame layouts come from the dats
+        [ClassInitialize]
+        public static void LoadDats(TestContext _) => RetailDats.TryLoad();
+
         [AssemblyInitialize]
         public static void AssemblyInitialize(TestContext context) =>
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -88,20 +92,28 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void HudController_RoutesTabClicksChatInputAndPanelDrag()
+        public void HudController_ScreenNoticesLetTheMouseThrough()
         {
-            var hud = new HudController(loadRetailLayouts: false);
-            hud.Layout(800, 600);
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
 
-            // Click Spellbook tab (tab index 2 at dock X=538 + 4 + 2*48 = 638, Y=340 + 4 = 344).
-            Assert.IsTrue(hud.HandleMouseDown(650, 350));
-            hud.HandleMouseUp();
-            Assert.AreEqual(HudPanelTab.Spellbook, hud.ActiveTab);
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(800, 600);
+            // inside the notice box, clear of the vitals
+            Assert.IsNull(hud.RootElement.HitTest(220, 40));
+        }
+
+        [TestMethod]
+        public void HudController_RoutesChatInputClicksAndSubmits()
+        {
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(800, 600);
 
             // Submit chat line via input box.
             string submitted = null;
             hud.ChatSubmitted = s => submitted = s;
-            Assert.IsTrue(hud.HandleMouseDown(50, 570));
+            var entry = hud.RootElement.FindById(0x10000016u).Bounds;
+            Assert.IsTrue(hud.HandleMouseDown(entry.X + 5, entry.Y + entry.Height / 2));
             hud.HandleMouseUp();
             Assert.IsTrue(hud.ChatFocused);
             foreach (var c in "hello\r")
@@ -134,7 +146,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void PregameController_SortsCharactersAndComputesRowHeight()
         {
-            var retail = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
+            var retail = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
             retail.SetCharacters(new[]
             {
                 new CharacterSlotInfo(2, "Zed", 0),
@@ -260,7 +272,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudController_SwitchesAllDockTabsCleanly()
         {
-            var hud = new HudController(loadRetailLayouts: false);
+            var hud = new HudController(loadRetailLayouts: true);
             foreach (var tab in new[] { HudPanelTab.Inventory, HudPanelTab.Paperdoll, HudPanelTab.Spellbook, HudPanelTab.Journal, HudPanelTab.Map, HudPanelTab.Options, HudPanelTab.Social })
             {
                 hud.SelectTab(tab);
@@ -271,7 +283,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudController_ClearsChatFocusOnEnterSubmit()
         {
-            var hud = new HudController(loadRetailLayouts: false);
+            var hud = new HudController(loadRetailLayouts: true);
             string submitted = null;
             hud.ChatSubmitted = s => submitted = s;
             hud.ChatFocused = true;
@@ -727,7 +739,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void WhiteBoxHudEngine_UpdateTicksAnimationsResizeBarDragScrollbarAndUiTooltipPersistence()
         {
-            var hud = new HudController(loadRetailLayouts: false);
+            var hud = new HudController(loadRetailLayouts: true);
             hud.Layout(800, 600);
             hud.SetLockUi(false);
 

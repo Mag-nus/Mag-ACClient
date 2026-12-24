@@ -88,19 +88,21 @@ namespace Mag_ACClient.UI
             if (field == HudTextField.Chat)
                 return;
 
-            (fieldEditor.MaxLength, fieldEditor.OneLine, fieldEditor.DigitsOnly) = field switch
+            (fieldEditor.OneLine, fieldEditor.DigitsOnly) = field switch
             {
-                HudTextField.Inscription => (300, false, false),
-                HudTextField.Book => (Book.MaxCharactersPerPage, false, false),
-                HudTextField.StackSplit => (7, true, true),
-                HudTextField.ComponentKeep => (5, true, true),
-                HudTextField.JournalNotes => (1000, false, false),
-                HudTextField.JournalDays or HudTextField.JournalHours or HudTextField.JournalMinutes => (2, true, true),
-                _ => (40, true, false)
+                HudTextField.Inscription or HudTextField.Book or HudTextField.JournalNotes => (false, false),
+                HudTextField.StackSplit or HudTextField.ComponentKeep => (true, true),
+                HudTextField.JournalDays or HudTextField.JournalHours or HudTextField.JournalMinutes => (true, true),
+                _ => (true, false)
             };
-            // retail: UIElement_Text's longest text, as the layout gives it
-            if (GetFieldElement(field)?.MaxTextLength is int datLength and > 0)
-                fieldEditor.MaxLength = datLength;
+            // retail: UIElement_Text's longest text, as the layout gives it (the stack entry has none)
+            fieldEditor.MaxLength = GetFieldElement(field)?.MaxTextLength is int datLength and > 0 ? datLength : field switch
+            {
+                HudTextField.StackSplit => 7,
+                HudTextField.Book => Book.MaxCharactersPerPage,
+                HudTextField.ComponentKeep => 5,
+                _ => 40
+            };
             fieldEditor.Edited = StoreFieldText;
             fieldEditor.SetText(GetFieldText(field) ?? field switch
             {

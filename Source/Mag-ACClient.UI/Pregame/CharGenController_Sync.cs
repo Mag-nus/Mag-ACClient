@@ -294,49 +294,21 @@ namespace Mag_ACClient.UI
         public void BuildDrawList(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> fontResolver = null, Func<ItemIconSpec, uint> iconResolver = null)
         {
             list.Clear();
-            regions.Clear();
-            previewViewportRect = default;
 
             var full = new UiRect(0, 0, viewportWidth, viewportHeight);
             UiFont Resolve(uint id) => ResolveFont(id, getTextureSize, fontResolver);
 
-            if (RetailLayoutsLoaded && root != null)
-            {
-                SyncRetailTree();
-                PositionRetailSliderThumbs();
-                root.Layout(full, designWidth, designHeight);
-                root.EmitDraws(list, getTextureSize, Resolve, full);
-                if (showHelp)
-                    DrawHelpOverlay(list, Resolve(DefaultFontId), full);
-                var tooltipText = HasActiveModal || showHelp ? null : ActiveTooltipText;
-                tooltip.Draw(list, string.IsNullOrEmpty(tooltipText) ? null : root.HitTest(lastMouseX, lastMouseY), tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
-                if (HasActiveModal)
-                    dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
+            if (!RetailLayoutsLoaded || root == null)
                 return;
-            }
 
-            var font = Resolve(DefaultFontId);
-            list.AddSolid(full, new UiColor(14, 16, 22, 255), full);
-
-            var pad = 20;
-            var headerH = 54;
-            var footerH = 52;
-            var contentRect = new UiRect(pad, pad + headerH + 8, viewportWidth - pad * 2, viewportHeight - headerH - footerH - pad * 2 - 16);
-
-            DrawHeader(list, font, new UiRect(pad, pad, viewportWidth - pad * 2, headerH), full);
-            DrawBorderedPanel(list, contentRect, new UiColor(22, 24, 34, 245), new UiColor(135, 115, 75, 255), full);
-
-            switch (CurrentPage)
-            {
-                case CharGenPage.Heritage: DrawHeritagePage(list, font, contentRect); break;
-                case CharGenPage.Profession: DrawProfessionPage(list, font, contentRect); break;
-                case CharGenPage.Skills: DrawSkillsPage(list, font, contentRect); break;
-                case CharGenPage.Appearance: DrawAppearancePage(list, font, contentRect); break;
-                case CharGenPage.Town: DrawTownPage(list, font, contentRect); break;
-                case CharGenPage.Summary: DrawSummaryPage(list, font, contentRect); break;
-            }
-
-            DrawFooter(list, font, new UiRect(pad, viewportHeight - pad - footerH, viewportWidth - pad * 2, footerH), full);
+            SyncRetailTree();
+            PositionRetailSliderThumbs();
+            root.Layout(full, designWidth, designHeight);
+            root.EmitDraws(list, getTextureSize, Resolve, full);
+            if (showHelp)
+                DrawHelpOverlay(list, Resolve(DefaultFontId), full);
+            var tooltipText = HasActiveModal || showHelp ? null : ActiveTooltipText;
+            tooltip.Draw(list, string.IsNullOrEmpty(tooltipText) ? null : root.HitTest(lastMouseX, lastMouseY), tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
             if (HasActiveModal)
                 dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
         }
@@ -898,165 +870,6 @@ namespace Mag_ACClient.UI
             font?.EmitText(list, "Character Creation Help", box.X + 14, box.Y + 12, box.Width - 28, new UiColor(245, 220, 150, 255), UiColor.Black, box, oneLine: true);
             var helpText = "Use the top bar or arrows at the bottom to move through Heritage, Profession, Skills, Appearance, Town, and Summary.\n\nOn Appearance, drag the 3D character or hold the rotate arrows to spin, and use the Color Wheel & shade slider to tint hair, eyes, skin, and clothing.\n\nClick Help or press Escape to close this panel.";
             font?.EmitText(list, helpText, box.X + 14, box.Y + 40, box.Width - 28, UiColor.White, UiColor.Black, new UiRect(box.X + 14, box.Y + 40, box.Width - 28, box.Height - 54), oneLine: false);
-        }
-
-        // --- Headless / Fallback rendering when retail DATs are unavailable ---
-
-        private void DrawHeader(UiDrawList list, UiFont font, UiRect rect, UiRect clip)
-        {
-            DrawBorderedPanel(list, rect, new UiColor(26, 24, 34, 250), new UiColor(150, 128, 82, 255), clip);
-            font?.EmitText(list, "Character Creation", rect.X + 14, rect.Y + 8, 220, new UiColor(245, 220, 150, 255), null, rect, oneLine: true);
-
-            var pages = new[]
-            {
-                (CharGenPage.Heritage, "1. Heritage"),
-                (CharGenPage.Profession, "2. Profession"),
-                (CharGenPage.Skills, "3. Skills"),
-                (CharGenPage.Appearance, "4. Appearance"),
-                (CharGenPage.Town, "5. Town"),
-                (CharGenPage.Summary, "6. Summary")
-            };
-
-            var tabX = rect.X + 200;
-            var tabW = Math.Max(80, (rect.Width - 216) / pages.Length);
-            for (var i = 0; i < pages.Length; i++)
-            {
-                var (pg, label) = pages[i];
-                var skipped = Model.IsOlthoi && (pg == CharGenPage.Profession || pg == CharGenPage.Skills || pg == CharGenPage.Town);
-                var tabRect = new UiRect(tabX + i * tabW, rect.Y + 10, tabW - 6, rect.Height - 20);
-                var active = CurrentPage == pg;
-                var bg = active ? new UiColor(95, 76, 44, 255) : skipped ? new UiColor(24, 24, 30, 180) : new UiColor(38, 40, 54, 235);
-                var fg = skipped ? new UiColor(100, 100, 105, 255) : active ? new UiColor(255, 240, 185, 255) : new UiColor(215, 215, 215, 255);
-                DrawButton(list, font, tabRect, label, bg, fg, skipped ? null : () => GoToPage(pg), clip);
-            }
-        }
-
-        private void DrawFooter(UiDrawList list, UiFont font, UiRect rect, UiRect clip)
-        {
-            DrawBorderedPanel(list, rect, new UiColor(26, 24, 34, 250), new UiColor(150, 128, 82, 255), clip);
-
-            var btnY = rect.Y + 10;
-            var btnH = rect.Height - 20;
-            DrawButton(list, font, new UiRect(rect.X + 12, btnY, 96, btnH), "Exit", new UiColor(95, 42, 42, 255), UiColor.White, RequestExitConfirmation, clip);
-            DrawButton(list, font, new UiRect(rect.X + 120, btnY, 110, btnH), "Random", new UiColor(55, 65, 92, 255), UiColor.White, RequestRandomize, clip);
-
-            var backLabel = CurrentPage == CharGenPage.Heritage ? "< Exit" : "< Back";
-            DrawButton(list, font, new UiRect(rect.Right - 228, btnY, 102, btnH), backLabel, new UiColor(55, 62, 82, 255), UiColor.White, PreviousPage, clip);
-
-            if (CurrentPage == CharGenPage.Summary)
-                DrawButton(list, font, new UiRect(rect.Right - 114, btnY, 102, btnH), "Finish", new UiColor(46, 108, 62, 255), UiColor.White, RequestFinish, clip);
-            else
-                DrawButton(list, font, new UiRect(rect.Right - 114, btnY, 102, btnH), "Next >", new UiColor(72, 92, 54, 255), UiColor.White, NextPage, clip);
-        }
-
-        private void DrawHeritagePage(UiDrawList list, UiFont font, UiRect area)
-        {
-            font?.EmitText(list, "Choose Heritage & Gender", area.X + 16, area.Y + 14, area.Width - 32, new UiColor(245, 220, 150, 255), null, area, oneLine: true);
-            var cols = 3;
-            var cardW = Math.Max(150, (area.Width - 48) / cols);
-            var cardH = 38;
-            var y0 = area.Y + 48;
-            for (var i = 0; i < Model.AvailableHeritages.Count; i++)
-            {
-                var hId = Model.AvailableHeritages[i];
-                var hg = Model.CharGenTable.HeritageGroups[hId];
-                var card = new UiRect(area.X + 16 + (i % cols) * (cardW + 8), y0 + (i / cols) * (cardH + 8), cardW, cardH);
-                var selected = Model.HeritageGroup == hId;
-                DrawButton(list, font, card, hg.Name, selected ? new UiColor(102, 80, 44, 255) : new UiColor(36, 38, 52, 240), selected ? new UiColor(255, 242, 190, 255) : UiColor.White, () => Model.SetHeritage(hId), area);
-            }
-        }
-
-        private void DrawProfessionPage(UiDrawList list, UiFont font, UiRect area)
-        {
-            var leftW = Math.Min(250, area.Width / 3);
-            font?.EmitText(list, "Profession Template", area.X + 16, area.Y + 14, leftW, new UiColor(245, 220, 150, 255), null, area, oneLine: true);
-            var hg = Model.CurrentHeritage;
-            if (hg != null)
-                for (var i = 0; i < hg.Templates.Count; i++)
-                {
-                    var idx = i;
-                    var t = hg.Templates[i];
-                    var selected = Model.TemplateIndex == i;
-                    DrawButton(list, font, new UiRect(area.X + 16, area.Y + 46 + i * 38, leftW - 16, 32), string.IsNullOrWhiteSpace(t.Name) ? $"Template {i}" : t.Name, selected ? new UiColor(102, 80, 44, 255) : new UiColor(36, 38, 52, 240), UiColor.White, () => Model.ApplyTemplate(idx), area);
-                }
-
-            var rightX = area.X + leftW + 24;
-            var rightW = area.Right - rightX - 16;
-            font?.EmitText(list, $"Attributes (Remaining Credits: {Model.RemainingAttributeCredits} / {Model.TotalAttributeCredits})", rightX, area.Y + 14, rightW, new UiColor(245, 220, 150, 255), null, area, oneLine: true);
-            for (var i = 0; i < CharGenModel.BalanceOrder.Length; i++)
-            {
-                var attr = CharGenModel.BalanceOrder[i];
-                var rowY = area.Y + 54 + i * 44;
-                var val = Model.GetAttribute(attr);
-                var locked = Model.IsLocked(attr);
-                font?.EmitText(list, attr.ToString(), rightX, rowY + 6, 115, UiColor.White, null, area, oneLine: true);
-                DrawButton(list, font, new UiRect(rightX + 120, rowY, 28, 30), "-", new UiColor(55, 48, 58, 255), UiColor.White, () => Model.SetAttribute(attr, val - 1), area);
-                DrawButton(list, font, new UiRect(rightX + 154, rowY, 28, 30), "+", new UiColor(46, 72, 56, 255), UiColor.White, () => Model.SetAttribute(attr, val + 1), area);
-                DrawButton(list, font, new UiRect(rightX + 190, rowY, 64, 30), locked ? "Locked" : "Lock", locked ? new UiColor(120, 82, 40, 255) : new UiColor(42, 46, 62, 255), UiColor.White, () => Model.ToggleLock(attr), area);
-            }
-        }
-
-        private void DrawSkillsPage(UiDrawList list, UiFont font, UiRect area)
-        {
-            font?.EmitText(list, $"Skills — Remaining Credits: {Model.RemainingSkillCredits} / {Model.TotalSkillCredits}", area.X + 16, area.Y + 14, area.Width - 180, new UiColor(245, 220, 150, 255), null, area, oneLine: true);
-            var avail = Model.GetAvailableSkills();
-            var listRect = new UiRect(area.X + 16, area.Y + 46, area.Width - 32, area.Height - 62);
-            var rowH = 30;
-            skillScroll.Measure(avail.Count * rowH, rowH, listRect.Height);
-            var top = listRect.Y - skillScroll.Offset % rowH;
-            for (var r = 0; top + r * rowH < listRect.Bottom && skillScroll.Offset / rowH + r < avail.Count; r++)
-            {
-                var skillId = avail[skillScroll.Offset / rowH + r];
-                var rowRect = new UiRect(listRect.X, top + r * rowH, listRect.Width - 34, rowH - 2);
-                list.AddSolid(rowRect, new UiColor(28, 30, 40, 220), listRect);
-                font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + 8, rowRect.Y + 6, 220, UiColor.White, null, rowRect, oneLine: true);
-                DrawButton(list, font, new UiRect(rowRect.Right - 66, rowRect.Y + 2, 28, rowRect.Height - 4), "-", new UiColor(72, 46, 46, 255), UiColor.White, () => Model.DowngradeSkill(skillId), listRect);
-                DrawButton(list, font, new UiRect(rowRect.Right - 32, rowRect.Y + 2, 28, rowRect.Height - 4), "+", new UiColor(46, 76, 52, 255), UiColor.White, () => Model.UpgradeSkill(skillId), listRect);
-            }
-        }
-
-        private void DrawAppearancePage(UiDrawList list, UiFont font, UiRect area)
-        {
-            var controlsW = Math.Min(380, area.Width / 2);
-            var previewX = area.X + controlsW + 24;
-            var previewW = Math.Max(180, area.Right - previewX - 16);
-            previewViewportRect = new UiRect(previewX, area.Y + 46, previewW, Math.Max(180, area.Height - 98));
-            DrawBorderedPanel(list, previewViewportRect, new UiColor(16, 18, 26, 255), new UiColor(135, 115, 75, 255), area);
-        }
-
-        private void DrawTownPage(UiDrawList list, UiFont font, UiRect area)
-        {
-            var towns = Model.GetAvailableStartAreas();
-            for (var i = 0; i < towns.Count; i++)
-            {
-                var townIdx = towns[i];
-                var selected = Model.StartArea == (uint)townIdx;
-                DrawButton(list, font, new UiRect(area.X + 24, area.Y + 52 + i * 42, 260, 34), Model.GetStartAreaName(townIdx), selected ? new UiColor(102, 80, 44, 255) : new UiColor(36, 38, 52, 240), UiColor.White, () => Model.SetStartArea((uint)townIdx), area);
-            }
-        }
-
-        private void DrawSummaryPage(UiDrawList list, UiFont font, UiRect area)
-        {
-            var leftW = Math.Min(420, (area.Width * 55) / 100);
-            var previewX = area.X + leftW + 24;
-            var previewW = Math.Max(180, area.Right - previewX - 16);
-            previewViewportRect = new UiRect(previewX, area.Y + 46, previewW, Math.Max(180, area.Height - 66));
-            DrawBorderedPanel(list, previewViewportRect, new UiColor(16, 18, 26, 255), new UiColor(135, 115, 75, 255), area);
-            var nameBox = new UiRect(area.X + 16, area.Y + 44, leftW - 16, 30);
-            DrawBorderedPanel(list, nameBox, new UiColor(10, 12, 18, 255), new UiColor(165, 145, 95, 255), area);
-            font?.EmitText(list, Model.Name + "_", nameBox.X + 8, nameBox.Y + 6, nameBox.Width - 16, UiColor.White, null, nameBox, oneLine: true);
-        }
-
-        private void DrawButton(UiDrawList list, UiFont font, UiRect rect, string label, UiColor bg, UiColor fg, Action onClick, UiRect clip)
-        {
-            var clipped = rect.Intersect(clip);
-            if (clipped.IsEmpty)
-                return;
-
-            DrawBorderedPanel(list, rect, bg, new UiColor(140, 122, 82, 230), clip);
-            font?.EmitText(list, label, rect.X + 4, rect.Y + Math.Max(2, (rect.Height - (font.LineHeight)) / 2), Math.Max(0, rect.Width - 8), fg, null, clipped, horizontalJustification: 1u, oneLine: true);
-            if (onClick != null)
-                regions.Add(new ClickRegion(clipped, onClick));
         }
 
         private static void DrawBorderedPanel(UiDrawList list, UiRect rect, UiColor bg, UiColor border, UiRect clip)

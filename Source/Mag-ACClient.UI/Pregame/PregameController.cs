@@ -288,7 +288,8 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            BuildFallbackScreen(layoutId);
+            // without its layout the screen is blank
+            root = new UiElement { ElementId = layoutId, AuthoredWidth = 800, AuthoredHeight = 600, RightEdge = 1, BottomEdge = 1 };
         }
 
         public static string GetRetailString(uint stringId, string fallback) =>
@@ -472,49 +473,6 @@ namespace Mag_ACClient.UI
 
             exitBtnEl = root.FindById(CharSelectExitBtnId);
             RegisterButton(exitBtnEl, RequestExitConfirmation);
-        }
-
-        private void BuildFallbackScreen(uint layoutId)
-        {
-            interactiveButtons.Clear();
-            root = new UiElement
-            {
-                ElementId = layoutId,
-                AuthoredWidth = 800,
-                AuthoredHeight = 600,
-                RightEdge = 1,
-                BottomEdge = 1,
-                BackgroundColor = new UiColor(10, 12, 18, 255)
-            };
-
-            if (Mode == PregameScreenMode.CharacterSelect)
-            {
-                charListEl = new UiElement
-                {
-                    ElementId = CharSelectListId,
-                    AuthoredX = 40,
-                    AuthoredY = 120,
-                    AuthoredWidth = 180,
-                    AuthoredHeight = 320,
-                    BackgroundColor = new UiColor(20, 22, 30, 230),
-                    BorderColor = new UiColor(120, 105, 72, 230),
-                    ClipChildren = true
-                };
-                root.AddChild(charListEl);
-            }
-            else
-            {
-                statusTextEl = new UiElement
-                {
-                    ElementId = LoginConnectTextId,
-                    AuthoredX = 200,
-                    AuthoredY = 280,
-                    AuthoredWidth = 400,
-                    AuthoredHeight = 30,
-                    TextColor = UiColor.White
-                };
-                root.AddChild(statusTextEl);
-            }
         }
 
         /// <summary>
@@ -1188,20 +1146,6 @@ namespace Mag_ACClient.UI
         public void DismissModal()
         {
             dialog.Dismiss(invokeCancel: true);
-        }
-
-        /// <summary>
-        /// Formats remaining character-deletion wait seconds cleanly (H:MM:SS or MM:SS).
-        /// </summary>
-        public static string FormatDeleteCountdown(uint seconds)
-        {
-            if (seconds == 0)
-                return string.Empty;
-
-            var hours = seconds / 3600;
-            var mins = (seconds % 3600) / 60;
-            var secs = seconds % 60;
-            return hours > 0 ? $"{hours}:{mins:D2}:{secs:D2}" : $"{mins}:{secs:D2}";
         }
 
         /// <summary>

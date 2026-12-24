@@ -17,29 +17,36 @@ namespace Mag_ACClient.UI
         UiColor Tint);
 
     /// <summary>
-    /// Computes and emits the retail Vivid Targeting Indicator: four 12x12 corner brackets (0x06004C40..43) on screen,
-    /// or one of eight 24x24 directional edge arrows (0x06004C44..4B) off screen, tinted by target radar color.
+    /// Computes and emits the retail Vivid Targeting Indicator: four 12x12 corner brackets on screen,
+    /// or one of eight 24x24 directional edge arrows off screen, tinted by target radar color.
     /// </summary>
     public static class TargetIndicator
     {
-        public const uint CornerNwTextureId = 0x06004C40u;
-        public const uint CornerNeTextureId = 0x06004C41u;
-        public const uint CornerSwTextureId = 0x06004C42u;
-        public const uint CornerSeTextureId = 0x06004C43u;
+        // The images the dat lists for the indicator: the four corners, then the arrows NW, N, NE, W, E, SW, S, SE.
+        private const uint ImageEnumCategory = 0x10000009u;
 
-        // Retail mapper 0x2500000D arrow order: NW, N, NE, W, E, SW, S, SE.
-        public const uint ArrowNwTextureId = 0x06004C44u;
-        public const uint ArrowNTextureId = 0x06004C45u;
-        public const uint ArrowNeTextureId = 0x06004C46u;
-        public const uint ArrowWTextureId = 0x06004C47u;
-        public const uint ArrowETextureId = 0x06004C48u;
-        public const uint ArrowSwTextureId = 0x06004C49u;
-        public const uint ArrowSTextureId = 0x06004C4Au;
-        public const uint ArrowSeTextureId = 0x06004C4Bu;
+        public static uint CornerNwTextureId => UiElement.ResolveUiAssetDid(1u, ImageEnumCategory);
+        public static uint CornerNeTextureId => UiElement.ResolveUiAssetDid(2u, ImageEnumCategory);
+        public static uint CornerSwTextureId => UiElement.ResolveUiAssetDid(3u, ImageEnumCategory);
+        public static uint CornerSeTextureId => UiElement.ResolveUiAssetDid(4u, ImageEnumCategory);
+        public static uint ArrowNwTextureId => UiElement.ResolveUiAssetDid(5u, ImageEnumCategory);
+        public static uint ArrowNTextureId => UiElement.ResolveUiAssetDid(6u, ImageEnumCategory);
+        public static uint ArrowNeTextureId => UiElement.ResolveUiAssetDid(7u, ImageEnumCategory);
+        public static uint ArrowWTextureId => UiElement.ResolveUiAssetDid(8u, ImageEnumCategory);
+        public static uint ArrowETextureId => UiElement.ResolveUiAssetDid(9u, ImageEnumCategory);
+        public static uint ArrowSwTextureId => UiElement.ResolveUiAssetDid(10u, ImageEnumCategory);
+        public static uint ArrowSTextureId => UiElement.ResolveUiAssetDid(11u, ImageEnumCategory);
+        public static uint ArrowSeTextureId => UiElement.ResolveUiAssetDid(12u, ImageEnumCategory);
 
-        public const int CornerSize = 12;
-        public const int ArrowSize = 24;
+        private static int? cornerSize;
+        private static int? arrowSize;
+
+        // retail: the brackets and arrows are drawn at the size of their dat elements
+        public static int CornerSize => (cornerSize ??= ElementWidth(0x10000039u)) ?? 0;
+        public static int ArrowSize => (arrowSize ??= ElementWidth(0x10000045u)) ?? 0;
         public const int EdgeInset = 8;
+
+        private static int? ElementWidth(uint elementId) => UiElement.FromLayoutChild(0x2100000Fu, elementId)?.AuthoredWidth;
 
         /// <summary>
         /// Projects a world-space selection sphere onto the viewport, producing either an onscreen bounding rectangle or an offscreen clockwise bearing from screen-up.
@@ -80,7 +87,7 @@ namespace Mag_ACClient.UI
 
                         var maxAllowedX = viewportW - EdgeInset;
                         var maxAllowedY = viewportH - EdgeInset;
-                        // Retail VividTargetIndicator::Update shifts corners outward by CornerSize (12px) with 24px min span so corners never collide.
+                        // Retail VividTargetIndicator::Update shifts corners outward by CornerSize with a two-corner min span so corners never collide.
                         var minSpan = CornerSize * 2;
                         var minX = Math.Clamp((int)MathF.Floor(cx - halfScreenW) - CornerSize, EdgeInset, Math.Max(EdgeInset, maxAllowedX - minSpan));
                         var minY = Math.Clamp((int)MathF.Floor(cy - halfScreenH) - CornerSize, EdgeInset, Math.Max(EdgeInset, maxAllowedY - minSpan));

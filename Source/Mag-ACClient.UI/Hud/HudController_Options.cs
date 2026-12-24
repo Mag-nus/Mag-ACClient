@@ -162,18 +162,6 @@ namespace Mag_ACClient.UI
             return UiElement.ResolveStringTableText(tableId, CharGenController.ComputeRetailStringHash(token), fallback);
         }
 
-        private string ResolveKeybindTooltip(int x, int y)
-        {
-            foreach (var (rect, entry, slot) in visibleKeybindCells)
-                if (rect.Contains(x, y))
-                    return string.IsNullOrEmpty(entry.Binds[slot])
-                        ? KeymapString("ID_ActionKeyMap_TT_NewBinding", "Left-Click to add a binding for this action.")
-                        : KeymapString("ID_ActionKeyMap_TT_ExistingBinding",
-                            $"('{HudKeyActions.DisplayName(entry.Binds[slot])}') Left-Click to change this binding. Right-click to remove it.",
-                            HudKeyActions.DisplayName(entry.Binds[slot]));
-            return null;
-        }
-
         private void BindOptionsPanelElements(UiElement optionsPage)
         {
             var gameplayPage = optionsPage.FindById(OptionsGameplayPageId);
@@ -425,12 +413,10 @@ namespace Mag_ACClient.UI
                 {
                     var listEl = pageEl.FindById(KeyboardListId);
                     var scrollEl = pageEl.FindById(KeyboardScrollId);
+                    keyboardListEls[i] = listEl;
                     keyboardListScrolls[i] = scrollEl;
                     if (listEl != null)
-                    {
                         listEl.ClipChildren = true;
-                        listEl.CustomDraw = (el, list, clip) => DrawKeyboardCategoryList(catIdx, el, list, clip);
-                    }
                     BindScroll(listEl, scrollEl, keyboardScrolls[catIdx]);
                 }
             }
@@ -762,6 +748,46 @@ namespace Mag_ACClient.UI
             if (keyboardFileLabelEl != null)
                 keyboardFileLabelEl.Text = Keyboard.KeymapFile;
             SetButtonEnabledState(keyboardRevertBtn, Keyboard.Dirty);
+            SyncKeyboardList(Keyboard.ActiveCategory);
+        }
+
+        // Each input map's rows follow a row with its name.
+        private void SyncKeyboardList(int catIndex)
+        {
+            var entries = Keyboard.GetCategoryEntries(catIndex);
+            var rows = new List<(string Header, HudKeyBindingEntry Entry)>();
+            for (var i = 0; i < entries.Count; i++)
+            {
+                if (i == 0 || entries[i].MapId != entries[i - 1].MapId)
+                    rows.Add((entries[i].Header, null));
+                rows.Add((null, entries[i]));
+            }
+            visibleKeybindCells.Clear();
+            SyncListRows(keyboardListEls[catIndex], keyboardListScrolls[catIndex], keyboardScrolls[catIndex], rows,
+                row => row.Entry == null ? KeymapHeaderTemplate : KeymapRowTemplate, _ => false, FillKeyboardRow);
+        }
+
+        private void FillKeyboardRow(UiElement row, (string Header, HudKeyBindingEntry Entry) item)
+        {
+            var (header, entry) = item;
+            row.Text = entry?.Label ?? header;
+            if (entry == null)
+                return;
+
+            for (var s = 0; s < KeybindCellIds.Length; s++)
+            {
+                if (row.FindById(KeybindCellIds[s]) is not { } cell)
+                    continue;
+
+                var slot = s;
+                var bind = HudKeyActions.DisplayName(entry.Binds[slot]);
+                cell.Text = bind;
+                SetOptionTooltip(cell, string.IsNullOrEmpty(bind)
+                    ? KeymapString("ID_ActionKeyMap_TT_NewBinding", "Left-Click to add a binding for this action.")
+                    : KeymapString("ID_ActionKeyMap_TT_ExistingBinding", $"('{bind}') Left-Click to change this binding. Right-click to remove it.", bind));
+                cell.Clicked = _ => BeginKeyCapture(entry, slot);
+                visibleKeybindCells.Add((cell, entry, slot));
+            }
         }
 
         // retail: PlayerOptionPage adds a copy of one of the list's row templates per option
@@ -1026,81 +1052,6 @@ namespace Mag_ACClient.UI
                 sync();
         }
 
-        private void DrawKeyboardCategoryList(int catIndex, UiElement el, UiDrawList list, UiRect clip)
-        {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
-                return;
-
-            var listClip = el.Bounds.Intersect(clip);
-            if (listClip.IsEmpty)
-                return;
-
-            var titleFont = currentFontResolver?.Invoke(0x4000000Cu) ?? font;
-            var entries = Keyboard.GetCategoryEntries(catIndex);
-            // Retail Keyboard Config uses 40px rows with three 100x32 3-slice red keycap buttons aligned at x=270/370/470.
-            const int RowH = 40;
-            // each input map's rows follow a row with its name
-            var rows = new List<(string Header, HudKeyBindingEntry Entry)>();
-            for (var i = 0; i < entries.Count; i++)
-            {
-                if (i == 0 || entries[i].MapId != entries[i - 1].MapId)
-                    rows.Add((entries[i].Header, null));
-                rows.Add((null, entries[i]));
-            }
-            var totalRows = rows.Count;
-            var scroll = keyboardScrolls[catIndex];
-            SyncScroll(scroll, keyboardListScrolls[catIndex], totalRows * RowH, RowH, el.Bounds.Height);
-
-            var y = el.Bounds.Y - scroll.Offset % RowH;
-            // the row template's three buttons, under the page's column headers
-            const int BindColX = 270;
-            const int BindColW = 100;
-            var startX = el.Bounds.X + BindColX;
-            var labelW = BindColX - 8;
-            var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
-            void DrawKeycapButton(UiRect rect, UiColor tint, string label)
-            {
-                const int capW = 32;
-                const int padX = 4;
-                var midW = rect.Width - capW * 2;
-                list.AddImage(0x06004C96u, new UiRect(rect.X, rect.Y, capW, 32), fullUv, tint, listClip);
-                list.AddImage(0x06004C99u, new UiRect(rect.X + capW, rect.Y, midW, 32), fullUv, tint, listClip);
-                list.AddImage(0x06004C9Cu, new UiRect(rect.Right - capW, rect.Y, capW, 32), fullUv, tint, listClip);
-                if (!string.IsNullOrEmpty(label))
-                {
-                    var textY = rect.Y + Math.Max(0, (32 - font.LineHeight) / 2);
-                    font.EmitText(list, label, rect.X + padX, textY, rect.Width - padX * 2, UiColor.White, UiColor.Black, listClip, horizontalJustification: 1u, oneLine: true);
-                }
-            }
-
-            for (var r = scroll.Offset / RowH; r < totalRows && y < el.Bounds.Bottom; r++)
-            {
-                var (header, entry) = rows[r];
-                if (entry == null)
-                {
-                    var titleY = y + Math.Max(0, (RowH - titleFont.LineHeight) / 2);
-                    titleFont.EmitText(list, header, el.Bounds.X + 4, titleY, Math.Max(60, el.Bounds.Width - 8), new UiColor(218, 167, 85, 255), UiColor.Black, listClip, oneLine: true);
-                    y += RowH;
-                    continue;
-                }
-
-                var labelY = y + Math.Max(0, (32 - font.LineHeight) / 2);
-                font.EmitText(list, entry.Label, el.Bounds.X + 4, labelY, labelW, UiColor.White, UiColor.Black, listClip, oneLine: true);
-                for (var s = 0; s < 3; s++)
-                {
-                    var cellRect = new UiRect(startX + s * BindColW, y, BindColW, 32);
-                    var awaiting = ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == s;
-                    var tint = UiColor.White;
-                    DrawKeycapButton(cellRect, tint, HudKeyActions.DisplayName(entry.Binds[s]));
-                    var clipped = cellRect.Intersect(listClip);
-                    if (!clipped.IsEmpty)
-                        visibleKeybindCells.Add((clipped, entry, s));
-                }
-                y += RowH;
-            }
-        }
-
         // the height of a row with one option
         private const int OptionScrollStep = 20;
 
@@ -1113,6 +1064,11 @@ namespace Mag_ACClient.UI
         private const int CheckboxSliderTemplate = 5;
         private const int LabelledSliderTemplate = 6;
         private const int ChatFiltersTemplate = 8;
+
+        // and into the keyboard lists'
+        private const int KeymapHeaderTemplate = 0;
+        private const int KeymapRowTemplate = 1;
+        private static readonly uint[] KeybindCellIds = { 0x10000030u, 0x10000031u, 0x10000032u };
 
         private const uint OptionCheckboxId = 0x10000219u;
         private const uint OptionSliderLabelId = 0x1000021Bu;
@@ -1172,7 +1128,7 @@ namespace Mag_ACClient.UI
         private readonly List<Action> configOptionSyncs = new List<Action>();
         private readonly Dictionary<UiElement, Action<float>> optionSliders = new Dictionary<UiElement, Action<float>>();
         private UiElement draggedOptionSlider;
-        private readonly List<(UiRect Rect, HudKeyBindingEntry Entry, int Slot)> visibleKeybindCells = new List<(UiRect, HudKeyBindingEntry, int)>();
+        private readonly List<(UiElement Cell, HudKeyBindingEntry Entry, int Slot)> visibleKeybindCells = new List<(UiElement, HudKeyBindingEntry, int)>();
 
         private UiElement optionsCharPageEl;
         private UiElement optionsCharListEl;
@@ -1197,6 +1153,7 @@ namespace Mag_ACClient.UI
         private UiElement keyboardRevertBtn;
         private readonly UiElement[] keyboardTabBtns = new UiElement[6];
         private readonly UiElement[] keyboardTabPages = new UiElement[6];
+        private readonly UiElement[] keyboardListEls = new UiElement[6];
         private readonly UiElement[] keyboardListScrolls = new UiElement[6];
         private readonly ScrollState[] keyboardScrolls = { new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState() };
 
@@ -1252,13 +1209,6 @@ namespace Mag_ACClient.UI
 
         private bool HandleKeyboardModalMouseDown(int x, int y)
         {
-            foreach (var (rect, entry, slot) in visibleKeybindCells)
-                if (rect.Contains(x, y))
-                {
-                    BeginKeyCapture(entry, slot);
-                    return true;
-                }
-
             var kbHit = keyboardModalPanel?.HitTest(x, y);
             for (var cur = kbHit; cur != null; cur = cur.Parent)
                 if (cur.Clicked != null)
@@ -1273,8 +1223,9 @@ namespace Mag_ACClient.UI
         private bool HandleKeyboardModalRightClick(int x, int y)
         {
             // Retail UIOption_ActionKeyMap::ListenToElementMessage (msg 25): right-click erases a single binding slot.
-            foreach (var (rect, entry, slot) in visibleKeybindCells)
-                if (rect.Contains(x, y))
+            var hit = keyboardModalPanel?.HitTest(x, y);
+            foreach (var (cell, entry, slot) in visibleKeybindCells)
+                if (ReferenceEquals(cell, hit))
                 {
                     entry.Binds[slot] = string.Empty;
                     return true;

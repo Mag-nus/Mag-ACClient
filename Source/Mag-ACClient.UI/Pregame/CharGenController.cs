@@ -225,10 +225,7 @@ namespace Mag_ACClient.UI
             Footwear = 8
         }
 
-        private readonly record struct ClickRegion(UiRect Rect, Action OnClick);
-
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
-        private readonly List<ClickRegion> regions = new List<ClickRegion>();
         private List<(bool IsHeader, string HeaderTitle, uint SkillId)> skillRows;
         private readonly List<UiElement> retailButtons = new List<UiElement>();
         private readonly Dictionary<CharGenPage, (UiElement Tab, UiElement Page)> retailPages = new Dictionary<CharGenPage, (UiElement, UiElement)>();
@@ -319,7 +316,6 @@ namespace Mag_ACClient.UI
         private bool draggingTurntable;
         private int dragStartX;
         private float dragStartHeading;
-        private UiRect previewViewportRect;
         private double hoverIdleSeconds;
 
         public bool ShowTooltips { get; set; } = true;
@@ -591,25 +587,19 @@ namespace Mag_ACClient.UI
         public CharacterPreviewState GetPreviewState()
         {
             var inlineId = 0u;
-            var rect = previewViewportRect;
-            if (RetailLayoutsLoaded)
+            UiRect rect = default;
+            if (CurrentPage == CharGenPage.Appearance && appViewportEl != null)
             {
-                if (CurrentPage == CharGenPage.Appearance && appViewportEl != null)
-                {
-                    inlineId = AppearanceViewportElementId;
-                    rect = appViewportEl.Bounds;
-                }
-                else if (CurrentPage == CharGenPage.Summary && summaryViewportEl != null)
-                {
-                    inlineId = SummaryViewportElementId;
-                    rect = summaryViewportEl.Bounds;
-                }
+                inlineId = AppearanceViewportElementId;
+                rect = appViewportEl.Bounds;
+            }
+            else if (CurrentPage == CharGenPage.Summary && summaryViewportEl != null)
+            {
+                inlineId = SummaryViewportElementId;
+                rect = summaryViewportEl.Bounds;
             }
 
-            var showPreview = (RetailLayoutsLoaded || !HasActiveModal)
-                && (CurrentPage == CharGenPage.Appearance || CurrentPage == CharGenPage.Summary)
-                && rect.Width > 0 && rect.Height > 0;
-            if (!showPreview)
+            if (rect.Width <= 0 || rect.Height <= 0)
                 return default;
 
             // Retail gmCGAppearancePage::SetChoice hides headgear on Face tab only (not when zooming in on Clothes tab).
@@ -964,7 +954,7 @@ namespace Mag_ACClient.UI
                         return UiColor.Transparent;
                     if (swatchIdx < palSets.Count && TrySamplePaletteColor(palSets[swatchIdx], 0x520, out var clothColor))
                         return clothColor;
-                    return PaletteTemplatePreviewColor(templates[swatchIdx]);
+                    return UiColor.Transparent;
                 default:
                     return UiColor.Transparent;
             }
@@ -1023,19 +1013,6 @@ namespace Mag_ACClient.UI
             color = new UiColor((byte)(sample >> 16), (byte)(sample >> 8), (byte)sample, 255);
             return true;
         }
-
-        private static UiColor PaletteTemplatePreviewColor(uint templateId) => (templateId % 9u) switch
-        {
-            0u => new UiColor(168, 42, 42, 255),
-            1u => new UiColor(42, 128, 64, 255),
-            2u => new UiColor(48, 86, 168, 255),
-            3u => new UiColor(178, 146, 48, 255),
-            4u => new UiColor(130, 62, 156, 255),
-            5u => new UiColor(48, 148, 152, 255),
-            6u => new UiColor(166, 98, 46, 255),
-            7u => new UiColor(186, 186, 192, 255),
-            _ => new UiColor(58, 58, 66, 255)
-        };
 
         private static string GetRetailNamingConventionStringKey(uint heritageGroup, uint gender)
         {

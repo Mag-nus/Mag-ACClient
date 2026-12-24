@@ -584,6 +584,10 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0x1Eu, out var pMaxLength))
                 target.MaxTextLength = pMaxLength.ValueInt;
 
+            foreach (var (id, property) in state.Properties)
+                if (id >= 0x10000000u && property.PropertyType == BasePropertyType.Integer)
+                    (target.GameIntegers ??= new Dictionary<uint, int>())[id] = property.ValueInt;
+
             if (state.Properties.TryGetValue(0x1Bu, out var pColor))
             {
                 var argb = pColor.PropertyType == BasePropertyType.Array && pColor.ValueArray?.Count > 0
@@ -778,6 +782,9 @@ namespace Mag_ACClient.UI
                 FontColors = sv.FontColors;
             if (sv.MaxTextLength.HasValue)
                 MaxTextLength = sv.MaxTextLength.Value;
+            if (sv.GameIntegers != null)
+                foreach (var (id, value) in sv.GameIntegers)
+                    (GameIntegers ??= new Dictionary<uint, int>())[id] = value;
             if (sv.TextOneLine.HasValue)
                 TextOneLine = sv.TextOneLine.Value;
             if (sv.TextEditable.HasValue)
@@ -995,12 +1002,12 @@ namespace Mag_ACClient.UI
         public const uint ColorEmptyEnum = 0x1000000Fu;
         public const uint GradientPlugEnum = 0x10000010u;
 
-        private static readonly Dictionary<uint, uint> UiAssetDidCache = new Dictionary<uint, uint>();
+        private static readonly Dictionary<(uint Category, uint Id), uint> UiAssetDidCache = new Dictionary<(uint, uint), uint>();
 
         // retail: DBObj::GetDIDByEnum, category 7 (UI assets)
-        public static uint ResolveUiAssetDid(uint enumId)
+        public static uint ResolveUiAssetDid(uint enumId, uint category = 7u)
         {
-            if (UiAssetDidCache.TryGetValue(enumId, out var cached))
+            if (UiAssetDidCache.TryGetValue((category, enumId), out var cached))
                 return cached;
 
             const uint masterDidMapperId = 0x25000000u;
@@ -1008,10 +1015,10 @@ namespace Mag_ACClient.UI
             if (DatManager.PortalDat == null)
                 return resolved;
             if (DatManager.PortalDat.AllFiles.ContainsKey(masterDidMapperId)
-                && DatManager.PortalDat.ReadFromDat<DidMapper>(masterDidMapperId).ClientEnumToID.TryGetValue(7u, out var uiAssetId)
+                && DatManager.PortalDat.ReadFromDat<DidMapper>(masterDidMapperId).ClientEnumToID.TryGetValue(category, out var uiAssetId)
                 && DatManager.PortalDat.AllFiles.ContainsKey(uiAssetId))
                 DatManager.PortalDat.ReadFromDat<DidMapper>(uiAssetId).ClientEnumToID.TryGetValue(enumId, out resolved);
-            UiAssetDidCache[enumId] = resolved;
+            UiAssetDidCache[(category, enumId)] = resolved;
             return resolved;
         }
 

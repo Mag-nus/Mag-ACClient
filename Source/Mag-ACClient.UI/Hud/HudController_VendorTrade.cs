@@ -45,25 +45,14 @@ namespace Mag_ACClient.UI
             if (listEl == null || !listEl.Visible || !listEl.Bounds.Contains(x, y) || items == null || items.Count == 0)
                 return false;
 
-            if (listEl.Children.Count > 0)
+            for (var i = 0; i < listEl.Children.Count; i++)
             {
-                for (var i = 0; i < listEl.Children.Count; i++)
+                var itemIdx = listEl.ItemListFirstIndex + i;
+                if (itemIdx < items.Count && listEl.Children[i].Visible && listEl.Children[i].Bounds.Contains(x, y))
                 {
-                    var itemIdx = listEl.ItemListFirstIndex + i;
-                    if (itemIdx < items.Count && listEl.Children[i].Visible && listEl.Children[i].Bounds.Contains(x, y))
-                    {
-                        hit = items[itemIdx];
-                        return true;
-                    }
+                    hit = items[itemIdx];
+                    return true;
                 }
-                return false;
-            }
-
-            var idx = (x - listEl.Bounds.X) / 34;
-            if (idx >= 0 && idx < items.Count)
-            {
-                hit = items[idx];
-                return true;
             }
             return false;
         }
@@ -126,8 +115,6 @@ namespace Mag_ACClient.UI
             if (vendorStockListEl != null)
             {
                 vendorStockListEl.ClipChildren = true;
-                if (vendorStockListEl.Children.Count == 0)
-                    vendorStockListEl.CustomDraw = DrawVendorStockListFallback;
             }
             vendorStockScrollEl = page.FindById(VendorStockScrollId);
             BindScroll(vendorStockListEl, vendorStockScrollEl, vendorStockScroll);
@@ -150,8 +137,6 @@ namespace Mag_ACClient.UI
             if (vendorBuyListEl != null)
             {
                 vendorBuyListEl.ClipChildren = true;
-                if (vendorBuyListEl.Children.Count == 0)
-                    vendorBuyListEl.CustomDraw = DrawVendorBuyListFallback;
             }
             vendorBuyScrollEl = page.FindById(VendorBuyScrollId);
             BindScroll(vendorBuyListEl, vendorBuyScrollEl, vendorBuyScroll);
@@ -171,8 +156,6 @@ namespace Mag_ACClient.UI
             if (vendorSellListEl != null)
             {
                 vendorSellListEl.ClipChildren = true;
-                if (vendorSellListEl.Children.Count == 0)
-                    vendorSellListEl.CustomDraw = DrawVendorSellListFallback;
             }
             vendorSellScrollEl = page.FindById(VendorSellScrollId);
             BindScroll(vendorSellListEl, vendorSellScrollEl, vendorSellScroll);
@@ -193,12 +176,8 @@ namespace Mag_ACClient.UI
         private void BindTradeElements(UiElement trade)
         {
             tradePartnerListEl = trade.FindById(TradePartnerListId);
-            if (tradePartnerListEl != null && tradePartnerListEl.Children.Count == 0)
-                tradePartnerListEl.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.PartnerItems, el, list, clip);
             BindScroll(tradePartnerListEl, trade.FindById(TradePartnerScrollId), tradePartnerScroll);
             tradeSelfListEl = trade.FindById(TradeSelfListId);
-            if (tradeSelfListEl != null && tradeSelfListEl.Children.Count == 0)
-                tradeSelfListEl.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.SelfItems, el, list, clip);
             BindScroll(tradeSelfListEl, trade.FindById(TradeSelfScrollId), tradeSelfScroll);
 
             var acceptBtn = trade.FindById(TradeAcceptButtonId);
@@ -729,79 +708,6 @@ namespace Mag_ACClient.UI
                 vendorSellPurseEl.Text = $"You have {WithCommas(Vendor.PlayerPyreals)}p";
         }
 
-        private void DrawVendorStockListFallback(UiElement el, UiDrawList list, UiRect clip)
-        {
-            const int Slot = 32;
-            const int Step = 34;
-            var filtered = Vendor.GetFilteredStockItems();
-            var x = el.Bounds.X + 2;
-            var y = el.Bounds.Y + Math.Max(0, (el.Bounds.Height - Slot) / 2);
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            for (var i = 0; i < filtered.Count; i++)
-            {
-                if (x + Slot > el.Bounds.Right)
-                    break;
-                var (item, stockIdx) = filtered[i];
-                var dest = new UiRect(x, y, Slot, Slot);
-                var texId = ResolveIcon(item.Icon);
-                if (texId != 0)
-                    list.AddImage(texId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                else
-                    list.AddSolid(dest, new UiColor(42, 46, 56, 220), clip);
-                if (item.StockAmount > 1 && font != null)
-                    font.EmitText(list, item.StockAmount.ToString(), dest.X + 2, dest.Bottom - font.LineHeight, Slot, UiColor.White, UiColor.Black, clip, oneLine: true);
-                if (stockIdx == Vendor.SelectedStockIndex)
-                    list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                var clipped = dest.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    visibleVendorStockSlots.Add((null, clipped, stockIdx));
-                x += Step;
-            }
-        }
-
-        private void DrawVendorBuyListFallback(UiElement el, UiDrawList list, UiRect clip) =>
-            DrawVendorBasketListFallback(Vendor.BuyBasket, BuyListIcons(), Vendor.SelectedBuyIndex, visibleVendorBuySlots, el, list, clip);
-
-        private void DrawVendorSellListFallback(UiElement el, UiDrawList list, UiRect clip) =>
-            DrawVendorBasketListFallback(Vendor.SellBasket, Vendor.SellBasket, Vendor.SelectedSellIndex, visibleVendorSellSlots, el, list, clip);
-
-        private void DrawVendorBasketListFallback(
-            List<VendorBasketEntry> basket,
-            List<VendorBasketEntry> icons,
-            int selectedIndex,
-            List<(UiElement Slot, UiRect FallbackRect, int Index)> hits,
-            UiElement el,
-            UiDrawList list,
-            UiRect clip)
-        {
-            const int Slot = 32;
-            const int Step = 34;
-            var x = el.Bounds.X + 2;
-            var y = el.Bounds.Y + Math.Max(0, (el.Bounds.Height - Slot) / 2);
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            for (var i = 0; i < icons.Count; i++)
-            {
-                if (x + Slot > el.Bounds.Right)
-                    break;
-                var item = icons[i];
-                var index = basket.IndexOf(item);
-                var dest = new UiRect(x, y, Slot, Slot);
-                var texId = ResolveIcon(item.Icon);
-                if (texId != 0)
-                    list.AddImage(texId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                else
-                    list.AddSolid(dest, new UiColor(42, 46, 56, 220), clip);
-                if (item.Count > 1 && font != null && (item.IsStackable || icons == basket))
-                    font.EmitText(list, item.Count.ToString(), dest.X + 2, dest.Bottom - font.LineHeight, Slot, UiColor.White, UiColor.Black, clip, oneLine: true);
-                if (index == selectedIndex)
-                    list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                var clipped = dest.Intersect(clip);
-                if (!clipped.IsEmpty)
-                    hits.Add((null, clipped, index));
-                x += Step;
-            }
-        }
-
         // Retail Vendor panel (<ENVP> -> 0x10000062).
         private const uint VendorPageId = 0x10000062u;
 
@@ -837,10 +743,9 @@ namespace Mag_ACClient.UI
         private const uint VendorSellClearListBtnId = 0x100000D5u;
         private const uint VendorCloseBtnId = 0x100000D6u;
 
-        // Retail Secure Trade (<ENVP> -> 0x1000005F / standalone 0x2100000D root 0x1000007A).
+        // Retail Secure Trade (<ENVP> -> 0x1000005F).
         private const uint SecureTradePageId = 0x1000005Fu;
 
-        private const uint TradeRootId = 0x1000007Au;
         private const uint TradePartnerNameId = 0x1000007Eu;
         private const uint TradePartnerIndicatorId = 0x1000007Fu;
         private const uint TradePartnerTotalId = 0x10000080u;
@@ -916,30 +821,6 @@ namespace Mag_ACClient.UI
         public Action<bool> TradeAcceptToggled { get; set; }
         public Action TradeResetRequested { get; set; }
         public Action TradeCloseRequested { get; set; }
-
-        private void MountStandaloneTrade()
-        {
-            // Fallback standalone Secure Trade panel 0x2100000D (root 0x1000007A) when <ENVP> did not provide 0x1000005F.
-            if (tradePanel == null)
-            {
-                var trade = UiElement.FromLayoutElement(LayoutSecureTrade, TradeRootId);
-                if (trade != null)
-                {
-                    tradePanel = trade;
-                    trade.AuthoredX = 180;
-                    trade.AuthoredY = 120;
-                    trade.LeftEdge = 3;
-                    trade.TopEdge = 3;
-                    trade.RightEdge = 3;
-                    trade.BottomEdge = 3;
-                    trade.ZLevel = 5;
-                    trade.Draggable = true;
-                    trade.Visible = Trade.Visible;
-                    BindTradeElements(trade);
-                    root.AddChild(trade);
-                }
-            }
-        }
 
         private bool HandleVendorListMouseDown(int x, int y)
         {

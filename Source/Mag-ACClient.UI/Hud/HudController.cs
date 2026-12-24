@@ -28,7 +28,6 @@ namespace Mag_ACClient.UI
         public const uint LayoutToolbar = 0x21000070u;
         public const uint LayoutExamine = 0x2100006Bu;
         public const uint LayoutPanels = 0x2100006Eu;
-        public const uint LayoutSecureTrade = 0x2100000Du;
         public const uint LayoutVendor = 0x21000012u;
         public const uint LayoutInventory = 0x21000022u;
         public const uint LayoutPaperdoll = 0x21000024u;
@@ -138,10 +137,19 @@ namespace Mag_ACClient.UI
             };
             windows = new HudWindowManager(root);
 
-            if (loadRetailLayouts && TryMountRetailHud())
-                RetailLayoutsLoaded = true;
-            else
-                BuildFallbackHud();
+            if (loadRetailLayouts)
+                RetailLayoutsLoaded = TryMountRetailHud();
+        }
+
+        // A window's place and size in the main HUD's layout.
+        private static void PlaceAsInMainHud(UiElement window, uint mainHudElementId)
+        {
+            if (UiElement.FromLayoutChild(LayoutMainHud, mainHudElementId) is not { } place)
+                return;
+
+            window.AuthoredX = place.AuthoredX;
+            window.AuthoredY = place.AuthoredY;
+            window.ResizeAuthored(place.AuthoredWidth, place.AuthoredHeight);
         }
 
         private bool TryMountRetailHud()
@@ -156,7 +164,7 @@ namespace Mag_ACClient.UI
             MountVitals(vitals);
             MountRadar(radar);
             MountChat(chat);
-            MountFloatingChatWindows(loadRetailLayouts: true);
+            MountFloatingChatWindows();
             MountToolbar(toolbar);
             MountPanelsDock();
             MountEnvironmentPanel();
@@ -166,107 +174,11 @@ namespace Mag_ACClient.UI
             MountScreenNotices();
             MountIndicators();
             MountExaminePanel();
-            MountStandaloneTrade();
             MountKeyboardModal();
             MountServiceWindows();
             MountStandaloneMap();
 
             return true;
-        }
-
-        private void BuildFallbackHud()
-        {
-            vitalsPanel = new UiElement
-            {
-                ElementId = LayoutVitals,
-                AuthoredX = 12,
-                AuthoredY = 12,
-                AuthoredWidth = 210,
-                AuthoredHeight = 68,
-                ZLevel = 10,
-                Draggable = true,
-                BackgroundColor = new UiColor(16, 18, 24, 200),
-                BorderColor = new UiColor(120, 105, 72, 230),
-                CustomDraw = DrawFallbackVitals
-            };
-            root.AddChild(vitalsPanel);
-
-            chatPanel = new UiElement
-            {
-                ElementId = LayoutChat,
-                AuthoredX = 12,
-                AuthoredY = 432,
-                AuthoredWidth = 420,
-                AuthoredHeight = 156,
-                ZLevel = 10,
-                TopEdge = 2,
-                BottomEdge = 1,
-                ClipChildren = true,
-                Draggable = true,
-                BackgroundColor = new UiColor(12, 14, 18, 195),
-                BorderColor = new UiColor(120, 105, 72, 230),
-                CustomDraw = DrawChatLog,
-                Scrolled = (_, delta) => Chat.ActiveTab.Scroll.StepBy(-delta)
-            };
-            chatInputBox = new UiElement
-            {
-                ElementId = LayoutChat + 1,
-                AuthoredX = 4,
-                AuthoredY = 130,
-                AuthoredWidth = 412,
-                AuthoredHeight = 22,
-                ZLevel = 5,
-                TopEdge = 2,
-                RightEdge = 1,
-                BottomEdge = 1,
-                BackgroundColor = new UiColor(24, 28, 36, 230),
-                BorderColor = new UiColor(95, 85, 62, 230)
-            };
-            chatPanel.AddChild(chatInputBox);
-            root.AddChild(chatPanel);
-            MountFloatingChatWindows(loadRetailLayouts: false);
-
-            dockPanel = new UiElement
-            {
-                ElementId = LayoutPanels,
-                AuthoredX = 538,
-                AuthoredY = 340,
-                AuthoredWidth = 250,
-                AuthoredHeight = 248,
-                ZLevel = 10,
-                LeftEdge = 2,
-                TopEdge = 2,
-                RightEdge = 1,
-                BottomEdge = 1,
-                ClipChildren = true,
-                Draggable = true,
-                BackgroundColor = new UiColor(16, 18, 24, 205),
-                BorderColor = new UiColor(120, 105, 72, 230)
-            };
-
-            string[] tabLabels = { "Inv", "Gear", "Spell", "Vend", "Trade" };
-            fallbackTabs = new UiElement[tabLabels.Length];
-            for (var i = 0; i < tabLabels.Length; i++)
-            {
-                var tab = (HudPanelTab)i;
-                var btn = new UiElement
-                {
-                    ElementId = LayoutPanels + 10u + (uint)i,
-                    AuthoredX = 4 + i * 48,
-                    AuthoredY = 4,
-                    AuthoredWidth = 46,
-                    AuthoredHeight = 20,
-                    ZLevel = 5,
-                    Text = tabLabels[i],
-                    TextColor = UiColor.White,
-                    BackgroundColor = i == 0 ? new UiColor(72, 62, 42, 235) : new UiColor(30, 32, 40, 220),
-                    BorderColor = new UiColor(120, 105, 72, 230),
-                    Clicked = _ => SelectTab(tab)
-                };
-                fallbackTabs[i] = btn;
-                dockPanel.AddChild(btn);
-            }
-            root.AddChild(dockPanel);
         }
 
         private static UiElement BindMeter(UiElement rootEl, uint meterId) =>
@@ -653,7 +565,6 @@ namespace Mag_ACClient.UI
             visibleTellLinks.Clear();
             visibleSpellbarSlots.Clear();
             visibleRadarBlips.Clear();
-            visibleKeybindCells.Clear();
             visibleVendorStockSlots.Clear();
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();
@@ -734,7 +645,15 @@ namespace Mag_ACClient.UI
 
             framerateEl.ZLevel = WorldViewZLevel;
             framerateEl.Visible = false;
+            PassMouseThrough(framerateEl);
             root.AddChild(framerateEl);
+        }
+
+        private static void PassMouseThrough(UiElement element)
+        {
+            element.MouseVisible = false;
+            foreach (var child in element.Children)
+                PassMouseThrough(child);
         }
 
         public UiElement RootElement => root;

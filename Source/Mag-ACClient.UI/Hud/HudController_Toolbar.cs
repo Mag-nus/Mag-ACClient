@@ -197,10 +197,7 @@ namespace Mag_ACClient.UI
             if (toolbar != null)
             {
                 toolbarPanel = toolbar;
-                toolbar.AuthoredX = 490;
-                toolbar.AuthoredY = 500;
-                toolbar.AuthoredWidth = 310;
-                toolbar.AuthoredHeight = 100;
+                PlaceAsInMainHud(toolbar, 0x10000603u);
                 toolbar.LeftEdge = 2;
                 toolbar.TopEdge = 2;
                 toolbar.RightEdge = 1;

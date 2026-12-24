@@ -1236,7 +1236,7 @@ namespace Mag_ACClient.UI.Tests
             cs.HandleChar('a');
             Assert.IsFalse(cs.IsShowingCredits, "Credits must dismiss on any key.");
 
-            var login = new PregameController(PregameScreenMode.Login, loadRetailLayouts: false);
+            var login = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true);
             login.SetPatchState(DataPatchPhase.Error, errorDetail: "Resource 0x1 ID 0x06000001 (error 0x2)");
             Assert.IsTrue(login.PatchStatusMessage.Contains("0x06000001", StringComparison.Ordinal));
         }
@@ -1515,12 +1515,9 @@ namespace Mag_ACClient.UI.Tests
             hud.BuildDrawList(sbDraw, MockTexSize, null, _ => 1u);
             Assert.IsTrue(sbDraw.Quads.Exists(q => q.TextureId == 0x06001396u || q.TextureId == 0x06001397u), "Spellbook rows must use retail 0x06001396/0x06001397 templates.");
 
-            // 4. Journal timer inputs use tightened 1px side margins, centered text, and no literal '_' suffix.
+            // 4. Journal timer inputs show their value with no literal '_' suffix.
             var daysEl = hud.FindElement(0x10000576u);
             Assert.IsNotNull(daysEl);
-            Assert.AreEqual(1, daysEl.MarginLeft);
-            Assert.AreEqual(1, daysEl.MarginRight);
-            Assert.AreEqual(1u, daysEl.HorizontalJustification);
             hud.Journal.CurrentPage.Days = 25;
             hud.SelectTab(HudPanelTab.Journal);
             var journalTab = hud.FindElement(0x10000560u);

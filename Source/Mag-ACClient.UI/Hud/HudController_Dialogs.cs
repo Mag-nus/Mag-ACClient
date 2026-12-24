@@ -183,6 +183,7 @@ namespace Mag_ACClient.UI
                 return;
 
             box.ZLevel = WorldViewZLevel;
+            PassMouseThrough(box);
             root.AddChild(box);
         }
 
@@ -206,6 +207,7 @@ namespace Mag_ACClient.UI
                     // placed by the list rather than by anchors
                     created.LeftEdge = created.TopEdge = created.RightEdge = created.BottomEdge = 0;
                     created.AuthoredWidth = screenNoticeList.AuthoredWidth;
+                    PassMouseThrough(created);
                     screenNoticeList.AddChild(created);
                 }
 
@@ -221,8 +223,9 @@ namespace Mag_ACClient.UI
 
         private string ResolveDynamicTooltip(int x, int y)
         {
+            // the keyboard page's cells carry their own, and nothing under the page has one
             if (Keyboard.IsOpen)
-                return ResolveKeybindTooltip(x, y);
+                return null;
 
             foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
                 if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))

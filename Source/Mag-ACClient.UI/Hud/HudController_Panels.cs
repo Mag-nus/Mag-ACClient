@@ -37,8 +37,6 @@ namespace Mag_ACClient.UI
         private UiElement dockContent;
         private readonly Dictionary<HudPanelTab, UiElement> panelPages = new Dictionary<HudPanelTab, UiElement>();
 
-        private UiElement[] fallbackTabs;
-
         public HudPanelTab ActiveTab { get; private set; } = HudPanelTab.Inventory;
         public bool ShowPanelsDock { get; set; }
 
@@ -163,9 +161,6 @@ namespace Mag_ACClient.UI
                 foreach (var child in panelsBody.Children)
                     child.Visible = child == target;
             }
-            if (fallbackTabs != null)
-                for (var i = 0; i < fallbackTabs.Length; i++)
-                    fallbackTabs[i].BackgroundColor = i == (int)tab ? new UiColor(72, 62, 42, 235) : new UiColor(30, 32, 40, 220);
         }
 
         private void RegisterPanelPage(UiElement body, HudPanelTab tab, uint slotElementId)
@@ -195,28 +190,6 @@ namespace Mag_ACClient.UI
                     if (tabEl != null && pageEl != null)
                         pairs.Add((tabEl, pageEl, defaultOpen));
                 }
-
-            if (pairs.Count == 0)
-            {
-                var tabButtons = new List<UiElement>();
-                var subPages = new List<UiElement>();
-                foreach (var child in page.Children)
-                {
-                    if (child.Type == 0xCu && child.AuthoredY <= 4 && child.AuthoredHeight <= 30)
-                        tabButtons.Add(child);
-                    else if (child.AuthoredY >= 20 && child.AuthoredWidth >= 250)
-                        subPages.Add(child);
-                }
-
-                if (tabButtons.Count == 0 || subPages.Count == 0)
-                    return;
-
-                tabButtons.Sort((a, b) => a.AuthoredX.CompareTo(b.AuthoredX));
-                subPages.Sort((a, b) => a.UiReadOrder.CompareTo(b.UiReadOrder));
-                var fallbackCount = Math.Min(tabButtons.Count, subPages.Count);
-                for (var i = 0; i < fallbackCount; i++)
-                    pairs.Add((tabButtons[i], subPages[i], i == 0));
-            }
 
             if (pairs.Count == 0)
                 return;
@@ -262,19 +235,6 @@ namespace Mag_ACClient.UI
             panelRows.AddRange(rows);
         }
 
-        private void DrawActiveDockPanel(UiElement el, UiDrawList list, UiRect clip)
-        {
-            switch (ActiveTab)
-            {
-                case HudPanelTab.Vendor:
-                    DrawItemGrid(Vendor.BuyItems, el, list, clip);
-                    break;
-                case HudPanelTab.Trade:
-                    DrawItemStrip(Trade.SelfItems, el, list, clip);
-                    break;
-            }
-        }
-
         private void MountPanelsDock()
         {
             // Panels dock 0x2100006E (retail 310x372, right-flush above the 100px toolbar).
@@ -282,9 +242,7 @@ namespace Mag_ACClient.UI
             if (panels != null)
             {
                 dockPanel = panels;
-                panels.ResizeAuthored(310, 372);
-                panels.AuthoredX = 490;
-                panels.AuthoredY = 128;
+                PlaceAsInMainHud(panels, 0x100005FFu);
                 panels.LeftEdge = 2;
                 panels.TopEdge = 2;
                 panels.RightEdge = 1;

@@ -1117,55 +1117,6 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        private void DrawItemGrid(IEnumerable<HudItemEntry> items, UiElement el, UiDrawList list, UiRect clip)
-        {
-            const int cell = 36;
-            var cols = Math.Max(1, (el.Bounds.Width - 8) / cell);
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var idx = 0;
-            foreach (var item in items)
-            {
-                var col = idx % cols;
-                var row = idx / cols;
-                var x = el.Bounds.X + 4 + col * cell;
-                var y = el.Bounds.Y + 4 + row * cell;
-                if (y >= el.Bounds.Bottom)
-                    break;
-
-                DrawItemCell(item, x, y, font, list, clip);
-                idx++;
-            }
-        }
-
-        private void DrawItemStrip(IEnumerable<HudItemEntry> items, UiElement el, UiDrawList list, UiRect clip)
-        {
-            const int cell = 34;
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            var x = el.Bounds.X + 2;
-            var y = el.Bounds.Y + 2;
-            foreach (var item in items)
-            {
-                if (x + 32 > el.Bounds.Right)
-                    break;
-
-                DrawItemCell(item, x, y, font, list, clip);
-                x += cell;
-            }
-        }
-
-        private void DrawItemCell(HudItemEntry item, int x, int y, UiFont font, UiDrawList list, UiRect clip)
-        {
-            var dest = new UiRect(x, y, ItemIconComposite.IconSize, ItemIconComposite.IconSize);
-            var texId = ResolveIcon(item.Icon);
-            if (texId != 0)
-                list.AddImage(texId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-            else
-                list.AddSolid(dest, new UiColor(42, 46, 56, 220), clip);
-
-            if (item.Selected)
-                list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-        }
-
         private const uint GroundContainerPageId = 0x1000005Du;
         private const uint GroundContainerTopId = 0x10000064u;
         private const uint GroundContainerSubPacksId = 0x10000067u;
@@ -1349,7 +1300,6 @@ namespace Mag_ACClient.UI
             dockContent = body.FindById(PanelsInventorySlotId) ?? body;
             dockContent.ClipChildren = true;
             dockContent.PopulateItemListSlots();
-            dockContent.PostCustomDraw = DrawActiveDockPanel;
 
             foreach (var hiddenSlot in DefaultHiddenPaperDollSlots)
                 HideById(dockContent, hiddenSlot);
