@@ -1073,27 +1073,6 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        private void DrawActiveDockPanel(UiElement el, UiDrawList list, UiRect clip)
-        {
-            switch (ActiveTab)
-            {
-                case HudPanelTab.Inventory:
-                case HudPanelTab.Paperdoll:
-                    if (invItemGridEl == null || invItemGridEl.Children.Count == 0)
-                        DrawItemGrid(ActiveTab == HudPanelTab.Paperdoll ? equippedItems.Values : inventoryItems, el, list, clip);
-                    break;
-                case HudPanelTab.Spellbook:
-                    DrawSpellbookList(el, list, clip);
-                    break;
-                case HudPanelTab.Vendor:
-                    DrawItemGrid(Vendor.BuyItems, el, list, clip);
-                    break;
-                case HudPanelTab.Trade:
-                    DrawItemStrip(Trade.SelfItems, el, list, clip);
-                    break;
-            }
-        }
-
         private void DrawItemGrid(IEnumerable<HudItemEntry> items, UiElement el, UiDrawList list, UiRect clip)
         {
             const int cell = 36;
