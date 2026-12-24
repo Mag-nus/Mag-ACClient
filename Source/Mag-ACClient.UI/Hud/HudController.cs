@@ -210,60 +210,6 @@ namespace Mag_ACClient.UI
         private const uint GroundContainerItemGridId = 0x1000006Au;
         private const uint GroundContainerScrollId = 0x1000006Bu;
 
-        private const uint SocialCloseBtnId = 0x10000290u;
-        public const uint SocialAllegiancePageId = 0x10000291u;
-        public const uint SocialFellowshipPageId = 0x10000292u;
-        private const uint SocialFriendsPageId = 0x10000513u;
-        private const uint SocialSquelchPageId = 0x1000054Au;
-        private const uint AllegPlayerNameId = 0x10000251u;
-        private const uint AllegPlayerFollowersId = 0x10000252u;
-        private const uint AllegPlayerRankId = 0x10000253u;
-        private const uint AllegRankStateBuffed = 0x10000014u;
-        private const uint AllegMonarchFieldId = 0x10000255u;
-        private const uint AllegMonarchLabelId = 0x10000256u;
-        private const uint AllegMonarchNameId = 0x10000257u;
-        private const uint AllegMonarchFollowersId = 0x10000258u;
-        private const uint AllegPatronFieldId = 0x1000025Au;
-        private const uint AllegPatronLabelId = 0x1000025Bu;
-        private const uint AllegPatronNameId = 0x1000025Cu;
-        private const uint AllegXpFrameId = 0x10000490u;
-        private const uint AllegXpValId = 0x10000492u;
-        private const uint AllegVassalsListId = 0x10000260u;
-        private const uint AllegVassalsScrollId = 0x10000261u;
-        private const uint AllegIgnoreOptId = 0x10000262u;
-        private const uint AllegSwearBtnId = 0x10000263u;
-        private const uint AllegBreakBtnId = 0x10000264u;
-        private const uint AllegKickBtnId = 0x10000265u;
-        private const uint FellowNotInFrameId = 0x1000026Bu;
-        private const uint FellowNameEntryId = 0x1000026Fu;
-        private const uint FellowOptIgnoreId = 0x10000270u;
-        private const uint FellowOptAutoAcceptId = 0x10000271u;
-        private const uint FellowOptShareXpId = 0x10000272u;
-        private const uint FellowOptShareLootId = 0x10000273u;
-        private const uint FellowCreateBtnId = 0x10000274u;
-        private const uint FellowInFrameId = 0x10000275u;
-        private const uint FellowTitleNameId = 0x10000276u;
-        private const uint FellowListId = 0x10000279u;
-        private const uint FellowScrollId = 0x1000027Au;
-        private const uint FellowLeaderBtnId = 0x1000027Bu;
-        private const uint FellowQuitBtnId = 0x1000027Cu;
-        private const uint FellowOpenBtnId = 0x1000027Du;
-        private const uint FellowRecruitBtnId = 0x1000027Eu;
-        private const uint FellowDismissBtnId = 0x1000027Fu;
-        private const uint FellowDisbandBtnId = 0x10000280u;
-        private const uint FriendsListId = 0x10000517u;
-        private const uint FriendsScrollId = 0x10000518u;
-        private const uint FriendsAppearOfflineId = 0x1000052Cu;
-        private const uint FriendsTellBtnId = 0x10000516u;
-        private const uint FriendsRemoveBtnId = 0x10000515u;
-        private const uint FriendsNameEntryId = 0x1000051Bu;
-        private const uint FriendsAddBtnId = 0x10000514u;
-        private const uint SquelchListId = 0x1000053Eu;
-        private const uint SquelchScrollId = 0x10000543u;
-        private const uint SquelchRemoveBtnId = 0x10000547u;
-        private const uint SquelchNameEntryId = 0x10000540u;
-        private const uint SquelchCharBtnId = 0x1000054Bu;
-        private const uint SquelchAccountBtnId = 0x1000054Cu;
         private const uint MapDateTimeLabelId = 0x100001EBu;
         private const uint MapImageId = 0x100001ECu;
         private const uint MapPlayerIconId = 0x100001EDu;
@@ -277,30 +223,9 @@ namespace Mag_ACClient.UI
         private const uint ContractSortStatusBtnId = 0x100005D6u;
         // row templates of the panels' lists and their parts
         private const uint LayoutFellowRows = 0x21000030u;
-        private const uint FellowRowId = 0x10000281u;
-        private const uint FellowRowNameId = 0x10000283u;
-        private const uint FellowRowStatsId = 0x10000284u;
-        private const uint FellowRowHealthId = 0x10000285u;
-        private const uint FellowRowHealthTextId = 0x10000286u;
-        private const uint FellowRowStaminaId = 0x10000287u;
-        private const uint FellowRowStaminaTextId = 0x10000288u;
-        private const uint FellowRowManaId = 0x10000289u;
-        private const uint FellowRowManaTextId = 0x1000028Au;
         private const uint LayoutVassalRows = 0x2100002Fu;
-        private const uint VassalRowId = 0x10000266u;
-        private const uint VassalRowNameId = 0x10000268u;
-        private const uint VassalRowXpId = 0x10000269u;
-        private const uint VassalRowOfflineId = 0x100004AAu;
         private const uint LayoutFriendRows = 0x2100005Du;
-        private const uint FriendRowId = 0x10000519u;
-        private const uint FriendRowNameId = 0x1000051Au;
-        private const uint FriendOnlineState = 0x10000014u;
-        private const uint FriendOfflineState = 0x10000015u;
         private const uint LayoutSquelchRows = 0x21000060u;
-        private const uint SquelchRowId = 0x10000541u;
-        private const uint SquelchRowNameId = 0x10000542u;
-        private const uint SquelchCharacterState = 0x10000016u;
-        private const uint SquelchAccountState = 0x10000017u;
         private const uint LayoutContractRows = 0x21000069u;
         private const uint ContractRowId = 0x100005D7u;
         private const uint ContractRowNameId = 0x100005D1u;
@@ -594,51 +519,6 @@ namespace Mag_ACClient.UI
         private string inscriptionEditText = string.Empty;
         private UiElement tradePanel;
         private UiElement mapPanel;
-        private UiElement socialAllegiancePageEl;
-        private UiElement socialFellowshipPageEl;
-        private UiElement socialFriendsPageEl;
-        private UiElement socialSquelchPageEl;
-        private UiElement allegVassalsListEl;
-        private UiElement allegVassalsScrollEl;
-        private UiElement allegIgnoreOptEl;
-        private UiElement allegSwearBtn;
-        private UiElement allegBreakBtn;
-        private UiElement allegKickBtn;
-        private UiElement fellowNotInFrameEl;
-        private UiElement fellowInFrameEl;
-        private UiElement fellowNameEntryEl;
-        private UiElement fellowOptIgnoreEl;
-        private UiElement fellowOptAutoAcceptEl;
-        private UiElement fellowOptShareXpEl;
-        private UiElement fellowOptShareLootEl;
-        private UiElement fellowCreateBtn;
-        private UiElement fellowListEl;
-        private UiElement fellowScrollEl;
-        private UiElement fellowLeaderBtn;
-        private UiElement fellowQuitBtn;
-        private UiElement fellowOpenBtn;
-        private UiElement fellowRecruitBtn;
-        private UiElement fellowDismissBtn;
-        private UiElement fellowDisbandBtn;
-        private UiElement friendsListEl;
-        private UiElement friendsScrollEl;
-        private UiElement friendsAppearOfflineEl;
-        private UiElement friendsTellBtn;
-        private UiElement friendsRemoveBtn;
-        private UiElement friendsNameEntryEl;
-        private UiElement friendsAddBtn;
-        private UiElement squelchListEl;
-        private UiElement squelchScrollEl;
-        private UiElement squelchRemoveBtn;
-        private UiElement squelchNameEntryEl;
-        private UiElement squelchCharBtn;
-        private UiElement squelchAccountBtn;
-        private readonly ScrollState socialVassalScroll = new ScrollState();
-        private readonly ScrollState socialFellowScroll = new ScrollState();
-        private readonly ScrollState socialFriendScroll = new ScrollState();
-        private readonly ScrollState socialSquelchScroll = new ScrollState();
-        private bool lastAllegiancePanelVisible;
-        private bool lastFellowshipPanelVisible;
         private UiElement mapDateTimeEl;
         private UiElement mapImageEl;
         private UiElement mapPlayerIconEl;
@@ -855,7 +735,6 @@ namespace Mag_ACClient.UI
         public VendorState Vendor { get; } = new VendorState();
         public SecureTradeState Trade { get; } = new SecureTradeState();
         public BookState Book { get; } = new BookState();
-        public HudSocialState Social { get; } = new HudSocialState();
         public HudMapState Map { get; } = new HudMapState();
         public HudContractsState Contracts { get; } = new HudContractsState();
         public HudJournalState Journal { get; } = new HudJournalState();
@@ -927,20 +806,6 @@ namespace Mag_ACClient.UI
         public Action TradeCloseRequested { get; set; }
         public Action<HudItemDragPayload> ItemDroppedOnTrade { get; set; }
         public Action<CharacterOption, bool> CharacterOptionChanged { get; set; }
-        public Action<string, bool> CreateFellowshipRequested { get; set; }
-        public Action<bool> QuitFellowshipRequested { get; set; }
-        public Action<uint> DismissFellowRequested { get; set; }
-        public Action<uint> RecruitFellowRequested { get; set; }
-        public Action<uint> AssignFellowshipLeaderRequested { get; set; }
-        public Action<bool> SetFellowshipOpenRequested { get; set; }
-        public Action<bool> FellowshipPanelVisibilityChanged { get; set; }
-        public Action<uint> SwearAllegianceRequested { get; set; }
-        public Action<uint> BreakAllegianceRequested { get; set; }
-        public Action<bool> AllegiancePanelVisibilityChanged { get; set; }
-        public Action<string> AddFriendRequested { get; set; }
-        public Action<uint> RemoveFriendRequested { get; set; }
-        public Action<bool, uint, string> SetCharacterSquelchRequested { get; set; }
-        public Action<bool, string> SetAccountSquelchRequested { get; set; }
         public Action<uint> SelectWorldObjectRequested { get; set; }
 
         /// <summary>
