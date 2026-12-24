@@ -134,7 +134,6 @@ namespace Mag_ACClient.UI
         public float CurrentFps { get; private set; }
         private double fpsAccumSeconds;
         private int fpsAccumFrames;
-        public float PlayerHeadingDegrees { get; set; }
         public double ServerClockSeconds { get; set; }
         public Action<uint> SelectWorldObjectRequested { get; set; }
 

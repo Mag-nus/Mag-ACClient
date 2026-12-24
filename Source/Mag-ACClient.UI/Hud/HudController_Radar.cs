@@ -184,5 +184,7 @@ namespace Mag_ACClient.UI
             list.AddSolid(new UiRect(cx - 2, cy, 5, 1), playerGreen, clip);
             list.AddSolid(new UiRect(cx, cy - 2, 1, 5), playerGreen, clip);
         }
+
+        public float PlayerHeadingDegrees { get; set; }
     }
 }
