@@ -73,6 +73,9 @@ namespace Mag_ACClient.UI
         private int lastMouseY;
         private double hoverIdleSeconds;
         private UiElement mouseOverElement;
+        private UiElement tooltipOwner;
+        // The dat's 3D view element, which shows the world's tooltips.
+        private UiElement worldViewEl;
         private double hudElapsedSeconds;
         private int sliderGrabOffset;
         private float sliderStartFraction = -1f;
@@ -160,6 +163,8 @@ namespace Mag_ACClient.UI
             var toolbar = UiElement.FromLayoutElement(LayoutToolbar, ToolbarRootId);
             if (vitals == null && radar == null && chat == null && toolbar == null)
                 return false;
+
+            worldViewEl = UiElement.FromLayoutChild(LayoutMainHud, 0x1000049Au);
 
             MountVitals(vitals);
             MountRadar(radar);
@@ -305,6 +310,7 @@ namespace Mag_ACClient.UI
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = hoveredElement == null && !string.IsNullOrEmpty(WorldHoverTooltip) ? WorldHoverTooltip : null;
+                tooltipOwner = worldViewEl;
                 return;
             }
 
@@ -312,8 +318,9 @@ namespace Mag_ACClient.UI
             // retail: only the element right under the mouse is asked for a tooltip
             var over = ItemSlotOf(mouseOverElement);
             var tipElement = over != null && over.TooltipEnabled && !string.IsNullOrEmpty(over.EffectiveTooltipText) ? over : null;
-            var tipText = ResolveDynamicTooltip(lastMouseX, lastMouseY)
-                ?? (tipElement != null ? tipElement.EffectiveTooltipText : hoveredElement == null ? WorldHoverTooltip : null);
+            var dynamicText = ResolveDynamicTooltip(lastMouseX, lastMouseY, out var dynamicOwner);
+            var tipText = dynamicText ?? (tipElement != null ? tipElement.EffectiveTooltipText : hoveredElement == null ? WorldHoverTooltip : null);
+            tooltipOwner = dynamicText != null ? dynamicOwner : tipElement ?? worldViewEl;
             var delay = tipElement?.TooltipDelay ?? DefaultTooltipDelay;
             if (!string.IsNullOrEmpty(tipText) && hoverIdleSeconds >= delay && hoverIdleSeconds <= delay + 10.0)
                 ActiveTooltipText = tipText;
@@ -593,7 +600,7 @@ namespace Mag_ACClient.UI
                 dialog.Host.Draw(list, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
             if (activeDropdown?.AboveDialogs == true)
                 activeDropdown.Popup.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
-            tooltip.Draw(list, mouseOverElement, activeDropdown == null ? ActiveTooltipText : null, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
+            tooltip.Draw(list, tooltipOwner, activeDropdown == null ? ActiveTooltipText : null, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
         }
 
         private void DrawDraggedSpellOverlay(UiDrawList list, UiRect fullClip)

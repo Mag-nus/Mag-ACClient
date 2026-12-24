@@ -423,6 +423,12 @@ namespace Mag_ACClient
                         pregame?.SetPatchState(DataPatchPhase.LookingForData);
                         break;
 
+                    // retail: the server's place in the patch line, shown on the data patch screen
+                    case GameMessageOpcode.DDD_PatchtimePending:
+                        if (data.Length >= 8)
+                            pregame?.SetPatchState(DataPatchPhase.Queued, queuePosition: (int)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)));
+                        break;
+
                     case GameMessageOpcode.DDD_BeginDDD:
                         dataPatch.Begin(msg);
                         break;

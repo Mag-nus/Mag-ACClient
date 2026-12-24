@@ -46,7 +46,7 @@ namespace Mag_ACClient.UI
             dialogs.Add(new HudConfirmationRequest(type, contextId, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim(), Modal: modal));
         }
 
-        public void ShowLocalConfirmation(string text, Action<bool> callback, double? autoCancelSeconds = null, bool modal = false, uint queue = DialogQueueDefault)
+        public void ShowLocalConfirmation(string text, Action<bool> callback, double? autoCancelSeconds = null, bool modal = false, uint queue = DialogQueueDefault, Func<int, string> timedText = null)
         {
             dialogs.Add(new HudConfirmationRequest(
                 ConfirmationType.Undefined,
@@ -56,7 +56,8 @@ namespace Mag_ACClient.UI
                 LocalCallback: callback,
                 AutoCancelSeconds: autoCancelSeconds,
                 Modal: modal,
-                Queue: queue));
+                Queue: queue,
+                TimedText: timedText));
         }
 
         public void ShowLocalTextPrompt(string text, string initialInput, Action<string> onAccept)
@@ -221,24 +222,31 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private string ResolveDynamicTooltip(int x, int y)
+        // The owner is the element retail sets the tooltip on, whose box it takes.
+        private string ResolveDynamicTooltip(int x, int y, out UiElement owner)
         {
+            owner = worldViewEl;
             // the keyboard page's cells carry their own, and nothing under the page has one
             if (Keyboard.IsOpen)
                 return null;
 
             foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
                 if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
+                {
+                    owner = slot ?? worldViewEl;
                     return $"{sb.Name}\nDouble-click to cast this spell";
+                }
 
             if (TryFindAttributeRowAt(x, y, out var attrIdx))
             {
                 var attr = CharacterSheet.Attributes[attrIdx];
+                owner = charAttrListEl.Children[attrIdx];
                 return string.IsNullOrEmpty(attr.Description) ? attr.Name : attr.Description;
             }
 
             if (TryFindSkillRowAt(x, y, out var sk))
             {
+                owner = charSkillListEl.Children[DockRowAt(HudPanelTab.Paperdoll, charSkillPageEl, charSkillListEl, x, y)];
                 if (string.IsNullOrEmpty(sk.FormulaText))
                     return sk.Description;
                 return string.IsNullOrEmpty(sk.Description) ? sk.FormulaText : $"{sk.FormulaText}\n{sk.Description}";
@@ -249,7 +257,10 @@ namespace Mag_ACClient.UI
                 return FormatItemTooltip(paperdollTipItem);
 
             if (TryFindRadarBlipAt(x, y, out _, out var blipName) && !string.IsNullOrEmpty(blipName))
+            {
+                owner = radarPanel;
                 return blipName;
+            }
 
             return null;
         }

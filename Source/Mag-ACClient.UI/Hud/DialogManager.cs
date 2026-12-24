@@ -117,11 +117,12 @@ namespace Mag_ACClient.UI
                     return;
                 }
 
-                var seconds = (int)Math.Ceiling(dialog.RemainingSeconds);
-                if (seconds != dialog.DisplaySeconds)
+                // retail: Dialog::UpdateDialogText puts the whole seconds left into the message itself
+                var seconds = (int)dialog.RemainingSeconds;
+                if (dialog.Request.TimedText != null && seconds != dialog.DisplaySeconds)
                 {
                     dialog.DisplaySeconds = seconds;
-                    dialog.Host.UpdateMessage(FormatTimedConfirmation(dialog.Request.Text, seconds));
+                    dialog.Host.UpdateMessage(dialog.Request.TimedText(seconds));
                 }
             }
         }
@@ -149,14 +150,12 @@ namespace Mag_ACClient.UI
                 dialog.Host.ShowMessage("Notice", request.Text, () => Respond(dialog, true));
             else
             {
-                var text = request.Text;
                 if (request.AutoCancelSeconds.HasValue)
                 {
                     dialog.RemainingSeconds = Math.Max(1.0, request.AutoCancelSeconds.Value);
-                    dialog.DisplaySeconds = (int)Math.Ceiling(dialog.RemainingSeconds);
-                    text = FormatTimedConfirmation(text, dialog.DisplaySeconds);
+                    dialog.DisplaySeconds = (int)dialog.RemainingSeconds;
                 }
-                dialog.Host.ShowConfirm("Confirmation", text, () => Respond(dialog, true), () => Respond(dialog, false));
+                dialog.Host.ShowConfirm("Confirmation", request.Text, () => Respond(dialog, true), () => Respond(dialog, false));
             }
         }
 
@@ -177,8 +176,5 @@ namespace Mag_ACClient.UI
             waiting.RemoveAt(next);
             OpenDialog(request);
         }
-
-        private static string FormatTimedConfirmation(string baseText, int secondsRemaining) =>
-            $"{baseText}\n\nReverting in {Math.Max(0, secondsRemaining)} seconds...";
     }
 }

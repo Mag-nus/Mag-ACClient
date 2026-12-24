@@ -378,7 +378,7 @@ namespace Mag_ACClient.Core
             for (var round = 0; ; round++)
             {
                 if (!objects.TryGet(itemId, out var item))
-                    return EquipResult.Declined("There is no such item.");
+                    return EquipResult.Declined(null);
 
                 // What isn't carried is picked up, and is checked before anything is moved out of its way.
                 if (!IsCarried(item, playerId) && WhyNotPlaced(itemId, playerId) is { } refusal)
@@ -386,13 +386,13 @@ namespace Mag_ACClient.Core
 
                 var valid = item.Weenie.ValidLocations ?? EquipMask.None;
                 if (valid == EquipMask.None)
-                    return EquipResult.Declined($"You cannot equip the {item.Name}.");
+                    return EquipResult.Declined(null);
 
                 if (item.WielderId == playerId && (!targetSlot.HasValue || (item.WieldLocation & targetSlot.Value) != 0))
                     return EquipResult.Declined($"The {item.Name} is already being worn");
 
                 if (targetSlot.HasValue && (valid & targetSlot.Value) == 0 && !(targetSlot == EquipMask.Shield && (valid & EquipMask.MeleeWeapon) != 0))
-                    return EquipResult.Declined($"You cannot equip the {item.Name} there.");
+                    return EquipResult.Declined(null);
 
                 var wielded = objects.GetWielded(playerId);
                 wielded.RemoveAll(worn => worn.Id == itemId);
@@ -443,7 +443,7 @@ namespace Mag_ACClient.Core
                     {
                         location = valid & WeaponSlot;
                         if (location == EquipMask.None)
-                            return EquipResult.Declined($"You cannot equip the {item.Name} there.");
+                            return EquipResult.Declined(null);
 
                         var inHand = FindWornAt(wielded, WeaponSlot, itemId);
                         if (inHand != null && CanMergeStacks(item, inHand, out var mergeCount))
@@ -457,7 +457,7 @@ namespace Mag_ACClient.Core
                     return EquipResult.From(await WieldOrSplitAsync(item, location, splitAmount).ConfigureAwait(false));
 
                 if (round >= MostUnblocking)
-                    return EquipResult.Declined($"The {blocker.Name} is still in the way of the {item.Name}.");
+                    return EquipResult.Declined(null);
 
                 Moving?.Invoke($"Moving {blocker.Name} to your backpack");
                 var moved = await PlaceAsync(blocker.Id, playerId, merge: true).ConfigureAwait(false);

@@ -1016,8 +1016,6 @@ namespace Mag_ACClient.UI
                 spellbarTabButtons[i] = tabBtn;
                 if (tabBtn != null)
                 {
-                    if (string.IsNullOrEmpty(tabBtn.TooltipText))
-                        tabBtn.TooltipText = $"Spell Bar Tab {i + 1}";
                     tabBtn.Clicked = _ => SelectSpellBarTab(tabIdx);
                 }
 

@@ -8,7 +8,6 @@ namespace Mag_ACClient.UI
     public sealed class RetailTooltip
     {
         public const uint LayoutTooltips = 0x21000041u;
-        public const uint DefaultRootId = 0x10000395u;
         public const uint MapNoteRootId = 0x10000398u;
         public const uint TextId = 0x10000396u;
 
@@ -21,25 +20,23 @@ namespace Mag_ACClient.UI
 
         /// <summary>
         /// Draws the tooltip where the mouse was when it first showed; an empty text ends it.
+        /// <paramref name="owner"/> is the element that names the box.
         /// </summary>
         public void Draw(UiDrawList list, UiElement owner, string tooltipText, int mouseX, int mouseY, int viewportWidth, int viewportHeight, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip)
         {
-            if (string.IsNullOrEmpty(tooltipText))
+            // retail: UIElement::StartTooltipAtMouse, an element that names no box has no tooltip
+            if (string.IsNullOrEmpty(tooltipText) || owner == null || owner.TooltipRootId == 0)
             {
                 Root = null;
                 text = null;
                 return;
             }
 
-            while (owner != null && owner.TooltipRootId == 0)
-                owner = owner.Parent;
-            var ownerRootId = owner?.TooltipRootId ?? DefaultRootId;
-
-            if (text != tooltipText || rootId != ownerRootId)
+            if (text != tooltipText || rootId != owner.TooltipRootId)
             {
                 text = tooltipText;
-                rootId = ownerRootId;
-                Root = Build(owner?.TooltipLayoutId ?? LayoutTooltips, getFont);
+                rootId = owner.TooltipRootId;
+                Root = Build(owner.TooltipLayoutId, getFont);
                 if (Root != null)
                 {
                     Root.AuthoredX = Math.Clamp(mouseX + MouseOffset, 0, Math.Max(0, viewportWidth - Root.AuthoredWidth));

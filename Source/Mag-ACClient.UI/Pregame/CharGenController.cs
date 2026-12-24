@@ -321,6 +321,7 @@ namespace Mag_ACClient.UI
         public bool ShowTooltips { get; set; } = true;
         public double TooltipDelay { get; set; } = 0.5;
         public string ActiveTooltipText { get; private set; }
+        private UiElement tooltipOwner;
         private readonly RetailTooltip tooltip = new RetailTooltip();
 
         public CharGenModel Model { get; }
@@ -560,6 +561,7 @@ namespace Mag_ACClient.UI
                             if (!string.IsNullOrEmpty(cur.EffectiveTooltipText))
                             {
                                 tip = cur.EffectiveTooltipText;
+                                tooltipOwner = cur;
                                 break;
                             }
                     }

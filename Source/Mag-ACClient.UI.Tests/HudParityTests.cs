@@ -226,6 +226,27 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void TimedConfirmation_RewritesItsMessageWithTheWholeSecondsLeft()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            var written = new System.Collections.Generic.List<int>();
+            var accepted = true;
+            hud.ShowLocalConfirmation("10", a => accepted = a, autoCancelSeconds: 10.0, timedText: seconds =>
+            {
+                written.Add(seconds);
+                return seconds.ToString();
+            });
+
+            hud.Update(0.5);
+            hud.Update(0.25);
+            hud.Update(1.0);
+            CollectionAssert.AreEqual(new[] { 9, 8 }, written);
+
+            hud.Update(10.0);
+            Assert.IsFalse(accepted);
+        }
+
+        [TestMethod]
         public void Tooltip_IsTheLayoutBoxGrownToItsTextAndStaysPut()
         {
             if (!RetailDats.TryLoad())
@@ -235,7 +256,8 @@ namespace Mag_ACClient.UI.Tests
             UiFont GetFont(uint id) => font ??= UiFont.LoadFromDat(id, _ => (256, 256));
             var clip = new UiRect(0, 0, 800, 600);
             var tooltip = new RetailTooltip();
-            void Draw(string text, int x, int y) => tooltip.Draw(new UiDrawList(), null, text, x, y, 800, 600, _ => (32, 32), GetFont, clip);
+            var owner = UiElement.FromLayoutChild(HudController.LayoutMainHud, 0x1000049Au);
+            void Draw(string text, int x, int y) => tooltip.Draw(new UiDrawList(), owner, text, x, y, 800, 600, _ => (32, 32), GetFont, clip);
 
             Draw("Tip", 100, 100);
             var text = tooltip.Root.FindById(RetailTooltip.TextId);

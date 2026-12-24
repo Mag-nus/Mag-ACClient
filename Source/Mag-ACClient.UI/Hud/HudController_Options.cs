@@ -326,9 +326,11 @@ namespace Mag_ACClient.UI
 
             // retail: PlayerOptionPage::OnOptionChanged, a new resolution is kept only if confirmed in time
             if (!string.Equals(resolution, p.GetString("Display", "Resolution"), StringComparison.OrdinalIgnoreCase))
+            {
+                string ConfirmText(int seconds) => UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_ConfirmChange"), seconds.ToString(CultureInfo.InvariantCulture),
+                    $"You are attempting to change the gameplay resolution.  The game will revert to previous settings if the 'Yes' button is not selected within {seconds} seconds.");
                 ShowLocalConfirmation(
-                    UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_ConfirmChange"), "10",
-                        "You are attempting to change the gameplay resolution.  The game will revert to previous settings if the 'Yes' button is not selected within 10 seconds."),
+                    ConfirmText(10),
                     accepted =>
                     {
                         if (accepted)
@@ -342,7 +344,9 @@ namespace Mag_ACClient.UI
                     },
                     autoCancelSeconds: 10.0,
                     modal: true,
-                    queue: DialogQueueNone);
+                    queue: DialogQueueNone,
+                    timedText: ConfirmText);
+            }
 
             // retail: gmConfigUI, on any change into or out of the high resolution textures
             static bool IsVeryHigh(string detail) => string.Equals(detail, "VeryHigh", StringComparison.OrdinalIgnoreCase);

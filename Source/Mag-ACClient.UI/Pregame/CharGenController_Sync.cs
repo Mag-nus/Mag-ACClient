@@ -308,7 +308,7 @@ namespace Mag_ACClient.UI
             if (showHelp)
                 DrawHelpOverlay(list, Resolve(DefaultFontId), full);
             var tooltipText = HasActiveModal || showHelp ? null : ActiveTooltipText;
-            tooltip.Draw(list, string.IsNullOrEmpty(tooltipText) ? null : root.HitTest(lastMouseX, lastMouseY), tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
+            tooltip.Draw(list, tooltipOwner, tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
             if (HasActiveModal)
                 dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
         }

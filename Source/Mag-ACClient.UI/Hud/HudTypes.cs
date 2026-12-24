@@ -77,7 +77,8 @@ namespace Mag_ACClient.UI
         bool IsWait = false,
         IReadOnlyList<string> Choices = null,
         Action<string> ChoiceCallback = null,
-        string InitialChoice = null);
+        string InitialChoice = null,
+        Func<int, string> TimedText = null);
 
     public sealed class HudScreenNotice
     {

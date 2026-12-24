@@ -175,6 +175,7 @@ namespace Mag_ACClient.UI
         public bool ShowTooltips { get; set; } = true;
         public double TooltipDelay { get; set; } = 0.5;
         public string ActiveTooltipText { get; private set; }
+        private UiElement tooltipOwner;
         private readonly RetailTooltip tooltip = new RetailTooltip();
         public double CreditsPixelsPerSecond => creditsPixelsPerSecond;
 
@@ -564,6 +565,7 @@ namespace Mag_ACClient.UI
                         if (!string.IsNullOrEmpty(cur.EffectiveTooltipText))
                         {
                             tip = cur.EffectiveTooltipText;
+                            tooltipOwner = cur;
                             break;
                         }
                     ActiveTooltipText = tip;
@@ -1203,7 +1205,7 @@ namespace Mag_ACClient.UI
                 DrawCreditsOverlay(list, getTextureSize, ResolveFont, fullClip);
 
             var tooltipText = HasActiveModal || showingCredits ? null : ActiveTooltipText;
-            tooltip.Draw(list, string.IsNullOrEmpty(tooltipText) ? null : root.HitTest(lastMouseX, lastMouseY), tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, ResolveFont, fullClip);
+            tooltip.Draw(list, tooltipOwner, tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, ResolveFont, fullClip);
 
             if (HasActiveModal)
                 dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, ResolveFont, fullClip);

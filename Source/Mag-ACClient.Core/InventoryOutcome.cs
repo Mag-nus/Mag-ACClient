@@ -24,7 +24,7 @@ namespace Mag_ACClient.Core
         Busy,
 
         /// <summary>
-        /// Nothing was sent, because the retail client wouldn't ask the server for this, and <see cref="EquipResult.Message"/> says why.
+        /// Nothing was sent, because the retail client wouldn't ask the server for this, and <see cref="EquipResult.Message"/> says why where retail does.
         /// </summary>
         Declined,
     }
