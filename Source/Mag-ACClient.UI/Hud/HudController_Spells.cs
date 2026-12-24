@@ -804,5 +804,179 @@ namespace Mag_ACClient.UI
                 x += Step;
             }
         }
+
+        private const uint ExamineSpellComponentTemplateId = 0x1000032Eu;
+        private const uint ExamineSpellComponentGhostId = 0x10000330u;
+
+        private const uint SpellcastingPageId = 0x10000061u;
+
+        // Retail Spellbook (0x100002AC), SpellComponent (0x10000464), and SpellcastingPanel (0x10000061 -> 0x100000A2) ElementIds.
+        private const uint SpellbookListId = 0x10000295u;
+
+        private const uint SpellbookScrollId = 0x10000296u;
+        private const uint SpellbookDeleteBtnId = 0x100002A5u;
+        private const uint SpellComponentListId = 0x10000464u;
+        private const uint SpellComponentScrollId = 0x10000465u;
+
+        private static readonly (uint ElementId, SpellBookFilterOptions Bit, string Tooltip)[] SpellbookSchoolButtons =
+        {
+            (0x10000298u, SpellBookFilterOptions.Creature, "Creature Enchantment"),
+            (0x10000299u, SpellBookFilterOptions.Item, "Item Enchantment"),
+            (0x1000029Au, SpellBookFilterOptions.Life, "Life Magic"),
+            (0x1000029Bu, SpellBookFilterOptions.War, "War Magic"),
+            (0x100005C0u, SpellBookFilterOptions.Void, "Void Magic")
+        };
+
+        private static readonly (uint ElementId, SpellBookFilterOptions Bit, string Tooltip)[] SpellbookLevelButtons =
+        {
+            (0x1000029Cu, SpellBookFilterOptions.Level1, "Level 1 Spells"),
+            (0x1000029Du, SpellBookFilterOptions.Level2, "Level 2 Spells"),
+            (0x1000029Eu, SpellBookFilterOptions.Level3, "Level 3 Spells"),
+            (0x1000029Fu, SpellBookFilterOptions.Level4, "Level 4 Spells"),
+            (0x100002A0u, SpellBookFilterOptions.Level5, "Level 5 Spells"),
+            (0x100002A1u, SpellBookFilterOptions.Level6, "Level 6 Spells"),
+            (0x100002A2u, SpellBookFilterOptions.Level7, "Level 7 Spells"),
+            (0x1000054Eu, SpellBookFilterOptions.Level8, "Level 8 Spells")
+        };
+
+        private static readonly string[] ComponentCategoryNames =
+        {
+            "Scarabs", "Herbs", "Gems", "Alchemical", "Talismans", "Tapers", "Peas"
+        };
+
+        private const uint SpellcastingBackgroundId = 0x100000A0u;
+        private const uint SpellcastingCaptionId = 0x1000048Bu;
+        private const uint SpellcastingCastBtnId = 0x100000B2u;
+        private const uint SpellcastingEndowmentId = 0x100000B1u;
+        private const uint SpellcastingEndowmentUnderlayId = 0x10000452u;
+        private const uint SpellcastingEndowmentOverlayId = 0x10000453u;
+        private const uint SpellcastingEndowmentSelectedId = 0x10000454u;
+        private const uint SpellcastingSubMenuScrollId = 0x100000B5u;
+        private const uint SpellcastingSubMenuListId = 0x100000B6u;
+
+        private static readonly uint[] SpellbarTabButtonIds =
+        {
+            0x100000A3u, 0x100000A4u, 0x100000A5u, 0x100000A6u,
+            0x100000A7u, 0x100000A8u, 0x100000A9u, 0x100005C2u
+        };
+
+        private static readonly uint[] SpellbarTabPageIds =
+        {
+            0x100000AAu, 0x100000ABu, 0x100000ACu, 0x100000ADu,
+            0x100000AEu, 0x100000AFu, 0x100000B0u, 0x100005C3u
+        };
+
+        public const uint SpellbookPageContentId = 0x100002ACu;
+        public const uint SpellComponentsPageId = 0x100002ADu;
+
+        private readonly List<SpellbookEntry> spellbookEntries = new List<SpellbookEntry>();
+        private readonly Dictionary<uint, SpellbookEntry> spellbookById = new Dictionary<uint, SpellbookEntry>();
+        private readonly List<SpellComponentEntry> spellComponents = new List<SpellComponentEntry>();
+        private readonly List<uint>[] spellBars = CreateEmptySpellBars();
+        private readonly uint[] selectedSpellPerTab = new uint[8];
+        private readonly bool[] endowmentSelectedPerTab = new bool[8];
+        private readonly List<(UiRect Rect, uint SpellId)> visibleSpellbookRows = new List<(UiRect, uint)>();
+        private readonly List<(UiElement Slot, UiRect FallbackRect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiElement, UiRect, uint, int)>();
+        private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect DesiredRect, UiRect PlusRect, uint Wcid, int CurrentDesired, uint SampleObjectId)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, UiRect, uint, int, uint)>();
+        private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
+
+        private UiElement spellcastingPage;
+
+        private UiElement spellbookPanelEl;
+        private UiElement spellbookListEl;
+        private UiElement spellbookScrollEl;
+        private UiElement spellbookDeleteBtn;
+        private readonly List<(UiElement Button, SpellBookFilterOptions Bit)> spellbookFilterButtons = new List<(UiElement, SpellBookFilterOptions)>();
+        private UiElement spellComponentListEl;
+        private UiElement spellComponentScrollEl;
+
+        private UiElement spellcastingBackgroundEl;
+        private UiElement spellcastingCaptionEl;
+        private UiElement spellcastingCastBtn;
+        private UiElement spellcastingEndowmentEl;
+        private UiElement spellcastingEndowmentUnderlayEl;
+        private UiElement spellcastingEndowmentOverlayEl;
+        private UiElement spellcastingEndowmentSelectedEl;
+        private readonly UiElement[] spellbarTabButtons = new UiElement[8];
+        private readonly UiElement[] spellbarTabPages = new UiElement[8];
+        private readonly UiElement[] spellbarTabLists = new UiElement[8];
+        private readonly UiElement[] spellbarTabScrolls = new UiElement[8];
+
+        private double lastLinkPingRequestSeconds = -1000.0;
+
+        private PendingSpellDrag? pendingSpellDrag;
+        private HudSpellDragPayload? activeSpellDrag;
+
+        private readonly ScrollState spellbookScroll = new ScrollState();
+        private readonly ScrollState componentScroll = new ScrollState();
+        private readonly ScrollState spellbarScroll = new ScrollState();
+        private HudEndowmentInfo? currentEndowment;
+        private double lastSpellbookClickTime = -10.0;
+        private uint lastSpellbookClickSpellId;
+        private double lastSpellbarClickTime = -10.0;
+        private uint lastSpellbarClickSpellId;
+        private double lastEndowmentClickTime = -10.0;
+
+        private uint componentKeepWcid;
+
+        private readonly record struct PendingSpellDrag(
+            HudSpellDragPayload Payload,
+            int StartX,
+            int StartY);
+
+        public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
+        public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
+        public uint SelectedSpellbookSpellId { get; set; }
+        public int ActiveSpellBarIndex { get; private set; }
+
+        public uint SelectedSpellBarSpellId
+        {
+            get => selectedSpellPerTab[ActiveSpellBarIndex];
+            private set => selectedSpellPerTab[ActiveSpellBarIndex] = value;
+        }
+
+        public bool EndowmentSelected
+        {
+            get => endowmentSelectedPerTab[ActiveSpellBarIndex];
+            private set => endowmentSelectedPerTab[ActiveSpellBarIndex] = value;
+        }
+
+        public bool SelectedSpellRequiresTarget { get; set; }
+        public bool IsSelectedSpellTargetCompatible { get; set; } = true;
+
+        public HudEndowmentInfo? CurrentEndowment
+        {
+            get => currentEndowment;
+            set
+            {
+                currentEndowment = value;
+                ReconcileSpellbarSelection();
+            }
+        }
+
+        public bool IsDraggingSpell => activeSpellDrag.HasValue;
+
+        public Action<SpellBookFilterOptions> SpellbookFilterChanged { get; set; }
+        public Action<uint, int, int> SpellAddedToBar { get; set; }
+        public Action<uint, int> SpellRemovedFromBar { get; set; }
+        public Action<uint> SpellRemoveRequested { get; set; }
+        public Action<uint> SpellCastRequested { get; set; }
+        public Action<uint> SpellRightClicked { get; set; }
+        public Action<uint> EndowmentRightClicked { get; set; }
+        public Action EndowmentUseRequested { get; set; }
+        public Action<uint> ComponentRowClicked { get; set; }
+        public Action<uint> SpellComponentIconClicked { get; set; }
+        public Action<uint, uint> DesiredComponentLevelChanged { get; set; }
+
+        public uint SelectedItemWeenieClassId { get; set; }
+
+        public IReadOnlyList<SpellbookEntry> SpellbookEntries => spellbookEntries;
+        public IReadOnlyList<SpellComponentEntry> SpellComponents => spellComponents;
+
+        private uint ResolveSpellIcon(uint spellId, uint fallbackIconId)
+        {
+            var baseId = spellId & 0xFFFFu;
+            return baseId != 0 ? ResolveIcon(new ItemIconSpec(fallbackIconId, SpellId: baseId)) : fallbackIconId;
+        }
     }
 }
