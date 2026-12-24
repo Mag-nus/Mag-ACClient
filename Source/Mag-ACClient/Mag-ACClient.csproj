@@ -5,7 +5,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <Platforms>x64</Platforms>
     <RootNamespace>Mag_ACClient</RootNamespace>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -15,18 +14,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Mag-ACClient.Tests" />
-  </ItemGroup>
-
-  <!-- The font the screens are written in, inside the client so that they look the same on every system. Its licence is beside it. -->
-  <ItemGroup>
-    <EmbeddedResource Include="Fonts\LiberationSans-Regular.ttf" LogicalName="LiberationSans-Regular.ttf" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Silk.NET.Input" Version="2.23.0" />
-    <PackageReference Include="Silk.NET.OpenGL" Version="2.23.0" />
-    <PackageReference Include="Silk.NET.Windowing" Version="2.23.0" />
-    <PackageReference Include="StbTrueTypeSharp" Version="1.26.12" />
   </ItemGroup>
 
   <ItemGroup>

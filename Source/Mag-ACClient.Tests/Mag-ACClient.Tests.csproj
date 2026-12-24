@@ -5,7 +5,6 @@
     <IsPackable>false</IsPackable>
     <Platforms>x64</Platforms>
     <RootNamespace>Mag_ACClient.Tests</RootNamespace>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <PropertyGroup>
