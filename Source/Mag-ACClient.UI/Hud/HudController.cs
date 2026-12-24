@@ -67,26 +67,12 @@ namespace Mag_ACClient.UI
         private UiElement houseTextListEl;
         private readonly ScrollState houseScroll = new ScrollState();
 
-        private UiElement draggingElement;
-        private int dragOffsetX;
-        private int dragOffsetY;
         private UiElement hoveredElement;
         private uint hoveredSavedState;
         private bool hasHoveredSavedState;
         private UiElement pressedElement;
         private uint pressedSavedState;
-        private UiElement resizingHandle;
-        private UiElement resizingPanel;
-        private int resizeStartMouseX;
-        private int resizeStartMouseY;
-        private int resizeStartX;
-        private int resizeStartY;
-        private int resizeStartW;
-        private int resizeStartH;
-        private bool resizedThisGesture;
-        private UiElement draggingDragbar;
         private readonly ScrollbarDrag hudScrollbarDrag = new ScrollbarDrag();
-        private uint nextFloatyFrontOrder = 100u;
         private UiElement hudRepeatElement;
         private Action hudRepeatAction;
         private double hudRepeatElapsed;
@@ -107,9 +93,7 @@ namespace Mag_ACClient.UI
             int StartX,
             int StartY);
 
-        // Where the dats put each window that has been moved or sized since.
-        private readonly Dictionary<UiElement, (int X, int Y, int Width, int Height, uint Left, uint Top, uint Right, uint Bottom)> datPlacements = new();
-        private bool draggedThisGesture;
+        private readonly HudWindowManager windows;
         private int viewportWidth = 1280;
         private int viewportHeight = 720;
         private Func<uint, UiFont> currentFontResolver;
@@ -152,6 +136,7 @@ namespace Mag_ACClient.UI
                 BottomEdge = 1,
                 MouseVisible = false
             };
+            windows = new HudWindowManager(root);
 
             if (loadRetailLayouts && TryMountRetailHud())
                 RetailLayoutsLoaded = true;
@@ -394,7 +379,7 @@ namespace Mag_ACClient.UI
                     screenNotices.RemoveAt(i);
             }
 
-            if (draggingElement != null || resizingPanel != null || hudScrollbarDrag.IsActive || pressedElement != null || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
+            if (windows.IsMovingOrSizing || hudScrollbarDrag.IsActive || pressedElement != null || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
@@ -430,48 +415,6 @@ namespace Mag_ACClient.UI
             Options.LoadPreferences(prefs);
             LoadKeyboardBindings(prefs);
             SyncChatOptionsToManager();
-        }
-
-        private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos, (int W, int H)? size = null)
-        {
-            if (panel == null || (pos == null && size == null))
-                return;
-
-            RememberDatPlacement(panel);
-            if (size != null)
-                panel.ResizeAuthored(size.Value.W, size.Value.H);
-
-            if (pos != null)
-            {
-                var w = Math.Max(panel.Bounds.Width, panel.AuthoredWidth);
-                var h = Math.Max(panel.Bounds.Height, panel.AuthoredHeight);
-                var maxX = Math.Max(0, viewportWidth - w);
-                var maxY = Math.Max(0, viewportHeight - h);
-                panel.LeftEdge = 1;
-                panel.TopEdge = 1;
-                panel.RightEdge = 0;
-                panel.BottomEdge = 0;
-                panel.AuthoredX = Math.Clamp(pos.Value.X, 0, maxX);
-                panel.AuthoredY = Math.Clamp(pos.Value.Y, 0, maxY);
-            }
-        }
-
-        private void RememberDatPlacement(UiElement panel) =>
-            datPlacements.TryAdd(panel, (panel.AuthoredX, panel.AuthoredY, panel.AuthoredWidth, panel.AuthoredHeight,
-                panel.LeftEdge, panel.TopEdge, panel.RightEdge, panel.BottomEdge));
-
-        private void RestoreDatPlacements()
-        {
-            foreach (var (panel, dat) in datPlacements)
-            {
-                panel.ResizeAuthored(dat.Width, dat.Height);
-                panel.AuthoredX = dat.X;
-                panel.AuthoredY = dat.Y;
-                (panel.LeftEdge, panel.TopEdge, panel.RightEdge, panel.BottomEdge) = (dat.Left, dat.Top, dat.Right, dat.Bottom);
-            }
-
-            datPlacements.Clear();
-            chatMaximized = false;
         }
 
         /// <summary>
@@ -613,7 +556,9 @@ namespace Mag_ACClient.UI
                 if (panel == null)
                     continue;
 
-                ApplyPanelRect(panel, x, y, w, h);
+                if (ReferenceEquals(panel, chatPanel))
+                    chatMaximized = false;
+                windows.Place(panel, x, y, w, h, viewportWidth, viewportHeight);
                 applied++;
             }
 
@@ -623,33 +568,6 @@ namespace Mag_ACClient.UI
                 LayoutChanged?.Invoke();
             }
             return applied;
-        }
-
-        private void ApplyPanelRect(UiElement panel, int x, int y, int width, int height)
-        {
-            if (ReferenceEquals(panel, chatPanel) && chatMaximized)
-                chatMaximized = false;
-
-            RememberDatPlacement(panel);
-            if (width > 0 && height > 0)
-            {
-                var clampedW = panel.MinWidth > 0 ? Math.Max(panel.MinWidth, width) : width;
-                var clampedH = panel.MinHeight > 0 ? Math.Max(panel.MinHeight, height) : height;
-                if (panel.MaxWidth > 0)
-                    clampedW = Math.Min(panel.MaxWidth, clampedW);
-                if (panel.MaxHeight > 0)
-                    clampedH = Math.Min(panel.MaxHeight, clampedH);
-                panel.ResizeAuthored(clampedW, clampedH);
-            }
-
-            var maxX = Math.Max(0, viewportWidth - Math.Max(1, panel.AuthoredWidth));
-            var maxY = Math.Max(0, viewportHeight - Math.Max(1, panel.AuthoredHeight));
-            panel.LeftEdge = 1;
-            panel.TopEdge = 1;
-            panel.RightEdge = 0;
-            panel.BottomEdge = 0;
-            panel.AuthoredX = Math.Clamp(x, 0, maxX);
-            panel.AuthoredY = Math.Clamp(y, 0, maxY);
         }
 
         private static bool TryParseScreenLayoutLine(string line, out string tag, out int x, out int y, out int w, out int h)
@@ -703,7 +621,10 @@ namespace Mag_ACClient.UI
             viewportWidth = Math.Max(1, width);
             viewportHeight = Math.Max(1, height);
             if (resized)
-                RestoreDatPlacements();
+            {
+                windows.RestoreDatPlacements();
+                chatMaximized = false;
+            }
 
             root.Layout(new UiRect(0, 0, viewportWidth, viewportHeight), 800, 600);
             if (resized)
