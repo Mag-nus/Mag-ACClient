@@ -23,6 +23,11 @@ namespace Mag_ACClient.Core.Movement
 
         public uint ObjectId { get; }
 
+        /// <summary>
+        /// Told the mover and the house's script each time the house keeps another out.
+        /// </summary>
+        public Action<uint, PlayScript> Refused;
+
         public override string Name => description.Name;
 
         public override bool IsPlayer => Has(ObjectDescriptionFlag.Player);
@@ -76,6 +81,9 @@ namespace Mag_ACClient.Core.Movement
                 if (allowed.CharacterId == guest.ObjectId)
                     return true;
             }
+
+            if (description.Script is ushort script)
+                Refused?.Invoke(guest.ObjectId, (PlayScript)script);
 
             return false;
         }

@@ -152,6 +152,52 @@ namespace Mag_ACClient.UI
             return true;
         }
 
+        private static string OptionText(string token, string fallback)
+        {
+            if (token == null)
+                return fallback;
+
+            var tableId = token.StartsWith("ID_ChatOption_TextFilter_", StringComparison.Ordinal) ? 0x2300000Du : 0x23000003u;
+            return UiElement.ResolveStringTableText(tableId, CharGenController.ComputeRetailStringHash(token), fallback);
+        }
+
+        // retail: PlayerOptionPage::SetToggleLabel, gmClient::InitUIPreferences
+        private string ResolveOptionTooltip(int x, int y)
+        {
+            foreach (var (rect, option) in visibleCharOptionRows)
+            {
+                if (rect.Contains(x, y))
+                {
+                    var row = Array.Find(HudOptionsState.CharacterOptionRows, r => !r.IsHeader && r.Option == option);
+                    return OptionText(row.Token + "_Help", null);
+                }
+            }
+
+            foreach (var (rect, _, rowIndex) in visibleChatOptionRows)
+            {
+                if (rect.Contains(x, y))
+                {
+                    var row = HudOptionsState.ChatOptionRows[rowIndex];
+                    if (row.IsSlider)
+                        return UiElement.ResolveStringTableText(0x23000003, row.ChannelBit == 0 ? 0x0E688803u : 0x053DD8C3u);
+
+                    return OptionText(row.Token + "_Desc", null);
+                }
+            }
+
+            foreach (var (rect, _, sliderRect, rowIndex) in visibleConfigOptionRows)
+            {
+                if (rect.Contains(x, y))
+                {
+                    var row = HudOptionsState.ConfigOptionRows[rowIndex];
+                    var token = row.SliderToken != null && sliderRect.Contains(x, y) ? row.SliderToken : row.Token;
+                    return OptionText(token + "_Help", null);
+                }
+            }
+
+            return null;
+        }
+
         private string ResolveKeybindTooltip(int x, int y)
         {
             foreach (var (rect, entry, slot) in visibleKeybindCells)
@@ -906,12 +952,12 @@ namespace Mag_ACClient.UI
                 }
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.IsHeader)
-                    DrawOptionsHeader(list, font, rowRect, row.Label, drawDivider, listClip);
+                    DrawOptionsHeader(list, font, rowRect, OptionText(row.Token, row.Label), drawDivider, listClip);
                 else
                 {
                     var checkedVal = Options.GetPendingCharacterOption(row.Option);
                     DrawCheckboxGlyph(list, new UiRect(rowRect.X + 4, y + 3, 13, 13), checkedVal, listClip);
-                    font.EmitText(list, row.Label, rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
+                    font.EmitText(list, OptionText(row.Token, row.Label), rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
                     var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleCharOptionRows.Add((clipped, row.Option));
@@ -947,7 +993,7 @@ namespace Mag_ACClient.UI
                 }
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.IsHeader)
-                    DrawOptionsHeader(list, font, rowRect, row.Label, drawDivider, listClip);
+                    DrawOptionsHeader(list, font, rowRect, OptionText(row.Token, row.Label), drawDivider, listClip);
                 else if (row.IsSlider)
                 {
                     var val = row.ChannelBit == 0 ? Options.PendingChatInactiveOpacity : Options.PendingChatActiveOpacity;
@@ -963,7 +1009,7 @@ namespace Mag_ACClient.UI
                 {
                     var checkedVal = row.ChannelMask != 0 && (Options.PendingChatFilters[row.WindowIndex] & row.ChannelMask) == row.ChannelMask;
                     DrawCheckboxGlyph(list, new UiRect(rowRect.X + 4, y + 3, 13, 13), checkedVal, listClip);
-                    font.EmitText(list, row.Label, rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
+                    font.EmitText(list, OptionText(row.Token, row.Label), rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
                     var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleChatOptionRows.Add((clipped, default, i));
@@ -1012,12 +1058,12 @@ namespace Mag_ACClient.UI
 
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.Kind == HudConfigOptionKind.Header)
-                    DrawOptionsHeader(list, font, rowRect, row.Label, drawDivider, listClip);
+                    DrawOptionsHeader(list, font, rowRect, OptionText(row.Token, row.Label), drawDivider, listClip);
                 else if (row.Kind == HudConfigOptionKind.Bool)
                 {
                     var box = new UiRect(rowRect.X + 4, y + 3, 13, 13);
                     DrawCheckboxGlyph(list, box, GetConfigBool(p, row.Key), listClip);
-                    font.EmitText(list, row.Label, rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
+                    font.EmitText(list, OptionText(row.Token, row.Label), rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
                     var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleConfigOptionRows.Add((clipped, box, default, i));
@@ -1027,7 +1073,7 @@ namespace Mag_ACClient.UI
                     var val = GetConfigFloat(p, row.Key);
                     var frac = row.Max > row.Min ? (val - row.Min) / (row.Max - row.Min) : 0f;
                     var sliderRect = new UiRect(controlX, y + 4, controlW, 12);
-                    font.EmitText(list, row.Label, el.Bounds.X + 4, y + 2, labelW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
+                    font.EmitText(list, OptionText(row.Token, row.Label), el.Bounds.X + 4, y + 2, labelW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
                     DrawSliderBar(list, sliderRect, frac, enabled: true, listClip);
                     if (!string.IsNullOrEmpty(row.MinLabel) || !string.IsNullOrEmpty(row.MaxLabel))
                     {
@@ -1049,7 +1095,7 @@ namespace Mag_ACClient.UI
                     var box = new UiRect(rowRect.X + 4, y + 3, 13, 13);
                     var sliderRect = new UiRect(controlX, y + 4, controlW, 12);
                     DrawCheckboxGlyph(list, box, enabled, listClip);
-                    font.EmitText(list, row.Label, rowRect.X + 21, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 25), enabled ? UiColor.White : new UiColor(150, 150, 155, 255), UiColor.Black, listClip, oneLine: true);
+                    font.EmitText(list, OptionText(row.Token, row.Label), rowRect.X + 21, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 25), enabled ? UiColor.White : new UiColor(150, 150, 155, 255), UiColor.Black, listClip, oneLine: true);
                     DrawSliderBar(list, sliderRect, frac, enabled, listClip);
                     var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
@@ -1067,7 +1113,7 @@ namespace Mag_ACClient.UI
                     // Retail dropdown template 0x21000043:0x10000353: 0x060012B3 field box + 0x060012B1/0x060012B2 arrow button.
                     list.AddImage(0x060012B3u, textBoxRect, fullUv, UiColor.White, listClip);
                     list.AddImage(isOpen ? 0x060012B2u : 0x060012B1u, arrowRect, fullUv, UiColor.White, listClip);
-                    font.EmitText(list, row.Label, el.Bounds.X + 4, y + 2, labelW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
+                    font.EmitText(list, OptionText(row.Token, row.Label), el.Bounds.X + 4, y + 2, labelW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
                     font.EmitText(list, cur, textBoxRect.X + 4, y + 2, Math.Max(0, textBoxRect.Width - 6), UiColor.White, UiColor.Black, listClip, oneLine: true);
                     var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)

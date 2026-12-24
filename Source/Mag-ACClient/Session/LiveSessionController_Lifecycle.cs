@@ -102,6 +102,7 @@ namespace Mag_ACClient
                 autoRunActive = on;
                 EnqueueFeedback(on ? "AutoRun ON" : "AutoRun OFF", isError: false);
             };
+            client.Motion.HouseBarrierHit += (id, script, intensity) => pendingBarrierHits.Enqueue((id, script, intensity));
             client.Combat.AttackTarget = GetAttackTarget;
             client.Combat.Refused += text => EnqueueFeedback(text);
             client.Inventory.Moving += text => EnqueueFeedback(text, isError: false);
@@ -584,6 +585,7 @@ namespace Mag_ACClient
             ctx.ResetWorld();
             bridge.Clear();
             pendingEffects.Clear();
+            pendingBarrierHits.Clear();
             ResetCharacterState(ctx);
             if (hud != null)
             {

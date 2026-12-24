@@ -66,6 +66,45 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void HudOptionsState_EveryRowsStringsAreInTheDat()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            static void Check(uint tableId, string token) =>
+                Assert.IsNotNull(UiElement.ResolveStringTableText(tableId, CharGenController.ComputeRetailStringHash(token)), token);
+
+            foreach (var row in HudOptionsState.CharacterOptionRows)
+            {
+                Check(0x23000003, row.Token);
+                if (!row.IsHeader)
+                    Check(0x23000003, row.Token + "_Help");
+            }
+
+            foreach (var row in HudOptionsState.ChatOptionRows)
+            {
+                if (row.IsSlider)
+                    continue;
+
+                Check(row.IsHeader ? 0x23000003u : 0x2300000Du, row.Token);
+                if (!row.IsHeader)
+                    Check(0x2300000D, row.Token + "_Desc");
+            }
+
+            foreach (var row in HudOptionsState.ConfigOptionRows)
+            {
+                Check(0x23000003, row.Token);
+                if (row.Kind != HudConfigOptionKind.Header)
+                    Check(0x23000003, row.Token + "_Help");
+                if (row.SliderToken != null)
+                {
+                    Check(0x23000003, row.SliderToken);
+                    Check(0x23000003, row.SliderToken + "_Help");
+                }
+            }
+        }
+
+        [TestMethod]
         public void HudOptionsState_HasAll49CharacterOptionsAndLinkedChatOpacity()
         {
             var seen = new System.Collections.Generic.HashSet<CharacterOption>();
@@ -138,6 +177,20 @@ namespace Mag_ACClient.UI.Tests
             hud.SelectOptionsSubPage(0x10000211u);
             Sync();
 
+            // Hovering a row shows the dat's help for it. Rows are only drawn with a font.
+            var font = UiFont.LoadFromDat(0x40000000u, _ => (256, 256));
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => font);
+            var page = hud.FindElement(0x10000211u);
+            var help = string.Empty;
+            for (var y = page.Bounds.Y; y < page.Bounds.Bottom && !help.StartsWith("When enabled the camera", StringComparison.Ordinal); y += 4)
+            {
+                hud.HandleMouseMove(page.Bounds.X + 40, y);
+                hud.Update(1.0);
+                help = hud.ActiveTooltipText ?? string.Empty;
+            }
+            StringAssert.StartsWith(help, "When enabled the camera");
+
             var charApplied = 0;
             hud.CharacterOptionsApplied = () => charApplied++;
             hud.Options.SetPendingCharacterOption(CharacterOption.AutoRepeatAttacks, !hud.Options.GetPendingCharacterOption(CharacterOption.AutoRepeatAttacks));
@@ -203,6 +256,9 @@ namespace Mag_ACClient.UI.Tests
             var low = kb.Entries.Find(e => e.ActionKey == "AttackLow");
             Assert.AreEqual(0, kb.FindConflicts("Delete", low, 0).Count);
             Assert.AreEqual("MoveForward", kb.FindConflicts("W", low, 0).Single().Entry.ActionKey);
+
+            Assert.IsTrue(kb.TryResolveAction("F1", shift: false, ctrl: false, alt: false, out var help));
+            Assert.AreEqual("OpenHelp", help);
         }
 
         [TestMethod]

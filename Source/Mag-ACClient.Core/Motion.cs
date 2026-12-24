@@ -114,6 +114,15 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// A house's barrier stopped a player, who plays the house's script at this strength.
+        /// </summary>
+        public event Action<uint, PlayScript, float> HouseBarrierHit
+        {
+            add { if (world != null) world.HouseBarrierHit += value; }
+            remove { if (world != null) world.HouseBarrierHit -= value; }
+        }
+
+        /// <summary>
         /// Presses the key of a movement, which goes on until it is let go.
         /// </summary>
         /// <param name="command">

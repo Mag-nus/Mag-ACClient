@@ -137,6 +137,7 @@ namespace Mag_ACClient
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
         private readonly ConcurrentQueue<(string Text, UiColor Color, bool Notice, bool Chat)> pendingFeedback = new ConcurrentQueue<(string, UiColor, bool, bool)>();
         private readonly ConcurrentQueue<uint> pendingFailures = new ConcurrentQueue<uint>();
+        private readonly ConcurrentQueue<(uint ObjectId, PlayScript Script, float Intensity)> pendingBarrierHits = new ConcurrentQueue<(uint, PlayScript, float)>();
         private double lastSelectionRangeCheck;
         private double lastSpeakTargetCheck;
         private readonly HashSet<uint> openedCorpses = new HashSet<uint>();

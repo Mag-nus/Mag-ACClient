@@ -27,8 +27,8 @@ namespace Mag_ACClient.UI
 
         public float TooltipDelay
         {
-            get => Math.Clamp(GetFloat("Misc", "TooltipDelay", 0.25f), 0f, 5f);
-            set => SetFloat("Misc", "TooltipDelay", Math.Clamp(value, 0f, 5f));
+            get => Math.Clamp(GetFloat("Misc", "TooltipDelay", 0.25f), 0f, 10f);
+            set => SetFloat("Misc", "TooltipDelay", Math.Clamp(value, 0f, 10f));
         }
 
         public float FieldOfView

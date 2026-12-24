@@ -599,6 +599,9 @@ namespace Mag_ACClient
         {
             bridge.Sync(objects, client.Motion.IsAvailable ? physicsSnapshots : null, interpolationAlpha);
 
+            while (pendingBarrierHits.TryDequeue(out var hit))
+                PlayEffect(hit.ObjectId, visual => visual.QueueScriptFromTable(hit.Script, hit.Intensity));
+
             pendingEffects.RemoveAll(effect =>
             {
                 if (bridge.TryGetVisual(effect.ObjectId, out var visual))

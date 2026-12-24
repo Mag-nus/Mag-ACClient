@@ -75,6 +75,25 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void AHouseThatKeepsAPlayerOut_TellsItsScript()
+        {
+            var house = new DescribedWeenie(Other, new WeenieDescription
+            {
+                HouseOwnerId = Other,
+                HouseRestrictions = new HouseRestrictions(0, 0, Array.Empty<HouseGuest>()),
+                Script = (ushort)PlayScript.RestrictionEffectBlue,
+            });
+            var refused = 0u;
+            var script = PlayScript.Invalid;
+            house.Refused = (mover, played) => (refused, script) = (mover, played);
+
+            Assert.IsFalse(house.CanMoveInto(new DescribedWeenie(Character, default)));
+
+            Assert.AreEqual(Character, refused);
+            Assert.AreEqual(PlayScript.RestrictionEffectBlue, script);
+        }
+
+        [TestMethod]
         public void ACharacterThatArrives_SaysWhatItDoes_AndThenWhereItStands()
         {
             Assert.AreEqual(2, queue.Sent.Count);

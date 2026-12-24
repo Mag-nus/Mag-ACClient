@@ -179,6 +179,18 @@ namespace Mag_ACClient.Core.Movement
         public event Action<bool> AutoRunChanged;
         public event Action<WeenieError> MovementRefused;
 
+        /// <summary>
+        /// A house's barrier stopped a player, who plays the house's script at this strength.
+        /// </summary>
+        public event Action<uint, PlayScript, float> HouseBarrierHit;
+
+        // retail: ACCWeenieObject::CanMoveInto
+        private void OnRefusedEntry(uint moverId, PlayScript script)
+        {
+            if (!character.HasOption(CharacterOptions1.DisableHouseRestrictionEffects) && objects.TryGetValue(moverId, out var mover))
+                HouseBarrierHit?.Invoke(moverId, script, mover.Body.CachedVelocity.Length() * 0.1f);
+        }
+
         public bool IsJumpPending
         {
             get
@@ -1133,6 +1145,7 @@ namespace Mag_ACClient.Core.Movement
             var weenie = created.ObjectId == characterId
                 ? new CharacterWeenie(created.ObjectId, created.Weenie, abilities)
                 : new DescribedWeenie(created.ObjectId, created.Weenie);
+            weenie.Refused = OnRefusedEntry;
 
             body.SetObjectId(created.ObjectId);
             body.SetWeenieObj(weenie);
