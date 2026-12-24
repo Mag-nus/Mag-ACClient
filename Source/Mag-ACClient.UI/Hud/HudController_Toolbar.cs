@@ -254,5 +254,76 @@ namespace Mag_ACClient.UI
                 root.AddChild(toolbar);
             }
         }
+
+        private void SyncToolbarElements()
+        {
+            var hasTarget = !string.IsNullOrEmpty(TargetName);
+            if (targetNameEl != null)
+                targetNameEl.Text = hasTarget ? TargetName : string.Empty;
+
+            var showSplitter = hasTarget && SelectedItemStackCount >= 2;
+            var showItemMana = hasTarget && !showSplitter && TargetItemManaFraction.HasValue;
+            if (targetHealthEl != null)
+            {
+                // Retail gmToolbarUI hides the target health meter for non-attackable/non-creature items.
+                targetHealthEl.Visible = hasTarget && !showSplitter && !showItemMana && (TargetHasHealthBar || TargetHealthFraction > 0f);
+                targetHealthEl.SetMeterTarget(Math.Clamp(TargetHealthFraction, 0f, 1f));
+            }
+            if (targetItemManaEl != null)
+            {
+                targetItemManaEl.Visible = showItemMana;
+                if (showItemMana)
+                    targetItemManaEl.SetMeterTarget(Math.Clamp(TargetItemManaFraction.Value, 0f, 1f));
+            }
+            if (targetStackEntryEl != null)
+            {
+                targetStackEntryEl.Visible = showSplitter;
+                if (showSplitter)
+                    SyncTextField(HudTextField.StackSplit, Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString());
+            }
+            if (targetStackSliderEl != null)
+            {
+                targetStackSliderEl.Visible = showSplitter;
+                if (showSplitter && SelectedItemStackCount > 1)
+                {
+                    var frac = Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount) / (float)SelectedItemStackCount;
+                    var thumb = targetStackSliderEl.ScrollbarThumb;
+                    if (thumb != null)
+                    {
+                        var trackW = Math.Max(0, targetStackSliderEl.AuthoredWidth - thumb.AuthoredWidth);
+                        thumb.AuthoredX = (int)MathF.Round(frac * trackW);
+                        targetStackSliderEl.FillFraction = 1f;
+                    }
+                    else
+                        targetStackSliderEl.FillFraction = frac;
+                }
+            }
+
+            if (toolbarUseBtn != null)
+            {
+                var canUse = !hasTarget || SelectedTargetUseable;
+                toolbarUseBtn.SyncButtonState(canUse, ReferenceEquals(hoveredElement, toolbarUseBtn), ReferenceEquals(pressedElement, toolbarUseBtn));
+            }
+            // retail: gmToolbarUI::HandleSelectionChanged, where the state flashes the frame and then moves on by itself
+            if (toolbarSelFieldEl != null && toolbarSelFieldShown != (hasTarget, selectedItemObjectId, showSplitter))
+            {
+                toolbarSelFieldShown = (hasTarget, selectedItemObjectId, showSplitter);
+                toolbarSelFieldEl.SetState(0u);
+                if (hasTarget)
+                    toolbarSelFieldEl.SetState(showSplitter ? ToolbarSelFieldStackState : ToolbarSelFieldHealthState);
+            }
+            if (toolbarInvDragOverlayEl != null)
+            {
+                var hoverInvTab = activeItemDrag.HasValue
+                    && activeItemDrag.Value.Source != HudItemDragSource.ToolbarShortcut
+                    && toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invTabBtn)
+                    && invTabBtn != null && invTabBtn.Visible && invTabBtn.Bounds.Contains(lastMouseX, lastMouseY);
+                toolbarInvDragOverlayEl.Visible = hoverInvTab;
+                if (hoverInvTab && toolbarInvDragOverlayEl.HasState(ToolbarInvDragAcceptState) && toolbarInvDragOverlayEl.StateId != ToolbarInvDragAcceptState)
+                    toolbarInvDragOverlayEl.SetState(ToolbarInvDragAcceptState);
+            }
+
+            SyncToolbarShortcuts();
+        }
     }
 }

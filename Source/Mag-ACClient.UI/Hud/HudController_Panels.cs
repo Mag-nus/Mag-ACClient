@@ -430,5 +430,24 @@ namespace Mag_ACClient.UI
                 root.AddChild(env);
             }
         }
+
+        private void SyncDockElements()
+        {
+            if (dockPanel != null && RetailLayoutsLoaded)
+            {
+                if (!ShowPanelsDock && ActiveTab == HudPanelTab.Book)
+                    CloseBook();
+                dockPanel.Visible = ShowPanelsDock;
+                if (ShowPanelsDock)
+                {
+                    if (ActiveTab == HudPanelTab.Inventory)
+                        SyncInventoryElements();
+                    else if (ActiveTab == HudPanelTab.Book)
+                        SyncBookElements();
+                }
+            }
+            if (mapPanel != null && panelsBody == null)
+                mapPanel.Visible = ShowPanelsDock && ActiveTab == HudPanelTab.Map;
+        }
     }
 }

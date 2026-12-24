@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace Mag_ACClient.UI
 {
@@ -133,6 +134,93 @@ namespace Mag_ACClient.UI
                 sideStamText = sideVitals.FindById(StamTextId);
                 sideManaText = sideVitals.FindById(ManaTextId);
                 root.AddChild(sideVitals);
+            }
+        }
+
+        private void SyncVitalsElements()
+        {
+            if (sideVitalsPanel != null)
+            {
+                sideVitalsPanel.Visible = SideBySideVitals;
+                if (vitalsPanel != null)
+                    vitalsPanel.Visible = !SideBySideVitals;
+            }
+            else if (vitalsPanel != null)
+                vitalsPanel.Visible = true;
+
+            // Retail gmVitalsUI::Update / gmFloatySideVitalsUI::Update writes meter position (0x69) directly on each vital UIElement_Meter.
+            var hpFrac = Vitals.MaxHealth > 0 ? Math.Clamp(Vitals.Health / (float)Vitals.MaxHealth, 0f, 1f) : 0f;
+            var stamFrac = Vitals.MaxStamina > 0 ? Math.Clamp(Vitals.Stamina / (float)Vitals.MaxStamina, 0f, 1f) : 0f;
+            var manaFrac = Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f;
+            if (hpFill != null)
+            {
+                hpFill.FillFraction = hpFrac;
+                hpFill.UpdateMeterFrame();
+            }
+            if (sideHpFill != null)
+            {
+                sideHpFill.FillFraction = hpFrac;
+                sideHpFill.UpdateMeterFrame();
+            }
+            if (stamFill != null)
+            {
+                stamFill.FillFraction = stamFrac;
+                stamFill.UpdateMeterFrame();
+            }
+            if (sideStamFill != null)
+            {
+                sideStamFill.FillFraction = stamFrac;
+                sideStamFill.UpdateMeterFrame();
+            }
+            if (manaFill != null)
+            {
+                manaFill.FillFraction = manaFrac;
+                manaFill.UpdateMeterFrame();
+            }
+            if (sideManaFill != null)
+            {
+                sideManaFill.FillFraction = manaFrac;
+                sideManaFill.UpdateMeterFrame();
+            }
+
+            if (hpText != null || sideHpText != null)
+            {
+                if (Vitals.Health != lastHp || Vitals.MaxHealth != lastMaxHp)
+                {
+                    lastHp = Vitals.Health;
+                    lastMaxHp = Vitals.MaxHealth;
+                    cachedHpText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Health:N0}/{Vitals.MaxHealth:N0}");
+                }
+                if (hpText != null)
+                    hpText.Text = cachedHpText;
+                if (sideHpText != null)
+                    sideHpText.Text = cachedHpText;
+            }
+            if (stamText != null || sideStamText != null)
+            {
+                if (Vitals.Stamina != lastStam || Vitals.MaxStamina != lastMaxStam)
+                {
+                    lastStam = Vitals.Stamina;
+                    lastMaxStam = Vitals.MaxStamina;
+                    cachedStamText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Stamina:N0}/{Vitals.MaxStamina:N0}");
+                }
+                if (stamText != null)
+                    stamText.Text = cachedStamText;
+                if (sideStamText != null)
+                    sideStamText.Text = cachedStamText;
+            }
+            if (manaText != null || sideManaText != null)
+            {
+                if (Vitals.Mana != lastMana || Vitals.MaxMana != lastMaxMana)
+                {
+                    lastMana = Vitals.Mana;
+                    lastMaxMana = Vitals.MaxMana;
+                    cachedManaText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Mana:N0}/{Vitals.MaxMana:N0}");
+                }
+                if (manaText != null)
+                    manaText.Text = cachedManaText;
+                if (sideManaText != null)
+                    sideManaText.Text = cachedManaText;
             }
         }
     }

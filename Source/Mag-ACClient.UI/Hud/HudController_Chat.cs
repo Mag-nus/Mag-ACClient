@@ -891,5 +891,27 @@ namespace Mag_ACClient.UI
                 root.AddChild(chat);
             }
         }
+
+        private void SyncChatElements()
+        {
+            SyncChatEntries();
+            if (chatUnreadArrow != null && Chat.ActiveTab.HasNewTextBelow)
+            {
+                Chat.ActiveTab.HasNewTextBelow = false;
+                if (chatUnreadArrow.StateId != UiElement.StateNormal)
+                    chatUnreadArrow.SetState(UiElement.StateNormal);
+            }
+            for (var i = 0; i < chatLampButtons.Length; i++)
+            {
+                var lamp = chatLampButtons[i];
+                if (lamp == null || i + 1 >= Chat.Tabs.Count)
+                    continue;
+                // Retail gmChatUI: lamp lights (StateSelected = 6) when its corresponding floating chat window is visible.
+                var lit = floatingChatPanels[i]?.Visible == true;
+                var desiredState = lit && lamp.HasState(UiElement.StateSelected) ? UiElement.StateSelected : UiElement.StateNormal;
+                if (lamp.StateId != desiredState && !ReferenceEquals(pressedElement, lamp))
+                    lamp.SetState(desiredState);
+            }
+        }
     }
 }
