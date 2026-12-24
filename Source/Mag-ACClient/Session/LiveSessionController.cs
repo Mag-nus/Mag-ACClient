@@ -177,6 +177,7 @@ namespace Mag_ACClient
         public LiveSessionController(LiveSessionOptions options)
         {
             this.options = options ?? throw new ArgumentNullException(nameof(options));
+            dataPatch = CreateDatPatchManager(options.DatsFolder);
         }
 
         public void Attach(GameWindowOptions viewerOptions)

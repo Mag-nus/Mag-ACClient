@@ -51,7 +51,7 @@ namespace Mag_ACClient
             deleteTask = null;
             charGen = null;
             latestAnnouncement = string.Empty;
-            ResetDataPatch();
+            dataPatch.Reset();
             lastLoginProgressSeconds = ctx.ElapsedSeconds;
             lastHoveredWorldObjectId = 0;
             ctx.SetCursor(0u, 0, 0);
@@ -65,7 +65,7 @@ namespace Mag_ACClient
             pregame.SetPatchState(DataPatchPhase.Idle);
             ctx.SetScreen(pregame, renderWorld: false);
 
-            var dats = ReadDatIterations();
+            var dats = DatPatchManager.ReadDatIterations();
             clientPhysics = DatManager.PortalDat != null && DatManager.CellDat != null
                 ? ClientPhysics.FromDatabases(options.DatsFolder, DatManager.PortalDat, DatManager.CellDat)
                 : null;
@@ -149,7 +149,7 @@ namespace Mag_ACClient
                 return;
 
             // retail: the data patch holds the login until it is in, so that no character enters the world halfway through it.
-            if (!loginTask.IsCompleted || loginTask.IsCompletedSuccessfully && !IsDataCheckDone(ctx))
+            if (!loginTask.IsCompleted || loginTask.IsCompletedSuccessfully && !dataPatch.IsCheckDone(ctx.ElapsedSeconds))
             {
                 if (loginTask.IsCompleted && client.Session.State == ClientSessionState.Closed)
                 {
@@ -163,7 +163,7 @@ namespace Mag_ACClient
                     return;
                 }
 
-                if (pregame != null && !dataPatchStarted)
+                if (pregame != null && !dataPatch.PatchStarted)
                 {
                     if (client.Session.State == ClientSessionState.CharacterSelect)
                         pregame.SetConnectProgress(1f);
@@ -424,19 +424,19 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.DDD_BeginDDD:
-                        BeginDataPatch(ctx, msg);
+                        dataPatch.Begin(msg);
                         break;
 
                     case GameMessageOpcode.DDD_DataMessage:
-                        StageDataPatchRecord(ctx, msg);
+                        dataPatch.StageRecord(msg);
                         break;
 
                     case GameMessageOpcode.DDD_EndDDD:
-                        EndDataPatch(ctx);
+                        dataPatch.End();
                         break;
 
                     case GameMessageOpcode.DDD_ErrorMessage:
-                        FailDataPatch(ctx, msg.TryRead(out GameMessageDDDErrorMessage dddErr)
+                        dataPatch.Fail(msg.TryRead(out GameMessageDDDErrorMessage dddErr)
                             ? $"Resource 0x{dddErr.ResourceType:X} ID 0x{dddErr.DataId:X8} (error 0x{dddErr.Error:X})"
                             : "the server reported an error");
                         break;
@@ -594,7 +594,7 @@ namespace Mag_ACClient
             logoffTask = null;
             deleteTask = null;
             latestAnnouncement = string.Empty;
-            ResetDataPatch();
+            dataPatch.Reset();
             lastHoveredWorldObjectId = 0;
             ctx.SetCursor(0u, 0, 0);
             phase = Phase.Disconnected;
@@ -611,14 +611,6 @@ namespace Mag_ACClient
                 ExitRequested = ctx.Close
             };
             ctx.SetScreen(pregame, renderWorld: false);
-        }
-
-        public static DatIterations ReadDatIterations()
-        {
-            var portal = DatManager.PortalDat?.Iteration ?? DatIterations.EndOfRetail.Portal;
-            var cell = DatManager.CellDat?.Iteration ?? DatIterations.EndOfRetail.Cell;
-            var language = DatManager.LanguageDat?.Iteration ?? DatIterations.EndOfRetail.Language;
-            return new DatIterations(portal, cell, language);
         }
 
         private static CharacterSlotInfo? PickAutoCharacter(IReadOnlyList<CharacterSlotInfo> sorted, string name, int? oneBasedIndex)
