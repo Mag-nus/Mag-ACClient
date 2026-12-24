@@ -959,15 +959,16 @@ namespace Mag_ACClient.UI
             {
                 BlurTextInputs();
                 var current = GetConfigChoice(Options.PendingPreferences, option.Key);
-                var entries = new List<DropdownEntry>(option.Choices.Length);
-                for (var i = 0; i < option.Choices.Length; i++)
-                    entries.Add(new DropdownEntry(ChoiceText(option, option.Choices[i]), string.Empty, i,
-                        string.Equals(option.Choices[i], current, StringComparison.OrdinalIgnoreCase)));
+                var choices = option.Key == "Resolution" && DisplayResolutions is { Length: > 0 } ? DisplayResolutions : option.Choices;
+                var entries = new List<DropdownEntry>(choices.Length);
+                for (var i = 0; i < choices.Length; i++)
+                    entries.Add(new DropdownEntry(ChoiceText(option, choices[i]), string.Empty, i,
+                        string.Equals(choices[i], current, StringComparison.OrdinalIgnoreCase)));
                 OpenDropdown(new ActiveDropdownState
                 {
                     Anchor = menu,
                     Entries = entries,
-                    OnSelected = i => ChangeConfig(store => SetConfigChoice(store, option.Key, option.Choices[i]))
+                    OnSelected = i => ChangeConfig(store => SetConfigChoice(store, option.Key, choices[i]))
                 });
             };
             configOptionSyncs.Add(() =>

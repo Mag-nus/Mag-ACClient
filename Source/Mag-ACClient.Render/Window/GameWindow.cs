@@ -599,6 +599,8 @@ void main()
             }
             else if (options.FullScreen && !options.SkipWorldRender)
                 ApplyWindowPresentation(renderWorld: true, options.Hud);
+            if (!UseOffscreenBuffer && options.Hud != null)
+                options.Hud.DisplayResolutions = GetDisplayResolutions();
 
             if (options.Audio != null)
                 audioBackend = options.Audio;
@@ -1582,7 +1584,11 @@ void main()
                 prevMovie.StopMoviePlayback();
             options.Screen = screen;
             if (activeHud != null)
+            {
                 options.Hud = activeHud;
+                if (window != null && !UseOffscreenBuffer)
+                    activeHud.DisplayResolutions ??= GetDisplayResolutions();
+            }
             options.SkipWorldRender = !renderWorld;
             if (options.HeadlessWindow && gl != null)
                 EnsureOffscreenBuffer(renderWorld ? worldWidth : 800, renderWorld ? worldHeight : 600);
@@ -1600,6 +1606,18 @@ void main()
                 if (objectLayer != null && !indoorOnly && options.SkyGroup != null && options.SkyObjects)
                     RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
             }
+        }
+
+        private string[] GetDisplayResolutions()
+        {
+            var monitor = window.Monitor ?? Silk.NET.Windowing.Monitor.GetMainMonitor(window);
+            return monitor?.GetAllVideoModes()
+                .Select(m => m.Resolution.GetValueOrDefault())
+                .Where(r => r.X >= 800 && r.Y >= 600)
+                .Distinct()
+                .OrderBy(r => r.X).ThenBy(r => r.Y)
+                .Select(r => $"{r.X}x{r.Y}")
+                .ToArray();
         }
 
         private Rectangle<int> GetDesktopBounds()

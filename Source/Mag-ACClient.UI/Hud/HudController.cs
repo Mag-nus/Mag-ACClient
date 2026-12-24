@@ -106,6 +106,8 @@ namespace Mag_ACClient.UI
         public Action LayoutChanged { get; set; }
         public int BurdenPercent { get; set; }
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
+        // retail: the display modes from 800x600 up; the fixed list stands in without a monitor
+        public string[] DisplayResolutions { get; set; }
         public bool ShowFramerateDisplay { get; set; }
         public float CurrentFps { get; private set; }
         public float DegradeBias { get; set; }
