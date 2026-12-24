@@ -186,5 +186,54 @@ namespace Mag_ACClient.UI
         }
 
         public float PlayerHeadingDegrees { get; set; }
+
+        private void MountRadar(UiElement radar)
+        {
+            // Radar 0x21000074 (120x140, top-right).
+            if (radar != null)
+            {
+                radarPanel = radar;
+                radar.AuthoredX = 680;
+                radar.AuthoredY = 0;
+                radar.AuthoredWidth = 120;
+                radar.AuthoredHeight = 140;
+                radar.LeftEdge = 2;
+                radar.TopEdge = 1;
+                radar.RightEdge = 1;
+                radar.BottomEdge = 0;
+                radar.ZLevel = 10;
+                radar.Draggable = true;
+                radar.ApplyFloatyLockState(LockUi);
+
+                if (LockUi)
+                    HideById(radar, RadarDragId);
+                radarLockBtn = radar.FindById(RadarLockBtnId);
+                if (radarLockBtn != null)
+                {
+                    radarLockBtn.SetState(LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
+                    radarLockBtn.Clicked = _ => SetLockUi(!LockUi);
+                }
+                radarDiscEl = radar.FindById(RadarDiscId);
+                // retail: gmRadarUI::DrawChildren draws the blips over the radar's own elements
+                if (radarDiscEl != null)
+                    radar.PostCustomDraw = DrawRadarBlips;
+                radarCoords = radar.FindById(RadarCoordsId);
+                radarNorthEl = radar.FindById(RadarNorthId);
+                radarEastEl = radar.FindById(RadarEastId);
+                radarSouthEl = radar.FindById(RadarSouthId);
+                radarWestEl = radar.FindById(RadarWestId);
+                if (radarNorthEl != null)
+                {
+                    var discCx = radarDiscEl != null ? radarDiscEl.AuthoredX + radarDiscEl.AuthoredWidth * 0.5f : 60f;
+                    var discCy = radarDiscEl != null ? radarDiscEl.AuthoredY + radarDiscEl.AuthoredHeight * 0.5f : 60f;
+                    var dx = (radarNorthEl.AuthoredX + radarNorthEl.AuthoredWidth * 0.5f) - discCx;
+                    var dy = (radarNorthEl.AuthoredY + radarNorthEl.AuthoredHeight * 0.5f) - discCy;
+                    var r = MathF.Sqrt(dx * dx + dy * dy);
+                    if (r > 10f)
+                        radarCompassRadius = r;
+                }
+                root.AddChild(radar);
+            }
+        }
     }
 }

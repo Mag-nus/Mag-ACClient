@@ -847,5 +847,54 @@ namespace Mag_ACClient.UI
                 fonts[id] = font = UiFont.LoadFromDat(id, activeGetTextureSize);
             return font;
         }
+
+        private void MountServiceWindows()
+        {
+            if (salvagePage == null)
+            {
+                var standaloneSalvage = UiElement.FromLayoutElement(LayoutSalvage, SalvageRootId);
+                if (standaloneSalvage != null)
+                {
+                    salvagePage = standaloneSalvage;
+                    standaloneSalvage.Visible = false;
+                    standaloneSalvage.ZLevel = 8;
+                    standaloneSalvage.Draggable = true;
+                    standaloneSalvage.PopulateItemListSlots();
+                    BindSalvageElements(standaloneSalvage);
+                    root.AddChild(standaloneSalvage);
+                }
+            }
+
+            if (slumlordPage == null)
+            {
+                var standaloneSlumlord = UiElement.FromLayoutElement(LayoutSlumlord, SlumlordRootId);
+                if (standaloneSlumlord != null)
+                {
+                    slumlordPage = standaloneSlumlord;
+                    standaloneSlumlord.Visible = false;
+                    standaloneSlumlord.ZLevel = 8;
+                    standaloneSlumlord.Draggable = true;
+                    standaloneSlumlord.PopulateItemListSlots();
+                    BindSlumlordElements(standaloneSlumlord);
+                    root.AddChild(standaloneSlumlord);
+                }
+            }
+
+            var barber = UiElement.FromLayoutElement(LayoutBarber, BarberRootId);
+            if (barber != null)
+            {
+                barberModalPanel = barber;
+                barber.Visible = false;
+                barber.LeftEdge = 3;
+                barber.TopEdge = 3;
+                barber.RightEdge = 3;
+                barber.BottomEdge = 3;
+                barber.ZLevel = 1;
+                barber.ClipChildren = true;
+                barber.Draggable = true;
+                BindBarberModalElements(barber);
+                root.AddChild(barber);
+            }
+        }
     }
 }

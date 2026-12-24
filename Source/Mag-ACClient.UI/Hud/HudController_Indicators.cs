@@ -198,5 +198,71 @@ namespace Mag_ACClient.UI
                 y += RowH;
             }
         }
+
+        private void BindEffectsPanelElements()
+        {
+            if (panelPages.TryGetValue(HudPanelTab.Buffs, out var buffsPage))
+            {
+                BindIndicatorPanelCloseButton(buffsPage);
+                buffsListEl = buffsPage.FindById(EffectsListBoxId);
+                buffsScrollEl = buffsPage.FindById(EffectsListScrollId);
+                buffsInfoEl = buffsPage.FindById(EffectsInfoTextId);
+                if (buffsListEl != null)
+                {
+                    buffsListEl.ClipChildren = true;
+                    buffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(beneficialEnchantments, isBeneficial: true, el, list, clip);
+                    BindScroll(buffsListEl, buffsScrollEl, buffsScroll);
+                }
+            }
+            if (panelPages.TryGetValue(HudPanelTab.Debuffs, out var debuffsPage))
+            {
+                BindIndicatorPanelCloseButton(debuffsPage);
+                debuffsListEl = debuffsPage.FindById(EffectsListBoxId);
+                debuffsScrollEl = debuffsPage.FindById(EffectsListScrollId);
+                debuffsInfoEl = debuffsPage.FindById(EffectsInfoTextId);
+                if (debuffsListEl != null)
+                {
+                    debuffsListEl.ClipChildren = true;
+                    debuffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(harmfulEnchantments, isBeneficial: false, el, list, clip);
+                    BindScroll(debuffsListEl, debuffsScrollEl, debuffsScroll);
+                }
+            }
+        }
+
+        private void MountIndicators()
+        {
+            // Indicators Bar (<INDI> 0x10000611) — Link, Buffs, Debuffs, Vitae, Burden, MiniGame lamps.
+            var indi = UiElement.FromLayoutChild(LayoutMainHud, IndicatorsRootId);
+            if (indi != null)
+            {
+                indicatorsPanel = indi;
+                indi.ZLevel = 9;
+                indi.Draggable = true;
+                indi.ApplyFloatyLockState(LockUi);
+
+                linkLampEl = indi.FindById(LinkLampId);
+                if (linkLampEl != null)
+                    linkLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.LinkStatus);
+                buffsLampEl = indi.FindById(BuffsLampId);
+                if (buffsLampEl != null)
+                    buffsLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Buffs);
+                debuffsLampEl = indi.FindById(DebuffsLampId);
+                if (debuffsLampEl != null)
+                    debuffsLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Debuffs);
+                vitaeLampEl = indi.FindById(VitaeLampId);
+                if (vitaeLampEl != null)
+                    vitaeLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Vitae);
+                burdenLampEl = indi.FindById(BurdenLampId);
+                if (burdenLampEl != null)
+                    burdenLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.CharacterInfo);
+                miniGameLampEl = indi.FindById(MiniGameLampId);
+                if (miniGameLampEl != null)
+                    miniGameLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.MiniGame);
+                var logoutBtn = indi.FindById(IndicatorsLogoutBtnId);
+                if (logoutBtn != null)
+                    logoutBtn.Clicked = _ => RequestLogoffWithConfirmation();
+                root.AddChild(indi);
+            }
+        }
     }
 }

@@ -1289,5 +1289,75 @@ namespace Mag_ACClient.UI
         public bool IsUseTargetMode => useTargetState.HasValue;
         public bool IsDraggingItem => activeItemDrag.HasValue;
         public HudItemDragPayload? ActiveItemDrag => activeItemDrag;
+
+        private void BindInventoryPanelElements(UiElement body)
+        {
+            dockContent = body.FindById(PanelsInventorySlotId) ?? body;
+            dockContent.ClipChildren = true;
+            dockContent.PopulateItemListSlots();
+            dockContent.PostCustomDraw = DrawActiveDockPanel;
+
+            foreach (var hiddenSlot in DefaultHiddenPaperDollSlots)
+                HideById(dockContent, hiddenSlot);
+
+            ShowScrollbar(dockContent, InventoryGridScrollbarId);
+            invGridScrollEl = dockContent.FindById(InventoryGridScrollbarId);
+
+            invTitleEl = dockContent.FindById(InventoryTitleId);
+            invContentsEl = dockContent.FindById(InventoryContentsTitleId);
+            invBurdenTextEl = dockContent.FindById(InventoryBurdenTextId);
+            invBurdenMeterEl = dockContent.FindById(InventoryBurdenMeterId);
+            invTopContainerEl = dockContent.FindById(InventoryTopContainerId);
+            invSidePacksEl = dockContent.FindById(InventorySidePacksId);
+            invItemGridEl = dockContent.FindById(InventoryItemGridId);
+            if (invItemGridEl != null)
+                BindScroll(invItemGridEl, invGridScrollEl, invScroll);
+
+            paperdollPanelEl = dockContent.FindById(PaperdollPanelId) ?? dockContent;
+            paperdollViewportEl = paperdollPanelEl.FindById(PaperdollViewportId);
+            if (paperdollViewportEl != null)
+                paperdollViewportEl.CustomDraw = (el, list, clip) =>
+                {
+                    if (IsPaperdollViewportActive && !el.Bounds.IsEmpty)
+                        list.AddViewport(PaperdollViewportElementId, el.Bounds, clip);
+                };
+            paperdollDragMaskEl = paperdollPanelEl.FindById(PaperdollDragMaskId);
+            paperdollDragOverlayEl = paperdollPanelEl.FindById(PaperdollDragOverlayId);
+            if (paperdollDragOverlayEl != null)
+                paperdollDragOverlayEl.Visible = false;
+            paperdollSlotsCheckboxEl = paperdollPanelEl.FindById(PaperdollSlotsCheckboxId);
+            if (paperdollSlotsCheckboxEl != null)
+            {
+                if (string.IsNullOrEmpty(paperdollSlotsCheckboxEl.TooltipText))
+                    paperdollSlotsCheckboxEl.TooltipText = "Toggle armor body slots";
+                paperdollSlotsCheckboxEl.Clicked = _ => SetShowPaperdollBodySlots(!ShowPaperdollBodySlots);
+            }
+            paperdollSlots.Clear();
+            foreach (var (slotId, mask, label) in PaperdollSlotDefinitions)
+            {
+                var slotList = paperdollPanelEl.FindById(slotId);
+                if (slotList != null)
+                    paperdollSlots.Add((slotList, mask, label));
+            }
+            ApplyPaperdollSlotVisibility();
+        }
+
+        private void BindGroundContainerElements()
+        {
+            // Hide sibling environment pages (vendor, salvage, slumlord) until their own slices mount them.
+            var containerParent = groundContainerPage.Parent;
+            if (containerParent != null)
+                foreach (var sibling in containerParent.Children)
+                    sibling.Visible = sibling == groundContainerPage;
+
+            groundTopEl = groundContainerPage.FindById(GroundContainerTopId);
+            groundSubPacksEl = groundContainerPage.FindById(GroundContainerSubPacksId);
+            groundItemsEl = groundContainerPage.FindById(GroundContainerItemGridId);
+            groundItemsScrollEl = groundContainerPage.FindById(GroundContainerScrollId);
+            BindScroll(groundItemsEl, groundItemsScrollEl, groundScroll);
+            var groundCloseBtn = groundContainerPage.FindById(GroundContainerCloseBtnId);
+            if (groundCloseBtn != null)
+                groundCloseBtn.Clicked = _ => CloseGroundContainer(notify: true);
+        }
     }
 }

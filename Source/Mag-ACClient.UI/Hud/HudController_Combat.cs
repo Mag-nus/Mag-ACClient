@@ -257,5 +257,68 @@ namespace Mag_ACClient.UI
         public AttackHeight SelectedAttackHeight { get; set; } = AttackHeight.Medium;
         public float DesiredAttackPower { get; set; } = 0.5f;
         public HudPowerBarMode ActivePowerBarMode => activePowerBarMode;
+
+        private void MountCombatBar()
+        {
+            // Combat Bar (<COMB> 0x100006B5 -> CombatWindow 0x1000005C + SpellcastingPanel 0x10000061).
+            var comb = UiElement.FromLayoutChild(LayoutMainHud, CombPanelRootId);
+            if (comb != null)
+            {
+                combPanel = comb;
+                comb.ZLevel = 9;
+                comb.Draggable = true;
+                comb.Visible = false;
+                comb.PopulateItemListSlots();
+                comb.ApplyFloatyLockState(LockUi);
+
+                combatWindowPage = comb.FindById(CombatWindowPageId);
+                spellcastingPage = comb.FindById(SpellcastingPageId);
+                if (spellcastingPage != null)
+                {
+                    BindSpellcastingElements(comb);
+                }
+
+                if (combatWindowPage != null)
+                {
+                    combatWindowPage.Visible = false;
+                    combatDesiredPowerEl = combatWindowPage.FindById(CombatDesiredPowerId);
+                    combatActualPowerEl = combatWindowPage.FindById(CombatActualPowerId);
+                    combatRecklessnessEl = combatWindowPage.FindById(CombatRecklessnessId);
+                    if (combatRecklessnessEl != null)
+                        combatRecklessnessEl.Visible = false;
+
+                    combatHighBtn = combatWindowPage.FindById(CombatHeightHighId);
+                    combatMedBtn = combatWindowPage.FindById(CombatHeightMediumId);
+                    combatLowBtn = combatWindowPage.FindById(CombatHeightLowId);
+
+                    // Retail gmCombatUI sets 0x10000053 ("Repeat Attacks") & 0x10000054 ("Auto Target") from StringTable 0x23000003.
+                    combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "Repeat Attacks");
+                    combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "Auto Target");
+                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "Keep in View");
+                }
+                root.AddChild(comb);
+            }
+        }
+
+        private void MountPowerBar()
+        {
+            // Power / Accuracy / Jump Bar (<PBAR> 0x10000613).
+            var pbar = UiElement.FromLayoutChild(LayoutMainHud, PowerBarRootId);
+            if (pbar != null)
+            {
+                powerBarPanel = pbar;
+                pbar.ZLevel = 8;
+                pbar.Draggable = true;
+                pbar.Visible = false;
+                pbar.ApplyFloatyLockState(LockUi);
+
+                powerBarMeterEl = pbar.FindById(PowerBarMeterId);
+                powerBarTextEl = pbar.FindById(PowerBarTextId);
+                powerBarRecklessnessEl = pbar.FindById(PowerBarRecklessnessId);
+                if (powerBarRecklessnessEl != null)
+                    powerBarRecklessnessEl.Visible = false;
+                root.AddChild(pbar);
+            }
+        }
     }
 }

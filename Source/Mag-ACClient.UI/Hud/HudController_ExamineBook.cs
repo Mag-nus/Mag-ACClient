@@ -593,5 +593,123 @@ namespace Mag_ACClient.UI
         public bool IsExamineCreatureViewportActive => ShowExaminePanel && CurrentExamine != null && CurrentExamine.EffectiveKind == AppraisalKind.Creature && examineCreatureViewportEl != null && examineCreatureViewportEl.Visible && examineCreatureViewportEl.Bounds.Width > 0;
         public UiRect ExamineCreatureViewportRect => IsExamineCreatureViewportActive ? examineCreatureViewportEl.Bounds : default;
         public float ExamineCurrentHeading { get; set; } = PaperdollHeadingDegrees;
+
+        private void BindBookPanelElements(UiElement bookPage)
+        {
+            bookTitleEl = bookPage.FindById(BookTitleId);
+            bookTextEl = bookPage.FindById(BookTextId);
+            bookPrevBtn = bookPage.FindById(BookPrevBtnId);
+            bookNextBtn = bookPage.FindById(BookNextBtnId);
+            bookPageMenuEl = bookPage.FindById(BookPageMenuId);
+            bookPageNumEl = bookPageMenuEl?.FindById(BookPageNumberId) ?? bookPage.FindById(BookPageNumberId);
+            bookAuthorEl = bookPageMenuEl?.FindById(BookAuthorId) ?? bookPage.FindById(BookAuthorId);
+            if (bookPageMenuEl != null)
+                bookPageMenuEl.Clicked = _ => ToggleBookPageDropdown();
+            if (bookTextEl != null)
+            {
+                bookTextEl.ClipChildren = true;
+                BindScroll(bookTextEl, null, bookTextEl.TextScroll);
+            }
+            if (bookPrevBtn != null)
+                bookPrevBtn.Clicked = _ => TurnBookPage(-1);
+            if (bookNextBtn != null)
+                bookNextBtn.Clicked = _ => TurnBookPage(1);
+        }
+
+        private void MountExaminePanel()
+        {
+            // Floaty Examine panel 0x2100006B (root 0x100005F2, retail 310x400 with 8-piece borders, title bar, close button, and 3 examine pages).
+            var examine = UiElement.FromLayoutElement(LayoutExamine, ExamineRootId);
+            if (examine != null)
+            {
+                examinePanel = examine;
+                // Where the main HUD's layout 0x21000005 puts it, left of the dock.
+                examine.AuthoredX = 180;
+                examine.AuthoredY = 128;
+                examine.LeftEdge = 2;
+                examine.TopEdge = 2;
+                examine.RightEdge = 1;
+                examine.BottomEdge = 1;
+                examine.ZLevel = 6;
+                examine.Draggable = true;
+                examine.Visible = ShowExaminePanel;
+                examine.ApplyFloatyLockState(LockUi);
+
+                examineItemPage = examine.FindById(ExamineItemPageId);
+                examineCreaturePage = examine.FindById(ExamineCreaturePageId);
+                examineSpellPage = examine.FindById(ExamineSpellPageId);
+                if (examineCreaturePage != null)
+                    examineCreaturePage.Visible = false;
+                if (examineSpellPage != null)
+                    examineSpellPage.Visible = false;
+                // 0x100005F8 overlays the same semi-transparent scrim (0x06004CC2) over 0x1000012E via retail Blit_Normal copy; hide to avoid double-blending in alpha pass.
+                HideById(examine, ExamineScrollGutterId);
+
+                examineTitleEl = examine.FindById(ExamineTitleId);
+                var examineCloseBtn = examine.FindById(ExamineCloseBtnId);
+                if (examineCloseBtn != null)
+                    examineCloseBtn.Clicked = _ => CloseExaminePanel();
+                examineIconEl = examine.FindById(ExamineIconId);
+                examineBodyEl = examine.FindById(ExamineBodyTextId);
+                if (examineBodyEl != null)
+                {
+                    examineBodyEl.ClipChildren = true;
+                    examineBodyEl.PostCustomDraw = DrawExamineBody;
+                    BindScroll(examineBodyEl, null, examineScroll);
+                }
+                examineInscriptionEl = examine.FindById(ExamineInscriptionBoxId);
+                BindScroll(examineInscriptionEl, null, examineInscriptionEl?.TextScroll);
+                examineSignatureEl = examine.FindById(ExamineSignatureId);
+
+                if (examineCreaturePage != null)
+                {
+                    examineCreatureLevelEl = examineCreaturePage.FindById(ExamineCreatureLevelId);
+                    examineCreatureViewportEl = examine.FindById(ExamineCreatureViewportElementId);
+                    examineCreatureStatsEl = examineCreaturePage.FindById(ExamineCreatureStatsListId);
+                    if (examineCreatureStatsEl != null)
+                    {
+                        examineCreatureStatsEl.ClipChildren = true;
+                        examineCreatureStatsEl.CustomDraw = DrawExamineCreatureStats;
+                    }
+                    examineCreatureExtraEl = examineCreaturePage.FindById(ExamineCreatureExtraListId);
+                    if (examineCreatureExtraEl != null)
+                    {
+                        examineCreatureExtraEl.ClipChildren = true;
+                        examineCreatureExtraEl.CustomDraw = DrawExamineCreatureExtra;
+                        BindScroll(examineCreatureExtraEl, null, examineScroll);
+                    }
+                    examineCreatureSubpanelEl = examineCreaturePage.FindById(ExamineCreatureSubpanelId);
+                    examineCreatureSpeciesEl = examineCreaturePage.FindById(ExamineCreatureSpeciesId);
+                    examineCharSubpanelEl = examineCreaturePage.FindById(ExamineCharSubpanelId);
+                    examineCharHeritageEl = examineCreaturePage.FindById(ExamineCharHeritageId);
+                    examineCharProfessionEl = examineCreaturePage.FindById(ExamineCharProfessionId);
+                    examineCharPkEl = examineCreaturePage.FindById(ExamineCharPkId);
+                    examineCharAllegianceEl = examineCreaturePage.FindById(ExamineCharAllegianceId);
+                }
+
+                if (examineSpellPage != null)
+                {
+                    examineSpellSchoolEl = examineSpellPage.FindById(ExamineSpellSchoolId);
+                    examineSpellIconEl = examineSpellPage.FindById(ExamineSpellIconId);
+                    examineSpellManaEl = examineSpellPage.FindById(ExamineSpellManaId);
+                    examineSpellDurationEl = examineSpellPage.FindById(ExamineSpellDurationId);
+                    examineSpellRangeEl = examineSpellPage.FindById(ExamineSpellRangeId);
+                    examineSpellTextEl = examineSpellPage.FindById(ExamineSpellTextId);
+                    if (examineSpellTextEl != null)
+                    {
+                        examineSpellTextEl.ClipChildren = true;
+                        examineSpellTextEl.CustomDraw = DrawExamineSpellText;
+                        BindScroll(examineSpellTextEl, null, examineScroll);
+                    }
+                    examineSpellFormulaEl = examineSpellPage.FindById(ExamineSpellFormulaListId);
+                    if (examineSpellFormulaEl != null)
+                    {
+                        spellFormulaListX = examineSpellFormulaEl.AuthoredX;
+                        spellFormulaIconWidth = examineSpellFormulaEl.AuthoredWidth;
+                    }
+                }
+                root.AddChild(examine);
+            }
+        }
     }
 }

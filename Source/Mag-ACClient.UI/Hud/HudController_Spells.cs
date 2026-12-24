@@ -978,5 +978,110 @@ namespace Mag_ACClient.UI
             var baseId = spellId & 0xFFFFu;
             return baseId != 0 ? ResolveIcon(new ItemIconSpec(fallbackIconId, SpellId: baseId)) : fallbackIconId;
         }
+
+        private void BindSpellbookPanelElements(UiElement body)
+        {
+            var magicPage = body.FindById(PanelsMagicSlotId);
+            if (magicPage != null)
+            {
+                spellbookPanelEl = magicPage.FindById(SpellbookPageContentId);
+                if (spellbookPanelEl != null)
+                {
+                    spellbookFilterButtons.Clear();
+                    foreach (var (btnId, bit, tip) in SpellbookSchoolButtons)
+                        BindSpellbookFilterButton(spellbookPanelEl, btnId, bit, tip);
+                    foreach (var (btnId, bit, tip) in SpellbookLevelButtons)
+                    {
+                        BindSpellbookFilterButton(spellbookPanelEl, btnId, bit, tip);
+                        // Retail level checkboxes inherit a 90px template whose empty right half overlaps Delete (0x100002A5).
+                        var lvlBtn = spellbookPanelEl.FindById(btnId);
+                        if (lvlBtn != null && lvlBtn.AuthoredWidth > 38)
+                            lvlBtn.AuthoredWidth = 38;
+                    }
+
+                    spellbookDeleteBtn = spellbookPanelEl.FindById(SpellbookDeleteBtnId);
+                    if (spellbookDeleteBtn != null)
+                    {
+                        if (string.IsNullOrEmpty(spellbookDeleteBtn.TooltipText))
+                            spellbookDeleteBtn.TooltipText = "Remove selected spell from spellbook";
+                        spellbookDeleteBtn.Clicked = _ => RequestDeleteSelectedSpell();
+                    }
+
+                    spellbookListEl = spellbookPanelEl.FindById(SpellbookListId) ?? spellbookPanelEl;
+                    spellbookListEl.ClipChildren = true;
+                    spellbookListEl.PostCustomDraw = DrawSpellbookList;
+                    ShowScrollbar(spellbookPanelEl, SpellbookScrollId);
+                    spellbookScrollEl = spellbookPanelEl.FindById(SpellbookScrollId);
+                    BindScroll(spellbookListEl, spellbookScrollEl, spellbookScroll);
+                }
+
+                spellComponentListEl = magicPage.FindById(SpellComponentListId);
+                if (spellComponentListEl != null)
+                {
+                    spellComponentListEl.ClipChildren = true;
+                    spellComponentListEl.CustomDraw = DrawSpellComponentsList;
+                }
+                spellComponentScrollEl = magicPage.FindById(SpellComponentScrollId);
+                BindScroll(spellComponentListEl, spellComponentScrollEl, componentScroll);
+            }
+        }
+
+        private void BindSpellcastingElements(UiElement comb)
+        {
+            spellcastingPage.Visible = false;
+            spellcastingBackgroundEl = spellcastingPage.FindById(SpellcastingBackgroundId) ?? comb.FindById(SpellcastingBackgroundId);
+            spellcastingCaptionEl = spellcastingPage.FindById(SpellcastingCaptionId) ?? comb.FindById(SpellcastingCaptionId);
+            spellcastingCastBtn = spellcastingPage.FindById(SpellcastingCastBtnId) ?? comb.FindById(SpellcastingCastBtnId);
+            if (spellcastingCastBtn != null)
+                spellcastingCastBtn.Clicked = _ => CastSelectedSpell();
+
+            spellcastingEndowmentEl = spellcastingPage.FindById(SpellcastingEndowmentId) ?? comb.FindById(SpellcastingEndowmentId);
+            if (spellcastingEndowmentEl != null)
+            {
+                spellcastingEndowmentUnderlayEl = spellcastingEndowmentEl.FindById(SpellcastingEndowmentUnderlayId);
+                spellcastingEndowmentOverlayEl = spellcastingEndowmentEl.FindById(SpellcastingEndowmentOverlayId);
+                spellcastingEndowmentSelectedEl = spellcastingEndowmentEl.FindById(SpellcastingEndowmentSelectedId);
+                spellcastingEndowmentEl.MouseVisible = true;
+                spellcastingEndowmentEl.Visible = false;
+                spellcastingEndowmentEl.Clicked = _ => HandleEndowmentClick();
+            }
+
+            for (var i = 0; i < SpellbarTabButtonIds.Length; i++)
+            {
+                var tabIdx = i;
+                var tabBtn = spellcastingPage.FindById(SpellbarTabButtonIds[i]) ?? comb.FindById(SpellbarTabButtonIds[i]);
+                spellbarTabButtons[i] = tabBtn;
+                if (tabBtn != null)
+                {
+                    if (string.IsNullOrEmpty(tabBtn.TooltipText))
+                        tabBtn.TooltipText = $"Spell Bar Tab {i + 1}";
+                    tabBtn.Clicked = _ => SelectSpellBarTab(tabIdx);
+                }
+
+                var tabPage = spellcastingPage.FindById(SpellbarTabPageIds[i]) ?? comb.FindById(SpellbarTabPageIds[i]);
+                spellbarTabPages[i] = tabPage;
+                if (tabPage != null)
+                {
+                    tabPage.Visible = i == ActiveSpellBarIndex;
+                    var scrollEl = tabPage.FindById(SpellcastingSubMenuScrollId);
+                    spellbarTabScrolls[i] = scrollEl;
+                    if (scrollEl != null)
+                    {
+                        scrollEl.Visible = true;
+                        scrollEl.MouseVisible = false;
+                        scrollEl.BindScrollbar(spellbarScroll);
+                    }
+
+                    var listEl = tabPage.FindById(SpellcastingSubMenuListId);
+                    spellbarTabLists[i] = listEl;
+                    if (listEl != null)
+                    {
+                        listEl.ClipChildren = true;
+                        if (listEl.Children.Count == 0)
+                            listEl.PostCustomDraw = (el, list, clip) => DrawSpellbarStrip(tabIdx, el, list, clip);
+                    }
+                }
+            }
+        }
     }
 }

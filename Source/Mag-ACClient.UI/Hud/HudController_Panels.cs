@@ -281,5 +281,154 @@ namespace Mag_ACClient.UI
                     break;
             }
         }
+
+        private void MountPanelsDock()
+        {
+            // Panels dock 0x2100006E (retail 310x372, right-flush above the 100px toolbar).
+            var panels = UiElement.FromLayoutElement(LayoutPanels, PanelsRootId);
+            if (panels != null)
+            {
+                dockPanel = panels;
+                panels.ResizeAuthored(310, 372);
+                panels.AuthoredX = 490;
+                panels.AuthoredY = 128;
+                panels.LeftEdge = 2;
+                panels.TopEdge = 2;
+                panels.RightEdge = 1;
+                panels.BottomEdge = 1;
+                panels.ZLevel = 11;
+                panels.ClipChildren = true;
+                panels.Draggable = true;
+                panels.Visible = ShowPanelsDock;
+                panels.ApplyFloatyLockState(LockUi);
+
+                var body = panels.FindById(PanelsBodyId);
+                if (body != null)
+                {
+                    panelsBody = body;
+                    foreach (var child in body.Children)
+                    {
+                        child.Visible = child.ElementId == PanelsInventorySlotId;
+                        WireDockPageTabsAndClose(child);
+                    }
+
+                    RegisterPanelPage(body, HudPanelTab.Inventory, PanelsInventorySlotId);
+                    RegisterPanelPage(body, HudPanelTab.Paperdoll, PanelsCharSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Spellbook, PanelsMagicSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Journal, PanelsJournalSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Map, PanelsMapSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Options, PanelsOptionsSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Social, PanelsSocialSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Vitae, PanelsVitaeSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Buffs, PanelsBuffsSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Debuffs, PanelsDebuffsSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Book, PanelsBookSlotId);
+                    RegisterPanelPage(body, HudPanelTab.CharacterInfo, PanelsCharInfoSlotId);
+                    RegisterPanelPage(body, HudPanelTab.MiniGame, PanelsMiniGameSlotId);
+                    RegisterPanelPage(body, HudPanelTab.LinkStatus, PanelsLinkStatusSlotId);
+                    vitaeTextEl = body.FindById(VitaeMainTextId);
+                    linkStatusTextEl = body.FindById(LinkStatusMainTextId);
+
+                    if (panelPages.TryGetValue(HudPanelTab.MiniGame, out var miniGamePage))
+                        BindMiniGamePanelElements(miniGamePage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Paperdoll, out var charPage))
+                        BindCharacterPanelElements(charPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Social, out var socialPage))
+                        BindSocialPanelElements(socialPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Map, out var mapPage))
+                        BindMapPanelElements(mapPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Journal, out var questPage))
+                        BindQuestPanelElements(questPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Options, out var optionsPage))
+                        BindOptionsPanelElements(optionsPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.CharacterInfo, out var charInfoPage))
+                    {
+                        BindCharacterInfoPanelElements(charInfoPage);
+                    }
+
+                    if (panelPages.TryGetValue(HudPanelTab.Book, out var bookPage))
+                    {
+                        BindBookPanelElements(bookPage);
+                    }
+
+                    BindEffectsPanelElements();
+
+                    BindInventoryPanelElements(body);
+
+                    BindSpellbookPanelElements(body);
+
+                    mapPanel = body.FindById(PanelsMapSlotId);
+                }
+                root.AddChild(panels);
+            }
+        }
+
+        private void MountEnvironmentPanel()
+        {
+            // Ground Container (<ENVP> 0x100005FD -> ExternalContainerPanel 0x1000005D).
+            var env = UiElement.FromLayoutChild(LayoutMainHud, EnvPanelRootId)
+                ?? UiElement.FromLayoutElement(LayoutEnvironment, EnvPanelBaseRootId);
+            if (env != null)
+            {
+                envPanel = env;
+                env.ZLevel = 8;
+                env.Draggable = true;
+                env.Visible = false;
+                env.ApplyFloatyLockState(LockUi);
+                env.PopulateItemListSlots();
+
+                groundContainerPage = env.FindById(GroundContainerPageId);
+                if (groundContainerPage != null)
+                {
+                    BindGroundContainerElements();
+                }
+
+                // Vendor page (<ENVP> -> 0x10000062).
+                vendorPage = env.FindById(VendorPageId);
+                if (vendorPage != null)
+                {
+                    vendorPage.Visible = false;
+                    BindVendorElements(vendorPage);
+                }
+
+                // Secure Trade page (<ENVP> -> 0x1000005F).
+                var envTrade = env.FindById(SecureTradePageId);
+                if (envTrade != null)
+                {
+                    envTrade.Visible = false;
+                    tradePanel = envTrade;
+                    tradeHostedInEnvPanel = true;
+                    BindTradeElements(envTrade);
+                }
+
+                // Salvage page (<ENVP> -> 0x1000005E).
+                var envSalvage = env.FindById(SalvagePageId);
+                if (envSalvage != null)
+                {
+                    envSalvage.Visible = false;
+                    salvagePage = envSalvage;
+                    salvageHostedInEnvPanel = true;
+                    BindSalvageElements(envSalvage);
+                }
+
+                // Slumlord page (<ENVP> -> 0x10000060).
+                var envSlumlord = env.FindById(SlumlordPageId);
+                if (envSlumlord != null)
+                {
+                    envSlumlord.Visible = false;
+                    slumlordPage = envSlumlord;
+                    slumlordHostedInEnvPanel = true;
+                    BindSlumlordElements(envSlumlord);
+                }
+
+                root.AddChild(env);
+            }
+        }
     }
 }

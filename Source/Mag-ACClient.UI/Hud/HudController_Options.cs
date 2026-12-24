@@ -1312,5 +1312,24 @@ namespace Mag_ACClient.UI
             ChatFontFace = prefs.ChatFontFace;
             ChatFontSize = prefs.ChatFontSize;
         }
+
+        private void MountKeyboardModal()
+        {
+            var kb = UiElement.FromLayoutElement(LayoutKeyboard, KeyboardRootId);
+            if (kb != null)
+            {
+                keyboardModalPanel = kb;
+                kb.Visible = false;
+                kb.LeftEdge = 3;
+                kb.TopEdge = 3;
+                kb.RightEdge = 3;
+                kb.BottomEdge = 3;
+                kb.ZLevel = 1;
+                kb.ClipChildren = true;
+                kb.Draggable = true;
+                BindKeyboardModalElements(kb);
+                root.AddChild(kb);
+            }
+        }
     }
 }

@@ -80,5 +80,60 @@ namespace Mag_ACClient.UI
             if (window.HasState(next))
                 window.SetState(next);
         }
+
+        private void MountVitals(UiElement vitals)
+        {
+            // Vitals 0x2100006C (160x58, top-center).
+            if (vitals != null)
+            {
+                vitalsPanel = vitals;
+                vitals.AuthoredX = 320;
+                vitals.AuthoredY = 0;
+                vitals.AuthoredWidth = 160;
+                vitals.AuthoredHeight = 58;
+                vitals.LeftEdge = 3;
+                vitals.TopEdge = 1;
+                vitals.RightEdge = 3;
+                vitals.BottomEdge = 0;
+                vitals.ZLevel = 10;
+                vitals.Draggable = true;
+                vitals.ApplyFloatyLockState(LockUi);
+
+                hpFill = BindMeter(vitals, HpMeterId);
+                stamFill = BindMeter(vitals, StamMeterId);
+                manaFill = BindMeter(vitals, ManaMeterId);
+                hpText = vitals.FindById(HpTextId);
+                stamText = vitals.FindById(StamTextId);
+                manaText = vitals.FindById(ManaTextId);
+                root.AddChild(vitals);
+            }
+
+            // Side-by-Side Vitals 0x21000075 (460x26, top-center; retail gmFloatySideVitalsUI).
+            var sideVitals = UiElement.FromLayoutElement(LayoutSideBySideVitals, SideBySideVitalsRootId);
+            if (sideVitals != null)
+            {
+                sideVitalsPanel = sideVitals;
+                sideVitals.AuthoredX = 170;
+                sideVitals.AuthoredY = 0;
+                sideVitals.AuthoredWidth = 460;
+                sideVitals.AuthoredHeight = 26;
+                sideVitals.LeftEdge = 3;
+                sideVitals.TopEdge = 1;
+                sideVitals.RightEdge = 3;
+                sideVitals.BottomEdge = 0;
+                sideVitals.ZLevel = 10;
+                sideVitals.Draggable = true;
+                sideVitals.Visible = SideBySideVitals;
+                sideVitals.ApplyFloatyLockState(LockUi);
+
+                sideHpFill = BindMeter(sideVitals, HpMeterId);
+                sideStamFill = BindMeter(sideVitals, StamMeterId);
+                sideManaFill = BindMeter(sideVitals, ManaMeterId);
+                sideHpText = sideVitals.FindById(HpTextId);
+                sideStamText = sideVitals.FindById(StamTextId);
+                sideManaText = sideVitals.FindById(ManaTextId);
+                root.AddChild(sideVitals);
+            }
+        }
     }
 }

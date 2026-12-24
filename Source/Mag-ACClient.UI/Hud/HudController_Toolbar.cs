@@ -190,5 +190,69 @@ namespace Mag_ACClient.UI
             FocusTextField(HudTextField.StackSplit);
             fieldEditor.SelectAll();
         }
+
+        private void MountToolbar(UiElement toolbar)
+        {
+            // Toolbar 0x21000070 (310x100, bottom-right, clipped to row 1 at height 100).
+            if (toolbar != null)
+            {
+                toolbarPanel = toolbar;
+                toolbar.AuthoredX = 490;
+                toolbar.AuthoredY = 500;
+                toolbar.AuthoredWidth = 310;
+                toolbar.AuthoredHeight = 100;
+                toolbar.LeftEdge = 2;
+                toolbar.TopEdge = 2;
+                toolbar.RightEdge = 1;
+                toolbar.BottomEdge = 1;
+                toolbar.ZLevel = 10;
+                toolbar.ClipChildren = true;
+                toolbar.Draggable = true;
+                toolbar.ApplyFloatyLockState(LockUi);
+                toolbar.PopulateItemListSlots();
+
+                HideById(toolbar, TargetGlowId);
+                toolbarSelFieldEl = toolbar.FindById(ToolbarSelFieldId);
+                toolbarInvDragOverlayEl = toolbar.FindById(ToolbarInvDragOverlayId);
+                if (toolbarInvDragOverlayEl != null)
+                    toolbarInvDragOverlayEl.Visible = false;
+                targetNameEl = toolbar.FindById(TargetNameId);
+                targetHealthEl = toolbar.FindById(TargetHealthId);
+                targetItemManaEl = toolbar.FindById(TargetItemManaId);
+                targetStackEntryEl = toolbar.FindById(TargetStackEntryId);
+                targetStackSliderEl = toolbar.FindById(TargetStackSliderId);
+                if (targetItemManaEl != null)
+                    targetItemManaEl.Visible = false;
+                if (targetStackEntryEl != null)
+                {
+                    targetStackEntryEl.Visible = false;
+                }
+                if (targetStackSliderEl != null)
+                    targetStackSliderEl.Visible = false;
+
+                for (var i = 0; i < ToolbarShortcutSlotIds.Length; i++)
+                    toolbarShortcutEls[i] = toolbar.FindById(ToolbarShortcutSlotIds[i]);
+
+                stancePeaceEl = BindStanceIcon(toolbar, ToolbarStancePeaceId);
+                stanceMeleeEl = BindStanceIcon(toolbar, ToolbarStanceMeleeId);
+                stanceMissileEl = BindStanceIcon(toolbar, ToolbarStanceMissileId);
+                stanceMagicEl = BindStanceIcon(toolbar, ToolbarStanceMagicId);
+
+                BindTabClick(toolbar, TabInventoryId, HudPanelTab.Inventory);
+                BindTabClick(toolbar, TabCharId, HudPanelTab.Paperdoll);
+                BindTabClick(toolbar, TabMagicId, HudPanelTab.Spellbook);
+                BindTabClick(toolbar, TabJournalId, HudPanelTab.Journal);
+                BindTabClick(toolbar, TabMapId, HudPanelTab.Map);
+                BindTabClick(toolbar, TabOptionsId, HudPanelTab.Options);
+                BindTabClick(toolbar, TabSocialId, HudPanelTab.Social);
+                toolbarUseBtn = toolbar.FindById(ToolbarUseBtnId);
+                if (toolbarUseBtn != null)
+                    toolbarUseBtn.Clicked = _ => UseSelectedRequested?.Invoke();
+                var examineBtn = toolbar.FindById(ToolbarExamineBtnId);
+                if (examineBtn != null)
+                    examineBtn.Clicked = _ => ExamineTargetRequested?.Invoke();
+                root.AddChild(toolbar);
+            }
+        }
     }
 }

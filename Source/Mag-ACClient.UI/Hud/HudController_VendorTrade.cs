@@ -896,5 +896,29 @@ namespace Mag_ACClient.UI
         public Action<bool> TradeAcceptToggled { get; set; }
         public Action TradeResetRequested { get; set; }
         public Action TradeCloseRequested { get; set; }
+
+        private void MountStandaloneTrade()
+        {
+            // Fallback standalone Secure Trade panel 0x2100000D (root 0x1000007A) when <ENVP> did not provide 0x1000005F.
+            if (tradePanel == null)
+            {
+                var trade = UiElement.FromLayoutElement(LayoutSecureTrade, TradeRootId);
+                if (trade != null)
+                {
+                    tradePanel = trade;
+                    trade.AuthoredX = 180;
+                    trade.AuthoredY = 120;
+                    trade.LeftEdge = 3;
+                    trade.TopEdge = 3;
+                    trade.RightEdge = 3;
+                    trade.BottomEdge = 3;
+                    trade.ZLevel = 5;
+                    trade.Draggable = true;
+                    trade.Visible = Trade.Visible;
+                    BindTradeElements(trade);
+                    root.AddChild(trade);
+                }
+            }
+        }
     }
 }

@@ -823,5 +823,73 @@ namespace Mag_ACClient.UI
                 thumb.ResizeAuthored(thumb.AuthoredWidth, Math.Min(trackH, Math.Max(16, trackH / 2)));
             }
         }
+
+        private void MountChat(UiElement chat)
+        {
+            // Chat 0x2100006F (410x100, bottom-left).
+            if (chat != null)
+            {
+                chatPanel = chat;
+                chat.AuthoredX = 0;
+                chat.AuthoredY = 500;
+                chat.AuthoredWidth = 410;
+                chat.AuthoredHeight = 100;
+                chat.LeftEdge = 1;
+                chat.TopEdge = 2;
+                chat.RightEdge = 0;
+                chat.BottomEdge = 1;
+                chat.ZLevel = 10;
+                chat.ClipChildren = true;
+                chat.Draggable = true;
+                chat.ApplyFloatyLockState(LockUi);
+                chat.Scrolled = (_, delta) => Chat.ActiveTab.Scroll.StepBy(-delta);
+
+                chatUnreadArrow = chat.FindById(ChatUnreadArrowId);
+                if (chatUnreadArrow != null)
+                {
+                    chatUnreadArrow.Clicked = arrow =>
+                    {
+                        Chat.JumpActiveTabToBottom();
+                        arrow.SetState(UiElement.StateDisabled);
+                    };
+                }
+                chatMaximizeBtn = chat.FindById(ChatMaximizeBtnId);
+                if (chatMaximizeBtn != null)
+                    chatMaximizeBtn.Clicked = _ => ToggleChatMaximize();
+                var sendBtn = chat.FindById(ChatSendBtnId);
+                if (sendBtn != null)
+                    sendBtn.Clicked = _ =>
+                    {
+                        Chat.InputWindow = 0;
+                        SubmitCurrentChatInput();
+                    };
+                chatTargetMenuBtn = chat.FindById(ChatTargetMenuBtnId);
+                if (chatTargetMenuBtn != null)
+                    chatTargetMenuBtn.Clicked = _ => ToggleTalkFocusDropdown();
+                for (var i = 0; i < ChatLampButtonIds.Length; i++)
+                {
+                    var tabIdx = i + 1;
+                    var lamp = chat.FindById(ChatLampButtonIds[i]);
+                    chatLampButtons[i] = lamp;
+                    if (lamp != null)
+                    {
+                        lamp.Clicked = _ => ToggleFloatingChatWindow(tabIdx);
+                        if (string.IsNullOrEmpty(lamp.TooltipText))
+                            lamp.TooltipText = $"Toggle Chat Window {tabIdx} ({Chat.Tabs[tabIdx].Name})";
+                    }
+                }
+                ShowScrollbar(chat, ChatScrollbarId);
+                chatScrollEl = chat.FindById(ChatScrollbarId);
+                chatLogEl = chat.FindById(ChatLogTextId);
+                if (chatLogEl != null)
+                {
+                    chatLogEl.ClipChildren = true;
+                    chatLogEl.CustomDraw = DrawChatLog;
+                }
+
+                chatInputBox = chat.FindById(ChatEntryId);
+                root.AddChild(chat);
+            }
+        }
     }
 }
