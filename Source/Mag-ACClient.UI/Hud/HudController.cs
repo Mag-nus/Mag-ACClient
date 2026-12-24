@@ -137,12 +137,6 @@ namespace Mag_ACClient.UI
 
         public const uint SmallFontId = 0x40000008u;
 
-        private const uint OptionsCheckboxOffTexId = 0x06004D15u;
-        private const uint OptionsCheckboxOnTexId = 0x06004D17u;
-        private const uint OptionsDividerTexId = 0x060012C5u;
-        private const uint OptionsSliderTrackTexId = 0x06001285u;
-        private const uint OptionsSliderThumbTexId = 0x06001286u;
-
         private const uint GroundContainerPageId = 0x1000005Du;
         private const uint SalvagePageId = 0x1000005Eu;
         private const uint SalvageRootId = 0x10000073u;
@@ -214,45 +208,6 @@ namespace Mag_ACClient.UI
         private const uint LayoutContractRows = 0x21000069u;
         private const uint LayoutPageListRows = 0x21000067u;
 
-        private const uint OptionsGameplayPageId = 0x10000212u;
-        private const uint OptionsCharPageId = 0x10000211u;
-        private const uint OptionsChatPageId = 0x1000050Cu;
-        private const uint OptionsConfigPageId = 0x10000213u;
-        private const uint OptionsLeaveWorldBtnId = 0x10000203u;
-        private const uint OptionsQuitBtnId = 0x10000617u;
-        private const uint OptionsKeyboardBtnId = 0x10000204u;
-        private const uint OptionsMouseTurningBtnId = 0x100005CCu;
-        private const uint OptionsHelpBtnId = 0x10000205u;
-        private const uint OptionsUrgentBtnId = 0x10000206u;
-        private const uint OptionsAbuseBtnId = 0x10000207u;
-        private const uint OptionsCharListId = 0x100001FAu;
-        private const uint OptionsCharScrollId = 0x100001FBu;
-        private const uint OptionsConfigListId = 0x10000200u;
-        private const uint OptionsConfigScrollId = 0x10000201u;
-        private const uint OptionsChatListId = 0x1000050Du;
-        private const uint OptionsApplyBtnId = 0x100001FCu;
-        private const uint OptionsResetBtnId = 0x100001FDu;
-        private const uint OptionsDefaultBtnId = 0x100001FEu;
-        private const uint KeyboardRootId = 0x1000001Fu;
-        private const uint KeyboardPagesContainerId = 0x1000049Bu;
-        private const uint KeyboardListId = 0x10000025u;
-        private const uint KeyboardScrollId = 0x10000026u;
-        private const uint KeyboardLoadBtnId = 0x10000027u;
-        private const uint KeyboardFileLabelId = 0x10000028u;
-        private const uint KeyboardSaveAsBtnId = 0x10000029u;
-        private const uint KeyboardDefaultsBtnId = 0x1000002Au;
-        private const uint KeyboardRevertBtnId = 0x1000002Bu;
-        private const uint KeyboardOkBtnId = 0x1000002Cu;
-        private const uint KeyboardCancelBtnId = 0x1000002Du;
-        private static readonly (uint TabId, uint PageId)[] KeyboardCategoryTabs =
-        {
-            (0x1000049Cu, 0x1000049Du),
-            (0x1000049Eu, 0x1000049Fu),
-            (0x100004A0u, 0x100004A1u),
-            (0x100004A2u, 0x100004A3u),
-            (0x1000020Eu, 0x10000211u),
-            (0x100004A4u, 0x100004A5u)
-        };
         private const uint InventoryTitleId = 0x100001D3u;
         private const uint InventoryContentsTitleId = 0x100001C5u;
         private const uint InventoryItemGridId = 0x100001C6u;
@@ -341,11 +296,6 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<uint, List<HudItemEntry>> sidePackContents = new Dictionary<uint, List<HudItemEntry>>();
         private readonly Dictionary<EquipMask, HudItemEntry> equippedItems = new Dictionary<EquipMask, HudItemEntry>();
         private readonly List<HudItemEntry> equippedItemList = new List<HudItemEntry>();
-        private readonly List<(UiRect Rect, CharacterOption Option)> visibleCharOptionRows = new List<(UiRect, CharacterOption)>();
-        private readonly List<(UiRect Rect, UiRect SliderRect, int RowIndex)> visibleChatOptionRows = new List<(UiRect, UiRect, int)>();
-        private readonly List<(UiRect Rect, UiRect ToggleRect, UiRect SliderRect, int RowIndex)> visibleConfigOptionRows = new List<(UiRect, UiRect, UiRect, int)>();
-        private readonly List<(UiRect Rect, HudKeyBindingEntry Entry, int Slot)> visibleKeybindCells = new List<(UiRect, HudKeyBindingEntry, int)>();
-        private readonly List<(UiRect Rect, HudKeyBindingEntry Entry)> visibleKeybindClearButtons = new List<(UiRect, HudKeyBindingEntry)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorStockSlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorBuySlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
@@ -458,31 +408,6 @@ namespace Mag_ACClient.UI
         private UiElement tradePanel;
         private int lastPageListClickNum;
         private double lastPageListClickTime = -10.0;
-        private UiElement optionsCharPageEl;
-        private UiElement optionsCharListEl;
-        private UiElement optionsCharScrollEl;
-        private UiElement optionsCharApplyBtn;
-        private UiElement optionsCharResetBtn;
-        private UiElement optionsChatPageEl;
-        private UiElement optionsChatListEl;
-        private UiElement optionsChatScrollEl;
-        private UiElement optionsChatApplyBtn;
-        private UiElement optionsChatResetBtn;
-        private UiElement optionsConfigPageEl;
-        private UiElement optionsConfigListEl;
-        private UiElement optionsConfigScrollEl;
-        private UiElement optionsConfigApplyBtn;
-        private UiElement optionsConfigResetBtn;
-        private readonly ScrollState optionsCharScroll = new ScrollState();
-        private readonly ScrollState optionsChatScroll = new ScrollState();
-        private readonly ScrollState optionsConfigScroll = new ScrollState();
-        private UiElement keyboardModalPanel;
-        private UiElement keyboardFileLabelEl;
-        private UiElement keyboardRevertBtn;
-        private readonly UiElement[] keyboardTabBtns = new UiElement[6];
-        private readonly UiElement[] keyboardTabPages = new UiElement[6];
-        private readonly UiElement[] keyboardListScrolls = new UiElement[6];
-        private readonly ScrollState[] keyboardScrolls = { new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState() };
         private UiElement salvagePage;
         private bool salvageHostedInEnvPanel;
         private UiElement salvageItemsListEl;
@@ -606,7 +531,6 @@ namespace Mag_ACClient.UI
         public bool LockUi { get; set; } = true;
         public bool ShiftHeld { get; set; }
         public ModKeyModifiers CurrentKeyModifiers { get; set; }
-        public bool ShowTooltips { get; set; } = true;
         public float DefaultTooltipDelay { get; set; } = 0.25f;
         public string WorldHoverTooltip { get; set; }
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
@@ -618,7 +542,6 @@ namespace Mag_ACClient.UI
         public int BurdenPercent { get; set; }
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
         public bool ShowExaminePanel { get; set; }
-        public string PreferencesDirectory { get; set; }
         public bool ShowFramerateDisplay { get; set; }
         public float CurrentFps { get; private set; }
         private double fpsAccumSeconds;
@@ -628,15 +551,12 @@ namespace Mag_ACClient.UI
         public VendorState Vendor { get; } = new VendorState();
         public SecureTradeState Trade { get; } = new SecureTradeState();
         public BookState Book { get; } = new BookState();
-        public HudOptionsState Options { get; } = new HudOptionsState();
-        public HudKeyboardState Keyboard { get; } = new HudKeyboardState();
         public HudSalvageState Salvage { get; } = new HudSalvageState();
         public HudHouseState House { get; } = new HudHouseState();
         public HudSlumlordState Slumlord { get; } = new HudSlumlordState();
         public HudBarberState Barber { get; } = new HudBarberState();
         public HudChessState Chess { get; } = new HudChessState();
         public long CurrentUnixSeconds { get; set; }
-        public bool IsAwaitingKeybind => Keyboard.IsOpen && Keyboard.AwaitingEntry != null && Keyboard.AwaitingSlot >= 0;
         public bool IsBarberViewportActive => Barber.IsOpen && barberViewportEl != null && barberViewportEl.Visible;
         public UiRect BarberViewportRect => IsBarberViewportActive ? barberViewportEl.Bounds : default;
         public Action<HudItemDragPayload> ItemDroppedOnSalvage { get; set; }
@@ -658,13 +578,6 @@ namespace Mag_ACClient.UI
         public double ServerClockSeconds { get; set; }
         public Action LeaveWorldRequested { get; set; }
         public Action QuitGameRequested { get; set; }
-        /// <summary>The character options page was opened or applied, when retail sends the changes it has been holding.</summary>
-        public Action CharacterOptionsApplied { get; set; }
-        public Action ChatOptionsApplied { get; set; }
-        /// <summary>A preference was changed and takes effect, whether or not it is kept.</summary>
-        public Action<ClientPreferencesStore> ConfigOptionsChanged { get; set; }
-        public Action ConfigOptionsApplied { get; set; }
-        public Action KeyboardBindingsSaved { get; set; }
         public bool MiniGameActive { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<HudItemEntry> ItemRightClicked { get; set; }
@@ -692,7 +605,6 @@ namespace Mag_ACClient.UI
         public Action TradeResetRequested { get; set; }
         public Action TradeCloseRequested { get; set; }
         public Action<HudItemDragPayload> ItemDroppedOnTrade { get; set; }
-        public Action<CharacterOption, bool> CharacterOptionChanged { get; set; }
         public Action<uint> SelectWorldObjectRequested { get; set; }
 
         public Action<uint, uint> UiSoundTriggered { get; set; }
@@ -1911,15 +1823,6 @@ namespace Mag_ACClient.UI
             Options.LoadPreferences(prefs);
             LoadKeyboardBindings(prefs);
             SyncChatOptionsToManager();
-        }
-
-        /// <summary>Takes the preferences that change how the HUD draws.</summary>
-        public void ApplyDisplayPreferences(ClientPreferencesStore prefs)
-        {
-            ShowTooltips = prefs.ShowTooltips;
-            DefaultTooltipDelay = prefs.TooltipDelay;
-            ChatFontFace = prefs.ChatFontFace;
-            ChatFontSize = prefs.ChatFontSize;
         }
 
         private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos, (int W, int H)? size = null)
