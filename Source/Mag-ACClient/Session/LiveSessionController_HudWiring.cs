@@ -826,11 +826,10 @@ namespace Mag_ACClient
             var selUseable = true;
             if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var selObj))
             {
-                var u = selObj.Weenie.Usable ?? Usable.Undef;
-                selUseable = (u != Usable.Undef && u != Usable.No)
-                    || selObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
-                    || ObjectTable.IsContainerObject(selObj)
-                    || (selObj.Weenie.ValidLocations ?? EquipMask.None) != EquipMask.None;
+                // retail: gmToolbarUI::HandleSelectionChanged, ItemUses::IsUseable only looks for the "not usable" bit
+                selUseable = (selObj.Weenie.CombatUse ?? CombatUse.None) != CombatUse.None
+                    || (selObj.Weenie.Type & (ItemType.Armor | ItemType.Clothing | ItemType.Jewelry)) != 0
+                    || ((selObj.Weenie.Usable ?? Usable.Undef) & Usable.No) == 0;
             }
             hud.SelectedTargetUseable = selUseable;
             hud.LinkDatagramsSent = netStats.DatagramsSent;

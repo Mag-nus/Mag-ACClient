@@ -192,18 +192,21 @@ namespace Mag_ACClient.UI
 
             var clip = new UiRect(0, 0, viewportW, viewportH);
             var fullUv = new Vector4(0f, 0f, 1f, 1f);
+            // retail: VividTargetIndicator::CopyImage colorizes, hue and saturation from the radar colour and brightness from the grey art
+            var peak = Math.Max(1, (int)Math.Max(state.Tint.R, Math.Max(state.Tint.G, state.Tint.B)));
+            var tint = new UiColor((byte)(state.Tint.R * 255 / peak), (byte)(state.Tint.G * 255 / peak), (byte)(state.Tint.B * 255 / peak), state.Tint.A);
             if (state.OnScreen)
             {
-                list.AddImage(CornerNwTextureId, new UiRect(state.MinX, state.MinY, CornerSize, CornerSize), fullUv, state.Tint, clip);
-                list.AddImage(CornerNeTextureId, new UiRect(state.MaxX - CornerSize, state.MinY, CornerSize, CornerSize), fullUv, state.Tint, clip);
-                list.AddImage(CornerSwTextureId, new UiRect(state.MinX, state.MaxY - CornerSize, CornerSize, CornerSize), fullUv, state.Tint, clip);
-                list.AddImage(CornerSeTextureId, new UiRect(state.MaxX - CornerSize, state.MaxY - CornerSize, CornerSize, CornerSize), fullUv, state.Tint, clip);
+                list.AddImage(CornerNwTextureId, new UiRect(state.MinX, state.MinY, CornerSize, CornerSize), fullUv, tint, clip);
+                list.AddImage(CornerNeTextureId, new UiRect(state.MaxX - CornerSize, state.MinY, CornerSize, CornerSize), fullUv, tint, clip);
+                list.AddImage(CornerSwTextureId, new UiRect(state.MinX, state.MaxY - CornerSize, CornerSize, CornerSize), fullUv, tint, clip);
+                list.AddImage(CornerSeTextureId, new UiRect(state.MaxX - CornerSize, state.MaxY - CornerSize, CornerSize, CornerSize), fullUv, tint, clip);
                 return;
             }
 
             var tex = SelectArrowTexture(state.OffscreenAngleDegrees);
             var (ax, ay) = ComputeOffscreenArrowPosition(state.OffscreenAngleDegrees, viewportW, viewportH);
-            list.AddImage(tex, new UiRect(ax, ay, ArrowSize, ArrowSize), fullUv, state.Tint, clip);
+            list.AddImage(tex, new UiRect(ax, ay, ArrowSize, ArrowSize), fullUv, tint, clip);
         }
     }
 }

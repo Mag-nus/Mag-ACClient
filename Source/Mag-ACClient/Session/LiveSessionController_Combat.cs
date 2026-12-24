@@ -111,12 +111,11 @@ namespace Mag_ACClient
                     break;
                 }
             }
-            var ammoCount = 0;
-            foreach (var worn in client.Objects.GetWielded(playerId))
-                if ((worn.WieldLocation & EquipMask.MissileAmmo) != 0
-                    || ((worn.WieldLocation & EquipMask.MissileWeapon) != 0 && worn.StackSize > 1))
-                    ammoCount += Math.Max(1, (int)worn.StackSize);
-            hud.MissileAmmoCount = ammoCount > 0 ? ammoCount : null;
+            // retail: gmToolbarUI::UpdateAmmoID, a stack of thrown weapons comes before the ammunition
+            var wielded = client.Objects.GetWielded(playerId);
+            var ammo = wielded.Find(w => (w.WieldLocation & EquipMask.MissileWeapon) != 0 && w.Weenie.MaxStackSize > 1)
+                ?? wielded.Find(w => (w.WieldLocation & EquipMask.MissileAmmo) != 0);
+            hud.MissileAmmoCount = ammo != null ? Math.Max(1, (int)ammo.StackSize) : null;
 
             hud.CurrentEndowment = endowment;
         }
