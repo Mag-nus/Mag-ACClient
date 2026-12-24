@@ -159,10 +159,6 @@ namespace Mag_ACClient.UI
         private const uint AppSpinnerRightId = 0x1000030Bu;
         private const uint AppColorWheelId = 0x100003B9u;
         private const uint AppColorWheelShadeDiscId = 0x1000030Eu;
-        private const uint AppColorWheelShadeDiscImg = 0x06004D45u;
-        private const uint AppColorWheelGradPlugImg = 0x06005DA6u;
-        private const uint AppColorWheelSwatchImg = 0x06004D46u;
-        private const uint AppColorWheelSwatchEmptyImg = 0x06005DA5u;
         private const uint AppShadeSliderId = 0x10000321u;
         private const uint AppRotateCwId = 0x10000323u;
         private const uint AppRotateCcwId = 0x10000324u;
@@ -202,8 +198,6 @@ namespace Mag_ACClient.UI
         private const float TurntableDegreesPerSecond = 120f; // Retail 3.0s per full revolution.
         private const float ZoomLerpDurationSeconds = 0.6f;
         private const int MaxCharacterNameLength = 32;
-        private const uint MasterDidMapperId = 0x25000000u;
-        private const uint UiAssetMapperEnum = 7u;
         private const uint CharGenStillAnimEnum = 0x10000005u;
         private const uint CharGenLoopAnimEnum = 0x10000006u;
         private const uint CharGenOlthoiSoldierAnimEnum = 0x10000011u;
@@ -296,7 +290,6 @@ namespace Mag_ACClient.UI
         private CharGenAttr? draggingAttrSlider;
         private bool draggingShadeSlider;
         private int rotateDirection; // Retail gmCGAppearancePage::Rotate toggle: 0 = stopped, +1 = 0x10000323 CW, -1 = 0x10000324 CCW.
-        private readonly Dictionary<uint, uint> charGenAnimCache = new Dictionary<uint, uint>();
         private bool showHelp;
 
         private int designWidth = 800;
@@ -655,28 +648,9 @@ namespace Mag_ACClient.UI
             else
                 enumId = isFacePose ? CharGenStillAnimEnum : CharGenLoopAnimEnum;
 
-            var animId = ResolveUiAssetDid(enumId);
+            var animId = UiElement.ResolveUiAssetDid(enumId);
             var fps = isFacePose ? 0f : 30f;
             return (animId, fps);
-        }
-
-        private uint ResolveUiAssetDid(uint enumId)
-        {
-            if (charGenAnimCache.TryGetValue(enumId, out var cached))
-                return cached;
-
-            var resolved = 0u;
-            if (DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(MasterDidMapperId))
-            {
-                var master = DatManager.PortalDat.ReadFromDat<DidMapper>(MasterDidMapperId);
-                if (master.ClientEnumToID.TryGetValue(UiAssetMapperEnum, out var uiAssetId) && DatManager.PortalDat.AllFiles.ContainsKey(uiAssetId))
-                {
-                    var uiAsset = DatManager.PortalDat.ReadFromDat<DidMapper>(uiAssetId);
-                    uiAsset.ClientEnumToID.TryGetValue(enumId, out resolved);
-                }
-            }
-            charGenAnimCache[enumId] = resolved;
-            return resolved;
         }
 
         private void RegisterRetailButton(UiElement el, Action onClick)

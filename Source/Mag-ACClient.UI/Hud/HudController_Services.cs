@@ -408,14 +408,14 @@ namespace Mag_ACClient.UI
                         // Retail gmBarberUI::DoGradDisk: Eyes uses unmodified GradientPlug (0x06005DA6); others tint ColorRing (0x06004D45).
                         if (Barber.ActiveCategory == HudBarberState.CategoryEyes)
                         {
-                            list.AddImage(BarberGradPlugImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                            list.AddImage(UiElement.ResolveUiAssetDid(UiElement.GradientPlugEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                             return;
                         }
                         var activeIdx = Barber.ActiveColorIndex;
                         var tint = activeIdx >= 0 ? Barber.GetSwatchColor(activeIdx) : UiColor.White;
                         if (tint.A == 0)
                             tint = UiColor.White;
-                        list.AddImage(BarberShadeDiscImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), tint, clip);
+                        list.AddImage(UiElement.ResolveUiAssetDid(UiElement.ColorRingEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), tint, clip);
                     };
                 }
                 for (var i = 0; i < BarberColorSpotIds.Length; i++)
@@ -435,10 +435,10 @@ namespace Mag_ACClient.UI
                             var color = spotIdx < Barber.ActiveColorCount ? Barber.GetSwatchColor(spotIdx) : UiColor.Transparent;
                             if (color.A == 0)
                             {
-                                list.AddImage(BarberSwatchEmptyImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                                list.AddImage(UiElement.ResolveUiAssetDid(UiElement.ColorEmptyEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                                 return;
                             }
-                            list.AddImage(BarberSwatchOrbImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip, replaceBlackColor: color);
+                            list.AddImage(UiElement.ResolveUiAssetDid(UiElement.ColorBulletEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip, replaceBlackColor: color);
                         };
                     }
                     barberColorArrows[i] = barberColorWheelEl.FindById(BarberColorArrowIds[i]);
@@ -754,10 +754,6 @@ namespace Mag_ACClient.UI
         private const uint BarberSpinRightId = 0x1000030Bu;
         private const uint BarberShadeDiscId = 0x1000030Eu;
         private const uint BarberShadeScrollId = 0x10000321u;
-        private const uint BarberShadeDiscImg = 0x06004D45u;
-        private const uint BarberGradPlugImg = 0x06005DA6u;
-        private const uint BarberSwatchOrbImg = 0x06004D46u;
-        private const uint BarberSwatchEmptyImg = 0x06005DA5u;
 
         private static readonly uint[] BarberColorSpotIds =
         {

@@ -90,7 +90,7 @@ namespace Mag_ACClient
                         for (var i = 0; i < sr.Results.Count; i++)
                         {
                             var r = sr.Results[i];
-                            entries.Add(new HudSalvageResultEntry(FormatEnumLabel(r.Material.ToString()), r.Workmanship, r.Units));
+                            entries.Add(new HudSalvageResultEntry(AppraisalSystem.MaterialName((int)r.Material) ?? FormatEnumLabel(r.Material.ToString()), r.Workmanship, r.Units));
                         }
 
                     var notSalv = new List<string>(sr.NotSalvageable?.Count ?? 0);

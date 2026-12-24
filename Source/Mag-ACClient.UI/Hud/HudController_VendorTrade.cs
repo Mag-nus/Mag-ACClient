@@ -476,10 +476,10 @@ namespace Mag_ACClient.UI
                 partnerName.Text = Trade.PartnerName;
             var partnerTotal = tradePanel.FindById(TradePartnerTotalId);
             if (partnerTotal != null)
-                partnerTotal.Text = $"Total Items: {Trade.PartnerItems.Count}";
+                partnerTotal.Text = TotalItemsText(Trade.PartnerItems.Count);
             var selfTotal = tradePanel.FindById(TradeSelfTotalId);
             if (selfTotal != null)
-                selfTotal.Text = $"Total Items: {Trade.SelfItems.Count}";
+                selfTotal.Text = TotalItemsText(Trade.SelfItems.Count);
             var acceptBtn = tradePanel.FindById(TradeAcceptButtonId);
             if (acceptBtn != null && !ReferenceEquals(pressedElement, acceptBtn))
                 acceptBtn.SetState(Trade.TradeButtonState);
@@ -488,6 +488,10 @@ namespace Mag_ACClient.UI
             PopulateTradeSlots(tradePartnerListEl, tradePanel.FindById(TradePartnerScrollId), tradePartnerScroll, Trade.PartnerItems, isSelfList: false);
             PopulateTradeSlots(tradeSelfListEl, tradePanel.FindById(TradeSelfScrollId), tradeSelfScroll, Trade.SelfItems, isSelfList: true);
         }
+
+        // retail: ID_SecureTrade_TotalItemsLabel
+        private static string TotalItemsText(int count) =>
+            UiElement.FormatStringTableText(ChatStringTableId, 0x07B8DB4Cu, count.ToString(), $"Total Items: {count}");
 
         private bool IsDraggedItemAcceptableForVendorSell(HudItemDragPayload drag)
         {

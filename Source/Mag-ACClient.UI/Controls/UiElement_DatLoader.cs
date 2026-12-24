@@ -989,6 +989,32 @@ namespace Mag_ACClient.UI
             return map.TryGetValue(stringId, out var parts) ? parts : null;
         }
 
+        // The colour wheel images of gmCGAppearancePage and gmBarberUI.
+        public const uint ColorBulletEnum = 0x1000000Du;
+        public const uint ColorRingEnum = 0x1000000Eu;
+        public const uint ColorEmptyEnum = 0x1000000Fu;
+        public const uint GradientPlugEnum = 0x10000010u;
+
+        private static readonly Dictionary<uint, uint> UiAssetDidCache = new Dictionary<uint, uint>();
+
+        // retail: DBObj::GetDIDByEnum, category 7 (UI assets)
+        public static uint ResolveUiAssetDid(uint enumId)
+        {
+            if (UiAssetDidCache.TryGetValue(enumId, out var cached))
+                return cached;
+
+            const uint masterDidMapperId = 0x25000000u;
+            var resolved = 0u;
+            if (DatManager.PortalDat == null)
+                return resolved;
+            if (DatManager.PortalDat.AllFiles.ContainsKey(masterDidMapperId)
+                && DatManager.PortalDat.ReadFromDat<DidMapper>(masterDidMapperId).ClientEnumToID.TryGetValue(7u, out var uiAssetId)
+                && DatManager.PortalDat.AllFiles.ContainsKey(uiAssetId))
+                DatManager.PortalDat.ReadFromDat<DidMapper>(uiAssetId).ClientEnumToID.TryGetValue(enumId, out resolved);
+            UiAssetDidCache[enumId] = resolved;
+            return resolved;
+        }
+
         public static string ResolveStringTableText(uint tableId, uint stringId, string fallback = null)
         {
             var parts = ResolveStringTableParts(tableId, stringId);

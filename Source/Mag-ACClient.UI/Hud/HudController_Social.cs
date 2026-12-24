@@ -31,8 +31,7 @@ namespace Mag_ACClient.UI
                 BindScroll(allegVassalsListEl, allegVassalsScrollEl, socialVassalScroll);
                 if (allegIgnoreOptEl != null)
                 {
-                    if (string.IsNullOrWhiteSpace(allegIgnoreOptEl.Text))
-                        allegIgnoreOptEl.Text = "Ignore Allegiance Requests";
+                    SetSocialOptionText(allegIgnoreOptEl, "ID_PlayerOption_IgnoreAllegianceRequests", "Ignore Allegiance Requests");
                     allegIgnoreOptEl.Clicked = _ =>
                     {
                         Social.IgnoreAllegianceRequests = !Social.IgnoreAllegianceRequests;
@@ -73,8 +72,7 @@ namespace Mag_ACClient.UI
                 }
                 if (fellowOptIgnoreEl != null)
                 {
-                    if (string.IsNullOrWhiteSpace(fellowOptIgnoreEl.Text))
-                        fellowOptIgnoreEl.Text = "Ignore Fellowship Requests";
+                    SetSocialOptionText(fellowOptIgnoreEl, "ID_PlayerOption_IgnoreFellowshipRequests", "Ignore Fellowship Requests");
                     fellowOptIgnoreEl.Clicked = _ =>
                     {
                         Social.IgnoreFellowshipRequests = !Social.IgnoreFellowshipRequests;
@@ -83,8 +81,7 @@ namespace Mag_ACClient.UI
                 }
                 if (fellowOptAutoAcceptEl != null)
                 {
-                    if (string.IsNullOrWhiteSpace(fellowOptAutoAcceptEl.Text))
-                        fellowOptAutoAcceptEl.Text = "Automatically Accept Fellowship Requests";
+                    SetSocialOptionText(fellowOptAutoAcceptEl, "ID_PlayerOption_FellowshipAutoAcceptRequests", "Automatically Accept Fellowship Requests");
                     fellowOptAutoAcceptEl.Clicked = _ =>
                     {
                         Social.AutoAcceptFellowship = !Social.AutoAcceptFellowship;
@@ -93,8 +90,7 @@ namespace Mag_ACClient.UI
                 }
                 if (fellowOptShareXpEl != null)
                 {
-                    if (string.IsNullOrWhiteSpace(fellowOptShareXpEl.Text))
-                        fellowOptShareXpEl.Text = "Share Fellowship Experience and Luminance";
+                    SetSocialOptionText(fellowOptShareXpEl, "ID_PlayerOption_FellowshipShareXP", "Share Fellowship Experience and Luminance");
                     fellowOptShareXpEl.Clicked = _ =>
                     {
                         Social.ShareFellowshipXpOption = !Social.ShareFellowshipXpOption;
@@ -103,8 +99,7 @@ namespace Mag_ACClient.UI
                 }
                 if (fellowOptShareLootEl != null)
                 {
-                    if (string.IsNullOrWhiteSpace(fellowOptShareLootEl.Text))
-                        fellowOptShareLootEl.Text = "Share Fellowship Loot";
+                    SetSocialOptionText(fellowOptShareLootEl, "ID_PlayerOption_FellowshipShareLoot", "Share Fellowship Loot");
                     fellowOptShareLootEl.Clicked = _ =>
                     {
                         Social.ShareFellowshipLootOption = !Social.ShareFellowshipLootOption;
@@ -239,27 +234,27 @@ namespace Mag_ACClient.UI
 
             var followersEl = socialAllegiancePageEl.FindById(AllegPlayerFollowersId);
             if (followersEl != null)
-                followersEl.Text = string.Create(CultureInfo.InvariantCulture, $"Followers: {(s.HasAllegiance ? s.TotalVassals : 0u):N0}");
+                followersEl.Text = FollowersText(s.HasAllegiance ? s.TotalVassals : 0u);
 
             var rankEl = socialAllegiancePageEl.FindById(AllegPlayerRankId);
             if (rankEl != null)
             {
                 if (!s.HasAllegiance)
                 {
-                    rankEl.Text = "Rank:  [0]";
+                    rankEl.Text = SocialString("ID_Allegiance_Rank", "Rank:  [0]", string.Empty, "0");
                     if (rankEl.HasState(UiElement.StateNormal))
                         rankEl.SetState(UiElement.StateNormal);
                 }
                 else if (s.PlayerBuffedRank != s.PlayerRank)
                 {
                     var diff = s.PlayerBuffedRank - s.PlayerRank;
-                    rankEl.Text = $"Rank: {s.PlayerRankTitle} [{s.PlayerBuffedRank} (+{diff})]";
+                    rankEl.Text = SocialString("ID_Allegiance_RankBuffed", $"Rank: {s.PlayerRankTitle} [{s.PlayerBuffedRank} (+{diff})]", s.PlayerRankTitle, $"{s.PlayerBuffedRank}", $"{diff}");
                     if (rankEl.HasState(AllegRankStateBuffed))
                         rankEl.SetState(AllegRankStateBuffed);
                 }
                 else
                 {
-                    rankEl.Text = $"Rank: {s.PlayerRankTitle} [{s.PlayerRank}]";
+                    rankEl.Text = SocialString("ID_Allegiance_Rank", $"Rank: {s.PlayerRankTitle} [{s.PlayerRank}]", s.PlayerRankTitle, $"{s.PlayerRank}");
                     if (rankEl.HasState(UiElement.StateNormal))
                         rankEl.SetState(UiElement.StateNormal);
                 }
@@ -280,13 +275,15 @@ namespace Mag_ACClient.UI
                         monarchField.SetState(state);
                     var lbl = monarchField.FindById(AllegMonarchLabelId);
                     if (lbl != null)
-                        lbl.Text = patronIsMonarch ? "PATRON/MONARCH" : "MONARCH";
+                        lbl.Text = patronIsMonarch
+                            ? ChatString("ID_Allegiance_PatronSlashMonarchLabel", "PATRON/MONARCH")
+                            : ChatString("ID_Allegiance_MonarchLabel", "MONARCH");
                     var mName = monarchField.FindById(AllegMonarchNameId);
                     if (mName != null)
                         mName.Text = string.IsNullOrEmpty(m.RankTitle) ? m.Name : $"{m.RankTitle} {m.Name}";
                     var mFol = monarchField.FindById(AllegMonarchFollowersId);
                     if (mFol != null)
-                        mFol.Text = string.Create(CultureInfo.InvariantCulture, $"Followers: {(s.TotalMembers > 0 ? s.TotalMembers - 1 : 0):N0}");
+                        mFol.Text = FollowersText(s.TotalMembers > 0 ? s.TotalMembers - 1 : 0);
                     var xpFrame = monarchField.FindById(AllegXpFrameId);
                     if (xpFrame != null)
                     {
@@ -308,9 +305,6 @@ namespace Mag_ACClient.UI
                     var state = p.IsOnline ? UiElement.StateNormal : UiElement.StateDisabled;
                     if (patronField.HasState(state))
                         patronField.SetState(state);
-                    var pLabel = patronField.FindById(AllegPatronLabelId);
-                    if (pLabel != null)
-                        pLabel.Text = "PATRON";
                     var pName = patronField.FindById(AllegPatronNameId);
                     if (pName != null)
                         pName.Text = string.IsNullOrEmpty(p.RankTitle) ? p.Name : $"{p.RankTitle} {p.Name}";
@@ -381,10 +375,10 @@ namespace Mag_ACClient.UI
                 f => f.CharacterId == s.SelectedFellowId, (row, f) =>
                 {
                     SetChildText(row, FellowRowNameId, f.Name);
-                    SetChildText(row, FellowRowStatsId, $"{f.Level}/{f.XpPercent}%");
-                    SetFellowVital(row, FellowRowHealthId, FellowRowHealthTextId, f.Health, f.MaxHealth);
-                    SetFellowVital(row, FellowRowStaminaId, FellowRowStaminaTextId, f.Stamina, f.MaxStamina);
-                    SetFellowVital(row, FellowRowManaId, FellowRowManaTextId, f.Mana, f.MaxMana);
+                    SetChildText(row, FellowRowStatsId, SocialString("ID_Fellowship_FellowStats", $"{f.Level}/{f.XpPercent}%", $"{f.Level}", $"{f.XpPercent}"));
+                    SetFellowVital(row, FellowRowHealthId, FellowRowHealthTextId, "ID_Fellowship_FellowHealthStatus", f.Health, f.MaxHealth);
+                    SetFellowVital(row, FellowRowStaminaId, FellowRowStaminaTextId, "ID_Fellowship_FellowStaminaStatus", f.Stamina, f.MaxStamina);
+                    SetFellowVital(row, FellowRowManaId, FellowRowManaTextId, "ID_Fellowship_FellowManaStatus", f.Mana, f.MaxMana);
                 });
 
             var isLeader = s.FellowshipLeaderId != 0 && s.FellowshipLeaderId == s.SelfId;
@@ -396,7 +390,9 @@ namespace Mag_ACClient.UI
             fellowQuitBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, fellowQuitBtn), ReferenceEquals(pressedElement, fellowQuitBtn));
             if (fellowOpenBtn != null)
             {
-                fellowOpenBtn.Text = s.FellowshipIsOpen ? "Close" : "Open";
+                fellowOpenBtn.Text = s.FellowshipIsOpen
+                    ? ChatString("ID_Fellowship_CloseFellowshipButtonText", "Close")
+                    : ChatString("ID_Fellowship_OpenFellowshipButtonText", "Open");
                 fellowOpenBtn.SyncButtonState(isLeader, ReferenceEquals(hoveredElement, fellowOpenBtn), ReferenceEquals(pressedElement, fellowOpenBtn));
             }
             fellowRecruitBtn?.SyncButtonState(canRecruit, ReferenceEquals(hoveredElement, fellowRecruitBtn), ReferenceEquals(pressedElement, fellowRecruitBtn));
@@ -460,7 +456,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var targetId = s.WorldTargetId;
-            AskOnce("swear", $"Do you wish to swear to {s.WorldTargetName}?", accepted =>
+            AskOnce("swear", SocialString("ID_Allegiance_SwearConfirmation", $"Do you wish to swear to {s.WorldTargetName}?", s.WorldTargetName), accepted =>
             {
                 if (accepted)
                     SwearAllegianceRequested?.Invoke(targetId);
@@ -473,7 +469,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var patron = Social.Patron.Value;
-            AskOnce("break", $"Are you sure you wish to break from {patron.Name}?", accepted =>
+            AskOnce("break", SocialString("ID_Allegiance_BreakConfirmation", $"Are you sure you wish to break from {patron.Name}?", patron.Name), accepted =>
             {
                 if (accepted)
                     BreakAllegianceRequested?.Invoke(patron.CharacterId);
@@ -487,7 +483,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var vassal = Social.Vassals[idx];
-            AskOnce("kick", $"Are you sure you wish to kick {vassal.Name} from your allegiance?", accepted =>
+            AskOnce("kick", SocialString("ID_Allegiance_KickConfirmation", $"Are you sure you wish to kick {vassal.Name} from your allegiance?", vassal.Name), accepted =>
             {
                 if (accepted)
                     BreakAllegianceRequested?.Invoke(vassal.CharacterId);
@@ -614,11 +610,30 @@ namespace Mag_ACClient.UI
                 SetCharacterSquelchRequested?.Invoke(false, 0u, entry.Name);
         }
 
-        private static void SetFellowVital(UiElement row, uint meterId, uint textId, uint current, uint max)
+        // retail: PostInit of gmAllegianceUI and gmFellowshipUI
+        private static void SetSocialOptionText(UiElement box, string token, string label)
+        {
+            if (string.IsNullOrWhiteSpace(box.Text))
+                box.Text = OptionText(token, label);
+            box.TooltipText = OptionText(token + "_Help", null);
+        }
+
+        // A social panel string with its variables filled in; the dat escapes its square brackets.
+        private static string SocialString(string key, string fallback, params string[] values) =>
+            UiElement.FormatStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash(key), values, fallback)
+                .Replace("\\[", "[").Replace("\\]", "]");
+
+        private static string FollowersText(uint followers)
+        {
+            var count = followers.ToString("N0", CultureInfo.InvariantCulture);
+            return SocialString("ID_Allegiance_Followers", $"Followers: {count}", count);
+        }
+
+        private static void SetFellowVital(UiElement row, uint meterId, uint textId, string textKey, uint current, uint max)
         {
             if (row.FindById(meterId) is { } meter)
                 meter.FillFraction = max > 0 ? Math.Clamp(current / (float)max, 0f, 1f) : 0f;
-            SetChildText(row, textId, string.Create(CultureInfo.InvariantCulture, $"{current:N0}/{max:N0}"));
+            SetChildText(row, textId, SocialString(textKey, $"{current}/{max}", $"{current}", $"{max}"));
         }
 
         private const uint SocialCloseBtnId = 0x10000290u;

@@ -199,14 +199,14 @@ namespace Mag_ACClient.UI
                             // Retail gmCGAppearancePage::DoGradDisk: Eyes uses unmodified GradientPlug (0x06005DA6); others tint ColorRing (0x06004D45).
                             if (activeAppearanceCategory == AppearanceCategory.Eyes)
                             {
-                                list.AddImage(AppColorWheelGradPlugImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                                list.AddImage(UiElement.ResolveUiAssetDid(UiElement.GradientPlugEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                                 return;
                             }
                             var (_, activeIdx) = GetActiveColorWheelRange();
                             var tint = activeIdx >= 0 ? ResolveSwatchColor(activeIdx) : UiColor.White;
                             if (tint.A == 0)
                                 tint = UiColor.White;
-                            list.AddImage(AppColorWheelShadeDiscImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), tint, clip);
+                            list.AddImage(UiElement.ResolveUiAssetDid(UiElement.ColorRingEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), tint, clip);
                         };
                     }
                     for (var i = 0; i < ColorSwatchButtonIds.Length; i++)
@@ -441,7 +441,8 @@ namespace Mag_ACClient.UI
                         var bonusSkills = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, bonusSkillsId, string.Empty);
                         var lore = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, loreId, string.Empty);
 
-                        var green = new UiColor(0, 255, 0, 255);
+                        // retail: gmCGHeritagePage writes the skill headings in colour 1 of the text element.
+                        var green = heritageDescEl.FontColors is { Count: > 1 } colors ? colors[1] : heritageDescEl.TextColor;
                         var runs = new List<(int Start, int Length, UiColor Color)>();
                         var sb = new System.Text.StringBuilder();
                         if (!string.IsNullOrEmpty(startHdr))
@@ -956,10 +957,10 @@ namespace Mag_ACClient.UI
             var color = swatchIdx < swatchCount ? ResolveSwatchColor(swatchIdx) : UiColor.Transparent;
             if (color.A == 0)
             {
-                list.AddImage(AppColorWheelSwatchEmptyImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                list.AddImage(UiElement.ResolveUiAssetDid(UiElement.ColorEmptyEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 return;
             }
-            list.AddImage(AppColorWheelSwatchImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip, replaceBlackColor: color);
+            list.AddImage(UiElement.ResolveUiAssetDid(UiElement.ColorBulletEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip, replaceBlackColor: color);
         }
 
         private void DrawHelpOverlay(UiDrawList list, UiFont font, UiRect full)

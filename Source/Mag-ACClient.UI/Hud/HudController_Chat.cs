@@ -366,14 +366,18 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private static string GetDefaultFloatingChatTitle(int windowNumber) => windowNumber switch
+        private static string GetDefaultFloatingChatTitle(int windowNumber)
         {
-            1 => "Chat Window 1: Speech",
-            2 => "Chat Window 2: Allegiance",
-            3 => "Chat Window 3: Fellowship",
-            4 => "Chat Window 4: Channels",
-            _ => $"Chat Window {windowNumber}"
-        };
+            var (stringId, fallback) = windowNumber switch
+            {
+                1 => (0x0997AF25u, "Chat Window 1: Speech"),
+                2 => (0x0997AAB5u, "Chat Window 2: Allegiance"),
+                3 => (0x0997AA45u, "Chat Window 3: Fellowship"),
+                4 => (0x0997AA55u, "Chat Window 4: Channels"),
+                _ => (0u, $"Chat Window {windowNumber}")
+            };
+            return UiElement.ResolveStringTableText(ChatStringTableId, stringId, fallback);
+        }
 
         public bool SetFloatingChatWindowTitle(int windowNumber, string title)
         {
