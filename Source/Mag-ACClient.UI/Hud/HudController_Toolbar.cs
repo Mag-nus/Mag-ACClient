@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 using ACE.Entity.Enum;
@@ -9,7 +9,6 @@ namespace Mag_ACClient.UI
     {
         private const uint ToolbarRootId = 0x10000603u;
         private const uint TargetNameId = 0x1000019Fu;
-        private const uint TargetGlowId = 0x100001A0u;
         private const uint TargetHealthId = 0x100001A1u;
         private const uint TargetItemManaId = 0x100001A2u;
         private const uint TargetStackEntryId = 0x100001A3u;
@@ -202,7 +201,6 @@ namespace Mag_ACClient.UI
                 toolbar.ApplyFloatyLockState(LockUi);
                 toolbar.PopulateItemListSlots();
 
-                HideById(toolbar, TargetGlowId);
                 toolbarSelFieldEl = toolbar.FindById(ToolbarSelFieldId);
                 toolbarInvDragOverlayEl = toolbar.FindById(ToolbarInvDragOverlayId);
                 if (toolbarInvDragOverlayEl != null)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using ACE.DatLoader.Entity;
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.UI
 {
@@ -354,7 +355,12 @@ namespace Mag_ACClient.UI
             }
 
             if (previous != null && stateId != StateId)
+            {
                 RestoreOverriddenBaseProperties(previous);
+                // Back to an element with no media of its own, the state's picture goes with it.
+                if (next == baseVisual && next.Media == null && previous.Media?.Exists(m => m.Type is MediaType.Image or MediaType.Animation) == true)
+                    ImageTextureId = 0;
+            }
 
             StateId = stateId;
             if (next != baseVisual)
