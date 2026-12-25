@@ -388,7 +388,8 @@ namespace Mag_ACClient.UI
             for (var i = span.StartIndex; i < endIdx; i++)
             {
                 var adv = CharAdvance(text[i]);
-                if (curW + adv > budget)
+                // retail: GlyphList::FindPosFromLineAndPixels drops a glyph that only just fits
+                if (curW + adv >= budget)
                     break;
                 curW += adv;
                 cutIdx = i + 1;
