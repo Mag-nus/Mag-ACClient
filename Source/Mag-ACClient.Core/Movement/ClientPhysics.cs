@@ -9,8 +9,8 @@ using ACE.Physics.Common;
 namespace Mag_ACClient.Core.Movement
 {
     /// <summary>
-    /// What a client needs from the dat files: to move its character, the land, the buildings, the models and the skill formulas, and to cast,
-    /// the spells.
+    /// What a client needs from the dat files: to move its character, the land, the buildings, the models and the skill formulas, to cast, the spells,
+    /// and to raise what the character is good at, what each point costs.
     /// Nothing in it changes once it is read, so one serves every client in the process, from any thread.
     /// </summary>
     public sealed class ClientPhysics
@@ -43,6 +43,8 @@ namespace Mag_ACClient.Core.Movement
         internal PhysicsData Data { get; }
 
         internal SkillTable Skills => Data.PortalDat.SkillTable;
+
+        internal XpTable Experience => Data.PortalDat.XpTable;
 
         internal SpellCatalog Spells { get; }
 

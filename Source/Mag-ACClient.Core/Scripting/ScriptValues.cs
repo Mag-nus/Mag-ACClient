@@ -3,6 +3,7 @@ using System.Collections.Generic;
 
 using Lua;
 
+using ACE.DatLoader.Entity;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages.GameEvents;
@@ -209,6 +210,48 @@ namespace Mag_ACClient.Core.Scripting
             if (client.Character.GetTimeLeft(enchantment) is double left)
                 table["time_left"] = left;
 
+            return table;
+        }
+
+        /// <summary>
+        /// One of the character's skills. How good the character is at it, and what training it costs, take the dat files.
+        /// </summary>
+        public static LuaTable FromSkill(in SkillState skill, GameClient client)
+        {
+            var table = new LuaTable();
+            table["name"] = skill.Skill.ToString();
+            table["training"] = skill.Advancement.ToString().ToLowerInvariant();
+            table["ranks"] = skill.Ranks;
+            table["bonus"] = skill.Initial;
+
+            if (client.Advancement.GetValue(new Stat(skill.Skill)) is (int value, int current))
+            {
+                table["base"] = value;
+                table["current"] = current;
+            }
+
+            if (skill.Advancement < SkillAdvancementClass.Trained && client.Advancement.GetTrainingCost(skill.Skill) is int cost)
+                table["train_cost"] = cost;
+
+            return table;
+        }
+
+        /// <summary>
+        /// A spell, by its number and what the dat files have about it, if anything.
+        /// </summary>
+        public static LuaTable FromSpell(uint spellId, SpellBase spell)
+        {
+            var table = new LuaTable();
+            table["spell"] = spellId;
+
+            if (spell == null)
+                return table;
+
+            table["name"] = spell.Name;
+            table["school"] = spell.School.ToString();
+            table["level"] = SpellCatalog.GetLevel(spell);
+            table["mana"] = spell.BaseMana;
+            table["power"] = spell.Power;
             return table;
         }
 

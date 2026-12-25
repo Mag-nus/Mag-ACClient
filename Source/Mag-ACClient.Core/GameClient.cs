@@ -70,6 +70,7 @@ namespace Mag_ACClient.Core
             Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
             Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world);
             Salvaging = new Salvaging(Session, Objects, Character, Trade, this.timeProvider);
+            Advancement = new Advancement(Session, Character, options.Physics?.Experience, options.Physics?.Skills);
             Motion = new Motion(world);
 
             if (world != null)
@@ -127,6 +128,11 @@ namespace Mag_ACClient.Core
         /// Breaks the character's items down into salvage.
         /// </summary>
         public Salvaging Salvaging { get; }
+
+        /// <summary>
+        /// Spends the character's experience and skill credits.
+        /// </summary>
+        public Advancement Advancement { get; }
 
         /// <summary>
         /// The container in the world that the character has open.
@@ -315,6 +321,7 @@ namespace Mag_ACClient.Core
             // After the shop: whoever waits for a purchase finds the shop as it is after it.
             Inventory.Process(message);
             Salvaging.Process(message);
+            Advancement.Process(message);
             Combat.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
@@ -389,6 +396,7 @@ namespace Mag_ACClient.Core
         {
             Inventory.Reset();
             Salvaging.Reset();
+            Advancement.Reset();
             Container.Reset();
             Shop.Reset();
             Combat.Reset();

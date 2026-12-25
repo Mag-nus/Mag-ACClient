@@ -161,6 +161,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** the player isn't told that an item was left. A client that waits for the answer waits for nothing; ours gives up after 10 s.
 - **Fix and ease:** easy: collect the IDs that are skipped, write them in the event, and send one even when nothing was made. Whether retail put several skills in one event isn't checked.
 
+## 30. A refused raise isn't answered with the stat
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, and by captures. Not tried live, because our client doesn't ask for what would be refused.
+- **ACE:** `HandleActionRaiseSkill` (`Player_Skills.cs:23`) returns without a word. `HandleActionRaiseAttribute` (`Player_Attributes.cs:15`) sends the line "Your attempt to raise Strength has failed." when the points can't be bought, and nothing when the experience isn't there. `HandleActionRaiseVital` (`Player_Vitals.cs:22`) does it the other way round.
+- **Retail:** in 812 captures, 20 raises were refused, all of a vital by ten points with the experience for only one: the retail client lights that button when there is enough for one (`gmAttributeUI::DisplaySelectionFooter_Vital`, acclient.c:214830). The server answered each with the unspent experience and the vital, both as they were, and no text. No capture has a refused attribute or skill, and none has ACE's line.
+- **Impact:** for a skill the player isn't told, and a client that waits for the answer waits for nothing; ours gives up after 10 s.
+- **Fix and ease:** easy: send the experience and the stat in each of the refusals. For an attribute and a skill that is an inference from the vital.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

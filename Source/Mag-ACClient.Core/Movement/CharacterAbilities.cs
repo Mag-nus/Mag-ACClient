@@ -89,46 +89,8 @@ namespace Mag_ACClient.Core.Movement
 
             // retail: a character with no stamina left runs and jumps as one without the skills.
             var isExhausted = character.Stamina is VitalState stamina && stamina.Current == 0;
-            runSkill = isExhausted ? 0 : GetSkill(Skill.Run, enchantments);
-            jumpSkill = isExhausted ? 0 : GetSkill(Skill.Jump, enchantments);
-        }
-
-        /// <summary>
-        /// retail: CACQualities::InqSkill
-        /// </summary>
-        private int GetSkill(Skill skill, Enchantment[] enchantments)
-        {
-            var state = character.GetSkill(skill);
-            var advancement = state?.Advancement ?? SkillAdvancementClass.Untrained;
-
-            var value = 0;
-
-            // What the attributes give, for a skill the character may use at all.
-            if (skills.SkillBaseHash.TryGetValue((uint)skill, out var skillBase) && (uint)advancement >= skillBase.MinLevel)
-            {
-                var formula = skillBase.Formula;
-
-                if (formula.Z != 0)
-                {
-                    var first = formula.X != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr1, enchantments) : 0;
-                    var second = formula.Y != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr2, enchantments) : 0;
-
-                    value = (int)Math.Floor((double)(formula.W + formula.X * first + formula.Y * second) / formula.Z + 0.5);
-                }
-            }
-
-            value += (int)(state?.Initial ?? 0) + (state?.Ranks ?? 0);
-            value += Math.Max(0, character.GetInt(PropertyInt.LumAugAllSkills) ?? 0);
-
-            value = EnchantmentRules.Enchant(value, enchantments, EnchantmentTypeFlags.Skill, (uint)skill);
-
-            if ((character.GetInt(PropertyInt.AugmentationJackOfAllTrades) ?? 0) > 0)
-                value += 5;
-
-            if (advancement == SkillAdvancementClass.Specialized)
-                value += 2 * Math.Max(0, character.GetInt(PropertyInt.LumAugSkilledSpec) ?? 0);
-
-            return value;
+            runSkill = isExhausted ? 0 : SkillRules.GetSkill(character, skills, Skill.Run, enchantments);
+            jumpSkill = isExhausted ? 0 : SkillRules.GetSkill(character, skills, Skill.Jump, enchantments);
         }
     }
 }

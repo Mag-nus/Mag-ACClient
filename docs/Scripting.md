@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, answering the server's questions, trading, and fellowships. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, and fellowships. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -142,16 +142,48 @@ end
 | `character.enchantments()` | What does something to the character now, as a list: `spell` (its number), `name` (with the dat files), `power`, `beneficial`, and `time_left` in seconds, which one that doesn't end hasn't got |
 | `character.time_left(spell)` | How many seconds the character still has what a spell gives, by name or number: `character.time_left("Strength Self I")`. 0 when it hasn't |
 | `character.position()` | `cell`, `x`, `y`, `z`, `heading` (degrees from north), `indoors`, and outdoors `north`, `east` and `coordinates` ("42.1N, 33.6E") |
-| `character.attribute(name)` | The base number: `character.attribute("Strength")` |
-| `character.skill(name)` | `training` (`trained`, `specialized`, ...), `ranks` and `bonus`, by ACE's name for the skill: `"MeleeDefense"` |
-| `character.knows_spell(id)` | `true` or `false`, by the spell's number |
+| `character.attribute(name)` | Two numbers, the base and what it is now with the enchantments on it: `local base, now = character.attribute("Strength")` |
+| `character.skill(name)` | By ACE's name for the skill, such as `"MeleeDefense"`: `name`, `training` (`untrained`, `trained` or `specialized`), `ranks` (what it was raised by), `bonus` (what it started with), `base` and `current` (without and with the enchantments), and for an untrained one `train_cost` in skill credits. `base`, `current` and `train_cost` take the dat files |
+| `character.skills()` | All of them, as a list of the same tables |
+| `character.spells()` | The spells the character knows, as a list: `spell` (its number), and with the dat files `name`, `school`, `level` (1 to 8), `mana` and `power` |
+| `character.knows_spell(spell)` | `true` or `false`, by the spell's name or number |
+| `spell_info(spell)` | The same table as in `character.spells()`, for any spell, by name or number: `spell_info(2).name`. `nil` and why for one there isn't |
 | `character.option(name)` | Whether the character has an option on, by the name `/config` takes: `character.option("AutoRepeatAttack")` |
 | `character.options()` | Every option, as a table of names to `true` or `false` |
 | `character.in_portal_space()` | `true` from the server's teleport until the character has arrived |
 
+- **Lua passes a second value on only at the end of a list.** `print("Strength", character.attribute("Strength"))` shows both numbers, and `print(character.attribute("Strength"), "Strength")` only the base.
 - **`time_left` counts any spell of the same kind that is as strong or stronger.** With Strength Self VI on, there is no need for Strength Self I, and the time is VI's. One that doesn't end gives `math.huge`. For a name that no spell has, or a name without the dat files, it is `nil` and why.
 - Of several spells of one kind only the strongest works, so `character.enchantments()` has only that one. The penalty for dying isn't in it, and nor are spells on an item itself, such as Impenetrability on a coat. What worn or wielded items give the character is, without a `time_left`.
 - The time runs down to 0 a while before the server ends the spell: 10 to 16 s in the retail captures.
+
+**Spending experience and skill credits**
+
+| Function | Does |
+|---|---|
+| `character.experience()` | `total`, `unspent`, and `to_next_level`, which the last level hasn't got |
+| `character.skill_credits()` | The credits that are left to spend |
+| `character.raise_cost(name, points)` | What it takes to raise something by so many points, or by one: `character.raise_cost("Strength", 10)`. `nil` and why when it can't be raised by as many |
+| `character.raise(name, points)` | Raises it, and waits until the server has: `character.raise("MeleeDefense", 5)` |
+| `character.train(skill)` | Trains a skill, and waits until the server has: `character.train("Healing")` |
+
+```lua
+-- Spends what there is on whichever of these is cheapest, a point at a time.
+while true do
+    local best, least
+    for _, name in ipairs({ "Endurance", "Health", "MeleeDefense" }) do
+        local cost = character.raise_cost(name)
+        if cost and (not least or cost < least) then best, least = name, cost end
+    end
+    if not best or not character.raise(best) then break end
+end
+```
+
+- `name` is an attribute, a skill by ACE's name for it, or `"Health"`, `"Stamina"` or `"Mana"` for the most the character can have of it.
+- **There is no way back.** The retail client asks its player before it trains a skill. A script isn't asked.
+- `raise` asks for nothing unless there is enough for all the points. It sends them ten at a time while there are as many and then one at a time, as the retail client's two buttons do.
+- Both return `true`, or `false` and why: `"That takes 4459 experience, and the character has 100 to spend"`, `"Item Enchantment isn't trained"`, or `"timed out"`. They wait 10 s at most, or as `{ timeout = 30 }` after the other arguments says.
+- They take the dat files, which have the costs: see `--dats`. Specializing a skill isn't something the retail client asks for: that is done in the world, at a temple.
 
 **The world**
 
@@ -563,6 +595,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Inventory`**, in Core, also splits and merges stacks, and `StackRules` has when that is allowed (`ItemHolder::IsMergeAttemptLegal`). The server doesn't say which stack is the new one: the client takes the next of that kind and size that it is told of, as the retail client does (`ACCWeenieObject::DeclareValid`).
 - **`Salvaging`**, in Core, is the retail client's salvaging panel (`gmSalvageUI`).
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
+- **`Advancement`**, in Core, raises and trains as the retail client's panels do (`gmAttributeUI`, `gmSkillUI`), and `SkillRules` works out how good the character is at a skill (`CACQualities::InqSkill`). The 2013 client is older than enlightenment, which adds to each trained skill. The server counts it in the captures of 2017, so ours does too, also for running and jumping.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
 - **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
@@ -617,6 +650,10 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Salvage:** six things of five materials in 2.5 s.
   - **Refused:** a drop in the middle of a jump and one of something offered in a trade, by the client; splitting what is offered, by the server.
   - **Not tried there:** a cloak, a trinket, aetheria, a weapon for the left hand, and several materials at once.
+- **Leveling against an ACE server, 2026-12-24,** two new characters given experience with a server command:
+  - **Raised and trained:** four attributes, the three vitals and four skills by up to 23 points, and two skills trained, each request answered within about 0.1 s. The sample above raised 259 points in 26 s, and stopped when the next one cost too much.
+  - **Refused, all by the client:** more points than there are, more experience and more credits than the character had, and training a trained skill and one that is retired. So the server's own refusals haven't been seen there.
+  - **Values:** all 47 attributes, vitals and skills were as the server's own list has them: before and after, with 61 enchantments, after a death, with both, and with the enchantments gone.
 - **Not run against a server:** a locked chest, a corpse the character may not loot, a tinker, and three of the macros.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
@@ -624,6 +661,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Shooting against retail captures:** in 201 captures, 9,286 missile attacks are ones the client would send, and are rebuilt byte for byte. 12 more were on something the server had just taken away. 31 went out while the last the server had said of the character was something else than standing ready. All 1,054 weapons and stacks of ammunition wielded, and 2 added to, are what `equip` does. `RetailMissileTests` does the same for two captures, or for a folder. The attacks were all with bows and crossbows, so **thrown weapons, slings and atlatls are by the decompilation only.**
 - **Items, against the scripted server:** `ItemsTests` has a script split and merge stacks, drop part of one and salvage, and puts on jewelry, shields and a weapon for the left hand. It compares what is sent byte for byte, and has the refusals and the server's answers in retail's order and in ACE's.
 - **Items against retail captures:** in 812 captures, 2,917 merges, 31 splits, 7 stacks dropped in part and 770 salvagings of 1,199 items are ones the client would send, byte for byte, and there is none it wouldn't have. 74 more requests were about something it hadn't been told of, or that was just gone. Of 488 pieces of jewelry, shields and weapons for the left hand put on, 470 went where the client puts them. The other 18 look dragged there: weapons to the left hand, and a few pieces of jewelry to the left side first. `RetailItemsTests` does the same for two captures, or for a folder.
+- **Raising and training, against the scripted server:** `AdvancementTests` has a script raise an attribute, a vital and a skill, train skills, and list its skills and spells with enchantments on. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.
+- **Raising and training against retail captures:** in 812 captures, 2,426 raises, 1,061 of them by ten, and 35 trainings are ones the client would send, byte for byte. 20 more were raises of a vital by ten with the experience for only one, which the retail client's button lets through by mistake; the server refused each, and ours doesn't ask. After a raise the server says what the attribute or skill is now: all 2,282 times, it is what the client works out. `RetailAdvancementTests` does the same for one capture, or for a folder.
 - **Giving and casting, against the scripted server:** `GiveTests` and `SpellcastingTests` have a script give a stack, part of one and a single item, and cast on itself, on a creature, on an item and without a target, and compare what is sent byte for byte. They have each refusal, the server's reasons as retail servers sent them and as ACE does, a second cast refused as too busy while the first goes on, and a walking character that stops first.
 - **Casts against retail captures:** the client was asked about each of 124,350 casts in 339 captures. It would send 124,129 as retail did, on the same target. It would decline 175 of a spell the character didn't know, which the server refused too, and 46 on something the server had taken away up to 17 ms before. `RetailCastTests` does the same for three captures, or for a folder. Every caster in them had a focus or the augmentation, so **the components of a character without one are by the decompilation only.**
 - **Gives against retail captures:** 2,578 gives in 169 captures all pass the client's checks but two, in which the player gave an NPC the character itself. All but two offered the whole stack.
@@ -657,7 +696,6 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - Locking a fellowship, which the retail client's window has no button for.
 - The spells that a wand or another item casts when it is used.
 - The time the retail client's power bar takes before a melee attack, and its stop. Ours goes out at once.
-- A list of the spells the character knows, and a spell's name from its number.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - An event for a blow struck. A script has the count, from `combat.attack`.
 - Attributes and skills with the enchantments on them.

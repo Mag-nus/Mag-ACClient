@@ -72,6 +72,28 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// The level the retail client's spellbook sorts a spell under, from 1 to 8, or 0 for a spell without a scarab. The first component decides it.
+        /// retail: CSpellBase::InqSpellLevelByRoughHeuristic, MagicSystem::DeterminePowerLevelOfComponent
+        /// </summary>
+        public static int GetLevel(SpellBase spell)
+        {
+            switch (spell.Formula.Count > 0 ? spell.Formula[0] : 0)
+            {
+                case var scarab and >= 1 and <= 6:
+                    return (int)scarab;
+                case 0x6E:
+                    return 6;
+                case 0x70:
+                case 0xC0:
+                    return 7;
+                case 0xC1:
+                    return 8;
+                default:
+                    return 0;
+            }
+        }
+
+        /// <summary>
         /// What a spell can be cast on, or none for a spell that takes no target. The last component decides it.
         /// It says nothing of a spell that is only cast on oneself (<see cref="SpellFlags.SelfTargeted"/>).
         /// retail: CSpellBase::InqTargetType, SpellComponentTable::GetTargetTypeFromComponentID

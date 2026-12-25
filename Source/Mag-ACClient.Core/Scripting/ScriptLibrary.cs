@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -113,6 +114,7 @@ namespace Mag_ACClient.Core.Scripting
             globals["use"] = new LuaFunction("use", Use);
             globals["cast"] = new LuaFunction("cast", Cast);
             globals["give"] = new LuaFunction("give", Give);
+            globals["spell_info"] = new LuaFunction("spell_info", SpellInfo);
 
             var log = new LuaTable();
             log["debug"] = new LuaFunction("log.debug", (context, _) => Log(context, LogLevel.Debug, "log.debug"));
@@ -142,9 +144,16 @@ namespace Mag_ACClient.Core.Scripting
             character["time_left"] = new LuaFunction("character.time_left", CharacterTimeLeft);
             character["position"] = new LuaFunction("character.position", CharacterPosition);
             character["in_portal_space"] = new LuaFunction("character.in_portal_space", (context, _) => Done(context.Return(client.Session.IsTeleporting)));
+            character["experience"] = new LuaFunction("character.experience", CharacterExperience);
+            character["skill_credits"] = new LuaFunction("character.skill_credits", (context, _) => Done(context.Return(client.Advancement.SkillCredits)));
             character["attribute"] = new LuaFunction("character.attribute", CharacterAttribute);
             character["skill"] = new LuaFunction("character.skill", CharacterSkill);
+            character["skills"] = new LuaFunction("character.skills", CharacterSkills);
+            character["raise_cost"] = new LuaFunction("character.raise_cost", CharacterRaiseCost);
+            character["raise"] = new LuaFunction("character.raise", CharacterRaise);
+            character["train"] = new LuaFunction("character.train", CharacterTrain);
             character["knows_spell"] = new LuaFunction("character.knows_spell", CharacterKnowsSpell);
+            character["spells"] = new LuaFunction("character.spells", CharacterSpells);
             character["option"] = new LuaFunction("character.option", CharacterOption);
             character["options"] = new LuaFunction("character.options", CharacterOptions);
             globals["character"] = character;
@@ -477,39 +486,154 @@ namespace Mag_ACClient.Core.Scripting
             return Done(context.Return(ScriptValues.FromPosition(player.Position)));
         }
 
+        /// <summary>
+        /// character.experience(): what the character has earned, what of it is left to spend, and how much more the next level takes.
+        /// </summary>
+        private ValueTask<int> CharacterExperience(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var table = new LuaTable();
+            table["total"] = client.Character.GetInt64(PropertyInt64.TotalExperience) ?? 0;
+            table["unspent"] = client.Advancement.UnspentExperience;
+
+            if (client.Advancement.ExperienceToNextLevel is long left)
+                table["to_next_level"] = left;
+
+            return Done(context.Return(table));
+        }
+
+        /// <summary>
+        /// character.attribute(name): what the character started with and has raised, and as a second value what the enchantments make of it.
+        /// </summary>
         private ValueTask<int> CharacterAttribute(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            var name = Text(context, 0, "character.attribute");
-
-            if (!Enum.TryParse<PropertyAttribute>(name, true, out var attribute) || !Enum.IsDefined(attribute) || attribute == PropertyAttribute.Undef)
+            if (!Stat.TryParse(Text(context, 0, "character.attribute"), out var stat) || stat.Attribute == PropertyAttribute.Undef)
                 throw Bad(context, 0, "character.attribute", "an attribute's name, such as 'Strength'");
 
-            // What the character started with and what it has raised, before any enchantment.
-            var known = client.Character.GetAttribute(attribute);
-            return Done(Return(context, known == null ? null : known.Value.Initial + known.Value.Ranks));
+            return Done(client.Advancement.GetValue(stat) is (int value, int current) ? context.Return(value, current) : context.Return(LuaValue.Nil));
         }
 
         private ValueTask<int> CharacterSkill(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            var name = Text(context, 0, "character.skill");
+            var skill = SkillName(context, 0, "character.skill");
 
-            if (!Enum.TryParse<Skill>(name, true, out var skill) || !Enum.IsDefined(skill) || skill == Skill.None)
-                throw Bad(context, 0, "character.skill", "a skill's name as ACE spells it, such as 'Healing' or 'MeleeDefense'");
+            return Done(context.Return(client.Character.GetSkill(skill) is SkillState state ? ScriptValues.FromSkill(state with { Skill = skill }, client) : LuaValue.Nil));
+        }
 
-            var known = client.Character.GetSkill(skill);
-            if (known == null)
-                return Done(context.Return(LuaValue.Nil));
+        /// <summary>
+        /// character.skills() lists every skill the character has, by name. The dat files leave out the ones the game no longer has.
+        /// </summary>
+        private ValueTask<int> CharacterSkills(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var skills = client.Character.GetSkills().Where(pair => client.Advancement.IsInGame(pair.Key)).Select(pair => pair.Value with { Skill = pair.Key });
 
-            var table = new LuaTable();
-            table["training"] = known.Value.Advancement.ToString().ToLowerInvariant();
-            table["ranks"] = known.Value.Ranks;
-            table["bonus"] = known.Value.Initial;
-            return Done(context.Return(table));
+            return Done(context.Return(ScriptValues.FromObjects(skills.OrderBy(skill => skill.Skill.ToString(), StringComparer.Ordinal).ToList(),
+                skill => ScriptValues.FromSkill(skill, client))));
+        }
+
+        /// <summary>
+        /// character.raise_cost(name, points): the experience it takes to raise an attribute, a vital or a skill, by one point unless told otherwise.
+        /// </summary>
+        private ValueTask<int> CharacterRaiseCost(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var stat = StatName(context, 0, "character.raise_cost");
+            var points = Points(context, 1, "character.raise_cost");
+
+            if (client.Advancement.GetCost(stat, points) is long cost)
+                return Done(context.Return(cost));
+
+            return Done(context.Return(LuaValue.Nil, client.Advancement.WhyNotRaised(stat, points)));
+        }
+
+        /// <summary>
+        /// character.raise(name, points, { timeout = 10 }) spends experience on an attribute, a vital or a skill, and waits for the server to do it.
+        /// </summary>
+        private async ValueTask<int> CharacterRaise(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var stat = StatName(context, 0, "character.raise");
+            var points = Points(context, 1, "character.raise");
+            var timeout = Timeout(context, 2, "character.raise", DefaultUseTimeout);
+
+            return await ReturnUseAsync(context, timeout, token => client.Advancement.RaiseAsync(stat, points, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// character.train(skill, { timeout = 10 }) spends skill credits on a skill, and waits for the server to do it.
+        /// </summary>
+        private async ValueTask<int> CharacterTrain(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var skill = SkillName(context, 0, "character.train");
+            var timeout = Timeout(context, 1, "character.train", DefaultUseTimeout);
+
+            return await ReturnUseAsync(context, timeout, token => client.Advancement.TrainAsync(skill, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// What experience can be spent on, by the name a script gives it.
+        /// </summary>
+        private static Stat StatName(LuaFunctionExecutionContext context, int index, string function)
+        {
+            if (!Stat.TryParse(Text(context, index, function), out var stat))
+                throw Bad(context, index, function, "the name of an attribute, a vital or a skill, such as 'Strength', 'Health' or 'MeleeDefense'");
+
+            return stat;
+        }
+
+        private static Skill SkillName(LuaFunctionExecutionContext context, int index, string function)
+        {
+            if (!Stat.TryParse(Text(context, index, function), out var stat) || stat.Skill == Skill.None)
+                throw Bad(context, index, function, "a skill's name as ACE spells it, such as 'Healing' or 'MeleeDefense'");
+
+            return stat.Skill;
+        }
+
+        /// <summary>
+        /// By how many points to raise something: one, unless the script says.
+        /// </summary>
+        private static int Points(LuaFunctionExecutionContext context, int index, string function)
+        {
+            if (!context.HasArgument(index) || context.GetArgument(index).Type == LuaValueType.Nil)
+                return 1;
+
+            return WholeNumber(context.GetArgument(index)) ?? throw Bad(context, index, function, "how many points, a whole number from 1");
         }
 
         private ValueTask<int> CharacterKnowsSpell(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            return Done(context.Return(client.Character.KnowsSpell((uint)Number(context, 0, "character.knows_spell"))));
+            return Done(context.Return(TryGetSpell(context, 0, "character.knows_spell", out var spellId, out _) && client.Character.KnowsSpell(spellId)));
+        }
+
+        /// <summary>
+        /// character.spells() lists the spells the character knows, by name.
+        /// </summary>
+        private ValueTask<int> CharacterSpells(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var spells = client.Character.GetSpells().Select(id => (Id: id, Spell: FindSpell(id)));
+
+            return Done(context.Return(ScriptValues.FromObjects(spells.OrderBy(one => one.Spell?.Name, StringComparer.Ordinal).ThenBy(one => one.Id).ToList(),
+                one => ScriptValues.FromSpell(one.Id, one.Spell))));
+        }
+
+        /// <summary>
+        /// spell_info(spell): what the dat files have about a spell, by its name or number, whether the character knows it or not.
+        /// </summary>
+        private ValueTask<int> SpellInfo(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetSpell(context, 0, "spell_info", out var spellId, out var problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            if (client.Spellcasting.Spells == null)
+                return Done(context.Return(LuaValue.Nil, "the spells are in the dat files"));
+
+            var spell = FindSpell(spellId);
+            return Done(spell == null ? context.Return(LuaValue.Nil, $"no spell has the number {spellId}") : context.Return(ScriptValues.FromSpell(spellId, spell)));
+        }
+
+        /// <summary>
+        /// A spell from the dat files, or null.
+        /// </summary>
+        private SpellBase FindSpell(uint spellId)
+        {
+            return client.Spellcasting.Spells != null && client.Spellcasting.Spells.TryGet(spellId, out var spell) ? spell : null;
         }
 
         /// <summary>
