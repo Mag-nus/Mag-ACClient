@@ -151,7 +151,7 @@ namespace Mag_ACClient.UI
                 {
                     lastHp = Vitals.Health;
                     lastMaxHp = Vitals.MaxHealth;
-                    cachedHpText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Health}/{Vitals.MaxHealth}");
+                    cachedHpText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Health:N0}/{Vitals.MaxHealth:N0}");
                 }
                 if (hpText != null)
                     hpText.Text = cachedHpText;
@@ -164,7 +164,7 @@ namespace Mag_ACClient.UI
                 {
                     lastStam = Vitals.Stamina;
                     lastMaxStam = Vitals.MaxStamina;
-                    cachedStamText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Stamina}/{Vitals.MaxStamina}");
+                    cachedStamText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Stamina:N0}/{Vitals.MaxStamina:N0}");
                 }
                 if (stamText != null)
                     stamText.Text = cachedStamText;
@@ -177,7 +177,7 @@ namespace Mag_ACClient.UI
                 {
                     lastMana = Vitals.Mana;
                     lastMaxMana = Vitals.MaxMana;
-                    cachedManaText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Mana}/{Vitals.MaxMana}");
+                    cachedManaText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Mana:N0}/{Vitals.MaxMana:N0}");
                 }
                 if (manaText != null)
                     manaText.Text = cachedManaText;

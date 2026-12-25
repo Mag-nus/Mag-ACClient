@@ -633,7 +633,7 @@ namespace Mag_ACClient.UI
         {
             if (row.FindById(meterId) is { } meter)
                 meter.FillFraction = max > 0 ? Math.Clamp(current / (float)max, 0f, 1f) : 0f;
-            SetChildText(row, textId, SocialString(textKey, $"{current}/{max}", $"{current}", $"{max}"));
+            SetChildText(row, textId, SocialString(textKey, $"{current:N0}/{max:N0}", $"{current:N0}", $"{max:N0}"));
         }
 
         private const uint SocialCloseBtnId = 0x10000290u;
