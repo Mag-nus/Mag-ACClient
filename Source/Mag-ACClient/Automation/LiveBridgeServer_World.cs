@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 
 using ACE.Entity;
 
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
 
@@ -19,10 +21,11 @@ namespace Mag_ACClient
         // Commands that only look. Any other one can cause chat, so lines are counted anew before it.
         private static readonly HashSet<string> looking = new HashSet<string>
         {
-            "ping", "screenshot", "dump_ui", "dump_state", "chat_log", "hittest", "wait_frames", "wait_for", "status", "nearby", "net_log", "pick"
+            "ping", "screenshot", "dump_ui", "dump_state", "chat_log", "hittest", "wait_frames", "wait_for", "status", "nearby", "net_log", "pick", "script_status"
         };
 
         private List<string> chatMark = new List<string>();
+        private ScriptOutput scriptOutput;
 
         private void MarkChat(string name, GameWindowContext ctx)
         {
@@ -102,6 +105,16 @@ namespace Mag_ACClient
                     return false;
                 }
 
+                case "script":
+                    return RunScript(cmd, ctx, live, root);
+
+                case "script_status":
+                case "script_stop":
+                    if (name == "script_stop")
+                        live.StopScript();
+                    cmd.Response = JsonSerializer.Serialize(DescribeScript(live.CurrentScript));
+                    return false;
+
                 case "wait_for":
                     return WaitFor(cmd, ctx, root);
 
@@ -131,6 +144,50 @@ namespace Mag_ACClient
                     return false;
             }
         }
+
+        /// <summary>
+        /// Runs a Lua script, given as a file's path or as code, and answers when it ends or the time is up.
+        /// One that is still running then is stopped, unless the request says to keep it.
+        /// </summary>
+        private bool RunScript(PendingCommand cmd, GameWindowContext ctx, LiveSessionController live, JsonElement root)
+        {
+            var path = GetString(root, "path");
+            if (path == null && GetString(root, "code") is string code)
+            {
+                path = Path.Combine(Path.GetTempPath(), $"mag-bridge-{Environment.ProcessId}.lua");
+                File.WriteAllText(path, code);
+            }
+
+            var output = new ScriptOutput();
+            var script = path == null ? null : live.StartScript(path, output);
+            if (script == null)
+            {
+                cmd.Response = ErrorJson(path == null ? "script needs a path or code" : "not in the world");
+                return false;
+            }
+
+            scriptOutput = output;
+            var keep = GetBool(root, "keep", false);
+            var deadline = ctx.ElapsedSeconds + Math.Clamp(GetFloat(root, "timeout", 30), 0, 60);
+            cmd.Poll = window =>
+            {
+                if (!script.Completion.IsCompleted && window.ElapsedSeconds < deadline)
+                    return null;
+
+                if (!script.Completion.IsCompleted && !keep)
+                    script.Stop();
+                return DescribeScript(script);
+            };
+            return true;
+        }
+
+        private object DescribeScript(Script script) => new
+        {
+            ok = script != null && script.Status is ScriptStatus.Finished or ScriptStatus.Running,
+            status = script?.Status.ToString(),
+            error = script?.Error,
+            output = scriptOutput?.ToArray()
+        };
 
         private bool Face(PendingCommand cmd, GameWindowContext ctx, LiveSessionController live, uint objectId, object target)
         {

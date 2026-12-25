@@ -124,6 +124,7 @@ namespace Mag_ACClient
             lastBarberVersion = client?.Character.BarberVersion ?? 0;
             lastEncumbranceTier = -1;
             wasInFellowship = false;
+            StopScript();
             knownFellowNames.Clear();
             lastContractSyncTime = -10.0;
             lastPingRequestTime = -1.0;
@@ -151,6 +152,7 @@ namespace Mag_ACClient
         {
             WritePreferences();
             shutdownCts.Cancel();
+            StopScript();
 
             // retail: gmEpilogueUI closes the connection at once, with no log off request to wait for
             var old = client;

@@ -29,6 +29,7 @@ namespace Mag_ACClient
             {
                 drainedOpcode = msg.Opcode;
                 ArrivedMessage arrived = msg;
+                var isScriptQuestion = GiveToScript(arrived);
                 if (ChatMessage.TryRead(arrived, out var chat))
                 {
                     HandleChatMessage(arrived, chat);
@@ -465,7 +466,7 @@ namespace Mag_ACClient
                                 }
                                 break;
                             case GameEventType.CharacterConfirmationRequest:
-                                if (msg.TryReadEvent(out GameEventCharacterConfirmationRequest confirmReq))
+                                if (!isScriptQuestion && msg.TryReadEvent(out GameEventCharacterConfirmationRequest confirmReq))
                                 {
                                     var prompt = FormatConfirmationPrompt(confirmReq.Type, confirmReq.Text);
                                     hud?.ShowConfirmation(confirmReq.Type, confirmReq.ContextId, prompt);
