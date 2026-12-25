@@ -57,6 +57,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: a weapon in each hand, outfits (`inventory.outfit`, `wear`), and `unlock` for doors and chests, also on the way (`unlock` of `go_to`). Run against an ACE server (2026-12-25).
 - [x] Scripts: crafting and tinkering (`craft`), by the chance the server says. Run against an ACE server (2026-12-25).
 - [x] Scripts: the best spell of a kind, its chance and range, components, and what a spell did (`magic`), and a mage in `hunt.lua`. Run against an ACE server (2026-12-25).
+- [x] Scripts: back to the character's own corpse (`corpse.recover`), letting others loot it (`corpse.permit`), and changing the character's options. Run against an ACE server (2026-12-25).
 - [ ] Scripts: a way planned over the whole map, with portals.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.

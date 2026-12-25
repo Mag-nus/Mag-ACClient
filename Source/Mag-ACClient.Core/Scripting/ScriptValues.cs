@@ -194,6 +194,22 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
+        /// <summary>
+        /// A death that the character hasn't been back from to its corpse.
+        /// </summary>
+        public static LuaTable FromDeath(Death death, TimeSpan ago, ObjectTable objects)
+        {
+            var table = new LuaTable();
+            table["text"] = death.Text;
+            table["ago"] = ago.TotalSeconds;
+            table["outfit"] = FromObjects(death.Outfit, item => FromOutfitItem(item, objects));
+
+            if (death.Place is WorldPosition place)
+                table["position"] = FromPosition(place);
+
+            return table;
+        }
+
         public static LuaTable FromDeath(GameEventVictimNotification death)
         {
             var table = new LuaTable();

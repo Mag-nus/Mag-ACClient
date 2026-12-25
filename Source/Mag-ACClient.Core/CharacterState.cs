@@ -186,7 +186,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// The character's options, the ones the retail client's options panel shows, as its last description gave them.
+        /// The character's options, the ones the retail client's options panel shows. <see cref="CharacterSettings"/> changes them.
         /// A server that changes them sends a new description, as ACE does for its /config command.
         /// retail: PlayerModule::options_
         /// </summary>
@@ -224,6 +224,31 @@ namespace Mag_ACClient.Core
         public bool HasOption(CharacterOptions2 option)
         {
             return (Options2 & option) == option;
+        }
+
+        /// <summary>
+        /// Turns an option on or off here, and returns the character's options as they are then: null when the server hasn't described the character.
+        /// </summary>
+        /// <param name="first">The option, or 0 when it is <paramref name="second"/>.</param>
+        internal PlayerOptions? SetOption(CharacterOptions1 first, CharacterOptions2 second, bool on)
+        {
+            lock (gate)
+            {
+                if (description is not { } described)
+                    return null;
+
+                var options = described.Options;
+                var options2 = options.Options2 ?? DefaultOptions2;
+
+                options = options with
+                {
+                    Options1 = on ? options.Options1 | first : options.Options1 & ~first,
+                    Options2 = on ? options2 | second : options2 & ~second,
+                };
+
+                description = described with { Options = options };
+                return options;
+            }
         }
 
         /// <summary>

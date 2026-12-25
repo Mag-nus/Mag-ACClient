@@ -201,6 +201,22 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** the line has another color, and goes to another chat window when the player has sorted them.
 - **Fix and ease:** easy.
 
+## 35. Taking back a looting permission from somebody who is offline throws
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, not run.
+- **ACE:** `Player.HandleActionRemovePlayerPermission` (`Player_Death.cs:784`) compares the name of a player it didn't find before it checks for null, and once more in the line that says they have no permission. The message is dropped with an error in the log, and the player gets no answer.
+- **Retail:** not in the captures. ACE's own answer to giving a permission to somebody offline is "X is not online.".
+- **Impact:** `@permit remove` does nothing, and says nothing. Our client waits until its timeout.
+- **Fix and ease:** easy: check for null first, as `HandleActionAddPlayerPermission` does.
+
+## 36. A refused looting permission has another wording
+
+- **Status:** Confirmed by captures and live (2026-12-25).
+- **ACE:** "X is not accepting corpse looting permissions from other players.", and a second permission for the same player is refused with "X already has permission to loot your corpse.".
+- **Retail:** "X is not accepting permissions at this time." (12 in the captures). A second permission is answered as the first is.
+- **Impact:** only a plugin that reads the line notices.
+- **Fix and ease:** easy.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

@@ -561,8 +561,27 @@ namespace Mag_ACClient.Core.Tests
                 await WorldScript.WaitForAsync(() => log.Has("[script] Information: back at the hunt"), "the character to come back from its death");
                 Assert.IsTrue(client.Motion.Position.Value.Distance(new WorldPosition(TestWorld.Here, TestWorld.OnTheLand, Quaternion.Identity)) <= 3);
 
+                // Its own corpse is there. It takes what is on it, and closes it.
+                await server.SendAsync(Around(Corpse, "Corpse of First", 5), GameMessageGroup.SmartboxQueue);
+                Assert.AreEqual("50000080", await ReceiveAsync(server, GameActionType.Use));
+                await server.SendAsync(TestMessages.ItemCreate(Corpse + 2, "Letter", Corpse), GameMessageGroup.SmartboxQueue);
+                await SendEventAsync(server, GameEventType.ViewContents, writer =>
+                {
+                    writer.Write(Corpse);
+                    writer.Write(1);
+                    writer.Write(Corpse + 2);
+                    writer.Write(0u);
+                });
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+                Assert.AreEqual("5200008001000050" + "00000000", await ReceiveAsync(server, GameActionType.PutItemInContainer));
+                await server.SendAsync(TestMessages.ItemPutInContainer(Character, stamp++, Corpse + 2, Character));
+                Assert.AreEqual("50000080", await ReceiveAsync(server, GameActionType.Use));
+                await SendEventAsync(server, GameEventType.CloseGroundContainer, writer => writer.Write(Corpse));
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: took 1 thing from the corpse"), "the character to get its things back");
+
                 Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
-                CollectionAssert.AreEqual(new[] { "going to a vendor", "back from the vendor", "going back to the hunt", "back at the hunt" }, Printed(log), string.Join("\n", log.Entries));
+                CollectionAssert.AreEqual(new[] { "going to a vendor", "back from the vendor", "going back to the hunt", "back at the hunt", "took 1 thing from the corpse" }, Printed(log), string.Join("\n", log.Entries));
 
                 await script.DisposeAsync();
                 await client.DisposeAsync();

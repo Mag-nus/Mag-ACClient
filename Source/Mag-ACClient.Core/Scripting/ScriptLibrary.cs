@@ -49,6 +49,13 @@ namespace Mag_ACClient.Core.Scripting
         private const double DefaultPickUpTimeout = 30;
         private const double DefaultContainerTimeout = 30;
 
+        // Taking a thing takes the character a second or two, and a corpse can have a hundred.
+        private const double DefaultTakeAllTimeout = 300;
+
+        // The way back to a corpse, and what there is to do at it.
+        private const double DefaultRecoverTimeout = 900;
+        private const double DefaultPermitTimeout = 10;
+
         // Every key in the packs may have to be tried, and then a lockpick again and again. An outfit is moved one item at a time.
         private const double DefaultUnlockTimeout = 60;
         private const double DefaultWearTimeout = 120;
@@ -216,8 +223,17 @@ namespace Mag_ACClient.Core.Scripting
             container["current"] = new LuaFunction("container.current", ContainerCurrent);
             container["items"] = new LuaFunction("container.items", ContainerItems);
             container["take"] = new LuaFunction("container.take", ContainerTake);
+            container["take_all"] = new LuaFunction("container.take_all", ContainerTakeAll);
             container["close"] = new LuaFunction("container.close", ContainerClose);
             globals["container"] = container;
+
+            var corpse = new LuaTable();
+            corpse["deaths"] = new LuaFunction("corpse.deaths", CorpseDeaths);
+            corpse["last_outside"] = new LuaFunction("corpse.last_outside", CorpseLastOutside);
+            corpse["recover"] = new LuaFunction("corpse.recover", CorpseRecover);
+            corpse["permit"] = new LuaFunction("corpse.permit", (context, _) => CorpsePermission(context, "corpse.permit", client.Corpses.PermitAsync));
+            corpse["revoke"] = new LuaFunction("corpse.revoke", (context, _) => CorpsePermission(context, "corpse.revoke", client.Corpses.RevokeAsync));
+            globals["corpse"] = corpse;
 
             var magic = new LuaTable();
             magic["best"] = new LuaFunction("magic.best", MagicBest);
@@ -849,12 +865,26 @@ namespace Mag_ACClient.Core.Scripting
             return Done(context.Return(ScriptValues.FromObjects(client.Spellcasting.GetComponents(spellId), ScriptValues.FromComponent)));
         }
 
-        private ValueTask<int> CharacterOption(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        /// <summary>
+        /// character.option(name) returns whether an option is on, and character.option(name, value) turns it on or off.
+        /// </summary>
+        private async ValueTask<int> CharacterOption(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             if (!CharacterOptionNames.TryParse(Text(context, 0, "character.option"), out var first, out var second))
                 throw Bad(context, 0, "character.option", "an option's name as /config takes it, such as 'AutoRepeatAttack'");
 
-            return Done(context.Return(first != 0 ? client.Character.HasOption(first) : client.Character.HasOption(second)));
+            if (!context.HasArgument(1) || context.GetArgument(1).Type == LuaValueType.Nil)
+                return context.Return(first != 0 ? client.Character.HasOption(first) : client.Character.HasOption(second));
+
+            if (!context.GetArgument(1).TryRead<bool>(out var on))
+                throw Bad(context, 1, "character.option", "true or false");
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (first != 0 ? client.Settings.Set(first, on) : client.Settings.Set(second, on))
+                return context.Return(true);
+
+            return context.Return(false, "the server hasn't described the character yet");
         }
 
         private ValueTask<int> CharacterOptions(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -1484,6 +1514,62 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// inventory.outfit() lists what the character wears and wields, to keep and to give to inventory.wear.
         /// </summary>
+        // ---------------------------------------------------------------- the character's own corpses
+
+        private ValueTask<int> CorpseDeaths(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(ScriptValues.FromObjects(client.Corpses.Deaths,
+                death => ScriptValues.FromDeath(death, timeProvider.GetElapsedTime(death.Timestamp), client.Objects))));
+        }
+
+        private ValueTask<int> CorpseLastOutside(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(client.Corpses.LastOutside is WorldPosition place ? ScriptValues.FromPosition(place) : LuaValue.Nil));
+        }
+
+        /// <summary>
+        /// corpse.recover(options): goes back to the last corpse, takes everything and puts on again what the character wore.
+        /// </summary>
+        private async ValueTask<int> CorpseRecover(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var options = Options(context, 0, "corpse.recover");
+            var timeout = Timeout(context, 0, "corpse.recover", DefaultRecoverTimeout);
+            var finding = Finding(context, options, "corpse.recover", 0);
+            var unlocks = false;
+
+            if (options != null && options["unlock"].Type != LuaValueType.Nil && !options["unlock"].TryRead(out unlocks))
+                throw Bad(context, 0, "corpse.recover", "unlock as true or false");
+
+            return await ReturnRecoveryAsync(context, timeout, token => client.Corpses.RecoverAsync(timeout, finding, unlocks, token)).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> CorpsePermission(LuaFunctionExecutionContext context, string function, Func<string, CancellationToken, Task<UseResult>> request)
+        {
+            var name = context.HasArgument(0) && context.GetArgument(0).TryRead<LuaTable>(out var player) ? player["name"].ToString() : Text(context, 0, function);
+            var timeout = Timeout(context, 1, function, DefaultPermitTimeout);
+
+            return await ReturnUseAsync(context, timeout, token => request(name, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Returns true and how many things were taken, or false, why, and how many were.
+        /// </summary>
+        private async ValueTask<int> ReturnRecoveryAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<RecoveryResult>> request)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
+
+                return result.Succeeded ? context.Return(true, result.Taken) : context.Return(false, result.Problem, result.Taken);
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(false, "timed out");
+            }
+        }
+
         private ValueTask<int> InventoryOutfit(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             return Done(context.Return(ScriptValues.FromObjects(client.Inventory.GetOutfit(), item => ScriptValues.FromOutfitItem(item, client.Objects))));
@@ -1656,6 +1742,16 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// container.close(options) closes the container that is open. With none open there is nothing to do, and that is as good.
         /// </summary>
+        /// <summary>
+        /// container.take_all(options): takes everything out of the open container, and returns how many things it took after whether it was all.
+        /// </summary>
+        private async ValueTask<int> ContainerTakeAll(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 0, "container.take_all", DefaultTakeAllTimeout);
+
+            return await ReturnRecoveryAsync(context, timeout, token => client.Container.TakeAllAsync(token)).ConfigureAwait(false);
+        }
+
         private async ValueTask<int> ContainerClose(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var timeout = Timeout(context, 0, "container.close", DefaultContainerTimeout);
@@ -2065,7 +2161,8 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// The "path" of a table of options: how a way around what is in between is looked for.
         /// </summary>
-        private static PathFinding Finding(LuaFunctionExecutionContext context, LuaTable options, string function)
+        /// <param name="index">Which of the function's arguments the options are.</param>
+        private static PathFinding Finding(LuaFunctionExecutionContext context, LuaTable options, string function, int index = 1)
         {
             if (options == null || options["path"].Type == LuaValueType.Nil)
                 return PathFinding.Walk;
@@ -2085,7 +2182,7 @@ namespace Mag_ACClient.Core.Scripting
                 }
             }
 
-            throw Bad(context, 1, function, "path as \"walk\", \"sweep\" or \"straight\"");
+            throw Bad(context, index, function, "path as \"walk\", \"sweep\" or \"straight\"");
         }
 
         private int Return(LuaFunctionExecutionContext context, PursuitOutcome outcome)

@@ -77,7 +77,7 @@ namespace Mag_ACClient.Core
             if (world != null)
                 world.Combat = Combat;
 
-            Container = new GroundContainer(Session, Objects, world, this.timeProvider);
+            Container = new GroundContainer(Session, Objects, Inventory, world, this.timeProvider);
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, Trade, this.timeProvider);
             Container.Use = ItemUse.UseAsync;
             Shop = new Shop(Objects, Character, Inventory, ItemUse, world, this.timeProvider);
@@ -89,6 +89,8 @@ namespace Mag_ACClient.Core
             Travel = new Travel(Session, Objects, ItemUse, Motion, this.timeProvider);
             Locks = new Locks(Objects, ItemUse, AppraiseAsync, this.timeProvider);
             Crafting = new Crafting(Session, Objects, Character, ItemUse, this.timeProvider);
+            Corpses = new Corpses(Session, Objects, Character, Inventory, Container, Motion, this.timeProvider);
+            Settings = new CharacterSettings(Session, Character);
 
             if (world != null)
             {
@@ -199,6 +201,16 @@ namespace Mag_ACClient.Core
         /// Crafts and tinkers.
         /// </summary>
         public Crafting Crafting { get; }
+
+        /// <summary>
+        /// The corpses that the character leaves.
+        /// </summary>
+        public Corpses Corpses { get; }
+
+        /// <summary>
+        /// Changes the character's options.
+        /// </summary>
+        public CharacterSettings Settings { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -353,6 +365,7 @@ namespace Mag_ACClient.Core
             Allegiance.Process(message);
             Travel.Process(message);
             Locks.Process(message);
+            Corpses.Process(message);
             TakeAppraisal(message);
 
             // The question about a craft is answered there, and nobody is to answer it again.
@@ -437,6 +450,7 @@ namespace Mag_ACClient.Core
             Allegiance.Reset();
             Travel.Reset();
             Crafting.Reset();
+            Corpses.Reset();
 
             lock (appraisalGate)
             {

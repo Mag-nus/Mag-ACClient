@@ -173,6 +173,7 @@ end)
 | `character.knows_spell(spell)` | `true` or `false`, by the spell's name or number |
 | `spell_info(spell)` | The same table as in `character.spells()`, for any spell, by name or number: `spell_info(2).name`. `nil` and why for one there isn't |
 | `character.option(name)` | Whether the character has an option on, by the name `/config` takes: `character.option("AutoRepeatAttack")` |
+| `character.option(name, value)` | Turns the option on or off, as the retail client's options panel does: `character.option("AutoAcceptFellowRequest", true)`. The server keeps it for the character |
 | `character.options()` | Every option, as a table of names to `true` or `false` |
 | `character.in_portal_space()` | `true` from the server's teleport until the character has arrived |
 
@@ -302,6 +303,7 @@ end
 | `container.open(object, options)` | Opens a corpse or a chest, and waits until what is in it is known: `container.open("Corpse of Drudge")` |
 | `container.items()` | What is in the one that is open, and in the packs in it. Empty when none is open |
 | `container.take(item, options)` | Takes something out of it into the character's packs, as `inventory.pick_up` does: `container.take("Pyreal")` |
+| `container.take_all(options)` | Takes everything out of it. Returns `true` and how many things it took, or `false`, why and how many |
 | `container.close(options)` | Closes it |
 | `container.current()` | The one that is open, or `nil` |
 
@@ -320,6 +322,30 @@ end
 - For a corpse out of reach the server walks the character over, in a straight line. From further off go there first: `movement.go_to(corpse, { within = 1.5 })`.
 - A corpse appears a while after the `kill` event, so a script looks for it again for some seconds. `scripts/hunting/hunt.lua` does.
 - A locked chest is unlocked first with `unlock` (below). Hooks and a house's storage haven't been looked at.
+
+**The character's own corpse**
+
+| Function | Does |
+|---|---|
+| `corpse.recover(options)` | Goes back to the character's last corpse, takes everything from it, and puts on again what the character wore when it died. Returns `true` and how many things it took, or `false`, why and how many |
+| `corpse.deaths()` | The deaths whose corpse the character hasn't been back to, the last one first: `text`, `ago` in seconds, `position`, and `outfit` as `inventory.outfit()` gives it |
+| `corpse.last_outside()` | Where the character last died outdoors, at any time. `nil` when it never did |
+| `corpse.permit(player, options)` | Lets another player loot one of the character's corpses, for an hour. By name, or an object |
+| `corpse.revoke(player, options)` | Takes that back |
+
+```lua
+on("death", function(death) log.warn(death.text) end)
+
+wait_for("death")
+print(corpse.recover())         -- waits for the lifestone, walks back, and dresses
+```
+
+- **`recover` walks**, by the options of `go_to` (`path`, `unlock`), so the corpse has to be in a place that can be walked to from where the character is. Out of a dungeon with a portal in between it says `"the place can't be walked to from here"`: go near it first, with `travel` or `go_to`, and then call it. `timeout` is for all of it: 15 minutes if not given.
+- It takes the place from the client, so it knows only the deaths since the character entered the world. A corpse in view is found without that.
+- After a death on the way to an earlier corpse, it empties every corpse of the character's that is in view, and puts on what the character wore the first time.
+- What the character has put on since comes off only where it is in the way.
+- **A friend loots it** after `corpse.permit("Bob")`, if they have the option for it on: `character.option("AcceptLootPermits", true)`. New characters have it off. Then it opens as any other: `container.open("Corpse of Alice")` and `container.take_all()`. One permission is for one corpse.
+- An ACE server destroys half of the character's pyreals at a death unless it is set otherwise. They aren't on the corpse.
 
 **Choosing loot**
 
@@ -448,7 +474,7 @@ end
 It returns three values: whether it came off, what the server said of it or why it didn't, and the chance, when the server gave one.
 
 ```lua
-chat.send("/config UseCraftSuccessDialog on")       -- once for a character: the server then says the chance first
+character.option("UseCraftSuccessDialog", true)     -- once for a character: the server then says the chance first
 
 local helm = inventory.find("Iron Helm")
 
@@ -688,7 +714,7 @@ end)
 ```
 
 - The ones that ask the server return `true`, or `false` and why: the server's line (`"Bob is busy."`, `"Bob has declined your offer of fellowship."`), its error, why nothing was sent, or `"timed out"`. They take `options` last, with `timeout`: 45 s for `recruit`, because the other player has 30 s to answer, and 10 s for the others.
-- **An invitation to somebody else's fellowship** is a `confirmation` event of the kind `Fellowship`. Whether the character is asked at all is up to its options: `/config IgnoreFellowshipRequests off`, and with `AutoAcceptFellowRequest on` it joins without being asked.
+- **An invitation to somebody else's fellowship** is a `confirmation` event of the kind `Fellowship`. Whether the character is asked at all is up to its options: `character.option("IgnoreFellowshipRequests", false)`, and with `AutoAcceptFellowRequest` on it joins without being asked.
 - **Without `watch`, the members' health is as it was** when the server last told the whole fellowship. The retail client asks for it while its fellowship window is open. It holds until the character leaves the world.
 - By name, `recruit` takes the nearest such player, and `dismiss` and `set_leader` a member wherever they are.
 - The name gets the form of a character's name, as in the retail client: no digits, and a capital first. A fellowship has nine members at most.
@@ -718,7 +744,7 @@ end
 
 - **They act at once.** The retail client asks its player "are you sure?" before it swears or breaks, and a script isn't asked.
 - The ones that ask the server return `true`, or `false` and why: the server's line (`"Bob is busy."`, `"Bob has declined your offer of allegiance."`), its error, why nothing was sent, or `"timed out"`. They take `options` last, with `timeout`: 60 s for `swear`, because of the way there and the 30 s that the other player has to answer, and 10 s for the others.
-- **Somebody who wants to swear to the character** is a `confirmation` event of the kind `SwearAllegiance`. Whether the character is asked at all is up to its option: `/config IgnoreAllegianceRequests off`.
+- **Somebody who wants to swear to the character** is a `confirmation` event of the kind `SwearAllegiance`. Whether the character is asked at all is up to its option: `character.option("IgnoreAllegianceRequests", false)`.
 - **By name,** `swear` takes the nearest such player. `break_vassal` takes a vassal wherever they are, in the world or not, and does nothing when the name fits more than one.
 - **How fresh it is:** on ACE, `online`, `level` and `passed_up` are as they were at the last change of who is in the allegiance, or at the last `refresh`. A retail server kept them up to date.
 
@@ -792,7 +818,7 @@ end
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
 - `loadtest.lua` loads `AutoRecharge.lua` with `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
-**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon, from where it stands with a missile weapon, or as a mage with spells, takes what its rules for loot say from what it kills, uses a healing kit or a spell when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
+**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon, from where it stands with a missile weapon, or as a mage with spells, takes what its rules for loot say from what it kills, uses a healing kit or a spell when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death, and gets its things from its corpse. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
 
 **`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, `stay-in-world.lua` keeps a character in the world for a load test, and `team.lua` shows several characters working together: each counts its runs, takes a spot that no other has, and talks to the others.
 
@@ -845,6 +871,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`SpellEffects`**, in Core, keeps what the character's spells did. The server tells only in the chat, in a line such as "You cast Imperil Other II on Drudge Skulker, refreshing Imperil Other II", which comes before it answers the cast.
 - **The levels of a spell** have no number in the dat file that they share. `SpellCatalog` takes the spells with the same category, school, target and icon for one kind. The category alone has both Flame Bolt and Flame Arc.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
+- **`Corpses`**, in Core, notes where the character died and what it wore when the server says that it died, which is before anything leaves it. The way back is this client's own: the retail client only tells its player where the last death outdoors was (`ClientCommunicationSystem::DoCorpse`).
+- **`CharacterSettings`**, in Core, changes an option. The server doesn't answer. 21 of the options go out by themselves at once, and a change to another goes out with all of them, as when the retail client's player applies them (`CPlayerModule::IsAutoSaveOption`, `PlayerOptionPage::SaveCurrentValues`).
 - **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
 - **`MaximumVitals`** and **`EnchantmentRules`**, in Core, work out the most health, stamina and mana, and which enchantments work (`CACQualities::InqAttribute2nd`, `CEnchantmentRegistry`). The server sends neither.
 - **`Inventory.GiveAsync`**, in Core, gives an item (`ItemHolder::AttemptPlaceIn3D`, `ACCWeenieObject::UIAttemptGive`).
@@ -906,6 +934,10 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Refused:** declined, ignored by the option, busy with another offer, and not answered, which ACE says after 30 s. By the client: a door, a second patron, and the character's own vassal.
   - **A patron who logged out** was still `online` until `refresh`.
   - **Not tried there:** more than two members, a full patron, a locked allegiance and a ban.
+- **Corpses on FrostfACE,** on 2026-12-25, with two new characters:
+  - **Recovered:** from the lifestone at Holtburg on foot, two corpses in one go: six things in 24 s, and a breastplate that went back on. In a room indoors, two things in 2 s.
+  - **Not walked to:** the corpse in Holtburg from a lifestone indoors, refused at once.
+  - **Permissions:** refused with the option off, given, taken back, given again, and one for somebody who isn't there. The friend took all three things from the corpse.
 - **Not run against a server:** a corpse the character may not loot, a tinker, and three of the macros.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.

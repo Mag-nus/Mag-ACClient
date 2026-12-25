@@ -26,8 +26,13 @@ namespace Mag_ACClient.Core
         // ACE answers at once, and closes a chest when its lid is half down.
         private static readonly TimeSpan afterAnswer = TimeSpan.FromSeconds(1);
 
+        // ACE refuses for up to some 2 s while the character still stands up from taking something.
+        private static readonly TimeSpan beforeNextTry = TimeSpan.FromSeconds(0.5);
+        private const int MostTries = 10;
+
         private readonly ClientSession session;
         private readonly ObjectTable objects;
+        private readonly Inventory inventory;
         private readonly ObjectRangeWatch range;
         private readonly TimeProvider timeProvider;
         private readonly Lock gate = new Lock();
@@ -48,10 +53,11 @@ namespace Mag_ACClient.Core
         private string line;
 
         /// <param name="world">The world with the client's physics, or null for a client without the dat files.</param>
-        internal GroundContainer(ClientSession session, ObjectTable objects, CharacterWorld world, TimeProvider timeProvider)
+        internal GroundContainer(ClientSession session, ObjectTable objects, Inventory inventory, CharacterWorld world, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
+            this.inventory = inventory;
             this.timeProvider = timeProvider;
             range = new ObjectRangeWatch(objects, world, timeProvider, OnOutOfReach);
         }
@@ -147,6 +153,52 @@ namespace Mag_ACClient.Core
                     if (ReferenceEquals(opened, waiting))
                         opened = null;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Takes everything out of the container that is open, one thing after the other. A pack in it is taken with what is in it.
+        /// </summary>
+        /// <param name="cancellationToken">Leaves the rest where it is.</param>
+        public async Task<RecoveryResult> TakeAllAsync(CancellationToken cancellationToken = default)
+        {
+            var containerId = OpenId;
+            if (containerId == 0)
+                return new RecoveryResult(0, "No container is open");
+
+            var taken = 0;
+            var problems = new List<string>();
+
+            foreach (var item in objects.GetContents(containerId))
+            {
+                var result = await TakeAsync(item.Id, cancellationToken).ConfigureAwait(false);
+
+                if (result.Outcome == InventoryOutcome.Moved)
+                    taken++;
+                else if (OpenId != containerId)
+                    return new RecoveryResult(taken, "It was closed before everything was taken");
+                else
+                    problems.Add($"{item.Name}: {result.Message ?? result.Error.ToString()}");
+            }
+
+            return new RecoveryResult(taken, problems.Count == 0 ? null : string.Join("; ", problems));
+        }
+
+        /// <summary>
+        /// Takes one thing, and asks again while the character is busy with something else.
+        /// </summary>
+        private async Task<EquipResult> TakeAsync(uint itemId, CancellationToken cancellationToken)
+        {
+            for (var tries = 1; ; tries++)
+            {
+                await inventory.WhenIdleAsync(cancellationToken).ConfigureAwait(false);
+
+                var result = await inventory.PickUpAsync(itemId).WaitAsync(cancellationToken).ConfigureAwait(false);
+
+                if (result.Outcome != InventoryOutcome.Busy && result.Error != WeenieError.YoureTooBusy || tries == MostTries)
+                    return result;
+
+                await Task.Delay(beforeNextTry, timeProvider, cancellationToken).ConfigureAwait(false);
             }
         }
 

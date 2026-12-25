@@ -66,6 +66,7 @@ local BUY = {}                          -- what to buy, up to how many: { { name
 local LOG_OUT_ON_DEATH = true
 local WAY_FROM_LIFESTONE = nil          -- with LOG_OUT_ON_DEATH = false, the way back to the hunt after a death, written like WAY_TO_VENDOR
                                         -- { } when the lifestone is near enough to walk straight back. nil to stay at the lifestone
+                                        -- Back at the hunt it takes its things from its corpse, and puts on again what it wore
 
 ---------------------------------------------------------------- small helpers
 
@@ -661,7 +662,17 @@ local function come_back_from_death()
 
     print("going back to the hunt")
     local way = with_last(WAY_FROM_LIFESTONE, camp)
-    if go_along(way) == #way then print("back at the hunt") end
+    if go_along(way) ~= #way then return end
+    print("back at the hunt")
+
+    local ok, why, taken = corpse.recover()
+    if ok then
+        print("took " .. why .. (why == 1 and " thing" or " things") .. " from the corpse")
+    else
+        log.warn("not everything came back from the corpse: " .. why)
+    end
+
+    if not died then movement.go_to(camp) end
 end
 
 ---------------------------------------------------------------- the hunt
