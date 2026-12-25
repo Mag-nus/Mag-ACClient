@@ -156,20 +156,20 @@ namespace Mag_ACClient
                 AttackButtonChanged = OnAttackKey,
                 DesiredAttackPowerChanged = power => client?.Combat.DesiredPower = power,
                 CharacterOptionChanged = SetCharacterOption,
-                RaiseAttributeRequested = (attr, xp) =>
+                RaiseAttributeRequested = (attr, points) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.RaiseAttribute(attr, xp);
+                        WatchAskedTask(client.Advancement.RaiseAsync(new Stat(attr), points, AnswerTimeout()));
                 },
-                RaiseVitalRequested = (vital, xp) =>
+                RaiseVitalRequested = (vital, points) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.RaiseVital(vital, xp);
+                        WatchAskedTask(client.Advancement.RaiseAsync(new Stat(vital), points, AnswerTimeout()));
                 },
-                RaiseSkillRequested = (skill, xp) =>
+                RaiseSkillRequested = (skill, points) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.RaiseSkill(skill, xp);
+                        WatchAskedTask(client.Advancement.RaiseAsync(new Stat(skill), points, AnswerTimeout()));
                 },
                 TrainSkillRequested = (skill, credits) =>
                 {

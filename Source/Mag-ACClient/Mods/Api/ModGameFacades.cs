@@ -1239,7 +1239,7 @@ namespace Mag_ACClient.Mods
             public void EquipItem(uint itemId) { _ = ModRuntimeBridge.GameClient?.Inventory.EquipAsync(itemId, picksUp: true); }
             public void UnequipItem(uint itemId) { _ = ModRuntimeBridge.GameClient?.Inventory.UnequipAsync(itemId); }
             public void GiveItem(uint targetId, uint itemId, int amount = 1) { _ = ModRuntimeBridge.GameClient?.Inventory.GiveAsync(itemId, targetId, amount); }
-            public void SalvageItems(uint toolId, IReadOnlyList<uint> itemIds) { _ = ModRuntimeBridge.GameClient?.Salvaging.SalvageAsync(itemIds, new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token, toolId); }
+            public void SalvageItems(uint toolId, IReadOnlyList<uint> itemIds) { _ = ModRuntimeBridge.GameClient?.Salvaging.SalvageAsync(itemIds, AnswerTimeout(), toolId); }
             public void CloseContainer(uint containerId) => ModRuntimeBridge.RequestCloseContainer(containerId);
             public void CastSpell(uint spellId, uint targetId = 0)
             {
@@ -1280,10 +1280,19 @@ namespace Mag_ACClient.Mods
             public void TradeDecline() { _ = ModRuntimeBridge.GameClient?.Trade.DeclineAsync(); }
             public void TradeReset() { _ = ModRuntimeBridge.GameClient?.Trade.ClearAsync(); }
             public void TradeClose() { _ = ModRuntimeBridge.GameClient?.Trade.CloseAsync(); }
-            public void RaiseAttribute(int attributeId, uint experience) => ModRuntimeBridge.GameClient?.RaiseAttribute((PropertyAttribute)attributeId, experience);
-            public void RaiseVital(int vitalId, uint experience) => ModRuntimeBridge.GameClient?.RaiseVital((PropertyAttribute2nd)vitalId, experience);
-            public void RaiseSkill(int skillId, uint experience) => ModRuntimeBridge.GameClient?.RaiseSkill((Skill)skillId, experience);
-            public void TrainSkill(int skillId, int credits) { _ = ModRuntimeBridge.GameClient?.Advancement.TrainAsync((Skill)skillId, new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token); }
+            public void RaiseAttribute(int attributeId, int points = 1) => Raise(new Stat((PropertyAttribute)attributeId), points);
+            public void RaiseVital(int vitalId, int points = 1) => Raise(new Stat((PropertyAttribute2nd)vitalId), points);
+            public void RaiseSkill(int skillId, int points = 1) => Raise(new Stat((Skill)skillId), points);
+            public void TrainSkill(int skillId) { _ = ModRuntimeBridge.GameClient?.Advancement.TrainAsync((Skill)skillId, AnswerTimeout()); }
+
+            private static void Raise(Stat stat, int points)
+            {
+                _ = ModRuntimeBridge.GameClient?.Advancement.RaiseAsync(stat, points, AnswerTimeout());
+            }
+
+            // ACE says nothing to some requests.
+            private static CancellationToken AnswerTimeout() => new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token;
+
             public void SetInscription(uint objectId, string text) => ModRuntimeBridge.GameClient?.SetInscription(objectId, text);
             public void SetDesiredComponentLevel(uint componentClassId, uint amount) => ModRuntimeBridge.GameClient?.SetDesiredComponentLevel(componentClassId, amount);
             public void CreateFellowship(string name, bool shareXp = true) { _ = ModRuntimeBridge.GameClient?.Fellowship.CreateAsync(name, shareXp: shareXp); }

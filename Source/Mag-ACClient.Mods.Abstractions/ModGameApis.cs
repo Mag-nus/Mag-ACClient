@@ -551,10 +551,11 @@ namespace Mag_ACClient.Mods
         void TradeDecline();
         void TradeReset();
         void TradeClose();
-        void RaiseAttribute(int attributeId, uint experience);
-        void RaiseVital(int vitalId, uint experience);
-        void RaiseSkill(int skillId, uint experience);
-        void TrainSkill(int skillId, int credits);
+        /// <summary>Raises by points, at the cost the game sets.</summary>
+        void RaiseAttribute(int attributeId, int points = 1);
+        void RaiseVital(int vitalId, int points = 1);
+        void RaiseSkill(int skillId, int points = 1);
+        void TrainSkill(int skillId);
         void SetInscription(uint objectId, string text);
         void SetDesiredComponentLevel(uint componentClassId, uint amount);
         void CreateFellowship(string name, bool shareXp = true);

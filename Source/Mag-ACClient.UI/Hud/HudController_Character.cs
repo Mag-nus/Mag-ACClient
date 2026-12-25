@@ -407,9 +407,9 @@ namespace Mag_ACClient.UI
             var (id, isVital, spent) = (entry.Id, entry.IsVital, entry.XpSpent);
             AwaitStatRaise(raiseTen, () => CharacterSheet.Attributes.Any(a => a.Id == id && a.IsVital == isVital && a.XpSpent != spent));
             if (entry.IsVital)
-                RaiseVitalRequested?.Invoke((PropertyAttribute2nd)entry.Id, cost);
+                RaiseVitalRequested?.Invoke((PropertyAttribute2nd)entry.Id, raiseTen ? 10 : 1);
             else
-                RaiseAttributeRequested?.Invoke((PropertyAttribute)entry.Id, cost);
+                RaiseAttributeRequested?.Invoke((PropertyAttribute)entry.Id, raiseTen ? 10 : 1);
         }
 
         private void TriggerRaiseOrTrainSelectedSkill(bool raiseTen)
@@ -429,7 +429,7 @@ namespace Mag_ACClient.UI
 
                 var (skillId, spent) = (sk.SkillId, sk.XpSpent);
                 AwaitStatRaise(raiseTen, () => CharacterSheet.Skills.Any(s => s.SkillId == skillId && s.XpSpent != spent));
-                RaiseSkillRequested?.Invoke((Skill)sk.SkillId, cost);
+                RaiseSkillRequested?.Invoke((Skill)sk.SkillId, raiseTen ? 10 : 1);
                 return;
             }
 
@@ -608,9 +608,9 @@ namespace Mag_ACClient.UI
 
         public HudCharacterSheetState CharacterSheet { get; } = new HudCharacterSheetState();
 
-        public Action<PropertyAttribute, uint> RaiseAttributeRequested { get; set; }
-        public Action<PropertyAttribute2nd, uint> RaiseVitalRequested { get; set; }
-        public Action<Skill, uint> RaiseSkillRequested { get; set; }
+        public Action<PropertyAttribute, int> RaiseAttributeRequested { get; set; }
+        public Action<PropertyAttribute2nd, int> RaiseVitalRequested { get; set; }
+        public Action<Skill, int> RaiseSkillRequested { get; set; }
         public Action<Skill, int> TrainSkillRequested { get; set; }
         public Action<uint> SetDisplayTitleRequested { get; set; }
 

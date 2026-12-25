@@ -19,32 +19,6 @@ namespace Mag_ACClient.Core.Tests
         private static readonly TimeSpan Timeout = TestWorld.Timeout;
 
         [TestMethod]
-        public async Task RaiseAndTrainActions_SendExactRetailWirePayloads()
-        {
-            using var server = new ScriptedServer();
-            var client = TestWorld.NewClient(server);
-            await TestWorld.EnterAsync(server, client);
-
-            client.RaiseAttribute(PropertyAttribute.Strength, 1000u);
-            var attrAct = await server.ReceiveActionAsync(GameActionType.RaiseAttribute).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(attrAct, out GameActionRaiseAttribute attrMsg));
-            Assert.AreEqual(PropertyAttribute.Strength, attrMsg.Attribute);
-            Assert.AreEqual(1000u, attrMsg.Experience);
-
-            client.RaiseVital(PropertyAttribute2nd.MaxHealth, 2500u);
-            var vitalAct = await server.ReceiveActionAsync(GameActionType.RaiseVital).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(vitalAct, out GameActionRaiseVital vitalMsg));
-            Assert.AreEqual(PropertyAttribute2nd.MaxHealth, vitalMsg.Vital);
-            Assert.AreEqual(2500u, vitalMsg.Experience);
-
-            client.RaiseSkill(Skill.MissileWeapons, 5000u);
-            var skillAct = await server.ReceiveActionAsync(GameActionType.RaiseSkill).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(skillAct, out GameActionRaiseSkill skillMsg));
-            Assert.AreEqual(Skill.MissileWeapons, skillMsg.Skill);
-            Assert.AreEqual(5000u, skillMsg.Experience);
-        }
-
-        [TestMethod]
         public async Task CharacterTitles_TrackInitialListUpdatesAndSetDisplayTitle()
         {
             using var server = new ScriptedServer();

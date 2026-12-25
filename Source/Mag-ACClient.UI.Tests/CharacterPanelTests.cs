@@ -93,11 +93,11 @@ namespace Mag_ACClient.UI.Tests
             // Select Strength and click Raise +1 -> fires RaiseAttributeRequested.
             sheet.SelectedAttributeIndex = 0;
             PropertyAttribute raisedAttr = default;
-            uint raisedXp = 0;
-            hud.RaiseAttributeRequested = (a, x) =>
+            int raisedPoints = 0;
+            hud.RaiseAttributeRequested = (a, points) =>
             {
                 raisedAttr = a;
-                raisedXp = x;
+                raisedPoints = points;
             };
             Sync();
             var attrRaiseBtn = attrPage.FindById(0x10000246u);
@@ -106,11 +106,11 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseDown(attrRaiseBtn.Bounds.X + attrRaiseBtn.Bounds.Width / 2, attrRaiseBtn.Bounds.Y + attrRaiseBtn.Bounds.Height / 2);
             hud.HandleMouseUp();
             Assert.AreEqual(PropertyAttribute.Strength, raisedAttr);
-            Assert.AreEqual(1000u, raisedXp);
+            Assert.AreEqual(1, raisedPoints);
 
             // Switch to Skills tab (0x10000229), select untrained skill, click Train -> opens Yes/No confirmation -> Enter confirms.
             // Every footer button waits until the raised stat's row has changed.
-            sheet.Attributes[0] = sheet.Attributes[0] with { XpSpent = sheet.Attributes[0].XpSpent + raisedXp };
+            sheet.Attributes[0] = sheet.Attributes[0] with { XpSpent = sheet.Attributes[0].XpSpent + 1000u };
             hud.Update(0.01);
 
             Click(0x10000229u);
