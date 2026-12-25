@@ -359,6 +359,105 @@ namespace Mag_ACClient.Tui.Tests
             }
         }
 
+        /// <summary>
+        /// A script that is typed in at the list of characters goes through them, with the screen following it.
+        /// </summary>
+        [TestMethod]
+        public async Task AScriptAtTheList_ChangesTheCharacter()
+        {
+            var directory = Directory.CreateTempSubdirectory("mag-acclient-");
+
+            try
+            {
+                var path = Path.Combine(directory.FullName, "all.lua");
+                File.WriteAllText(path, @"
+                    for _, one in ipairs(account.characters()) do
+                        account.log_in(one)
+                        chat.say('hi')
+                        sleep(0.3)
+                        account.log_out()
+                    end
+                    print('been everyone')
+                    on('login', function(who) print('hello', who.name) end)");
+
+                using (var server = new ScriptedServer())
+                {
+                    var log = new NamedLog();
+                    var terminal = new MemoryTerminal();
+                    var app = NewApp(server, terminal, scriptLogger: log.Create("script"));
+                    var running = app.RunAsync();
+
+                    await WorldScript.ServeLoginAsync(server);
+                    await server.SendAsync(TestMessages.ServerName("Testing", 1, 100));
+                    await terminal.WaitForAsync(" Character Dashboard ");
+
+                    // Escape leaves the command, and with nothing typed Enter does the same.
+                    Type(app, "/scr");
+                    await terminal.WaitForAsync("/scr");
+                    Assert.IsNotNull(terminal.Cursor);
+                    Press(app, ConsoleKey.Escape);
+                    await terminal.WaitForAsync(screen => !screen.Contains("/scr"), "the command to go");
+
+                    Type(app, "/say hello");
+                    Press(app, ConsoleKey.Enter);
+                    await terminal.WaitForAsync("With no character in the world there are only");
+
+                    Type(app, "/script " + path);
+                    Press(app, ConsoleKey.Enter);
+
+                    foreach (var (id, name) in new[] { (WorldScript.Second, "+Second"), (WorldScript.First, "First") })
+                    {
+                        Assert.AreEqual(id, await WorldScript.ServeWorldEntryAsync(server));
+                        await server.ReceiveActionAsync(GameActionType.Talk).WaitAsync(timeout);
+                        await terminal.WaitForAsync($"testaccount:{name} on ");
+                        Assert.AreEqual(id, await WorldScript.ServeLogoutAsync(server));
+                    }
+
+                    await WorldScript.WaitForAsync(() => log.Has("[script] Information: been everyone"), "the script to be done");
+                    await terminal.WaitForAsync(" Character Dashboard ");
+
+                    // The player enters by hand: the script goes on, and isn't started again as the character's own.
+                    Press(app, ConsoleKey.Enter);
+                    var entered = await WorldScript.ServeWorldEntryAsync(server);
+                    await terminal.WaitForAsync(" World Chat ");
+                    await WorldScript.WaitForAsync(() => log.Has("[script] Information: hello\tFirst") || log.Has("[script] Information: hello\tSecond"), "the script to hear of it");
+                    Assert.AreEqual(1, CountOf(log, "[script] Information: Script all.lua started"));
+
+                    Press(app, ConsoleKey.Enter);
+                    Type(app, "/logout");
+                    Press(app, ConsoleKey.Enter);
+                    Assert.AreEqual(entered, await WorldScript.ServeLogoutAsync(server));
+                    await terminal.WaitForAsync(" Character Dashboard ");
+                    Assert.IsFalse(log.Has("[script] Information: Script all.lua stopped"));
+
+                    Type(app, "/script -stop");
+                    Press(app, ConsoleKey.Enter);
+                    await WorldScript.WaitForAsync(() => log.Has("[script] Information: Script all.lua stopped"), "the script to stop");
+
+                    Type(app, "/quit");
+                    Press(app, ConsoleKey.Enter);
+                    Assert.AreEqual(0, await running.WaitAsync(timeout));
+                }
+            }
+            finally
+            {
+                directory.Delete(true);
+            }
+        }
+
+        private static int CountOf(NamedLog log, string line)
+        {
+            var count = 0;
+
+            foreach (var entry in log.Entries)
+            {
+                if (entry == line)
+                    count++;
+            }
+
+            return count;
+        }
+
         private static TuiApp NewApp(ScriptedServer server, MemoryTerminal terminal, string characterName = null, int? characterIndex = null, string script = null,
             ILogger scriptLogger = null)
         {

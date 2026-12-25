@@ -1,8 +1,8 @@
 # Scripting
 
-A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
+A character can run a Lua script while it is in the world, and an account one that goes through its characters. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, crafting and tinkering, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, and choosing the best spell for it, watching the character's health and enchantments, hearing of what comes, goes, hurts it or changes, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, crafting and tinkering, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, and choosing the best spell for it, watching the character's health and enchantments, hearing of what comes, goes, hurts it or changes, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, reading and writing files, going by a Virindi Tank loot profile, going from one of the account's characters to the next, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -12,6 +12,9 @@ A character can run a Lua script while it is in the world. The engine is in `Sou
 | TUI | `--script <file>`. On the input line, `/script <file>`, `/script -stop`, and `/script` alone to see how it is doing |
 
 - A script starts when its character is in the world, and from the top again each time the character comes back after a lost connection.
+- **A script can also start at the character list,** and log in the characters it wants: see [Going through characters](#functions).
+  - In the CLI, leave the character out: `--script` without `--character` or `--character-index`, or an accounts file line with an empty third field (`account,password,,script`).
+  - In the TUI, type `/` on the list, and then `script <file>`.
 - The file is read each time it starts, so giving the same file again reloads it.
 - A relative path is from the working directory.
 - What a script prints goes to the log, under the logger named `<account>/script`.
@@ -97,17 +100,29 @@ end
 | Event | The handler gets | Its answer |
 |---|---|---|
 | `appear` | The thing that has come into view, as an [object](#functions) with its `kind`, `name` and `distance`: a player walks up, a monster is born, an item is dropped | — |
-| `change` | `kind`, `before` and `now`: the character's `health`, `stamina`, `mana` or `level`, or how many it has of an `item` | — |
-| `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel`, `room` or `error` (ACE's name for a numbered error, such as `YoureTooBusy`) when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error` | — |
+| `appraise` | What `appraise` returns, and `name`: the server has told about something that a script or the player examined | — |
+| `avoid` | The character avoided an attack. `kind`: `evaded` for a blow or a shot, `resisted` for a spell. `attacker`: its name | — |
+| `change` | `kind`, `before` and `now`: something about the character, or how many it has of an `item`. The kinds are below | — |
+| `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel`, `room` or `error` (ACE's name for a numbered error, such as `YoureTooBusy`) when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error`. `type`: the retail client's kind of line, which decides its color, by ACE's name, such as `Magic` or `Combat` | — |
+| `close` | The corpse, chest or vendor whose window has closed, as an object | — |
 | `confirmation` | `kind` and `text`: one of the server's yes-or-no questions. `kind` is `Fellowship`, `SwearAllegiance`, `AlterSkill`, `AlterAttribute`, `CraftInteraction`, `Augmentation` or `Yes_No` | Return `true` for yes and `false` for no. Return nothing to leave the question alone |
 | `death` | `text`: the line the server sends a character that has died, such as "Frozen Wight Sorcerer's attack stops you cold!" | — |
 | `fellowship` | `kind`, `fellowship` (its name), and `player` and `player_id`: somebody, the character too, came into the character's fellowship or left it, or leads it now | — |
-| `hurt` | An attack has hurt the character. `attacker` (its name), `damage`, `critical`, and `health`, what is left. A blow or a shot has `damage_type` and `part`, such as `Slash` and `Head`; a spell has `spell`, its name | — |
+| `hit` | The character has hurt something. `target` (its name), `target_id` when that is what is selected, `damage`, and `critical`. A blow or a shot has `damage_type`, and `part`, the damage as a part of the target's health from 0 to 1; a spell has `spell`. A blow that kills is only a `kill` | — |
+| `hurt` | An attack has hurt the character. `attacker` (its name), `damage`, `critical`, and `health`, what is left. A blow or a shot has `damage_type` and `part`, such as `Slash` and `Head`; a spell has `spell`, its name, also one that drains health | — |
 | `kill` | The character killed something. `text`: the server's line for it, which has the creature's name in it. `creature` and `creature_id`, when it was the one the character last attacked or cast on | — |
 | `leave` | The thing that is gone, as an object without `distance`: it died, was picked up, logged out or went through a portal, or the character has left it far behind | — |
+| `login`, `logout` | `id` and `name` of the character that has entered or left the world. Only for a script that started at the character list | — |
+| `miss` | An attack of the character's did nothing. `kind`: `evaded` or `resisted`. `target`, and `target_id` when that is what is selected | — |
+| `move` | A thing around the character has moved: the object, with its new `distance` and `position` | — |
+| `open` | The corpse, chest or vendor whose window has opened, as an object. What is in it is known by then | — |
+| `portal` | The character has gone into a portal, or something else takes it away. `teleport` comes when it has arrived | — |
+| `property` | `name`, `before` and `now`: one of the character's properties has changed, by ACE's name for it, such as `CoinValue` or `NumDeaths`. A side that it doesn't have is missing | — |
+| `select` | The object that is selected now, or `nil` when none is | — |
 | `team` | `from`, `from_id` and `script`: whose script sent the character's script a message, with `team.say` or `team.tell`. `message`: what it sent. `to_all`: whether it went to the whole team | — |
 | `teleport` | `position`, as `character.position()` has it. The character has arrived somewhere: through a portal, by a recall or a spell, after its death, or because somebody else took it there | — |
 | `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player | — |
+| `update` | A thing that the client knows is different: its name, value, uses, stack or wielder, for one, or a door that has opened (`open`) or a chest that is locked now (`locked`). The object as it is now | — |
 
 - **An event goes to its handlers one after another,** in the order they were set. So scripts loaded together with `require` can each listen to `chat`.
 - A script with a `confirmation` handler gets every question first. The first handler that returns something answers it, and the others still hear it. One that no handler returns anything for goes on as if there were no handler: the CLI answers no, and the TUI asks the player.
@@ -128,7 +143,9 @@ end)
   - The server doesn't say when something walks out of view, so there is no `leave` for that. If it comes back it appears again.
   - `leave` for what the character has left behind comes about half a minute later.
 - **A `change` event's `kind`:**
-  - `health`, `stamina`, `mana` and `level`.
+  - `health`, `stamina`, `mana`, `level` and `experience` (all that it has ever earned): `before` and `now`.
+  - `raised`: `name` is the skill, the attribute or the vital that was raised, and `before` and `now` are its ranks. `trained`: `name` is a skill, and they are `untrained`, `trained` or `specialized`.
+  - `spell`: the character has learned a spell, or with `learned` false forgotten it. `spell` is its number, and `name` its name with the dat files.
   - `item`: `item` and `item_id` are what it is about. `before` is 0 when it is new, and `now` is 0 when it is gone. Putting something on, or in another pack, is no change.
   - `enchantment`: a spell has begun on the character or been cast again, or has ended, with `ended` false or true. It has what `character.enchantments()` has: `name`, `spell`, `beneficial` and `time_left`. The server says so 10 to 16 s after the time has run out.
 - **A `trade` event's `kind`:**
@@ -146,6 +163,9 @@ end)
   - `added`, `left`, `dismissed`: `player` has come, has left, or was put out by the leader. When it is the character itself, it is in no fellowship any more.
   - `leader`: `player` leads it now.
   - `disbanded`: `player`, its leader, has ended it.
+
+- **`move` and `update` come often.** In a busy place that is many a second, so do little in their handlers. For one thing's place now and then, ask with `world.position`.
+- **`hit`, `miss` and `avoid` go by names,** since the server says only what a creature is called. `target_id` is a guess: what is selected, when it has that name.
 
 **Chat**
 
@@ -176,6 +196,10 @@ end)
 | `character.option(name, value)` | Turns the option on or off, as the retail client's options panel does: `character.option("AutoAcceptFellowRequest", true)`. The server keeps it for the character |
 | `character.options()` | Every option, as a table of names to `true` or `false` |
 | `character.posture()` | `"stand"`, `"crouch"`, `"sit"` or `"lie"`; `nil` without the dat files. See Resting |
+| `character.property(name)` | One of the character's properties by ACE's name, such as `character.property("NumDeaths")`. `nil` when it doesn't have it |
+| `character.properties()` | All that the server has told, as a table by those names |
+| `character.burden()` | Two numbers: how much it carries, and how much it can before it slows down |
+| `character.vitae()` | The penalty for dying, from 0 for none: 0.05 is 5% |
 | `character.in_portal_space()` | `true` from the server's teleport until the character has arrived |
 
 - **Lua passes a second value on only at the end of a list.** `print("Strength", character.attribute("Strength"))` shows both numbers, and `print(character.attribute("Strength"), "Strength")` only the base.
@@ -219,11 +243,16 @@ end
 | `world.find(name, options)` | The nearest thing with that name |
 | `world.nearest(kind)` | The nearest thing of a kind |
 | `world.get(id)` | The object with that ID, wherever it is |
+| `world.position(object)` | Where it is, as `character.position()` has it. `nil` for what isn't in the world by itself, such as an item in a pack |
+| `world.select(object)` | Selects it, as a player does by clicking on it. `world.select(nil)` selects nothing |
+| `world.selected()` | What is selected, by the script or by an attack, or `nil`. What the terminal client's player looks at isn't selected |
+| `server.name()`, `server.players()`, `server.max_players()` | What the server says of itself when an account logs in. The numbers aren't updated after that |
 | `appraise(object)` | What the server tells about it: `success`, `properties` (by ACE's names, such as `properties.Level`), `spells` (an item's own) and `enchantments` (those cast on it), a creature's `health` and `max_health`, and an item's [numbers](#functions), such as `max_damage`. `nil` and a reason if the server doesn't answer in 10 s |
 
 - `options` is a table, and every part is optional: `{ partial = true, kind = "npc", within = 50 }`.
 - **Names are matched as Mag-Tools matches them:** the whole name, whatever its case. With `partial = true`, a name that has the text in it will do when no whole name matches.
 - **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
+- **Selecting something asks the server about it,** as in the retail client: a creature's or a player's health, or the mana of an item the character has.
 - Things more than 1 km off are left out: after a teleport the client still knows what it left behind for a while. `world.get` finds those too.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
 - **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, `material` (such as `Iron`) and `workmanship` when it has them, `spell` (the number of the spell in it, such as a wand's) when it has one, `house_owner` (a character's `id`) when it belongs to somebody's house, `hook` (`"wall"`, `"floor"`, `"ceiling"`, `"yard"` or `"roof"`) for a house's hook and for what can be put on one, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
@@ -417,7 +446,8 @@ print(corpse.recover())         -- waits for the lifestone, walks back, and dres
 | Function | Does |
 |---|---|
 | `loot.rules(list)` | Sets the rules, in place of any before |
-| `loot.check(item)` | Returns what the rules say to do with an item, and the number of the rule. `"leave"` when none fits, and `nil` and a reason when the server doesn't answer |
+| `loot.load(file)` | Goes by a Virindi Tank loot profile instead: a `.utl` file in the [files folder](#functions). Returns `true`, or `false` and why |
+| `loot.check(item)` | Returns what the rules say to do with an item, and the number of the rule. `"leave"` when none fits, and `nil` and a reason when the server doesn't answer. With a loot profile the rule's name comes third |
 
 ```lua
 loot.rules({
@@ -463,6 +493,28 @@ What a rule can ask for has the name it has in an object's table, or in what `ap
 - **From `max_damage` on, the item has to be examined,** which is a request to the server for each item, about 0.15 s on FrostfACE. `loot.check` does so only when the rules before haven't decided and the rest of the rule fits. So give such a rule a `type` too.
 - The numbers are the ones that the retail client's examination window shows. Armor also has `protection` there, a table of its level against each kind of damage: `appraise(item).protection.Fire`.
 - When the character's skill isn't enough to tell all about an item, no rule fits it that needs it examined.
+
+**A Virindi Tank loot profile**
+
+```lua
+local ok, why = loot.load("loot/MyLoot.utl")
+if not ok then error(why) end
+
+for _, item in ipairs(container.items()) do
+    local action, rule, name = loot.check(item)
+    print(item.name, action, name)
+end
+```
+
+- **`loot.check` answers** `keep`, `salvage`, `sell`, `read`, `user1` to `user5`, or `leave`. A rule to keep up to a number says `keep` while the character has fewer of that name, and `leave` after that.
+- It reads the files that VTClassic, Virindi Tank's own loot plugin, writes, of its version 1 and the older kind. The first rule that fits decides, as there.
+- **What needs the dat files:** spells' names, the character's skills, and colors. Without them no such rule fits, and the log says how many there are.
+- **What does nothing here** is told in the log, with the rule's name, when the file is loaded:
+  - the color of a kind of armor ("Similar Color Armor Type"). VTClassic looks it up in a list that isn't in the profile;
+  - a few of Decal's own numbers for an item, which this client doesn't keep. They count as 0;
+  - a requirement of a kind that is newer than what this client knows. Its rule never fits;
+  - how to combine salvage, which is after the rules in the file, is passed over without a word.
+- **Not checked against Virindi Tank itself.** The way each requirement works is from VTClassic's code. The color ones are the least sure.
 
 **Vendors**
 
@@ -909,12 +961,65 @@ on("kill", function()
 end)
 ```
 
-- **Each character has its own values,** and all scripts that it runs see the same ones.
+- **Each character has its own values,** and all scripts that it runs see the same ones. A script that started at the character list has the account's instead, whichever character is in the world.
 - **A value** is text, a number, `true`, `false`, or a table: a list such as `{ "Drudge", "Mite" }`, or values by name such as `{ north = 42.1, east = 33.6 }`, with more tables in it if you like. A function can't be saved, nor a table with IDs for its keys: use `tostring(id)` as the name.
 - **A table is saved as it is at that moment.** After changing one, save it again.
 - **They are in a file,** `saved/<server>/<character> <ID>.json` in the client's own folder, written each time a value changes. You can read it, and change it while the character's script isn't running.
 - `saved.kills = 5` saves nothing, so it stops the script and says what to write. So does the same with `team`.
 - `saved.set` returns `true`, or `false` and why when the file can't be written, which the log says too. A file that can't be read stops the script, so that nothing is written over it.
+
+**Files**
+
+| Function | Does |
+|---|---|
+| `file.read(name)` | The whole file as a text, or `nil` and why |
+| `file.lines(name)` | The same as a list of lines |
+| `file.write(name, text)` | Writes the file anew. Returns `true`, or `false` and why |
+| `file.append(name, text)` | Adds to its end. The file is made when there is none |
+| `file.delete(name)` | Deletes it. Returns `true`, or `false` and why |
+| `file.exists(name)` | `true` or `false` |
+| `file.list(folder)` | The names of the files in a folder, or without one of those that are in none |
+
+```lua
+file.append("kills.csv", os.date("%Y-%m-%d %H:%M:%S") .. "," .. character.name() .. "\n")
+
+for _, name in ipairs(file.lines("lists/mules.txt") or {}) do print(name) end
+```
+
+- **All files are in `files/`,** in the client's own folder. `lists/mules.txt` is in a folder there, which `file.write` makes if it has to. To use files that are somewhere else, such as Virindi Tank's profiles, make `files/` or a folder in it a link to that place.
+- **A script can't name a file anywhere else.** A name that leads out of the folder stops the script. So a script you got from somebody else can't read your accounts file.
+- `\n` ends a line. Files are UTF-8.
+- All scripts of the program have the same files, and only one of them uses them at a time. For values that belong to one character, `saved` is less work.
+
+**Going through characters**
+
+| Function | Does |
+|---|---|
+| `account.characters()` | The account's characters, in the order the retail client lists them: `id`, `name`, `place` (from 0), and `deleted_in`, in seconds, for one that is waiting to be deleted |
+| `account.log_in(character, options)` | Logs a character in, by name or by its table, and returns when it is in the world. One that is in it is logged out first. Returns `true`, or `false` and why |
+| `account.log_out()` | Takes the character back to the list. The script goes on |
+| `account.character()` | The character that is in the world, or `nil` |
+| `account.name()` | The account's name |
+
+```lua
+-- Has every character of the account say hello.
+for _, who in ipairs(account.characters()) do
+    if account.log_in(who) then
+        chat.say("Hello from " .. who.name)
+        sleep(2)
+        account.log_out()
+    end
+end
+```
+
+- **For this a script has to start at the character list:** see [Running one](#running-one). In a script that started for a character, `account.log_in` and `account.log_out` return `false` and say so.
+- **`account.log_in` tries again** every 5 s while the server is busy or still has the character from before. `{ timeout = 120 }` is how long, and 120 s if not given.
+- **While no character is in the world,** the functions about the character and the world return `nil` and `"no character is in the world"`. The script goes on.
+- **When the character leaves,** a function that was waiting for something in the world returns that too. Handlers, timers and what `team` has stay.
+- **When the script ends** with no character in the world, or with `logout()`, the CLI's session is over. If one is still in the world, it stays there. In the TUI you are back at the list, or go on with the character.
+- **After a lost connection** the script starts from the top. Keep how far it got with `saved.set`.
+- In the TUI you can pick a character by hand while such a script runs. It hears of that with `login`.
+- The characters can't be created or deleted by a script.
 
 **Teamwork**
 
@@ -948,7 +1053,7 @@ end
 - **It is all in memory:** the values last as long as the program, whichever script set them. The server hears nothing of any of it.
 - **A team is the scripts of one program.** Those of a second CLI, or of the TUI, aren't in it. In the TUI the character is alone in its team.
 
-**Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it, and keeps values with `saved`.
+**Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. Of `os` there are `time`, `date`, `clock` and `difftime`. There is no `io` or `debug`, and no `dofile` or `loadfile`: files are read with [`file`](#functions), and other scripts with `require`.
 
 ## Scripts in the repo
 
@@ -966,7 +1071,7 @@ end
 
 **`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. The character stays where it stands, unless `CHASE` is true, and goes into peace mode between fights. It fights the monsters that come near, with a melee weapon, from where it stands with a missile weapon, or as a mage with spells, takes what its rules for loot say from what it kills, uses a healing kit or a spell when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death, and gets its things from its corpse. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
 
-**`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, `stay-in-world.lua` keeps a character in the world for a load test, and `team.lua` shows several characters working together: each counts its runs, takes a spot that no other has, and talks to the others.
+**`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, `stay-in-world.lua` keeps a character in the world for a load test, and `team.lua` shows several characters working together: each counts its runs, takes a spot that no other has, and talks to the others. `list-characters.lua` goes through an account's characters and writes what each carries to a file.
 
 ## Mag-Tools commands
 
@@ -975,7 +1080,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | Mag-Tools | Script | State |
 |---|---|---|
 | `/mt logoff`, `/mt quit` | `logout()` | Done |
-| `/mt select[p] item` | `inventory.find`, `world.find`: a script holds what it found, and there is no selection | Done |
+| `/mt select[p] item` | `world.select(world.find(name))` | Done |
 | `/mt drop[p] item` | `inventory.drop(inventory.find(name))` | Done |
 | `/mt loot[p] item` | `inventory.pick_up(object)` for an item on the ground, `container.open` and `container.take` for one in a corpse or a chest | Done |
 | `/mt equip[p] item`, `/mt dequip[p] item` | `inventory.equip(name)`, `inventory.dequip(name)`, with `*` in the name for a partial match | Done |
@@ -1000,6 +1105,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
 - **`LootRule`** is one rule for loot. **`AppraisedItem`**, in Core, has an item's numbers from its appraisal, worked out and rounded as the retail client's examination window does (`ItemExamineUI`).
 - **`ScriptTeam`** is what the scripts of one program share. The CLI makes one and gives it to every session, and each server's scripts have their own part of it. **`SavedValues`** is one character's file. It is written beside the old one and then put in its place, so a program that is killed leaves one or the other whole. Both hold values as JSON (`ScriptData`), because a Lua value belongs to its own script.
+- **A script that starts at the character list** is the same `Script`. It follows `GameClient.StateChanged`, and its functions about the world are wrapped once, when they are made (`ScriptLibrary.World`): the wrapper answers when no character is there, and when one leaves in the middle of a wait.
+- **`ScriptFiles`** has the files, and checks their names. **`LootProfiles/`**, in Core, reads and applies loot profiles: `LootProfile` is the file, `LootRequirement` one thing that a rule asks, and `ProfiledItem` the item by Decal's numbers. An answer of "it depends on the examination" is a third one beside yes and no, so an item is examined only when that decides. The sessions of a program share one copy of a file (`LootProfileCache`).
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
 - **`Trade`**, in Core, is the character's trade. The retail client keeps it twice, and so does this: what its window shows (`gmSecureTradeUI`), which a script sees, and what accepting sends back (`ClientTradeSystem`, `Trade`). When the two have a different number of items, a notice goes out in place of the trade, as from the retail client. `ItemUse` opens a trade, because using a player is what does it there.
 - **`Fellowship`**, in Core, is the fellowship the character is in (`ClientFellowshipSystem`), with what the buttons of the retail client's fellowship window do (`gmFellowshipUI`).
@@ -1019,7 +1126,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Advancement`**, in Core, raises and trains as the retail client's panels do (`gmAttributeUI`, `gmSkillUI`), and `SkillRules` works out how good the character is at a skill (`CACQualities::InqSkill`). The 2013 client is older than enlightenment, which adds to each trained skill. The server counts it in the captures of 2017, so ours does too, also for running and jumping.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both. The spell in a wand is cast by using the wand on its target (`gmSpellcastingUI::Cast`), without the rest of what a double-click on it does. `UseRules` has what may be used on what.
 - **`Crafting`**, in Core, uses one thing on another and answers the server's question by the chance in it. `CraftAttempt` reads what the server says of one craft. Retail says what came of a recipe right before its answer to the use, and of a tinker right after it. ACE answers when it asks, and has only the line when the craft is done. For both it is over when there is an answer and a line.
-- **`ObjectTable.Changed`** and **`CharacterState.Changed`**, in Core, say what has come, gone or changed, right after the message that did it. The table compares an object before and after, so it doesn't matter which of the server's messages it was. The server describes a thing when it comes into view, and again when it is back, so a second description is an `appear` too. `HitTaken` reads the hits: a blow has a message of its own, and a spell only a line of text.
+- **`ObjectTable.Changed`** and **`CharacterState.Changed`**, in Core, say what has come, gone or changed, right after the message that did it. The table compares an object before and after, so it doesn't matter which of the server's messages it was. The server describes a thing when it comes into view, and again when it is back, so a second description is an `appear` too. `HitTaken`, `HitDealt` and `AttackAvoided` read the attacks: a blow has a message of its own, and a spell only a line of text.
+- **`Combat.Select`**, in Core, is the selection, and asks the server what the retail client asks (`gmToolbarUI::HandleSelectionChanged`). In 56 retail captures the client asked for no NPC's health, and for the mana only of what the character had.
 - **`SpellEffects`**, in Core, keeps what the character's spells did. The server tells only in the chat, in a line such as "You cast Imperil Other II on Drudge Skulker, refreshing Imperil Other II", which comes before it answers the cast.
 - **The levels of a spell** have no number in the dat file that they share. `SpellCatalog` takes the spells with the same category, school, target and icon for one kind. The category alone has both Flame Bolt and Flame Arc.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
@@ -1154,7 +1262,14 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Raising and training, against the scripted server:** `AdvancementTests` has a script raise an attribute, a vital and a skill, train skills, and list its skills and spells with enchantments on. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.
 - **Raising and training against retail captures:** in 812 captures, 2,426 raises, 1,061 of them by ten, and 35 trainings are ones the client would send, byte for byte. 20 more were raises of a vital by ten with the experience for only one, which the retail client's button lets through by mistake; the server refused each, and ours doesn't ask. After a raise the server says what the attribute or skill is now: all 2,282 times, it is what the client works out. `RetailAdvancementTests` does the same for one capture, or for a folder.
 - **Events against an ACE server, 2026-12-25,** two new characters in Holtburg and the training academy: a visitor that came and logged out, monsters made and killed, 28 blows with the health left after each, items made, dropped, picked up, merged and lost at a death, a level, vitae that began and ended, and a monster's spell. A spell that hurts wasn't seen: that rests on the captures.
+- **Hits, misses, files and loot profiles against an ACE server, 2026-12-25,** a new character in Holtburg and the training academy:
+  - **Events:** its own hits and misses, blows taken and avoided, a kill, a death, monsters that moved, a corpse and a shop opened and closed, what was selected, changed properties, and a portal.
+  - **A loot profile** of five rules, by damage, cantrips, armor, number of spells and value: for all 41 things carried, 25 of them random loot, it decided what the script worked out itself from `appraise`. Two rules by color loaded and gave believable answers, no more than that.
+  - **A shop didn't open** from where the character stood, 5 m off and further, in three tries. After `go_to` it did. The commit before this work does the same. Something in the way of the server's straight line would explain it, which wasn't looked into.
+- **Going through characters, against an ACE server, 2026-12-25,** two accounts: `list-characters.lua` wrote down all 4 characters of one in 53 s. On the other a script went from one straight to the next, logged out, and entered again with the same one. Entering took about 4 s and leaving 6 s, which is the server's time.
+- **Files, loot profiles and the character list, against the scripted server:** `FileScriptTests`, `LootProfileTests` and `AccountScriptTests`.
 - **Events against the scripted server:** `EventTests` has a script hear each kind.
+- **Hits, misses, moves and properties against retail captures:** in 40 captures with 2.1 million messages, `RetailEventTests` counted 10,308 hits of the character's own, 30,129 attacks that somebody avoided, 43,797 changed properties and 516,026 moves, and what the listeners were told always agreed with the object table and the character.
 - **Events against retail captures:** `RetailEventTests` adds up what the listeners are told, and has it agree with the object table: in 100 captures with 3.3 million messages, 154,000 things that appeared, 103,000 that left and 21,800 changes to what was carried, it always did. Of 6,485 hits, 5,580 came right after a loss of just that much health; the rest are mostly several at once. Listening takes no time that could be measured.
 - **Crafting and tinkering, against an ACE server, 2026-12-25,** two new characters:
   - **Arrows:** 16 bundles, most at 99 percent, and none failed. Declined at 99, 98 and 95 percent without `chance`, and with the option off.
@@ -1205,7 +1320,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - Locking a fellowship, which the retail client's window has no button for.
 - What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
-- An event for a blow struck. A script has the count, from `combat.attack`.
+- A loot profile's rules for combining salvage, and the color of a kind of armor.
 - A team of scripts that run in more than one program.
 - Limits on a script's memory or time. A script that loops without waiting holds one thread until it is stopped.
 - A published Native AOT build with a script in it. Lua-CSharp says it needs no code generation at run time; that is untried here.

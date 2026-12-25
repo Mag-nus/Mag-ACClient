@@ -41,6 +41,7 @@ namespace Mag_ACClient.Core.Networking
         private readonly ArrivedMessageHandler handler;
         private readonly Outbox outbox;
         private readonly TaskCompletionSource<GameMessageCharacterList> characterList = new TaskCompletionSource<GameMessageCharacterList>(Async);
+        private readonly TaskCompletionSource<bool> serverNamed = new TaskCompletionSource<bool>(Async);
 
         // What the request in hand is waiting for from the server, each made anew for each request.
         private volatile TaskCompletionSource<bool> serverReady = new TaskCompletionSource<bool>(Async);
@@ -417,6 +418,21 @@ namespace Mag_ACClient.Core.Networking
         }
 
         /// <summary>
+        /// Waits until the server has said its name, which it does right after it has first listed the characters, or until the time is up.
+        /// </summary>
+        internal async Task WaitForServerNameAsync(TimeSpan most, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await serverNamed.Task.WaitAsync(most, timeProvider, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // It stays unnamed.
+            }
+        }
+
+        /// <summary>
         /// Sends a game action, numbered as the next one in this world session.
         /// retail: Proto_UI::SendToWeenie
         /// </summary>
@@ -603,7 +619,10 @@ namespace Mag_ACClient.Core.Networking
 
                 case GameMessageOpcode.ServerName:
                     if (message.TryRead(out GameMessageServerName info))
+                    {
                         Server = info;
+                        serverNamed.TrySetResult(true);
+                    }
                     break;
 
                 case GameMessageOpcode.DDD_Interrogation:

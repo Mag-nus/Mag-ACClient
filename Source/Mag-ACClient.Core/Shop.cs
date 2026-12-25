@@ -317,6 +317,17 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Raised with the vendor whose shop has opened, whether a script or the player opened it. A purchase shows the shop again, and isn't this.
+        /// It is raised on the thread that takes the server's messages, with no lock of this class held.
+        /// </summary>
+        internal event Action<uint> Opened;
+
+        /// <summary>
+        /// Raised with the vendor whose shop was open and isn't any more.
+        /// </summary>
+        internal event Action<uint> Closed;
+
+        /// <summary>
         /// Closes the shop. The server isn't told.
         /// retail: gmVendorUI::CloseVendor
         /// </summary>
@@ -337,7 +348,10 @@ namespace Mag_ACClient.Core
 
             // What the character sold is still the vendor's here. retail: gmVendorUI::ResetShopState
             if (left != 0)
+            {
                 objects.CloseContents(left);
+                Closed?.Invoke(left);
+            }
 
             return left != 0;
         }
@@ -396,9 +410,11 @@ namespace Mag_ACClient.Core
             }
 
             Array.Resize(ref shown, count);
+            uint before;
 
             lock (gate)
             {
+                before = vendorId;
                 vendorId = shop.VendorId;
                 profile = shop.Profile;
                 items = shown;
@@ -410,6 +426,14 @@ namespace Mag_ACClient.Core
                 if (openingId == vendorId)
                     opened?.TrySetResult(true);
             }
+
+            if (before == shop.VendorId)
+                return;
+
+            if (before != 0)
+                Closed?.Invoke(before);
+
+            Opened?.Invoke(shop.VendorId);
         }
 
         private void OnOutOfReach(uint vendor)

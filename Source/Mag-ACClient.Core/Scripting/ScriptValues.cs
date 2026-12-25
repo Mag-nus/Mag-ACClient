@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text.Json;
 
 using Lua;
@@ -39,6 +40,31 @@ namespace Mag_ACClient.Core.Scripting
             table["stack"] = known.StackSize;
             table["value"] = known.Value;
             table["burden"] = known.Weenie.Burden ?? 0;
+            table["icon"] = known.Weenie.IconId;
+
+            if (known.Weenie.MaxStackSize is ushort most)
+                table["max_stack"] = most;
+
+            // Of a healing kit, a lockpick, a key or a gem that wears out: how often it can still be used.
+            if (known.Weenie.MaxStructure is > 0 and ushort uses)
+            {
+                table["uses"] = known.Weenie.Structure ?? 0;
+                table["max_uses"] = uses;
+            }
+
+            if (known.IsContainer)
+            {
+                table["item_slots"] = known.Weenie.ItemsCapacity ?? 0;
+                table["pack_slots"] = known.Weenie.ContainersCapacity ?? 0;
+            }
+
+            if ((known.Weenie.ObjectFlags & ObjectDescriptionFlag.Door) != 0)
+                table["open"] = known.IsOpen;
+            else if (known.IsContainer && known.IsInWorld && known.Weenie.Type != ItemType.Creature)
+                table["locked"] = known.IsLocked;
+
+            if ((known.Weenie.MonarchId ?? 0) != 0)
+                table["monarch"] = known.Weenie.MonarchId.Value;
 
             if (known.Weenie.Material is MaterialType material && material != MaterialType.Unknown)
                 table["material"] = material.ToString();
@@ -73,6 +99,59 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             return table;
+        }
+
+        /// <summary>
+        /// An object by its ID, with nothing but that if the client doesn't know it any more.
+        /// </summary>
+        public static LuaTable FromObject(uint id, ObjectTable objects)
+        {
+            if (objects.TryGet(id, out var known))
+                return FromObject(known, known.IsInWorld ? objects.GetDistance(known) : null);
+
+            var table = new LuaTable();
+            table["id"] = id;
+            return table;
+        }
+
+        /// <summary>
+        /// One of the account's characters.
+        /// </summary>
+        /// <param name="place">Its place in the list that the retail client shows, as the command line counts it.</param>
+        public static LuaTable FromCharacter(CharacterIdentity character, int? place = null)
+        {
+            var table = new LuaTable();
+            table["id"] = character.Id;
+            table["name"] = (character.Name ?? string.Empty).TrimStart('+');
+
+            if (place is int index)
+                table["place"] = index;
+
+            if (character.SecondsGreyedOut != 0)
+                table["deleted_in"] = character.SecondsGreyedOut;
+
+            return table;
+        }
+
+        /// <summary>
+        /// The value of a property: a number, text, or true or false.
+        /// </summary>
+        public static LuaValue FromProperty(object value)
+        {
+            switch (value)
+            {
+                case null:
+                    return LuaValue.Nil;
+
+                case bool isSet:
+                    return isSet;
+
+                case string text:
+                    return text;
+
+                default:
+                    return Convert.ToDouble(value, CultureInfo.InvariantCulture);
+            }
         }
 
         /// <summary>
@@ -200,6 +279,9 @@ namespace Mag_ACClient.Core.Scripting
             var table = new LuaTable();
             table["kind"] = chat.Kind.ToString().ToLowerInvariant();
             table["text"] = chat.Text ?? string.Empty;
+
+            if (chat.Type is ChatMessageType type)
+                table["type"] = type.ToString();
 
             if (chat.SenderName != null)
                 table["sender"] = chat.SenderName;
@@ -438,6 +520,52 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// A hit of the character's. The server gives only the name of what it hit, so the ID is there when that is what the character has selected.
+        /// </summary>
+        public static LuaTable FromHit(in HitDealt hit, GameClient client)
+        {
+            var table = new LuaTable();
+            SetTarget(table, hit.Target, client);
+            table["damage"] = hit.Damage;
+            table["critical"] = hit.IsCritical;
+
+            if (hit.Part is double part)
+                table["part"] = part;
+
+            if (hit.Type is DamageType type)
+                table["damage_type"] = type.ToString();
+
+            if (hit.Spell != null)
+                table["spell"] = hit.Spell;
+
+            return table;
+        }
+
+        /// <summary>
+        /// An attack that did nothing, the character's own or one on it.
+        /// </summary>
+        public static LuaTable FromAvoided(in AttackAvoided avoided, GameClient client)
+        {
+            var table = new LuaTable();
+            table["kind"] = avoided.IsSpell ? "resisted" : "evaded";
+
+            if (avoided.IsOwn)
+                SetTarget(table, avoided.Other, client);
+            else
+                table["attacker"] = avoided.Other ?? string.Empty;
+
+            return table;
+        }
+
+        private static void SetTarget(LuaTable table, string name, GameClient client)
+        {
+            table["target"] = name ?? string.Empty;
+
+            if (client.Objects.TryGet(client.Combat.SelectedId, out var selected) && string.Equals(selected.Name, name, StringComparison.OrdinalIgnoreCase))
+                table["target_id"] = selected.Id;
+        }
+
+        /// <summary>
         /// A hit the character has taken, with the health it has left.
         /// </summary>
         public static LuaTable FromHit(in HitTaken hit, CharacterState character)
@@ -494,9 +622,44 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             var table = new LuaTable();
-            table["kind"] = change.Kind.ToString().ToLowerInvariant();
-            table["before"] = change.Before;
-            table["now"] = change.Now;
+
+            switch (change.Kind)
+            {
+                case CharacterChangeKind.SpellLearned:
+                case CharacterChangeKind.SpellForgotten:
+                    table["kind"] = "spell";
+                    table["spell"] = change.SpellId;
+                    table["learned"] = change.Kind == CharacterChangeKind.SpellLearned;
+
+                    if (client.Spellcasting.Spells != null && client.Spellcasting.Spells.TryGet(change.SpellId, out var spell))
+                        table["name"] = spell.Name;
+
+                    break;
+
+                case CharacterChangeKind.Property:
+                    table["name"] = change.Name;
+                    table["before"] = FromProperty(change.OldValue);
+                    table["now"] = FromProperty(change.NewValue);
+                    break;
+
+                case CharacterChangeKind.Trained:
+                    table["kind"] = "trained";
+                    table["name"] = change.Name;
+                    table["before"] = ((SkillAdvancementClass)change.Before).ToString().ToLowerInvariant();
+                    table["now"] = ((SkillAdvancementClass)change.Now).ToString().ToLowerInvariant();
+                    break;
+
+                default:
+                    table["kind"] = change.Kind.ToString().ToLowerInvariant();
+                    table["before"] = change.Before;
+                    table["now"] = change.Now;
+
+                    if (change.Name != null)
+                        table["name"] = change.Name;
+
+                    break;
+            }
+
             return table;
         }
 
@@ -710,10 +873,15 @@ namespace Mag_ACClient.Core.Scripting
             var most = client.MaximumVitals;
 
             var table = new LuaTable();
-            table["name"] = member.CharacterName;
-            table["id"] = client.Session.CharacterId;
             table["script"] = member.Name;
             table["me"] = isMe;
+
+            // A script that began at the character list may have no character now.
+            if (!member.HasCharacter)
+                return table;
+
+            table["name"] = member.CharacterName;
+            table["id"] = client.Session.CharacterId;
             SetNumber(table, "level", client.Character.GetInt(PropertyInt.Level));
             SetNumber(table, "health", client.Character.Health?.Current);
             SetNumber(table, "max_health", most.Health);

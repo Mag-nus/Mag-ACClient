@@ -100,6 +100,22 @@ namespace Mag_ACClient.Core
         public bool IsContainer => (Weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || (Weenie.ItemsCapacity ?? 0) != 0 ||
             (Weenie.ContainersCapacity ?? 0) != 0;
 
+        /// <summary>
+        /// Whether it is in the world by itself, and not carried, wielded or part of something else.
+        /// </summary>
+        public bool IsInWorld => ContainerId == 0 && WielderId == 0 && ParentId == 0;
+
+        /// <summary>
+        /// Whether a door stands open: a player can walk through it then.
+        /// </summary>
+        public bool IsOpen => (Weenie.ObjectFlags & ObjectDescriptionFlag.Door) != 0 && (State & PhysicsState.Ethereal) != 0;
+
+        /// <summary>
+        /// Whether a chest or another container in the world is locked, as far as the client is told. It isn't told of a door.
+        /// </summary>
+        public bool IsLocked => IsContainer && (Weenie.ObjectFlags & (ObjectDescriptionFlag.Openable | ObjectDescriptionFlag.Player)) == 0 && Weenie.Type != ItemType.Creature
+            && ContainerId == 0 && WielderId == 0;
+
         // The last sequence applied to each of the values that have one, or null before the first.
         internal byte? ContainerSequence { get; private set; }
 
@@ -118,6 +134,16 @@ namespace Mag_ACClient.Core
         internal ushort ServerControlSequence { get; private set; }
 
         internal ushort AppearanceSequence { get; private set; }
+
+        /// <summary>
+        /// Whether the object is still what it was before, but for where it is, how it moves and how it looks.
+        /// </summary>
+        internal bool IsAsBefore(KnownObject before)
+        {
+            return StackSize == before.StackSize && Value == before.Value && ContainerId == before.ContainerId && WielderId == before.WielderId
+                && WieldLocation == before.WieldLocation && IsOpen == before.IsOpen && IsLocked == before.IsLocked
+                && Weenie.Name == before.Weenie.Name && Weenie.Structure == before.Weenie.Structure && Weenie.HouseOwnerId == before.Weenie.HouseOwnerId;
+        }
 
         internal static KnownObject From(in GameMessageObjectCreate created)
         {

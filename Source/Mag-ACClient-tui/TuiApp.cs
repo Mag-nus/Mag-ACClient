@@ -41,6 +41,7 @@ namespace Mag_ACClient.Tui
         private const int TicksPerRefresh = 3;
         private const int TrafficHistory = 32;
         private const int PageRows = 10;
+        private const string ScriptCommand = "/script";
 
         private readonly TuiOptions options;
         private readonly TuiSettings settings;
@@ -56,9 +57,14 @@ namespace Mag_ACClient.Tui
         private string characterName;
 
         // The script the character runs when it is in the world, and the one that is running or last ran there.
+        // One that was started at the character list belongs there, and no character starts it.
         private readonly ScriptTeam team = new ScriptTeam();
         private string scriptPath;
         private Script script;
+        private bool scriptIsForList;
+
+        // Whether a character is in the world, as far as the screens have followed.
+        private bool isInWorld;
 
         // The command line's character is entered as once, at the first login.
         private bool useNamedCharacter = true;
@@ -180,6 +186,7 @@ namespace Mag_ACClient.Tui
         {
             leaving = false;
             established = false;
+            isInWorld = false;
             dirty = true;
 
             model.Screen = AppScreen.Waiting;
@@ -187,6 +194,12 @@ namespace Mag_ACClient.Tui
             model.Banner = $"Logging in to {options.Host} as {options.Account}...";
 
             var current = client = new GameClient(options.CreateClientOptions(), timeProvider, logger);
+
+            current.StateChanged += state =>
+            {
+                var character = current.CurrentCharacter;
+                Post(() => Deliver(current, () => OnStateChanged(state, character)));
+            };
 
             _ = ReadMessagesAsync(current);
             _ = WatchConnectionAsync(current);
@@ -201,6 +214,12 @@ namespace Mag_ACClient.Tui
             model.ServerName = client.Session.Server?.Name;
             model.SessionSymbol = 'S';
             model.Screen = AppScreen.Selection;
+
+            if (scriptIsForList)
+            {
+                StartScript();
+                return;
+            }
 
             if (!useNamedCharacter || (options.Character == null && options.CharacterIndex == null))
                 return;
@@ -232,19 +251,58 @@ namespace Mag_ACClient.Tui
             model.CharacterCursor = cursor;
         }
 
-        private void EnterWorld(CharacterIdentity character)
+        /// <summary>
+        /// Shows what the session does now, whether the player or a script asked for it.
+        /// </summary>
+        private void OnStateChanged(ClientSessionState state, CharacterIdentity? character)
+        {
+            if (leaving)
+                return;
+
+            switch (state)
+            {
+                case ClientSessionState.EnteringWorld:
+                    ShowEntering(character.GetValueOrDefault());
+                    break;
+
+                case ClientSessionState.InWorld when !isInWorld:
+                    OnEnteredWorld();
+                    break;
+
+                // It couldn't leave.
+                case ClientSessionState.InWorld:
+                    model.Screen = AppScreen.Game;
+                    break;
+
+                case ClientSessionState.LeavingWorld:
+                    model.Screen = AppScreen.Waiting;
+                    model.Banner = "Leaving the world...";
+                    break;
+
+                case ClientSessionState.CharacterSelect:
+                    OnBackAtList();
+                    break;
+            }
+        }
+
+        private void ShowEntering(CharacterIdentity character)
         {
             characterName = character.Name;
             model.Screen = AppScreen.Waiting;
             model.SessionSymbol = 'E';
             model.Banner = $"Entering the world as {character.Name}...";
+        }
+
+        private void EnterWorld(CharacterIdentity character)
+        {
+            ShowEntering(character);
 
             var current = client;
             Run(current, async () =>
             {
                 await current.EnterWorldAsync(character.Id).ConfigureAwait(false);
                 return true;
-            }, _ => OnEnteredWorld(), e =>
+            }, _ => { }, e =>
             {
                 // The session is still at character selection, unless the connection went too.
                 model.Screen = AppScreen.Selection;
@@ -255,32 +313,49 @@ namespace Mag_ACClient.Tui
 
         private void OnEnteredWorld()
         {
+            isInWorld = true;
+            model.IsTyping = false;
             model.Screen = AppScreen.Game;
             model.SessionSymbol = 'W';
             model.Focus = FocusedPane.Dashboard;
             ForgetExamined();
             RefreshWorld();
-            StartScript();
+
+            if (!scriptIsForList)
+                StartScript();
+        }
+
+        /// <summary>
+        /// The character has left the world, or never got into it.
+        /// </summary>
+        private void OnBackAtList()
+        {
+            // The server may have taken it out without being asked.
+            if (!scriptIsForList)
+                StopScript();
+
+            isInWorld = false;
+            ShowCharacters(client.Session.Characters.GetValueOrDefault().Characters);
+            model.Screen = AppScreen.Selection;
+            model.SessionSymbol = 'S';
+            model.World = WorldSnapshot.Empty;
+            ForgetExamined();
         }
 
         /// <summary>
         /// Takes the character out of the world, back to the list of characters, as the retail client does.
+        /// A script that was started at the list goes on there.
         /// </summary>
         private void LeaveWorld()
         {
-            StopScript();
+            if (!scriptIsForList)
+                StopScript();
+
             model.Screen = AppScreen.Waiting;
             model.Banner = "Leaving the world...";
 
             var current = client;
-            Run(current, () => current.LeaveWorldAsync(), list =>
-            {
-                ShowCharacters(list.Characters);
-                model.Screen = AppScreen.Selection;
-                model.SessionSymbol = 'S';
-                model.World = WorldSnapshot.Empty;
-                ForgetExamined();
-            }, e =>
+            Run(current, () => current.LeaveWorldAsync(), _ => { }, e =>
             {
                 model.Screen = AppScreen.Game;
                 model.Show(new Dialog { Title = " Couldn't leave the world ", Text = e.Message });
@@ -596,6 +671,21 @@ namespace Mag_ACClient.Tui
 
         private void SelectionKey(ConsoleKeyInfo key)
         {
+            if (model.IsTyping)
+            {
+                CommandKey(key);
+                return;
+            }
+
+            if (key.KeyChar == '/')
+            {
+                model.IsTyping = true;
+                model.ShowsLines = true;
+                model.Input.Clear();
+                model.Input.Insert('/');
+                return;
+            }
+
             var count = model.Characters.Count;
             if (count == 0)
                 return;
@@ -615,6 +705,35 @@ namespace Mag_ACClient.Tui
                     EnterWorld(model.Characters[Math.Clamp(model.CharacterCursor, 0, count - 1)]);
                     break;
             }
+        }
+
+        /// <summary>
+        /// Takes a key for the command that is being typed under the list of characters.
+        /// </summary>
+        private void CommandKey(ConsoleKeyInfo key)
+        {
+            if (key.Key != ConsoleKey.Enter && key.Key != ConsoleKey.Escape)
+            {
+                InputKey(key);
+                return;
+            }
+
+            model.IsTyping = false;
+
+            if (key.Key == ConsoleKey.Escape || model.Input.Text.Trim().Length == 0)
+            {
+                model.Input.Clear();
+                return;
+            }
+
+            var word = model.Input.Submit().Trim();
+
+            if (IsQuit(word))
+                Quit();
+            else if (IsScript(word))
+                ChangeScript(word.Substring(ScriptCommand.Length).Trim());
+            else
+                Say("With no character in the world there are only /script <file>, /script -stop and /quit.");
         }
 
         private void GameKey(ConsoleKeyInfo key)
@@ -789,7 +908,7 @@ namespace Mag_ACClient.Tui
             var word = line.Trim();
 
             // Neither word is one of the retail client's, so neither hides one.
-            if (word.Equals("/quit", StringComparison.OrdinalIgnoreCase) || word.Equals("@quit", StringComparison.OrdinalIgnoreCase))
+            if (IsQuit(word))
             {
                 Quit();
                 return;
@@ -801,9 +920,9 @@ namespace Mag_ACClient.Tui
                 return;
             }
 
-            if (word.Equals("/script", StringComparison.OrdinalIgnoreCase) || word.StartsWith("/script ", StringComparison.OrdinalIgnoreCase))
+            if (IsScript(word))
             {
-                ChangeScript(word.Substring("/script".Length).Trim());
+                ChangeScript(word.Substring(ScriptCommand.Length).Trim());
                 return;
             }
 
@@ -812,11 +931,22 @@ namespace Mag_ACClient.Tui
                 model.AddLine(new ChatLine(result.Message, Color.LightYellow, ChatLineKind.Chat));
         }
 
+        private static bool IsQuit(string word)
+        {
+            return word.Equals("/quit", StringComparison.OrdinalIgnoreCase) || word.Equals("@quit", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsScript(string word)
+        {
+            return word.Equals(ScriptCommand, StringComparison.OrdinalIgnoreCase) || word.StartsWith(ScriptCommand + " ", StringComparison.OrdinalIgnoreCase);
+        }
+
         // ---------------------------------------------------------------- the script
 
         /// <summary>
         /// Carries out /script.
         /// With a file, that script takes the place of the one that is running; with -stop, none does; with nothing, it says how the script is doing.
+        /// At the character list the script is started there, and may have one character after another enter the world.
         /// </summary>
         private void ChangeScript(string argument)
         {
@@ -831,6 +961,7 @@ namespace Mag_ACClient.Tui
                 Say(script != null && script.Status == ScriptStatus.Running ? $"Stopping {script.Name}." : "No script is running.");
                 StopScript();
                 scriptPath = null;
+                scriptIsForList = false;
                 return;
             }
 
@@ -846,15 +977,17 @@ namespace Mag_ACClient.Tui
             // The file is read again each time, so the same file starts afresh.
             StopScript();
             scriptPath = path;
+            scriptIsForList = !isInWorld;
             StartScript();
         }
 
         /// <summary>
-        /// Starts the character's script from its top, if it has one. What it prints and how it ends are in the log.
+        /// Starts the script from its top, if there is one, for the character in the world or at the character list.
+        /// What it prints and how it ends are in the log.
         /// </summary>
         private void StartScript()
         {
-            if (scriptPath == null || client == null || client.Session.State != ClientSessionState.InWorld)
+            if (scriptPath == null || client == null || client.Session.State != (scriptIsForList ? ClientSessionState.CharacterSelect : ClientSessionState.InWorld))
                 return;
 
             var current = client;

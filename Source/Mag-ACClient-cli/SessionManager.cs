@@ -237,7 +237,7 @@ namespace Mag_ACClient.Cli
 
         private static bool IsConnected(SessionRunner runner)
         {
-            return runner.Status == SessionStatus.LoggingIn || runner.Status == SessionStatus.InWorld;
+            return runner.Status == SessionStatus.LoggingIn || runner.Status == SessionStatus.AtCharacterList || runner.Status == SessionStatus.InWorld;
         }
 
         private void LogOut(ConsoleCommand command)
@@ -351,6 +351,9 @@ namespace Mag_ACClient.Cli
 
                 case SessionStatus.LoggingIn:
                     return "logging in";
+
+                case SessionStatus.AtCharacterList:
+                    return "at the character list";
 
                 case SessionStatus.InWorld:
                     return "in the world";

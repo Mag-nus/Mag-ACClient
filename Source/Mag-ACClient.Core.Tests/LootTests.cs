@@ -206,7 +206,7 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
-        [DataRow("loot.check(5)", "loot.check needs rules: set them with loot.rules first")]
+        [DataRow("loot.check(5)", "loot.check needs rules: set them with loot.rules or loot.load first")]
         [DataRow("loot.rules({ keep = true })", "a list of rules, each in { } of its own, expected")]
         [DataRow("loot.rules('all')", "a list of rules expected")]
         public async Task LootWithoutRules_IsAMistake(string source, string expected)

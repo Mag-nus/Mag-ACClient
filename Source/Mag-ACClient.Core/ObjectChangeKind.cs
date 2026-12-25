@@ -15,5 +15,13 @@ namespace Mag_ACClient.Core
 
         /// <summary>The character carries another number of it than before, in its hands and packs together: none before, or none now.</summary>
         CarriedChanged,
+
+        /// <summary>The object is somewhere else in the world around the character than it was, or faces another way.</summary>
+        Moved,
+
+        /// <summary>
+        /// Something else is known of the object now than before: its stack, its value, who holds it, or whether it is open or locked.
+        /// </summary>
+        Updated,
     }
 }

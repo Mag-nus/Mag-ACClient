@@ -92,12 +92,12 @@ namespace Mag_ACClient.Cli
                 };
             }
 
-            // A script starts once its character is in the world, so each session has to be told its character.
+            // Without a character it is the script that says who enters the world.
             foreach (var session in sessions)
             {
-                if (session.Character == null && session.CharacterIndex == null)
+                if (session.BeginsAtCharacterList && session.Script == null)
                 {
-                    error = $"The account '{session.Account}' has no character to enter the world as. Give one with --character or --character-index.";
+                    error = $"The account '{session.Account}' has no character to enter the world as. Give one with --character or --character-index, or a script to run at the character list with --script.";
                     return false;
                 }
             }

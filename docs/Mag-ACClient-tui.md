@@ -45,7 +45,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
 ## What it shows
 
-**The selection screen:** the account's characters, with the cursor on one. Enter goes into the world as it. A character named with `--character` or `--character-index` is entered as without asking, the first time. Creating and deleting characters wait until something needs them, as in the CLI.
+**The selection screen:** the account's characters, with the cursor on one. Enter goes into the world as it. A character named with `--character` or `--character-index` is entered as without asking, the first time. `/` opens a line for a command: `/script <file>` runs a script at the list, which can go through the characters, and `/script -stop` and `/quit` do what they do in the world. The newest lines of the log and the chat are then under the list. Creating and deleting characters wait until something needs them, as in the CLI.
 
 **The game screen**, eight windows:
 
@@ -104,7 +104,7 @@ The character runs one Lua script at a time, the same scripts the CLI runs. [Scr
 - `--script <file>` starts it when the character enters the world. `/script <file>` on the input line starts another in its place, `/script -stop` stops it, and `/script` alone says how it is doing.
 - What it prints is in the log view, under `<account>/script`, with how it started and ended.
 - A script with a handler for the server's questions gets them first, and no box is shown for one it answers. One its handler returns nothing for is put to the player.
-- A script that calls `logout()` gets what `/logout` does. Leaving the world, or losing the connection, stops the script.
+- A script that calls `logout()` gets what `/logout` does. Leaving the world, or losing the connection, stops the script. One that was started at the list goes on there, and after a lost connection starts again from its top.
 
 ## The windows file
 

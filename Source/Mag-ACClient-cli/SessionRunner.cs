@@ -18,21 +18,12 @@ namespace Mag_ACClient.Cli
     /// <summary>
     /// One session, from its first login until it ends.
     /// It logs in, enters the world as its character and stays there, running its script if it has one.
+    /// Without a character its script runs at the character list, and may have one character after another enter the world.
     /// When it loses its connection, or can't get in for a reason that may pass, it waits its turn and logs in again.
     /// It ends when it is asked to, or when the server refuses it outright.
     /// </summary>
     internal sealed class SessionRunner
     {
-        // The server's character errors after which trying again makes sense: the server is busy, or still has the character from before.
-        // The numbers are the retail client's, by ACE's names for them.
-        private const uint AccountInUse = 0x01;
-        private const uint ServerCrash1 = 0x04;
-        private const uint ServerCrash2 = 0x08;
-        private const uint CharacterInWorld = 0x0D;
-        private const uint CharacterInWorldServer = 0x10;
-        private const uint StartServerDown = 0x13;
-        private const uint ServerFull = 0x15;
-
         private readonly Func<SessionSettings, GameClientOptions> createOptions;
         private readonly LoginGate gate;
         private readonly ILogger logger;
@@ -46,8 +37,8 @@ namespace Mag_ACClient.Cli
         private readonly SemaphoreSlim scriptChange = new SemaphoreSlim(1, 1);
         private readonly Lock scriptGate = new Lock();
 
-        // The client that is in the world, and what ends its stay there when a script asks for the character to leave.
-        private GameClient inWorld;
+        // The client that a script can run in, and what ends the session when a script logs it out.
+        private GameClient active;
         private TaskCompletionSource scriptLeft;
         private bool tracksTheWorld;
         private Script script;
@@ -79,6 +70,7 @@ namespace Mag_ACClient.Cli
 
         /// <summary>
         /// The character's name, once the server's list has said which one it is.
+        /// For a session that began at the character list it is the one in the world now, or null.
         /// </summary>
         public string CharacterName => characterName;
 
@@ -97,8 +89,8 @@ namespace Mag_ACClient.Cli
         }
 
         /// <summary>
-        /// Changes the session's script: the one that is running is stopped, and this one starts from its top, now if the character is in the world
-        /// and otherwise when it next is.
+        /// Changes the session's script: the one that is running is stopped, and this one starts from its top, now if the session is where its script
+        /// starts and otherwise when it next is.
         /// The file is read again each time, so the same file starts afresh.
         /// </summary>
         /// <param name="path">The script's file, or null for none.</param>
@@ -183,17 +175,25 @@ namespace Mag_ACClient.Cli
                 // In: a later drop starts the waits over.
                 failuresInARow = 0;
 
-                if (!CharacterChoice.TryFind(characters.Characters, Settings.Character, Settings.CharacterIndex, out var character, out var problem))
+                if (Settings.BeginsAtCharacterList)
                 {
-                    logger.LogError("{Problem}", problem);
-                    status = (int)SessionStatus.Failed;
-                    return false;
+                    status = (int)SessionStatus.AtCharacterList;
+                    client.StateChanged += state => FollowCharacters(client, state);
                 }
+                else
+                {
+                    if (!CharacterChoice.TryFind(characters.Characters, Settings.Character, Settings.CharacterIndex, out var character, out var problem))
+                    {
+                        logger.LogError("{Problem}", problem);
+                        status = (int)SessionStatus.Failed;
+                        return false;
+                    }
 
-                characterName = character.Name;
-                await client.EnterWorldAsync(character.Id, stop.Token).ConfigureAwait(false);
+                    characterName = character.Name;
+                    await client.EnterWorldAsync(character.Id, stop.Token).ConfigureAwait(false);
 
-                status = (int)SessionStatus.InWorld;
+                    status = (int)SessionStatus.InWorld;
+                }
 
                 var left = await StartScriptAsync(client, options.ObjectTracking == ObjectTracking.All).ConfigureAwait(false);
 
@@ -202,7 +202,7 @@ namespace Mag_ACClient.Cli
                 if (await Task.WhenAny(closed, left).WaitAsync(stop.Token).ConfigureAwait(false) == closed)
                     return true;
 
-                logger.LogInformation("Its script logged the character out");
+                logger.LogInformation(Script?.HasLoggedOut == true ? "Its script logged the character out" : "Its script is over, and no character is in the world");
                 await StopScriptAsync().ConfigureAwait(false);
                 await LeaveWorldAsync(client).ConfigureAwait(false);
                 return false;
@@ -213,7 +213,7 @@ namespace Mag_ACClient.Cli
                 await LeaveWorldAsync(client).ConfigureAwait(false);
                 return false;
             }
-            catch (LoginRejectedException e) when (!MayPass(e))
+            catch (LoginRejectedException e) when (!e.MayPass)
             {
                 logger.LogError("The server refused: {Reason}", e.Message);
                 status = (int)SessionStatus.Failed;
@@ -228,6 +228,25 @@ namespace Mag_ACClient.Cli
             {
                 await StopScriptAsync().ConfigureAwait(false);
                 await client.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Notes which character is in the world, for a session whose script decides that.
+        /// </summary>
+        private void FollowCharacters(GameClient client, ClientSessionState state)
+        {
+            switch (state)
+            {
+                case ClientSessionState.InWorld:
+                    characterName = client.CurrentCharacter?.Name;
+                    status = (int)SessionStatus.InWorld;
+                    break;
+
+                case ClientSessionState.CharacterSelect:
+                    characterName = null;
+                    status = (int)SessionStatus.AtCharacterList;
+                    break;
             }
         }
 
@@ -258,8 +277,8 @@ namespace Mag_ACClient.Cli
         }
 
         /// <summary>
-        /// Notes that the character is in the world and starts the session's script, if it has one.
-        /// Returns what is done when a script asks for the character to leave the world.
+        /// Notes that the client is where the session's script runs, in the world or at the character list, and starts the script, if it has one.
+        /// Returns what is done when a script logs the session out.
         /// </summary>
         private async Task<Task> StartScriptAsync(GameClient client, bool tracksEverything)
         {
@@ -271,7 +290,7 @@ namespace Mag_ACClient.Cli
 
                 lock (scriptGate)
                 {
-                    inWorld = client;
+                    active = client;
                     tracksTheWorld = tracksEverything;
                     left = scriptLeft = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 }
@@ -288,7 +307,7 @@ namespace Mag_ACClient.Cli
         }
 
         /// <summary>
-        /// Stops the script, if one is running, because the character's stay in the world is over.
+        /// Stops the script, if one is running, because the session is over or its character has to leave.
         /// </summary>
         private async Task StopScriptAsync()
         {
@@ -300,7 +319,7 @@ namespace Mag_ACClient.Cli
 
                 lock (scriptGate)
                 {
-                    inWorld = null;
+                    active = null;
                     current = script;
                 }
 
@@ -330,7 +349,7 @@ namespace Mag_ACClient.Cli
                 lock (scriptGate)
                 {
                     current = script;
-                    client = inWorld;
+                    client = active;
                     left = scriptLeft;
                     tracksEverything = tracksTheWorld;
                 }
@@ -375,7 +394,8 @@ namespace Mag_ACClient.Cli
 
             _ = started.Completion.ContinueWith(_ =>
             {
-                if (started.HasLoggedOut)
+                // At the character list there is nothing left to do once the script is over. In the world its character stays.
+                if (started.HasLoggedOut || started.IsForAccount && started.Status != ScriptStatus.Stopped && client.Session.State == ClientSessionState.CharacterSelect)
                     left.TrySetResult();
             }, TaskScheduler.Default);
         }
@@ -395,24 +415,6 @@ namespace Mag_ACClient.Cli
             catch (Exception e) when (e is TimeoutException || e is ClientConnectionException || e is LoginRejectedException || e is InvalidOperationException)
             {
                 logger.LogWarning("The server didn't see the character out: {Reason}", e.Message);
-            }
-        }
-
-        private static bool MayPass(LoginRejectedException refusal)
-        {
-            switch (refusal.ErrorCode)
-            {
-                case AccountInUse:
-                case ServerCrash1:
-                case ServerCrash2:
-                case CharacterInWorld:
-                case CharacterInWorldServer:
-                case StartServerDown:
-                case ServerFull:
-                    return true;
-
-                default:
-                    return false;
             }
         }
     }

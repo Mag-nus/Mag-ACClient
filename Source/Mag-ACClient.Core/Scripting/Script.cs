@@ -20,7 +20,8 @@ using Mag_ACClient.Core.Networking;
 namespace Mag_ACClient.Core.Scripting
 {
     /// <summary>
-    /// One Lua script, run for one character that is in the world.
+    /// One Lua script, run for the character that is in the world.
+    /// One that is started at the character list is run for the account: it may have one character after another enter the world.
     /// The script's code runs in order, from the top.
     /// A call that has to wait, such as sleep, pauses the script and holds no thread while it does.
     /// What the script asked to be told of, with on, reaches it while it waits and after it has reached its end.
@@ -29,21 +30,35 @@ namespace Mag_ACClient.Core.Scripting
     public sealed class Script : IAsyncDisposable
     {
         public const string AppearEvent = "appear";
+        public const string AppraiseEvent = "appraise";
+        public const string AvoidEvent = "avoid";
         public const string ChangeEvent = "change";
         public const string ChatEvent = "chat";
+        public const string CloseEvent = "close";
         public const string ConfirmationEvent = "confirmation";
         public const string DeathEvent = "death";
         public const string FellowshipEvent = "fellowship";
+        public const string HitEvent = "hit";
         public const string HurtEvent = "hurt";
         public const string KillEvent = "kill";
         public const string LeaveEvent = "leave";
+        public const string LoginEvent = "login";
+        public const string LogoutEvent = "logout";
+        public const string MissEvent = "miss";
+        public const string MoveEvent = "move";
+        public const string OpenEvent = "open";
+        public const string PortalEvent = "portal";
+        public const string PropertyEvent = "property";
+        public const string SelectEvent = "select";
         public const string TeamEvent = "team";
         public const string TeleportEvent = "teleport";
         public const string TradeEvent = "trade";
+        public const string UpdateEvent = "update";
 
         internal static readonly string[] EventNames =
         {
-            AppearEvent, ChangeEvent, ChatEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, HurtEvent, KillEvent, LeaveEvent, TeamEvent, TeleportEvent, TradeEvent,
+            AppearEvent, AppraiseEvent, AvoidEvent, ChangeEvent, ChatEvent, CloseEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, HitEvent, HurtEvent, KillEvent,
+            LeaveEvent, LoginEvent, LogoutEvent, MissEvent, MoveEvent, OpenEvent, PortalEvent, PropertyEvent, SelectEvent, TeamEvent, TeleportEvent, TradeEvent, UpdateEvent,
         };
 
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
@@ -60,6 +75,9 @@ namespace Mag_ACClient.Core.Scripting
         /// </summary>
         public static readonly TimeSpan DefaultCommandDelay = TimeSpan.FromSeconds(0.1);
 
+        // How long a script that begins at the character list waits to hear what the server is called. It comes right after the list.
+        private static readonly TimeSpan serverNameTimeout = TimeSpan.FromSeconds(5);
+
         private const string LibraryPrefix = "Lua-CSharp: ";
 
         private readonly GameClient client;
@@ -67,6 +85,7 @@ namespace Mag_ACClient.Core.Scripting
         private readonly TimeProvider timeProvider;
         private readonly ScriptTeam team;
         private readonly string savedFolder;
+        private readonly string filesFolder;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
 
         // Held by whichever piece of the script's code is running, and let go while that code waits.
@@ -91,6 +110,13 @@ namespace Mag_ACClient.Core.Scripting
         private int dropped;
         private int timers;
 
+        // For a script that began at the character list: whether a character is in the world, the last that was, and what ends with its stay.
+        private bool isInWorld;
+        private CharacterIdentity current;
+        private CancellationTokenSource stay;
+
+        private string characterName = string.Empty;
+
         // Changed only by the script's own code, which runs one piece at a time.
         private TimeSpan commandDelay = DefaultCommandDelay;
         private TimeSpan? lastCommand;
@@ -100,13 +126,16 @@ namespace Mag_ACClient.Core.Scripting
         /// <param name="logger">Where what the script prints goes, and word of how it ended.</param>
         /// <param name="team">The other scripts that the program runs, for what they share, or null when there are none.</param>
         /// <param name="savedFolder">Where the values that scripts save are kept, or null for "saved" in the program's own folder.</param>
-        public Script(GameClient client, string path, ILogger logger = null, TimeProvider timeProvider = null, ScriptTeam team = null, string savedFolder = null)
+        /// <param name="filesFolder">Where the files are that scripts read and write, or null for "files" in the program's own folder.</param>
+        public Script(GameClient client, string path, ILogger logger = null, TimeProvider timeProvider = null, ScriptTeam team = null, string savedFolder = null,
+            string filesFolder = null)
         {
             this.client = client;
             this.logger = logger ?? NullLogger.Instance;
             this.timeProvider = timeProvider ?? TimeProvider.System;
             this.team = team ?? new ScriptTeam();
             this.savedFolder = savedFolder ?? System.IO.Path.Combine(AppContext.BaseDirectory, "saved");
+            this.filesFolder = filesFolder ?? System.IO.Path.Combine(AppContext.BaseDirectory, "files");
             startTimestamp = this.timeProvider.GetTimestamp();
             Path = path;
 
@@ -125,9 +154,25 @@ namespace Mag_ACClient.Core.Scripting
         public string Name => System.IO.Path.GetFileName(Path);
 
         /// <summary>
-        /// The name of the character the script is for, as its account's list has it.
+        /// Whether the script began at the character list: it is for the account, and its characters may change.
         /// </summary>
-        internal string CharacterName { get; private set; } = string.Empty;
+        public bool IsForAccount { get; private set; }
+
+        /// <summary>
+        /// The name of the character the script is for, as its account's list has it.
+        /// For a script that began at the character list it is the one in the world, or nothing while none is.
+        /// </summary>
+        internal string CharacterName
+        {
+            get
+            {
+                if (!IsForAccount)
+                    return characterName;
+
+                lock (sync)
+                    return isInWorld ? current.Name.TrimStart('+') : string.Empty;
+            }
+        }
 
         /// <summary>
         /// The name of the server the character is on.
@@ -161,7 +206,7 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// Whether the script ended by asking for its character to leave the world.
+        /// Whether the script ended by asking to log out.
         /// Whoever runs the script does the leaving.
         /// </summary>
         public bool HasLoggedOut
@@ -201,19 +246,55 @@ namespace Mag_ACClient.Core.Scripting
 
             var characterId = client.Session.CharacterId;
             ServerName = client.Session.Server?.Name ?? string.Empty;
+            IsForAccount = client.Session.State == ClientSessionState.CharacterSelect;
 
             foreach (var one in client.Session.Characters?.Characters ?? Array.Empty<CharacterIdentity>())
             {
                 if (one.Id == characterId)
-                    CharacterName = one.Name.TrimStart('+');
+                    characterName = one.Name.TrimStart('+');
             }
 
+            Follow();
+
+            // The server says its name after it has listed the characters.
+            if (!IsForAccount)
+                team.Join(this);
+
+            running = Task.Run(RunAsync);
+        }
+
+        private void Follow()
+        {
             client.Objects.Changed += OnObjectChanged;
             client.Character.Changed += OnCharacterChanged;
             client.Fellowship.Changed += OnFellowshipChanged;
+            client.Session.TeleportStarted += OnTeleportStarted;
             client.Travel.Arrived += OnArrived;
-            team.Join(this);
-            running = Task.Run(RunAsync);
+            client.Appraised += OnAppraised;
+            client.Container.Opened += OnOpened;
+            client.Container.Closed += OnClosed;
+            client.Shop.Opened += OnOpened;
+            client.Shop.Closed += OnClosed;
+            client.Combat.SelectionChanged += OnSelectionChanged;
+
+            if (IsForAccount)
+                client.StateChanged += OnClientStateChanged;
+        }
+
+        private void Unfollow()
+        {
+            client.Objects.Changed -= OnObjectChanged;
+            client.Character.Changed -= OnCharacterChanged;
+            client.Fellowship.Changed -= OnFellowshipChanged;
+            client.Session.TeleportStarted -= OnTeleportStarted;
+            client.Travel.Arrived -= OnArrived;
+            client.Appraised -= OnAppraised;
+            client.Container.Opened -= OnOpened;
+            client.Container.Closed -= OnClosed;
+            client.Shop.Opened -= OnOpened;
+            client.Shop.Closed -= OnClosed;
+            client.Combat.SelectionChanged -= OnSelectionChanged;
+            client.StateChanged -= OnClientStateChanged;
         }
 
         /// <summary>
@@ -243,72 +324,77 @@ namespace Mag_ACClient.Core.Scripting
         /// </summary>
         public bool OnMessage(ArrivedMessage message)
         {
-            bool hearsChat;
-            bool answers;
-            bool hearsQuestions;
-            bool hearsDeath;
-            bool hearsHurt;
-            bool hearsKill;
-            bool hearsTrade;
-
-            lock (sync)
+            if (Hears(TradeEvent) && TradeUpdate.TryRead(message, out var trade))
             {
-                if (status != ScriptStatus.Running)
-                    return false;
-
-                hearsChat = Listens(ChatEvent);
-                answers = HasHandler(ConfirmationEvent);
-                hearsQuestions = answers || Listens(ConfirmationEvent);
-                hearsDeath = Listens(DeathEvent);
-                hearsHurt = Listens(HurtEvent);
-                hearsKill = Listens(KillEvent);
-                hearsTrade = Listens(TradeEvent);
-            }
-
-            if (hearsTrade && TradeUpdate.TryRead(message, out var trade))
-            {
-                events.Writer.TryWrite(new PendingEvent(TradeEvent, ScriptValues.FromTrade(trade, client.Objects), null, null, default));
+                Raise(TradeEvent, ScriptValues.FromTrade(trade, client.Objects));
 
                 // That one went through is said by one of the server's numbered errors, which are chat too.
                 if (trade.Kind != TradeUpdateKind.Completed)
                     return false;
             }
 
-            // The line about a spell is chat too.
-            if (hearsHurt && HitTaken.TryRead(message, out var hit))
-                events.Writer.TryWrite(new PendingEvent(HurtEvent, ScriptValues.FromHit(hit, client.Character), null, null, default));
+            // What the server says of a spell in a fight is chat too.
+            if (Hears(HurtEvent) && HitTaken.TryRead(message, out var taken))
+                Raise(HurtEvent, ScriptValues.FromHit(taken, client.Character));
 
-            if (hearsChat && ChatMessage.TryRead(message, out var chat))
+            if (Hears(HitEvent) && HitDealt.TryRead(message, out var dealt))
+                Raise(HitEvent, ScriptValues.FromHit(dealt, client));
+
+            if ((Hears(MissEvent) || Hears(AvoidEvent)) && AttackAvoided.TryRead(message, out var avoided))
             {
-                events.Writer.TryWrite(new PendingEvent(ChatEvent, ScriptValues.FromChat(chat), null, null, default));
+                var name = avoided.IsOwn ? MissEvent : AvoidEvent;
+
+                if (Hears(name))
+                    Raise(name, ScriptValues.FromAvoided(avoided, client));
+            }
+
+            if (Hears(ChatEvent) && ChatMessage.TryRead(message, out var chat))
+            {
+                Raise(ChatEvent, ScriptValues.FromChat(chat));
                 return false;
             }
 
-            if (message.TryReadEvent(out GameEventVictimNotification death))
+            if (Hears(DeathEvent) && message.TryReadEvent(out GameEventVictimNotification death))
             {
-                if (hearsDeath)
-                    events.Writer.TryWrite(new PendingEvent(DeathEvent, ScriptValues.FromDeath(death), null, null, default));
-
+                Raise(DeathEvent, ScriptValues.FromDeath(death));
                 return false;
             }
 
-            if (hearsKill && message.TryReadEvent(out GameEventKillerNotification kill))
+            if (Hears(KillEvent) && message.TryReadEvent(out GameEventKillerNotification kill))
             {
-                events.Writer.TryWrite(new PendingEvent(KillEvent, ScriptValues.FromKill(kill, client), null, null, default));
+                Raise(KillEvent, ScriptValues.FromKill(kill, client));
                 return false;
             }
 
-            if (!hearsQuestions || !message.TryReadEvent(out GameEventCharacterConfirmationRequest request))
+            if (!Hears(ConfirmationEvent) || !message.TryReadEvent(out GameEventCharacterConfirmationRequest request))
                 return false;
 
-            events.Writer.TryWrite(new PendingEvent(ConfirmationEvent, ScriptValues.FromConfirmation(request), null,
-                answers ? results => Answer(request, results) : null, default));
+            bool answers;
 
+            lock (sync)
+                answers = HasHandler(ConfirmationEvent);
+
+            Raise(ConfirmationEvent, ScriptValues.FromConfirmation(request), answers ? results => Answer(request, results) : null);
             return answers;
         }
 
         /// <summary>
-        /// Tells the script of something that has come or gone, or of a change to what its character carries, if it asked to be told.
+        /// Whether the script wants to be told of an event now.
+        /// One that began at the character list hears of the world only while a character is in it.
+        /// </summary>
+        private bool Hears(string eventName)
+        {
+            lock (sync)
+                return status == ScriptStatus.Running && (!IsForAccount || isInWorld || eventName == LoginEvent || eventName == LogoutEvent) && Listens(eventName);
+        }
+
+        private void Raise(string eventName, LuaTable arguments, Action<LuaValue[]> answered = null)
+        {
+            events.Writer.TryWrite(new PendingEvent(eventName, arguments, null, answered, default));
+        }
+
+        /// <summary>
+        /// Tells the script of something that has come, gone, moved or changed, or of a change to what its character carries.
         /// </summary>
         private void OnObjectChanged(ObjectChange change)
         {
@@ -316,62 +402,137 @@ namespace Mag_ACClient.Core.Scripting
             {
                 ObjectChangeKind.Appeared => AppearEvent,
                 ObjectChangeKind.Left => LeaveEvent,
+                ObjectChangeKind.Moved => MoveEvent,
+                ObjectChangeKind.Updated => UpdateEvent,
                 _ => ChangeEvent,
             };
 
-            lock (sync)
+            if (!Hears(eventName))
+                return;
+
+            switch (change.Kind)
             {
-                if (status != ScriptStatus.Running || !Listens(eventName))
-                    return;
+                case ObjectChangeKind.CarriedChanged:
+                    Raise(eventName, ScriptValues.FromCarriedChange(change));
+                    break;
+
+                case ObjectChangeKind.Moved:
+                    var moved = ScriptValues.FromObject(change.Object, client.Objects.GetDistance(change.Object));
+                    moved["position"] = ScriptValues.FromPosition(change.Object.Position);
+                    Raise(eventName, moved);
+                    break;
+
+                // How far off a thing is that has gone means nothing: the character may have been taken to the other end of the world since it saw
+                // it.
+                case ObjectChangeKind.Left:
+                    Raise(eventName, ScriptValues.FromObject(change.Object, null));
+                    break;
+
+                default:
+                    Raise(eventName, ScriptValues.FromObject(change.Object, change.Object.IsInWorld ? client.Objects.GetDistance(change.Object) : null));
+                    break;
             }
-
-            // How far off a thing is that has gone means nothing: the character may have been taken to the other end of the world since it saw it.
-            var arguments = change.Kind == ObjectChangeKind.CarriedChanged ? ScriptValues.FromCarriedChange(change)
-                : ScriptValues.FromObject(change.Object, change.Kind == ObjectChangeKind.Appeared ? client.Objects.GetDistance(change.Object) : null);
-
-            events.Writer.TryWrite(new PendingEvent(eventName, arguments, null, null, default));
         }
 
-        /// <summary>
-        /// Tells the script of a change to its character, if it asked to be told.
-        /// </summary>
         private void OnCharacterChanged(CharacterChange change)
         {
-            lock (sync)
-            {
-                if (status != ScriptStatus.Running || !Listens(ChangeEvent))
-                    return;
-            }
+            var eventName = change.Kind == CharacterChangeKind.Property ? PropertyEvent : ChangeEvent;
 
-            events.Writer.TryWrite(new PendingEvent(ChangeEvent, ScriptValues.FromCharacterChange(change, client), null, null, default));
+            if (Hears(eventName))
+                Raise(eventName, ScriptValues.FromCharacterChange(change, client));
         }
 
-        /// <summary>
-        /// Tells the script of a change to its character's fellowship, if it asked to be told.
-        /// </summary>
         private void OnFellowshipChanged(FellowshipChange change)
         {
-            lock (sync)
-            {
-                if (status != ScriptStatus.Running || !Listens(FellowshipEvent))
-                    return;
-            }
+            if (Hears(FellowshipEvent))
+                Raise(FellowshipEvent, ScriptValues.FromFellowshipChange(change));
+        }
 
-            events.Writer.TryWrite(new PendingEvent(FellowshipEvent, ScriptValues.FromFellowshipChange(change), null, null, default));
+        private void OnTeleportStarted()
+        {
+            if (Hears(PortalEvent))
+                Raise(PortalEvent, ScriptValues.FromArrival(client.Objects.Player));
+        }
+
+        private void OnArrived()
+        {
+            if (Hears(TeleportEvent))
+                Raise(TeleportEvent, ScriptValues.FromArrival(client.Objects.Player));
+        }
+
+        private void OnAppraised(GameEventIdentifyObjectResponse appraisal)
+        {
+            if (!Hears(AppraiseEvent))
+                return;
+
+            // Whoever asked knows what it asked about. A handler may not.
+            var table = ScriptValues.FromAppraisal(appraisal);
+
+            if (client.Objects.TryGet(appraisal.ObjectId, out var known))
+                table["name"] = known.Name ?? string.Empty;
+
+            Raise(AppraiseEvent, table);
+        }
+
+        private void OnOpened(uint objectId)
+        {
+            if (Hears(OpenEvent))
+                Raise(OpenEvent, ScriptValues.FromObject(objectId, client.Objects));
+        }
+
+        private void OnClosed(uint objectId)
+        {
+            if (Hears(CloseEvent))
+                Raise(CloseEvent, ScriptValues.FromObject(objectId, client.Objects));
+        }
+
+        private void OnSelectionChanged(uint objectId)
+        {
+            if (Hears(SelectEvent))
+                Raise(SelectEvent, objectId == 0 ? null : ScriptValues.FromObject(objectId, client.Objects));
         }
 
         /// <summary>
-        /// Tells the script that its character has arrived from a teleport, if it asked to be told.
+        /// Follows the characters that come and go while a script goes on that began at the character list.
+        /// What the script waits for in the world is over when its character begins to leave.
         /// </summary>
-        private void OnArrived()
+        private void OnClientStateChanged(ClientSessionState clientState)
         {
+            CharacterIdentity who;
+            CancellationTokenSource over = null;
+            string eventName = null;
+
             lock (sync)
             {
-                if (status != ScriptStatus.Running || !Listens(TeleportEvent))
-                    return;
+                switch (clientState)
+                {
+                    case ClientSessionState.InWorld:
+                        eventName = isInWorld ? null : LoginEvent;
+                        isInWorld = true;
+                        current = client.CurrentCharacter.GetValueOrDefault();
+                        stay ??= CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                        break;
+
+                    case ClientSessionState.LeavingWorld:
+                        over = stay;
+                        stay = null;
+                        break;
+
+                    case ClientSessionState.CharacterSelect:
+                        eventName = isInWorld ? LogoutEvent : null;
+                        isInWorld = false;
+                        over = stay;
+                        stay = null;
+                        break;
+                }
+
+                who = current;
             }
 
-            events.Writer.TryWrite(new PendingEvent(TeleportEvent, ScriptValues.FromArrival(client.Objects.Player), null, null, default));
+            over?.Cancel();
+
+            if (eventName != null && Hears(eventName))
+                Raise(eventName, ScriptValues.FromCharacter(who));
         }
 
         /// <summary>
@@ -386,6 +547,23 @@ namespace Mag_ACClient.Core.Scripting
         // ---------------------------------------------------------------- for the script's functions
 
         internal CancellationToken StopToken => stop.Token;
+
+        /// <summary>
+        /// Whether a character is in the world for the script to act with.
+        /// </summary>
+        internal bool HasCharacter
+        {
+            get
+            {
+                lock (sync)
+                    return !IsForAccount || stay != null;
+            }
+        }
+
+        /// <summary>
+        /// Whether what the script waits for in the world is over whatever comes of it: it was stopped, or its character is leaving or has left.
+        /// </summary>
+        internal bool IsCutShort => stop.IsCancellationRequested || !HasCharacter;
 
         /// <summary>
         /// How long the script has been going.
@@ -448,15 +626,34 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// Waits for something on the script's behalf, letting other pieces of the script run meanwhile.
+        /// Waits for something in the world on the script's behalf, letting other pieces of the script run meanwhile.
+        /// It is cut short when the character leaves the world.
         /// </summary>
-        internal async ValueTask<T> WaitOutOfTurnAsync<T>(Func<CancellationToken, Task<T>> wait)
+        internal ValueTask<T> WaitOutOfTurnAsync<T>(Func<CancellationToken, Task<T>> wait)
+        {
+            CancellationToken token;
+
+            lock (sync)
+                token = IsForAccount ? stay?.Token ?? new CancellationToken(true) : stop.Token;
+
+            return WaitOutOfTurnAsync(wait, token);
+        }
+
+        /// <summary>
+        /// The same for something that has nothing to do with the world, and goes on when the character leaves it.
+        /// </summary>
+        internal ValueTask<T> WaitAnywhereAsync<T>(Func<CancellationToken, Task<T>> wait)
+        {
+            return WaitOutOfTurnAsync(wait, stop.Token);
+        }
+
+        private async ValueTask<T> WaitOutOfTurnAsync<T>(Func<CancellationToken, Task<T>> wait, CancellationToken token)
         {
             turn.Release();
 
             try
             {
-                return await wait(stop.Token).ConfigureAwait(false);
+                return await wait(token).ConfigureAwait(false);
             }
             finally
             {
@@ -507,7 +704,7 @@ namespace Mag_ACClient.Core.Scripting
 
             try
             {
-                return await WaitOutOfTurnAsync(token => timeout is TimeSpan limit
+                return await WaitAnywhereAsync(token => timeout is TimeSpan limit
                     ? waiter.Arrived.Task.WaitAsync(limit, timeProvider, token)
                     : waiter.Arrived.Task.WaitAsync(token)).ConfigureAwait(false);
             }
@@ -525,7 +722,7 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// Ends the script because it asked for its character to leave the world. It doesn't return.
+        /// Ends the script because it asked to log out. It doesn't return.
         /// </summary>
         internal void LogOut()
         {
@@ -546,6 +743,13 @@ namespace Mag_ACClient.Core.Scripting
             {
                 var source = await File.ReadAllTextAsync(Path, stop.Token).ConfigureAwait(false);
 
+                if (IsForAccount)
+                {
+                    await client.Session.WaitForServerNameAsync(serverNameTimeout, stop.Token).ConfigureAwait(false);
+                    ServerName = client.Session.Server?.Name ?? string.Empty;
+                    team.Join(this);
+                }
+
                 state = LuaState.Create();
                 state.OpenBasicLibrary();
                 state.OpenStringLibrary();
@@ -553,8 +757,12 @@ namespace Mag_ACClient.Core.Scripting
                 state.OpenMathLibrary();
                 state.OpenBitwiseLibrary();
                 state.OpenCoroutineLibrary();
-                var saved = new SavedValues(savedFolder, ServerName, CharacterName, client.Session.CharacterId);
-                new ScriptLibrary(this, client, team, saved, logger, timeProvider).Register(state);
+
+                var saved = IsForAccount
+                    ? SavedValues.ForAccount(savedFolder, ServerName, client.Session.AccountName)
+                    : SavedValues.ForCharacter(savedFolder, ServerName, CharacterName, client.Session.CharacterId);
+
+                new ScriptLibrary(this, client, team, saved, new ScriptFiles(filesFolder), logger, timeProvider).Register(state);
 
                 logger.LogInformation("Script {Script} started", Name);
                 dispatching = DispatchAsync();
@@ -589,10 +797,7 @@ namespace Mag_ACClient.Core.Scripting
             // However the running ended, by now something has said how; if nothing has, it was stopped.
             End(ScriptStatus.Stopped, null);
             team.Leave(this);
-            client.Objects.Changed -= OnObjectChanged;
-            client.Character.Changed -= OnCharacterChanged;
-            client.Fellowship.Changed -= OnFellowshipChanged;
-            client.Travel.Arrived -= OnArrived;
+            Unfollow();
             await dispatching.ConfigureAwait(false);
             state?.Dispose();
 

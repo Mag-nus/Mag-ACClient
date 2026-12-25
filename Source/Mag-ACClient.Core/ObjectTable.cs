@@ -68,7 +68,8 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Raised when something has come into the world around the character or gone from it, and when what the character carries has changed.
+        /// Raised when something has come into the world around the character, moved, changed or gone from it, and when what the character carries
+        /// has changed.
         /// It is raised on the thread that takes the server's messages, with no lock of this class held.
         /// </summary>
         internal event Action<ObjectChange> Changed;
@@ -133,6 +134,15 @@ namespace Mag_ACClient.Core
             {
                 return objects.ContainsKey(objectId);
             }
+        }
+
+        /// <summary>
+        /// Whether the player's character carries, wears or wields an object, in its main pack or in a side pack.
+        /// </summary>
+        internal bool IsOwnedByPlayer(uint objectId)
+        {
+            lock (gate)
+                return objects.TryGetValue(objectId, out var known) && IsHeldByPlayer(known);
         }
 
         public bool TryGet(uint objectId, out KnownObject known)
@@ -350,6 +360,11 @@ namespace Mag_ACClient.Core
                 changes.Add(new ObjectChange(ObjectChangeKind.Appeared, now));
             else if (wasAround && !isAround)
                 changes.Add(new ObjectChange(ObjectChangeKind.Left, before));
+            else if (isAround && now.Position != before.Position)
+                changes.Add(new ObjectChange(ObjectChangeKind.Moved, now));
+
+            if (before != null && now != null && !now.IsAsBefore(before))
+                changes.Add(new ObjectChange(ObjectChangeKind.Updated, now));
 
             var wasHeld = before != null && before.Id != playerId && IsHeldByPlayer(before);
             var isHeld = now != null && now.Id != playerId && IsHeldByPlayer(now);
@@ -726,7 +741,7 @@ namespace Mag_ACClient.Core
             }
 
             if (existing.InstanceSequence == update.InstanceSequence && ObjectSequences.IsNewer(existing.StateSequence, update.StateSequence))
-                objects[update.ObjectId] = existing.WithState(update.State, update.StateSequence);
+                Keep(existing.WithState(update.State, update.StateSequence));
         }
 
         /// <summary>
@@ -834,7 +849,7 @@ namespace Mag_ACClient.Core
             if (existing.LockSequence.HasValue && PropertyUpdate.IsStale(existing.LockSequence.Value, update.Sequence))
                 return;
 
-            objects[update.ObjectId] = existing.WithLock(update.Value, update.Sequence);
+            Keep(existing.WithLock(update.Value, update.Sequence));
         }
 
         /// <summary>

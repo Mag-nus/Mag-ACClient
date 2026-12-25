@@ -50,6 +50,20 @@ namespace Mag_ACClient.Tui.Views
         }
 
         /// <summary>
+        /// Draws the newest lines that fit in an area, the last on its bottom row.
+        /// </summary>
+        public static void DrawNewest(ScreenBuffer buffer, Rect area, UiModel model)
+        {
+            var lines = Wrap(model, area.Width);
+
+            for (var row = Math.Max(0, area.Height - lines.Count); row < area.Height; row++)
+            {
+                var line = lines[lines.Count - area.Height + row];
+                buffer.Write(area.X, area.Y + row, line.Text, Style.Of(line.Color), area.Width);
+            }
+        }
+
+        /// <summary>
         /// How many screen lines the window's view has when it is so wide: what there is to scroll through.
         /// </summary>
         public static int CountLines(UiModel model, int width)

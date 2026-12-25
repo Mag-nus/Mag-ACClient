@@ -82,6 +82,10 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [x] Scripts: events for what appears and leaves, hits, and the character's own changes. Run against an ACE server (2026-12-25).
 - [x] Scripts: rules for loot (`loot.rules`, `loot.check`), and an item's damage, bonuses and armor from `appraise`. `hunt.lua` goes by them. Run against an ACE server (2026-12-25).
+- [x] Scripts: events for hits, misses, what moves, changes, opens or is selected, and the character's properties, and what goes with them (`world.select`, `character.property`, `server.*`). Run against an ACE server (2026-12-25).
+- [x] Scripts: files (`file.*`), and Virindi Tank's loot profiles (`loot.load`). Run against an ACE server (2026-12-25).
+- [x] Scripts: starting at the character list, and going through the account's characters (`account.*`). Run against an ACE server (2026-12-25).
+- [ ] Scripts: check a loot profile's color rules against Virindi Tank itself.
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
 - [ ] Milestone 5 in the plan: the remaining commands.
 

@@ -183,6 +183,186 @@ namespace Mag_ACClient.Core.Tests
             }
         }
 
+        [TestMethod]
+        public async Task AScript_HearsHowItsAttacksGo()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+                await SendAsync(server, TestWorld.Describe(Drudge, "Drudge Skulker", new Vector3(1, 6, 1), ObjectDescriptionFlag.Attackable, 5));
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Drudge), "the drudge");
+
+                var log = new NamedLog();
+                var script = Start(client, log, $@"
+                    on('hit', function(hit) print('hit', hit.target, hit.target_id, hit.damage, hit.part, hit.damage_type, hit.spell, hit.critical) end)
+                    on('miss', function(miss) print('miss', miss.kind, miss.target, miss.target_id, miss.attacker) end)
+                    on('avoid', function(miss) print('avoid', miss.kind, miss.attacker, miss.target) end)
+                    on('hurt', function(hit) print('hurt', hit.attacker, hit.damage, hit.spell) end)
+                    print(world.select({Drudge}), world.selected().name)
+                    print('listening')");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: listening"), "the script to listen");
+
+                await SendEventAsync(server, new GameEventAttackerNotification("Drudge Skulker", DamageType.Slash, 0.25, 9, true, AttackConditions.None));
+                await SendEventAsync(server, new GameEventEvasionAttackerNotification("Drudge Skulker"));
+                await SendEventAsync(server, new GameEventEvasionDefenderNotification("Drudge Skulker"));
+
+                // Another one of another name isn't what is selected.
+                await SayAsync(server, "You scorch Tusker for 1,088 points with Flame Bolt VI.");
+                await SayAsync(server, "Critical hit! Sneak Attack! You singe Drudge Skulker for 12 points with Flame Bolt I.");
+                await SayAsync(server, "With Harm Other IV you drain 21 points of health from Tusker.");
+                await SayAsync(server, "Drudge Skulker resists your spell");
+                await SayAsync(server, "You resist the spell cast by Tusker");
+                await SayAsync(server, "You lose 14 points of health due to Tusker casting Harm Other II on you");
+                await SayAsync(server, "You cast Flame Bolt I on Tusker");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: hurt\tTusker\t14\tHarm Other II"), "the last of them");
+
+                AssertPrinted(log, "true\tDrudge Skulker",
+                    $"hit\tDrudge Skulker\t{Drudge}\t9\t0.25\tSlash\tnil\ttrue", $"miss\tevaded\tDrudge Skulker\t{Drudge}\tnil", "avoid\tevaded\tDrudge Skulker\tnil",
+                    "hit\tTusker\tnil\t1088\tnil\tnil\tFlame Bolt VI\tfalse", $"hit\tDrudge Skulker\t{Drudge}\t12\tnil\tnil\tFlame Bolt I\ttrue",
+                    "hit\tTusker\tnil\t21\tnil\tnil\tHarm Other IV\tfalse", $"miss\tresisted\tDrudge Skulker\t{Drudge}\tnil", "avoid\tresisted\tTusker\tnil",
+                    "hurt\tTusker\t14\tHarm Other II");
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_HearsWhatMovesAndChanges()
+        {
+            const uint Door = 0x7A9B4001;
+            const uint Chest = 0x7A9B4002;
+
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+                await SendAsync(server, TestWorld.Describe(Drudge, "Drudge Skulker", new Vector3(1, 6, 1), ObjectDescriptionFlag.Attackable, 5));
+                await SendAsync(server, Thing(Door, "Door", ObjectDescriptionFlag.Door));
+                await SendAsync(server, Thing(Chest, "Chest", ObjectDescriptionFlag.Openable));
+                await server.SendAsync(TestMessages.ItemCreate(Arrows, "Arrow", 0x80000099), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Arrows), "the things");
+
+                var log = new NamedLog();
+                var script = Start(client, log, $@"
+                    on('move', function(thing) print('move', thing.name, string.format('%.0f', thing.distance), thing.position.y) end)
+                    on('update', function(thing) print('update', thing.name, thing.open) end)
+                    on('open', function(thing) print('open', thing.name, thing.id) end)
+                    on('close', function(thing) print('close', thing.name, thing.id) end)
+                    on('select', function(thing) print('select', thing and thing.name, thing and world.selected().id, thing == nil) end)
+                    on('appraise', function(answer) print('appraise', answer.name, answer.success) end)
+                    print(world.position({Drudge}).y, world.position(5))
+                    print('listening')");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: listening"), "the script to listen");
+
+                await server.SendAsync(TestMessages.PositionUpdate(Drudge, TestWorld.Here, new Vector3(1, 9, 1), 5, 2, 1), GameMessageGroup.SmartboxQueue);
+
+                // The door opens. The same again isn't a change.
+                await server.SendAsync(TestMessages.State(Door, PhysicsState.ReportCollisions | PhysicsState.Ethereal, 5, 2), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.State(Door, PhysicsState.ReportCollisions | PhysicsState.Ethereal, 5, 3), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: update\tDoor\ttrue"), "the door");
+
+                // Somebody opens the chest.
+                var opening = client.ItemUse.UseAsync(Chest);
+                Assert.IsFalse(opening.IsCompleted, opening.IsCompletedSuccessfully ? opening.Result.ToString() : null);
+                await server.ReceiveActionAsync(GameActionType.Use).WaitAsync(timeout);
+                await SendEventAsync(server, new GameEventUseDone(WeenieError.None));
+                await opening.WaitAsync(timeout);
+                await SendEventAsync(server, new GameEventViewContents(Chest, Array.Empty<ContentProfile>()));
+                await WorldScript.WaitForAsync(() => log.Has($"[script] Information: open\tChest\t{Chest}"), "the chest to open");
+                await SendEventAsync(server, new GameEventCloseGroundContainer(Chest));
+
+                client.Combat.Select(Drudge);
+                await WorldScript.WaitForAsync(() => log.Has($"[script] Information: select\tDrudge Skulker\t{Drudge}\tfalse"), "the selection");
+                await SendEventAsync(server, new GameEventIdentifyObjectResponse { ObjectId = Drudge, Success = true });
+
+                // What is selected goes, and the selection with it.
+                await server.SendAsync(TestMessages.ObjectDelete(Drudge, 5), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: select\tnil\tnil\ttrue"), "the selection to go");
+
+                AssertPrinted(log, "6\tnil", "move\tDrudge Skulker\t8\t9", "update\tDoor\ttrue", $"open\tChest\t{Chest}", $"close\tChest\t{Chest}",
+                    $"select\tDrudge Skulker\t{Drudge}\tfalse", "appraise\tDrudge Skulker\ttrue", "select\tnil\tnil\ttrue");
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_HearsWhatItsCharacterGains()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, @"
+                    on('change', function(c) print(c.kind, c.name, c.spell, c.learned, c.before, c.now) end)
+                    on('property', function(p) print('property', p.name, p.before, p.now) end)
+                    print(character.property('NumDeaths'), character.vitae())
+                    print('listening')");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: listening"), "the script to listen");
+
+                await SendAsync(server, new GameMessagePrivateUpdatePropertyInt(1, PropertyInt.NumDeaths, 2));
+                await SendAsync(server, new GameMessagePrivateUpdatePropertyInt(2, PropertyInt.NumDeaths, 3));
+                await SendAsync(server, new GameMessagePrivateUpdatePropertyInt64(1, PropertyInt64.TotalExperience, 5000));
+                await SendAsync(server, new GameMessagePrivateUpdateAttribute(1, PropertyAttribute.Strength, 4, 100, 700));
+                await SendEventAsync(server, new GameEventMagicUpdateSpell(2, 0));
+                await SendEventAsync(server, new GameEventMagicRemoveSpell(2, 0));
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: spell\tnil\t2\tfalse\tnil\tnil"), "the last of them");
+
+                AssertPrinted(log, "nil\t0", "property\tNumDeaths\tnil\t2", "property\tNumDeaths\t2\t3", "property\tTotalExperience\tnil\t5000",
+                    "experience\tnil\tnil\tnil\t0\t5000", "raised\tStrength\tnil\tnil\t0\t4", "spell\tnil\t2\ttrue\tnil\tnil", "spell\tnil\t2\tfalse\tnil\tnil");
+
+                // By now the script can ask for it too.
+                Assert.AreEqual(3, client.Character.GetProperty("NumDeaths", out _));
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_HearsThatItsCharacterEntersAPortal()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, teleportDelay: TimeSpan.Zero);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, @"
+                    on('portal', function() print('portal', 'entered') end)
+                    on('teleport', function() print('teleport', 'arrived') end)
+                    print('listening')");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: listening"), "the script to listen");
+                await server.SendAsync(TestMessages.PlayerTeleport(0x101), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: portal\tentered"), "the portal");
+                Assert.IsFalse(log.Has("[script] Information: teleport\tarrived"));
+
+                await server.SendAsync(TestMessages.PositionUpdate(Character, 0xA9B4001A, new Vector3(70, 60, 0.01f), 9, 0x101, 0x101), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: teleport\tarrived"), "the arrival");
+                AssertPrinted(log, "portal\tentered", "teleport\tarrived");
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        private static GameMessageObjectCreate Thing(uint id, string name, ObjectDescriptionFlag flags)
+        {
+            var thing = TestWorld.Describe(id, name, new Vector3(3, 1, 1), flags, 5);
+            return thing with { Weenie = thing.Weenie with { Type = flags.HasFlag(ObjectDescriptionFlag.Door) ? ItemType.Misc : ItemType.Container, Usable = Usable.Remote, UseRadius = 2, ItemsCapacity = 120 } };
+        }
+
         private Script Start(GameClient client, NamedLog log, string source)
         {
             var path = Path.Combine(directory, "events.lua");

@@ -95,6 +95,131 @@ namespace Mag_ACClient.Cli.Tests
             }
         }
 
+        /// <summary>
+        /// A session without a character: its script begins at the character list, and the session is over with it.
+        /// </summary>
+        [TestMethod]
+        [DataRow("logout()", ScriptStatus.Finished, "Its script logged the character out")]
+        [DataRow("print('done')", ScriptStatus.Finished, "Its script is over, and no character is in the world")]
+        [DataRow("error('no arrows left')", ScriptStatus.Failed, "Its script is over, and no character is in the world")]
+        public async Task AScriptAtTheCharacterList_GoesThroughTheCharacters_AndEndsItsSession(string end, ScriptStatus expected, string line)
+        {
+            using (var server = new ScriptedServer())
+            {
+                var settings = new SessionSettings
+                {
+                    Account = "one",
+                    Script = Write("all.lua", $@"
+                        for _, one in ipairs(account.characters()) do
+                            account.log_in(one)
+                            chat.say('hi')
+                            on('chat', function() end)()
+                            wait_for('chat', 10)
+                            account.log_out()
+                        end
+                        {end}"),
+                };
+
+                var log = new NamedLog();
+                var manager = new SessionManager(new[] { settings }, _ => ServerScript.Options(server), TimeSpan.Zero, log.Create);
+                var running = manager.RunAsync();
+                var session = manager.Sessions[0];
+
+                await WorldScript.ServeLoginAsync(server);
+                await server.SendAsync(TestMessages.ServerName("Testing", 1, 100));
+
+                foreach (var (id, name) in new[] { (WorldScript.Second, "+Second"), (WorldScript.First, "First") })
+                {
+                    Assert.AreEqual(id, await WorldScript.ServeWorldEntryAsync(server));
+                    await server.ReceiveActionAsync(GameActionType.Talk).WaitAsync(timeout);
+
+                    Assert.AreEqual(SessionStatus.InWorld, session.Status);
+                    Assert.AreEqual(name, session.CharacterName);
+
+                    // The script waits to hear something, and then leaves.
+                    await Task.Delay(100);
+                    await server.SendAsync(TestMessages.Speech("hi", name, id));
+                    Assert.AreEqual(id, await WorldScript.ServeLogoutAsync(server));
+                }
+
+                Assert.AreEqual(expected == ScriptStatus.Failed ? 1 : 0, await running.WaitAsync(timeout), string.Join("\n", log.Entries));
+                Assert.AreEqual(expected, session.Script.Status);
+                Assert.AreEqual(SessionStatus.LoggedOut, session.Status);
+                Assert.IsTrue(log.Has("[one] Information: " + line), string.Join("\n", log.Entries));
+            }
+        }
+
+        [TestMethod]
+        public async Task AScriptAtTheCharacterList_StartsFromTheTop_AfterADrop()
+        {
+            using (var first = new ScriptedServer())
+            using (var again = new ScriptedServer())
+            {
+                var servers = new Queue<ScriptedServer>(new[] { first, again });
+                var settings = new SessionSettings { Account = "one", Script = Write("one.lua", "print(account.log_in('First'))\non('chat', function() end)") };
+
+                var log = new NamedLog();
+                var runner = new SessionRunner(settings, _ => ServerScript.Options(servers.Dequeue()), new LoginGate(TimeSpan.Zero, firstRetryWait: TimeSpan.Zero), log.Create("one"),
+                    scriptLogger: log.Create("one/script"));
+
+                var running = runner.RunAsync();
+
+                foreach (var server in new[] { first, again })
+                {
+                    await WorldScript.ServeLoginAsync(server);
+                    await server.SendAsync(TestMessages.ServerName("Testing", 1, 100));
+                    await WorldScript.ServeWorldEntryAsync(server);
+                    await WorldScript.WaitForAsync(() => log.Entries.Count(entry => entry == "[one/script] Information: true") == (server == first ? 1 : 2), "the script to log in");
+
+                    if (server == first)
+                        await server.DisconnectAsync();
+                }
+
+                // The player takes the character out: the script ends with it.
+                runner.LogOut();
+                Assert.AreEqual(WorldScript.First, await WorldScript.ServeLogoutAsync(again));
+                Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));
+                Assert.AreEqual(ScriptStatus.Stopped, runner.Script.Status);
+            }
+        }
+
+        [TestMethod]
+        public async Task TheConsole_StopsAndStartsAScriptAtTheCharacterList()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var wait = Write("wait.lua", "print(account.name())\nwhile true do sleep(60) end");
+                var settings = new SessionSettings { Account = "one", Script = wait };
+
+                var log = new NamedLog();
+                var manager = new SessionManager(new[] { settings }, _ => ServerScript.Options(server), TimeSpan.Zero, log.Create);
+                var running = manager.RunAsync();
+
+                await WorldScript.ServeLoginAsync(server);
+                await server.SendAsync(TestMessages.ServerName("Testing", 1, 100));
+                await WorldScript.WaitForAsync(() => log.Has("[one/script] Information: testaccount"), "the script to start");
+
+                manager.Execute("/scripts");
+                Assert.IsTrue(log.Has($"[cli] Information: one: no character yet, {wait} running, at the character list"), string.Join("\n", log.Entries));
+
+                // Stopped, the session stays for another script.
+                manager.Execute("/script -stop");
+                await WorldScript.WaitForAsync(() => manager.Sessions[0].Script == null, "the script to be let go");
+                Assert.AreEqual(SessionStatus.AtCharacterList, manager.Sessions[0].Status);
+
+                manager.Execute($"/script \"{Write("in.lua", "print(account.log_in('First'))")}\"");
+                await WorldScript.ServeWorldEntryAsync(server);
+                await WorldScript.WaitForAsync(() => log.Has("[one/script] Information: Script in.lua finished"), "the script to end");
+
+                // Its character stays in the world, as any script's does.
+                Assert.AreEqual(SessionStatus.InWorld, manager.Sessions[0].Status);
+
+                manager.Execute("/quit");
+                await WorldScript.ServeLogoutAsync(server);
+                Assert.AreEqual(0, await running.WaitAsync(timeout));
+            }
+        }
+
         [TestMethod]
         public async Task TheServersQuestions_AreAnsweredByTheScript_OrNo()
         {

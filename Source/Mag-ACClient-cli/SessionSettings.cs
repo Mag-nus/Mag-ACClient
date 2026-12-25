@@ -22,7 +22,12 @@ namespace Mag_ACClient.Cli
         public int? CharacterIndex { get; init; }
 
         /// <summary>
-        /// The Lua script the character runs once it is in the world, or null for none.
+        /// Whether the session stays at the character list for its script, because it isn't told a character to enter the world as.
+        /// </summary>
+        public bool BeginsAtCharacterList => Character == null && CharacterIndex == null;
+
+        /// <summary>
+        /// The Lua script the character runs once it is in the world, or that the session runs at the character list, or null for none.
         /// /script changes it while the client runs.
         /// </summary>
         public string Script { get; set; }

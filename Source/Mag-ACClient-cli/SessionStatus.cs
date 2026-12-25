@@ -11,6 +11,11 @@ namespace Mag_ACClient.Cli
 
         LoggingIn,
 
+        /// <summary>
+        /// It is logged in, and its script is at the character list.
+        /// </summary>
+        AtCharacterList,
+
         InWorld,
 
         /// <summary>

@@ -55,6 +55,7 @@ namespace Mag_ACClient.Core
         private bool repeating;
         private uint selectedId;
         private float? selectedHealth;
+        private float? selectedMana;
         private int kills;
 
         /// <param name="world">The world the character moves in, or null without the dat files.</param>
@@ -186,7 +187,12 @@ namespace Mag_ACClient.Core
         public int Kills => Volatile.Read(ref kills);
 
         /// <summary>
-        /// The creature the client last asked the server to keep it told about, or 0.
+        /// Raised with the object that has been selected, or 0 when none is any more. No lock of this class is held.
+        /// </summary>
+        internal event Action<uint> SelectionChanged;
+
+        /// <summary>
+        /// The object that is selected, or 0.
         /// </summary>
         public uint SelectedId
         {
@@ -219,22 +225,58 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Selects a creature, as the retail client's player does by clicking on one: the server is asked for its health, and goes on sending it
-        /// as it changes. Selecting nothing, with 0, tells the server to stop.
-        /// retail: gmToolbarUI::HandleSelectionChanged
+        /// The part of its mana the selected item has left, from 0 to 1, or null if the server hasn't said, as for one that holds none.
+        /// </summary>
+        public float? SelectedMana
+        {
+            get
+            {
+                lock (gate)
+                    return selectedMana;
+            }
+        }
+
+        /// <summary>
+        /// Selects an object, as the retail client's player does by clicking on one.
+        /// The server is asked for the health of a player, a pet or something the character may attack, and goes on sending it as it changes.
+        /// Of an item that the character carries it is asked for the mana.
+        /// Selecting something else, or nothing with 0, tells the server to stop, if it had answered.
+        /// retail: ACCWeenieObject::SetSelectedObject, gmToolbarUI::HandleSelectionChanged
         /// </summary>
         public void Select(uint objectId)
         {
+            bool hadHealth;
+            bool hadMana;
+
             lock (gate)
             {
                 if (objectId == selectedId)
                     return;
 
+                hadHealth = selectedHealth != null;
+                hadMana = selectedMana != null;
                 selectedId = objectId;
                 selectedHealth = null;
+                selectedMana = null;
             }
 
-            session.SendAction(new GameActionQueryHealth(objectId));
+            if (hadHealth)
+                session.QueueAction(new GameActionQueryHealth(0));
+
+            if (hadMana)
+                session.QueueAction(new GameActionQueryItemMana(0));
+
+            // The retail client shows how many there are of a stack, and asks nothing.
+            if (objectId != 0 && objects.TryGet(objectId, out var known) && known.StackSize <= 1)
+            {
+                if ((known.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 || (known.Weenie.PetOwnerId ?? 0) != 0 || CombatRules.IsAttackable(objects, objectId))
+                    session.QueueAction(new GameActionQueryHealth(objectId));
+                else if (objects.IsOwnedByPlayer(objectId))
+                    session.QueueAction(new GameActionQueryItemMana(objectId));
+            }
+
+            session.FlushQueued();
+            SelectionChanged?.Invoke(objectId);
         }
 
         /// <summary>
@@ -419,6 +461,15 @@ namespace Mag_ACClient.Core
                 return;
             }
 
+            // What is gone can't be selected.
+            if (message.Opcode == (uint)GameMessageOpcode.ObjectDelete)
+            {
+                if (SelectedId is not 0 and var selected && !objects.Contains(selected))
+                    Select(0);
+
+                return;
+            }
+
             if (message.Opcode == (uint)GameMessageOpcode.MovementEvent || message.Opcode == (uint)GameMessageOpcode.ServerMessage)
             {
                 HoldGround(message);
@@ -475,7 +526,31 @@ namespace Mag_ACClient.Core
                     }
 
                     break;
+
+                case GameEventType.QueryItemManaResponse:
+                    if (message.TryReadEvent(out GameEventQueryItemManaResponse mana))
+                        OnItemMana(mana);
+
+                    break;
             }
+        }
+
+        /// <summary>
+        /// retail: gmToolbarUI::RecvNotice_UpdateItemMana
+        /// </summary>
+        private void OnItemMana(in GameEventQueryItemManaResponse answer)
+        {
+            lock (gate)
+            {
+                if (answer.ObjectId != selectedId)
+                    return;
+
+                if (answer.Success)
+                    selectedMana = answer.Mana;
+            }
+
+            if (!answer.Success)
+                session.SendAction(new GameActionQueryItemMana(0));
         }
 
         /// <summary>
@@ -490,6 +565,7 @@ namespace Mag_ACClient.Core
                 mode = CombatMode.NonCombat;
                 selectedId = 0;
                 selectedHealth = null;
+                selectedMana = null;
                 kills = 0;
             }
         }

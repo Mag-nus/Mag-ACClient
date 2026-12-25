@@ -68,7 +68,7 @@ namespace Mag_ACClient.Core.Tests
                     local common = require('common')
                     print(common.double(21), require('common') == common)
                     print(require('lib.quiet'), require('lib.quiet'), loaded)
-                    print(dofile, loadfile, io, os)");
+                    print(dofile, loadfile, io, os.execute, os.exit, os.getenv)");
 
                 await script.Completion.WaitAsync(timeout);
 
@@ -82,7 +82,7 @@ namespace Mag_ACClient.Core.Tests
                     "[script] Information: 1342177281\tTester",
                     "[script] Information: 42\ttrue",
                     "[script] Information: true\ttrue\t1",
-                    "[script] Information: nil\tnil\tnil\tnil",
+                    "[script] Information: nil\tnil\tnil\tnil\tnil\tnil",
                     "[script] Information: Script main.lua finished",
                 }, log.Entries);
 
@@ -534,8 +534,9 @@ namespace Mag_ACClient.Core.Tests
                     await FailAsync(client, "every.lua", "every(0, print)"));
                 Assert.AreEqual("delay.lua:1: bad argument #1 to 'command_delay' (a number of seconds, from 0 to 3600 expected, got number)",
                     await FailAsync(client, "delay.lua", "command_delay(-1)"));
-                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'appear', 'change', 'chat', 'confirmation', 'death', 'fellowship', 'hurt', " +
-                    "'kill', 'leave', 'team', 'teleport', 'trade'; 'tell' isn't, and expected, got string)",
+                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'appear', 'appraise', 'avoid', 'change', 'chat', 'close', " +
+                    "'confirmation', 'death', 'fellowship', 'hit', 'hurt', 'kill', 'leave', 'login', 'logout', 'miss', 'move', 'open', 'portal', " +
+                    "'property', 'select', 'team', 'teleport', 'trade', 'update'; 'tell' isn't, and expected, got string)",
                     await FailAsync(client, "event.lua", "on('tell', print)"));
                 Assert.AreEqual("kind.lua:1: bad argument #1 to 'world.nearest' (a kind of object, such as 'npc' or 'portal'; 'dog' isn't one, and expected, got string)",
                     await FailAsync(client, "kind.lua", "world.nearest('dog')"));

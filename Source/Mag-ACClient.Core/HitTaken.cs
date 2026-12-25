@@ -42,6 +42,9 @@ namespace Mag_ACClient.Core
             if (!match.Success)
                 match = Drain().Match(line.Text);
 
+            if (!match.Success)
+                match = Loss().Match(line.Text);
+
             if (!match.Success || !uint.TryParse(match.Groups["damage"].ValueSpan, NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var damage))
                 return false;
 
@@ -54,14 +57,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public static bool IsAttack(ArrivedMessage message)
         {
-            return message.EventType() == GameEventType.EvasionDefenderNotification || TryRead(message, out _) || IsResisted(message);
-        }
-
-        // "You resist the spell cast by Drudge Sneaker"
-        private static bool IsResisted(ArrivedMessage message)
-        {
-            return message.Opcode == (uint)GameMessageOpcode.ServerMessage && message.TryRead(out GameMessageServerMessage line)
-                && line.Text != null && line.Text.StartsWith("You resist the spell cast by ", StringComparison.Ordinal);
+            return TryRead(message, out _) || (AttackAvoided.TryRead(message, out var avoided) && !avoided.IsOwn);
         }
 
         // "Critical hit! Tusker Guard sears you for 44 points with Flame Bolt VI."
@@ -71,5 +67,9 @@ namespace Mag_ACClient.Core
         // "Tusker Guard casts Harm Other IV and drains 21 points of your health."
         [GeneratedRegex(@"^(?<who>.+?) casts (?<spell>.+) and drains (?<damage>[\d,]+) points? of your health[.!]", RegexOptions.CultureInvariant)]
         private static partial Regex Drain();
+
+        // "You lose 40 points of health due to Apozim casting Drain Health Other III on you", which may begin with "Magical energies lose" instead.
+        [GeneratedRegex(@"^(?:You|Magical energies) lose (?<damage>[\d,]+) points? of health due to (?<who>.+) casting (?<spell>.+) on you", RegexOptions.CultureInvariant)]
+        private static partial Regex Loss();
     }
 }

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.Structures;
+using ACE.Physics.Common;
 
 namespace Mag_ACClient.Core
 {
@@ -27,6 +28,16 @@ namespace Mag_ACClient.Core
             var least = value < 10 ? 1 : 10;
 
             return Math.Max(least, Enchant(value, enchantments, EnchantmentTypeFlags.Attribute, (uint)attribute));
+        }
+
+        /// <summary>
+        /// How much the character can carry before it slows it down, in burden units.
+        /// retail: EncumbranceSystem::EncumbranceCapacity
+        /// </summary>
+        public static int GetCarryingCapacity(CharacterState character, Enchantment[] enchantments)
+        {
+            return EncumbranceSystem.EncumbranceCapacity(GetAttribute(character, PropertyAttribute.Strength, enchantments),
+                character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
         }
 
         /// <summary>

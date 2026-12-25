@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
+using ACE.DatLoader.FileTypes;
 using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
@@ -36,6 +38,11 @@ namespace Mag_ACClient.Core
         // The appraisals asked for and not yet answered, by the object examined.
         private readonly Lock appraisalGate = new Lock();
         private readonly Dictionary<uint, TaskCompletionSource<GameEventIdentifyObjectResponse>> appraisals = new Dictionary<uint, TaskCompletionSource<GameEventIdentifyObjectResponse>>();
+
+        private volatile StayInWorld stay;
+
+        // The first byte of a palette's ID.
+        private const uint PaletteFiles = 0x04;
 
         /// <param name="timeProvider">
         /// The clock, which tests replace.
@@ -108,8 +115,38 @@ namespace Mag_ACClient.Core
                 world.Unlock = async (objectId, cancellationToken) => (await Locks.UnlockAsync(objectId, cancellationToken: cancellationToken).ConfigureAwait(false)).Succeeded;
             }
 
+            if (options.Physics != null)
+                Palettes = id => id >> 24 == PaletteFiles ? options.Physics.Data.PortalDat.ReadFromDat<Palette>(id) : null;
+
             ending = EndWithSessionAsync();
         }
+
+        /// <summary>
+        /// A character's stay in the world, from the request to enter it.
+        /// </summary>
+        private sealed class StayInWorld
+        {
+            public CharacterIdentity Character;
+            public volatile bool HasBegun;
+            public volatile bool IsLeaving;
+        }
+
+        /// <summary>
+        /// Raised when a character begins to enter the world, is in it, begins to leave it, and is back at the character list, whoever asked for it.
+        /// It is raised with what the session's state is by then, on the thread that did it.
+        /// The connection's end isn't told here: <see cref="ClientSession.Completion"/> is.
+        /// </summary>
+        public event Action<ClientSessionState> StateChanged;
+
+        /// <summary>
+        /// Raised with each of the server's answers to an examination, whoever asked, on the thread that takes the server's messages.
+        /// </summary>
+        internal event Action<GameEventIdentifyObjectResponse> Appraised;
+
+        /// <summary>
+        /// The character that is in the world, or on its way in or out, as the account's list has it, or null.
+        /// </summary>
+        public CharacterIdentity? CurrentCharacter => stay?.Character;
 
         /// <summary>
         /// The session with the server.
@@ -258,6 +295,11 @@ namespace Mag_ACClient.Core
         public Housing Housing { get; }
 
         /// <summary>
+        /// Reads a palette from the dat files, by its ID, or null without them.
+        /// </summary>
+        internal Func<uint, Palette> Palettes { get; }
+
+        /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
         /// It ends when the connection closes.
         /// Nothing limits how many can wait here, so keep reading.
@@ -282,14 +324,35 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Enters the world as one of the account's characters, and returns once the client has told the server it is in.
         /// </summary>
-        public Task EnterWorldAsync(uint characterId, CancellationToken cancellationToken = default)
+        public async Task EnterWorldAsync(uint characterId, CancellationToken cancellationToken = default)
         {
+            if (Session.State != ClientSessionState.CharacterSelect)
+                throw new InvalidOperationException("Entering the world needs a client that is at the character list.");
+
             // What the server sends from here on is about a new world session.
-            Objects.Reset(characterId);
-            Character.Reset(characterId);
-            Chat.Reset();
-            ForgetRequests();
-            return Session.EnterWorldAsync(characterId, cancellationToken);
+            ForgetWorld(characterId);
+
+            var entering = new StayInWorld { Character = Session.Characters.GetValueOrDefault().Characters.FirstOrDefault(one => one.Id == characterId) };
+            stay = entering;
+            var entry = Session.EnterWorldAsync(characterId, cancellationToken);
+            StateChanged?.Invoke(ClientSessionState.EnteringWorld);
+
+            try
+            {
+                await entry.ConfigureAwait(false);
+            }
+            catch
+            {
+                stay = null;
+
+                if (Session.State == ClientSessionState.CharacterSelect)
+                    StateChanged?.Invoke(ClientSessionState.CharacterSelect);
+
+                throw;
+            }
+
+            entering.HasBegun = true;
+            StateChanged?.Invoke(ClientSessionState.InWorld);
         }
 
         /// <summary>
@@ -343,7 +406,31 @@ namespace Mag_ACClient.Core
             // retail: CPlayerSystem::LogOffCharacter
             await Inventory.WhenIdleAsync(cancellationToken).ConfigureAwait(false);
 
-            var characters = await Session.LeaveWorldAsync(cancellationToken).ConfigureAwait(false);
+            var leaving = stay;
+            var leave = Session.LeaveWorldAsync(cancellationToken);
+
+            if (leaving != null)
+                leaving.IsLeaving = true;
+
+            if (Session.State == ClientSessionState.LeavingWorld)
+                StateChanged?.Invoke(ClientSessionState.LeavingWorld);
+
+            GameMessageCharacterList characters;
+
+            try
+            {
+                characters = await leave.ConfigureAwait(false);
+            }
+            catch
+            {
+                if (leaving != null)
+                    leaving.IsLeaving = false;
+
+                if (Session.State == ClientSessionState.InWorld)
+                    StateChanged?.Invoke(ClientSessionState.InWorld);
+
+                throw;
+            }
 
             Session.Logger.LogInformation("Back at character selection, {Count} characters: {Characters}", characters.Characters.Count,
                 CharacterChoice.DescribePlaces(characters.Characters));
@@ -352,12 +439,19 @@ namespace Mag_ACClient.Core
             Shop.Close();
 
             // What the client knew of the world was about that world session.
-            Objects.Reset(0);
-            Character.Reset(0);
-            Chat.Reset();
-            ForgetRequests();
+            stay = null;
+            ForgetWorld(0);
+            StateChanged?.Invoke(ClientSessionState.CharacterSelect);
 
             return characters;
+        }
+
+        private void ForgetWorld(uint characterId)
+        {
+            Objects.Reset(characterId);
+            Character.Reset(characterId);
+            Chat.Reset();
+            ForgetRequests();
         }
 
         /// <summary>
@@ -420,6 +514,9 @@ namespace Mag_ACClient.Core
             Housing.Process(message);
             TakeAppraisal(message);
 
+            // The server has taken the character out of the world without being asked.
+            var isTakenOut = message.Opcode == (uint)GameMessageOpcode.CharacterLogOff && stay is { HasBegun: true, IsLeaving: false };
+
             // The question about a craft is answered there, and nobody is to answer it again.
             if (Crafting.Process(message))
                 return;
@@ -428,6 +525,13 @@ namespace Mag_ACClient.Core
                 handler(message);
             else
                 messages.Writer.TryWrite(message.Keep());
+
+            if (!isTakenOut)
+                return;
+
+            stay = null;
+            ForgetWorld(0);
+            StateChanged?.Invoke(ClientSessionState.CharacterSelect);
         }
 
         /// <summary>
@@ -471,6 +575,9 @@ namespace Mag_ACClient.Core
 
             // The object is the event's first field.
             var objectId = isRead ? appraisal.ObjectId : message.FirstEventField();
+
+            if (isRead)
+                Appraised?.Invoke(appraisal);
 
             lock (appraisalGate)
             {

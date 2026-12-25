@@ -32,6 +32,12 @@ namespace Mag_ACClient.Core.Tests
             public int Vitals;
             public int Enchantments;
             public int Levels;
+            public int Properties;
+            public int Gains;
+            public int Moved;
+            public int Updated;
+            public int HitsDealt;
+            public int Avoided;
             public int Blows;
             public int Spells;
             public int HitsThatFit;
@@ -47,6 +53,8 @@ namespace Mag_ACClient.Core.Tests
                 Console.WriteLine($"  {Captures} captures, {Messages:N0} messages from servers");
                 Console.WriteLine($"  {Appeared:N0} things appeared, {AppearedAgain:N0} of them while still known, and {Left:N0} left; {Carried:N0} changes to what was carried");
                 Console.WriteLine($"  {Vitals:N0} changes of a vital, {Levels} of the level, {Enchantments:N0} enchantments begun or ended");
+                Console.WriteLine($"  {Properties:N0} changes of a property, {Gains:N0} gains of experience, ranks, training or spells; things moved {Moved:N0} times and changed {Updated:N0} times");
+                Console.WriteLine($"  {HitsDealt:N0} hits of the character's own, and {Avoided:N0} attacks that somebody avoided");
                 Console.WriteLine($"  {Blows:N0} blows and {Spells:N0} spells hurt the character; {HitsThatFit:N0} came right after a loss of that much health");
                 Console.WriteLine($"  what is around and carried was compared {Compared:N0} times");
                 Console.WriteLine($"  the table and the character took {Silent.TotalMilliseconds:N0} ms with nobody listening, {Told.TotalMilliseconds:N0} ms with a listener");
@@ -156,6 +164,19 @@ namespace Mag_ACClient.Core.Tests
 
                         break;
 
+                    // Only what is around can move.
+                    case ObjectChangeKind.Moved:
+                        totals.Moved++;
+
+                        if (!around.Contains(id))
+                            totals.Failures.Add($"{name}: {change.Object.Name} moved without having appeared");
+
+                        break;
+
+                    case ObjectChangeKind.Updated:
+                        totals.Updated++;
+                        break;
+
                     case ObjectChangeKind.CarriedChanged:
                         totals.Carried++;
 
@@ -189,8 +210,21 @@ namespace Mag_ACClient.Core.Tests
                         totals.Levels++;
                         break;
 
-                    default:
+                    case CharacterChangeKind.EnchantmentBegun:
+                    case CharacterChangeKind.EnchantmentEnded:
                         totals.Enchantments++;
+                        break;
+
+                    case CharacterChangeKind.Property:
+                        totals.Properties++;
+
+                        if (Equals(change.OldValue, change.NewValue))
+                            totals.Failures.Add($"{name}: {change.Name} changed from {change.OldValue} to the same");
+
+                        break;
+
+                    default:
+                        totals.Gains++;
                         break;
                 }
             };
@@ -219,6 +253,12 @@ namespace Mag_ACClient.Core.Tests
                 carried.Clear();
             }, (message, count) =>
             {
+                if (HitDealt.TryRead(message, out _))
+                    totals.HitsDealt++;
+
+                if (AttackAvoided.TryRead(message, out _))
+                    totals.Avoided++;
+
                 if (HitTaken.TryRead(message, out var hit))
                 {
                     if (hit.Spell == null)

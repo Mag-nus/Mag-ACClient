@@ -38,7 +38,8 @@ namespace Mag_ACClient.Tui
   --version                   The client's version.
 
 The windows are laid out by tui.json: the one in the working directory, or else the one beside the client.
-In the world, /script <file> runs a script in place of the one that is running, /script -stop stops it, and /script says how it is doing.";
+In the world, /script <file> runs a script in place of the one that is running, /script -stop stops it, and /script says how it is doing.
+At the list of characters they do the same: a script that is started there can log in one character after another.";
 
         private static async Task<int> Main(string[] args)
         {

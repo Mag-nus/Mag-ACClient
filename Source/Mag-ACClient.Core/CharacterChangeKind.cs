@@ -18,5 +18,23 @@ namespace Mag_ACClient.Core
 
         /// <summary>An enchantment has ended.</summary>
         EnchantmentEnded,
+
+        /// <summary>The character has earned experience, or lost some.</summary>
+        Experience,
+
+        /// <summary>An attribute, a vital or a skill has been raised: the numbers are the points it had been raised by, and has been now.</summary>
+        Raised,
+
+        /// <summary>A skill has been trained, specialized or given up.</summary>
+        Trained,
+
+        /// <summary>The character knows a spell that it didn't.</summary>
+        SpellLearned,
+
+        /// <summary>The character doesn't know a spell any more.</summary>
+        SpellForgotten,
+
+        /// <summary>One of the character's properties has another value, is new or is gone.</summary>
+        Property,
     }
 }

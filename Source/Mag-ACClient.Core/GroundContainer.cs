@@ -44,6 +44,9 @@ namespace Mag_ACClient.Core
         // What the server has listed, or null until it does.
         private uint[] listed;
 
+        // Whether everything listed has been described, and the listeners have been told that the container is open.
+        private bool isShown;
+
         // For whoever waits for the container to open: set when it has, and everything listed has been described.
         private TaskCompletionSource<bool> opened;
 
@@ -72,6 +75,17 @@ namespace Mag_ACClient.Core
         /// Told when another container is the character's, or none is any more.
         /// </summary>
         internal Action Changed { get; set; }
+
+        /// <summary>
+        /// Raised with a container that has opened, once what is in it is known, whether a script or the player opened it.
+        /// It is raised on the thread that takes the server's messages, with no lock of this class held.
+        /// </summary>
+        internal event Action<uint> Opened;
+
+        /// <summary>
+        /// Raised with a container that was open and isn't any more.
+        /// </summary>
+        internal event Action<uint> Closed;
 
         /// <summary>
         /// The container that is open, or 0.
@@ -380,9 +394,11 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void CheckDescribed()
         {
+            uint shown;
+
             lock (gate)
             {
-                if (opened == null || listed == null)
+                if (listed == null || (isShown && opened == null))
                     return;
 
                 foreach (var id in listed)
@@ -391,8 +407,16 @@ namespace Mag_ACClient.Core
                         return;
                 }
 
-                opened.TrySetResult(true);
+                opened?.TrySetResult(true);
+
+                if (isShown)
+                    return;
+
+                isShown = true;
+                shown = groundId;
             }
+
+            Opened?.Invoke(shown);
         }
 
         /// <summary>
@@ -401,6 +425,7 @@ namespace Mag_ACClient.Core
         private void SetGround(uint containerId, bool askServer)
         {
             uint left;
+            bool wasShown;
 
             lock (gate)
             {
@@ -408,8 +433,10 @@ namespace Mag_ACClient.Core
                     return;
 
                 left = groundId;
+                wasShown = isShown;
                 groundId = containerId;
                 listed = null;
+                isShown = false;
                 range.Stop();
 
                 closed?.TrySetResult(true);
@@ -425,6 +452,9 @@ namespace Mag_ACClient.Core
 
             if (askServer)
                 session.SendAction(new GameActionNoLongerViewingContents(left));
+
+            if (wasShown)
+                Closed?.Invoke(left);
         }
 
         /// <summary>
