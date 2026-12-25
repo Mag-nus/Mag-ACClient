@@ -307,6 +307,16 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Clears every desired component level with one message, of component 0 and amount -1.
+        /// retail: ClientCommunicationSystem::DoFillComponents
+        /// </summary>
+        public void ClearDesiredComponents()
+        {
+            Session.SendAction(new GameActionSetDesiredComponentLevel(0, uint.MaxValue));
+            Character.ClearDesiredComponents();
+        }
+
+        /// <summary>
         /// Spends unassigned experience on a primary attribute (0x0045).
         /// retail: CM_Train::Event_TrainAttribute
         /// </summary>

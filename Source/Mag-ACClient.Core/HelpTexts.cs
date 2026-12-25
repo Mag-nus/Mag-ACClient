@@ -83,7 +83,7 @@ namespace Mag_ACClient.Core
         private const string Tell =
             "@tell <name>, <text>  - Sends a long-distance, private message to the specified character. Note that you must put a comma after the character's name.\nAlso: @t, @send, @whisper, @w\n";
 
-        private const string Afk =
+        internal const string Afk =
             "@afk - Turns on AFK (away-from-keyboard) mode. When set to AFK, other players that send you directed chatyou will receive a customizable message that your are not currently at the keyboard.\n" +
             "@afk on - Turns on AFK mode. When set to AFK, other players that send you directed chatyou will receive a customizable message that your are not currently at the keyboard.\n" +
             "@afk off - Turn off AFK mode.\n" +

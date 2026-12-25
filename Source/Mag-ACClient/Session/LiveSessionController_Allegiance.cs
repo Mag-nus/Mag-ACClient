@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using System.Linq;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
@@ -15,6 +17,7 @@ namespace Mag_ACClient
         private const string SpecifyName = "Please specify an actual name.";
         private const string SpecifyMember = "Please specify the name of an allegiance member.";
         private const uint NotValidCommandCode = 0x26;
+        private const string AllegianceHelp = "Please see @help Allegiance for more information on how to use this command.";
 
         private void ShowNotice(string text) => hud?.AddChatMessage(text, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
 
@@ -36,6 +39,8 @@ namespace Mag_ACClient
 
             var sub = words.Length > 0 ? words[0].ToLowerInvariant() : string.Empty;
             var rest = words.Length > 0 ? words[1..] : words;
+            // A sub-command's function says whether its words were right.
+            var valid = true;
             switch (sub)
             {
                 case "boot":
@@ -50,49 +55,53 @@ namespace Mag_ACClient
                     break;
                 case "chat":
                 case "ch":
-                    HandleAllegianceChatCommand(rest);
+                    valid = HandleAllegianceChatCommand(rest);
                     break;
                 case "broadcast":
                 case "br":
-                    if (rest.Length > 0)
+                    valid = rest.Length > 0;
+                    if (valid)
                         client.Chat.SendToChannel(Channel.AllegianceBroadcast, string.Join(' ', rest));
                     break;
                 case "ban":
-                    HandleAllegianceBanCommand(rest);
+                    valid = HandleAllegianceBanCommand(rest);
                     break;
                 case "officer":
-                    HandleAllegianceOfficerCommand(rest);
+                    valid = HandleAllegianceOfficerCommand(rest);
                     break;
                 case "title":
-                    HandleAllegianceTitleCommand(rest);
+                    valid = HandleAllegianceTitleCommand(rest);
                     break;
                 case "hometown":
                 case "ho":
                     SendAllegianceAction(new GameActionRecallAllegianceHometown());
                     break;
                 case "motd":
-                    HandleMotdCommand(rest);
+                    valid = HandleMotdCommand(rest);
                     break;
                 case "name":
-                    HandleAllegianceNameCommand(rest);
+                    valid = HandleAllegianceNameCommand(rest);
                     break;
                 case "lock":
-                    HandleAllegianceLockCommand(rest);
+                    valid = HandleAllegianceLockCommand(rest);
                     break;
                 case "house":
-                    HandleAllegianceHouseCommand(rest);
+                    valid = HandleAllegianceHouseCommand(rest);
                     break;
                 default:
-                    ShowNotice("Please see @help Allegiance for more information on how to use this command.");
+                    valid = false;
                     break;
             }
+
+            if (!valid)
+                ShowNotice(AllegianceHelp);
         }
 
         // retail: ClientCommunicationSystem::DoMotd
-        private void HandleMotdCommand(ReadOnlySpan<string> words)
+        private bool HandleMotdCommand(ReadOnlySpan<string> words)
         {
             if (client == null || client.Session.State != ClientSessionState.InWorld)
-                return;
+                return true;
 
             if (words.Length == 0)
                 SendAllegianceAction(new GameActionQueryMotd());
@@ -101,11 +110,13 @@ namespace Mag_ACClient
             else if (words[0].Equals("clear", StringComparison.OrdinalIgnoreCase))
                 SendAllegianceAction(new GameActionClearMotd());
             else
-                ShowNotValid();
+                return false;
+
+            return true;
         }
 
         // retail: ClientCommunicationSystem::DoAllegianceName
-        private void HandleAllegianceNameCommand(ReadOnlySpan<string> words)
+        private bool HandleAllegianceNameCommand(ReadOnlySpan<string> words)
         {
             if (words.Length == 0)
                 SendAllegianceAction(new GameActionQueryAllegianceName());
@@ -114,7 +125,9 @@ namespace Mag_ACClient
             else if (words[0].Equals("clear", StringComparison.OrdinalIgnoreCase))
                 SendAllegianceAction(new GameActionClearAllegianceName());
             else
-                ShowNotValid();
+                return false;
+
+            return true;
         }
 
         // retail: ClientCommunicationSystem::DoAllegianceBoot
@@ -136,7 +149,7 @@ namespace Mag_ACClient
         }
 
         // retail: ClientCommunicationSystem::DoAllegianceChat
-        private void HandleAllegianceChatCommand(ReadOnlySpan<string> words)
+        private bool HandleAllegianceChatCommand(ReadOnlySpan<string> words)
         {
             var sub = words.Length > 0 ? words[0].ToLowerInvariant() : string.Empty;
             var rest = words.Length > 0 ? words[1..] : words;
@@ -149,9 +162,9 @@ namespace Mag_ACClient
                     break;
                 case "kick":
                     var comma = joined.IndexOf(',');
-                    var kicked = comma < 0 ? joined : joined.Substring(0, comma).Trim();
-                    var reason = comma < 0 ? string.Empty : joined.Substring(comma + 1).Trim();
-                    SendAllegianceAction(new GameActionAllegianceChatBoot(kicked, reason.Length == 0 ? "No reason given." : reason));
+                    var kicked = comma < 0 ? joined : joined.Substring(0, comma);
+                    var reason = comma < 0 ? "No reason given." : joined.Substring(comma + 1).Trim();
+                    SendAllegianceAction(new GameActionAllegianceChatBoot(kicked, reason));
                     break;
                 case "gag":
                 case "ungag":
@@ -161,38 +174,37 @@ namespace Mag_ACClient
                         SendAllegianceAction(new GameActionAllegianceChatGag(joined, sub == "gag"));
                     break;
                 default:
-                    ShowNotValid();
-                    break;
+                    return false;
             }
+
+            return true;
         }
 
         // retail: ClientCommunicationSystem::DoAllegianceBan
-        private void HandleAllegianceBanCommand(ReadOnlySpan<string> words)
+        private bool HandleAllegianceBanCommand(ReadOnlySpan<string> words)
         {
             var sub = words.Length > 0 ? words[0].ToLowerInvariant() : string.Empty;
             if (sub == "list")
             {
                 SendAllegianceAction(new GameActionListAllegianceBans());
-                return;
+                return true;
             }
 
-            if (sub != "add" && sub != "remove")
-            {
-                ShowNotValid();
-                return;
-            }
-
-            var name = JoinName(words[1..]);
+            var name = words.Length > 0 ? JoinName(words[1..]) : string.Empty;
             if (name.Length == 0)
                 ShowNotice(SpecifyName);
             else if (sub == "add")
                 SendAllegianceAction(new GameActionAddAllegianceBan(name));
-            else
+            else if (sub == "remove")
                 SendAllegianceAction(new GameActionRemoveAllegianceBan(name));
+            else
+                return false;
+
+            return true;
         }
 
         // retail: ClientCommunicationSystem::DoAllegianceOfficer
-        private void HandleAllegianceOfficerCommand(ReadOnlySpan<string> words)
+        private bool HandleAllegianceOfficerCommand(ReadOnlySpan<string> words)
         {
             var sub = words.Length > 0 ? words[0].ToLowerInvariant() : "list";
             switch (sub)
@@ -225,20 +237,28 @@ namespace Mag_ACClient
                         SendAllegianceAction(new GameActionSetAllegianceOfficer(officer, level));
                     break;
                 default:
-                    ShowNotValid();
-                    break;
+                    return false;
             }
+
+            return true;
         }
 
         // The level is the second word, from 1 to 3.
+        // retail: strtol with base 0, which stops at the first other character
         private static bool TryParseOfficerLevel(ReadOnlySpan<string> words, out uint level)
         {
             level = 0;
-            return words.Length > 1 && uint.TryParse(words[1], out level) && level is >= 1 and <= 3;
+            if (words.Length < 2)
+                return false;
+
+            var word = words[1].StartsWith('+') ? words[1].Substring(1) : words[1];
+            var hex = word.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+            var digits = new string((hex ? word.Substring(2) : word).TakeWhile(hex ? char.IsAsciiHexDigit : char.IsAsciiDigit).ToArray());
+            return uint.TryParse(digits, hex ? NumberStyles.HexNumber : NumberStyles.Integer, CultureInfo.InvariantCulture, out level) && level is >= 1 and <= 3;
         }
 
         // retail: ClientCommunicationSystem::DoAllegianceOfficerTitle
-        private void HandleAllegianceTitleCommand(ReadOnlySpan<string> words)
+        private bool HandleAllegianceTitleCommand(ReadOnlySpan<string> words)
         {
             var sub = words.Length > 0 ? words[0].ToLowerInvariant() : "list";
             switch (sub)
@@ -256,13 +276,14 @@ namespace Mag_ACClient
                         ShowNotice("Please specify a valid officer level as a number between 1 and 3.");
                     break;
                 default:
-                    ShowNotValid();
-                    break;
+                    return false;
             }
+
+            return true;
         }
 
         // retail: ClientCommunicationSystem::DoAllegianceLock
-        private void HandleAllegianceLockCommand(ReadOnlySpan<string> words)
+        private bool HandleAllegianceLockCommand(ReadOnlySpan<string> words)
         {
             AllegianceLockAction? action = (words.Length > 0 ? words[0].ToLowerInvariant() : "check") switch
             {
@@ -275,14 +296,11 @@ namespace Mag_ACClient
             if (action.HasValue)
             {
                 SendAllegianceAction(new GameActionDoAllegianceLockAction(action.Value));
-                return;
+                return true;
             }
 
             if (!words[0].Equals("bypass", StringComparison.OrdinalIgnoreCase))
-            {
-                ShowNotValid();
-                return;
-            }
+                return false;
 
             var vassal = JoinName(words[1..]);
             if (vassal.Length == 0)
@@ -291,10 +309,12 @@ namespace Mag_ACClient
                 SendAllegianceAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.ClearApproved));
             else
                 SendAllegianceAction(new GameActionSetAllegianceApprovedVassal(vassal));
+
+            return true;
         }
 
         // retail: ClientCommunicationSystem::DoAllegianceHouse
-        private void HandleAllegianceHouseCommand(ReadOnlySpan<string> words)
+        private bool HandleAllegianceHouseCommand(ReadOnlySpan<string> words)
         {
             var action = words.Length < 2 ? AllegianceHouseAction.Help : (words[0].ToLowerInvariant(), words[1].ToLowerInvariant()) switch
             {
@@ -305,9 +325,10 @@ namespace Mag_ACClient
                 _ => AllegianceHouseAction.Undef
             };
             if (action == AllegianceHouseAction.Undef)
-                ShowNotValid();
-            else
-                SendAllegianceAction(new GameActionDoAllegianceHouseAction(action));
+                return false;
+
+            SendAllegianceAction(new GameActionDoAllegianceHouseAction(action));
+            return true;
         }
     }
 }

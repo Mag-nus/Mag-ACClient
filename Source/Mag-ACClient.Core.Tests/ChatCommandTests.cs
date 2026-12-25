@@ -155,7 +155,7 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual(ChatInputOutcome.Nothing, chat.Submit("/afk off").Outcome);
                 chat.Submit("/afk msg gone  fishing");
                 Assert.AreEqual("gone fishing\n", Text(await server.ReceiveActionAsync(GameActionType.SetAfkMessage)));
-                Assert.AreEqual(ChatInputResult.NotValid, chat.Submit("/afk maybe"));
+                StringAssert.StartsWith(chat.Submit("/afk maybe").Message, "@afk");
 
                 await client.DisposeAsync();
             }
@@ -170,7 +170,7 @@ namespace Mag_ACClient.Core.Tests
                 var chat = client.Chat;
 
                 Assert.AreEqual("Turbine chat is not available.", chat.Submit("/general hello").Message);
-                Assert.AreEqual(ChatInputResult.NotValid, chat.Submit("/general"));
+                Assert.AreEqual(ChatInputResult.NotValid with { AlsoNotValid = true }, chat.Submit("/general"));
 
                 await server.SendAsync(TestMessages.Build(GameMessageOpcode.GameEvent, writer =>
                 {
@@ -198,7 +198,7 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual("You must wait 0s before communicating again!", chat.Submit("/trade wts").Message);
 
                 // The allegiance has no room, the character is no Olthoi, and a link's mark-up isn't sent.
-                Assert.AreEqual("Turbine chat is not available.", chat.Submit("/a hello").Message);
+                Assert.AreEqual("You are not in an allegiance!", chat.Submit("/a hello").Message);
                 Assert.AreEqual("You are not listening to the Olthoi channel!", chat.Submit("/o hiss").Message);
                 Assert.AreEqual(ChatInputResult.NotValid, chat.Submit("/ct <Tell:IIDString:1:x>x<\\Tell>"));
 

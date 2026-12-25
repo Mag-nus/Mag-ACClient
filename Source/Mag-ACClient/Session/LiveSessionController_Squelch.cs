@@ -50,18 +50,20 @@ namespace Mag_ACClient
             {
                 name = hud?.Chat.LastTellSender ?? string.Empty;
                 if (name.Length == 0)
-                {
                     ShowNotice("A player must @tell you before you can squelch them with this command.");
-                    return;
-                }
             }
             else if (name.Length == 0)
-            {
                 ShowNotice("You have not specified a squelch target.");
-                return;
-            }
 
-            if (account)
+            // With no name the request is still sent, and the server answers it.
+            if (name.Length == 0)
+            {
+                if (account)
+                    client.Session.SendAction(new GameActionModifyAccountSquelch(squelch, name));
+                else
+                    client.Session.SendAction(new GameActionModifyCharacterSquelch(squelch, 0, name, type));
+            }
+            else if (account)
                 client.SetAccountSquelch(squelch, name);
             else
                 client.SetCharacterSquelch(squelch, 0, name, type);
@@ -81,8 +83,15 @@ namespace Mag_ACClient
 
             if (!words[0].StartsWith('-'))
                 ShowNotice("You must specify a valid message type prefixed by a dash.");
-            else if (TryReadSquelchArguments(words, out var name, out var account, out _, out var type))
+            else if (TryReadSquelchArguments(words, out var name, out var account, out var reply, out var type))
             {
+                if (reply)
+                {
+                    name = hud?.Chat.LastTellSender ?? string.Empty;
+                    if (name.Length == 0)
+                        ShowNotice("A player must @tell you before you can squelch them with this command.");
+                }
+
                 if (account || name.Length > 0)
                     ShowNotice("Incorrect usage, use @help for proper arguements.");
                 else

@@ -460,25 +460,43 @@ namespace Mag_ACClient.Core
         /// </summary>
         private ChatInputResult SayInRoom(ChatType room, ReadOnlySpan<string> arguments)
         {
+            // Each refusal is followed by "not a valid command", as the command's function fails.
             if (arguments.Length == 0)
-                return ChatInputResult.NotValid;
+                return ChatInputResult.NotValid with { AlsoNotValid = true };
 
             if (GetRoom(Rooms, room) == 0)
-                return ChatInputResult.RefusedInChat("Turbine chat is not available.");
+                return (room == ChatType.Allegiance
+                    ? ChatInputResult.Refused("You are not in an allegiance!")
+                    : ChatInputResult.RefusedInChat("Turbine chat is not available.")) with { AlsoNotValid = true };
 
-            // Only an Olthoi character listens to the Olthoi room.
-            if (room == ChatType.Olthoi && !IsOlthoi())
-                return ChatInputResult.RefusedInChat("You are not listening to the Olthoi channel!");
+            if (!IsListening(room))
+                return ChatInputResult.RefusedInChat($"You are not listening to the {room} channel!");
 
-            // The retail client won't send a line break, or the mark-up that makes a name in chat a link.
+            // The retail client won't send a line break, the mark-up that makes a name in chat a link, or too long a line.
             var text = Join(arguments);
-            if (text.Contains('\n') || text.Contains("<tell:", StringComparison.OrdinalIgnoreCase))
+            if (!IsMessageSafe(text))
                 return ChatInputResult.NotValid;
 
             if (IsRoomSpam())
-                return ChatInputResult.RefusedInChat("You must wait 0s before communicating again!");
+                return ChatInputResult.RefusedInChat("You must wait 0s before communicating again!") with { AlsoNotValid = true };
 
-            return SendToRoom(room, text) ? ChatInputResult.Sent : ChatInputResult.RefusedInChat("Turbine chat is not available.");
+            return SendToRoom(room, text) ? ChatInputResult.Sent : ChatInputResult.RefusedInChat("Turbine chat is not available.") with { AlsoNotValid = true };
+        }
+
+        // Only an Olthoi character listens to the Olthoi room; the others are character options.
+        private bool IsListening(ChatType room)
+        {
+            return room switch
+            {
+                ChatType.Allegiance => character.HasOption(CharacterOption.ListenToAllegianceChat),
+                ChatType.General => character.HasOption(CharacterOption.ListenToGeneralChat),
+                ChatType.Trade => character.HasOption(CharacterOption.ListenToTradeChat),
+                ChatType.LFG => character.HasOption(CharacterOption.ListenToLFGChat),
+                ChatType.Roleplay => character.HasOption(CharacterOption.ListenToRoleplayChat),
+                ChatType.Society => character.HasOption(CharacterOption.ListenToSocietyChat),
+                ChatType.Olthoi => IsOlthoi(),
+                _ => true
+            };
         }
 
         /// <summary>
@@ -547,7 +565,8 @@ namespace Mag_ACClient.Core
                 return ChatInputResult.Sent with { Message = "New AFK message set: " + shown, InChat = true };
             }
 
-            return ChatInputResult.NotValid;
+            // retail: ClientCommunicationSystem::HelpAFK
+            return ChatInputResult.RefusedInChat(HelpTexts.Afk);
         }
 
         private ChatInputResult Recall<T>(in T action, ReadOnlySpan<string> arguments, string help) where T : IGameAction<T>

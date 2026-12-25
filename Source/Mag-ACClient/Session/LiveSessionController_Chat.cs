@@ -132,6 +132,9 @@ namespace Mag_ACClient
                 ShowNotice(result.Message);
             else
                 ShowInfo(result.Message);
+
+            if (result.AlsoNotValid)
+                ShowNotValid();
         }
 
         private bool IsMessageTypeGloballySquelched(ChatMessageType type)

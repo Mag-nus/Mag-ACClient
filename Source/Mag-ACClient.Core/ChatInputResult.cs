@@ -11,6 +11,9 @@ namespace Mag_ACClient.Core
         /// <summary>Whether the retail client puts the refusal in the chat window rather than at the top of the screen.</summary>
         public bool InChat { get; init; }
 
+        /// <summary>Whether the retail client also says that the command wasn't valid.</summary>
+        public bool AlsoNotValid { get; init; }
+
         internal static ChatInputResult Nothing => new ChatInputResult(ChatInputOutcome.Nothing, null);
 
         internal static ChatInputResult Sent => new ChatInputResult(ChatInputOutcome.Sent, null);

@@ -406,6 +406,12 @@ namespace Mag_ACClient.Core
                 return new Dictionary<uint, uint>(desiredComponents);
         }
 
+        internal void ClearDesiredComponents()
+        {
+            lock (gate)
+                desiredComponents.Clear();
+        }
+
         public uint GetDesiredComponentLevel(uint componentClassId)
         {
             lock (gate)

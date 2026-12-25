@@ -47,8 +47,7 @@ namespace Mag_ACClient
             {
                 if (client == null)
                     return;
-                foreach (var wcid in client.Character.GetDesiredComponents().Keys.ToList())
-                    client.SetDesiredComponentLevel(wcid, 0);
+                client.ClearDesiredComponents();
                 EnqueueFeedback("Component list cleared.");
                 return;
             }
@@ -67,18 +66,19 @@ namespace Mag_ACClient
 
             var max = 0;
             var amount = category == null ? parts[1] : parts.Length > 2 ? parts[2] : null;
-            if (amount != null)
+            if (amount != null && int.TryParse(amount, out max))
             {
-                if (!int.TryParse(amount, out max))
-                {
-                    EnqueueFeedback("Invalid component type specified.");
-                    return;
-                }
                 if (max <= 0)
                 {
                     EnqueueFeedback("Please specify a value greater than 0.");
                     return;
                 }
+            }
+            // A category with something else after it is filled without a limit.
+            else if (amount != null && category == null)
+            {
+                EnqueueFeedback("Invalid component type specified.");
+                return;
             }
 
             FillVendorComponents(category, max);
@@ -89,8 +89,9 @@ namespace Mag_ACClient
             if (string.IsNullOrEmpty(trimmed) || (trimmed[0] != '@' && trimmed[0] != '/'))
                 return false;
 
-            var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var cmd = parts[0].Substring(1).ToLowerInvariant();
+            // retail: ClientCommunicationSystem::DoCommand splits at spaces and tabs, and drops the command word's last commas
+            var parts = trimmed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            var cmd = parts[0].Substring(1).TrimEnd(',').ToLowerInvariant();
             switch (cmd)
             {
                 case "fillcomps":
@@ -132,6 +133,12 @@ namespace Mag_ACClient
 
                 case "version":
                     return HandleVersionSlashCommand(controller, parts);
+
+                // retail: ClientCommunicationSystem::DoAge asks a PSR's about the selected player
+                case "age" when parts.Length == 1 && client?.Session.State == ClientSessionState.InWorld && IsPlayerPsr()
+                    && client.Objects.TryGet(selectedTargetId, out var aged) && aged.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player):
+                    client.Session.SendAction(new GameActionQueryAge(selectedTargetId));
+                    return true;
 
                 case "emotes":
                     controller.AddChatMessage(HelpTexts.EmoteList, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
@@ -266,7 +273,8 @@ namespace Mag_ACClient
                     return true;
 
                 case "motd":
-                    HandleMotdCommand(parts.AsSpan(1));
+                    if (!HandleMotdCommand(parts.AsSpan(1)))
+                        ShowNotValid();
                     return true;
 
                 case "friends":
@@ -380,7 +388,7 @@ namespace Mag_ACClient
 
         private bool HandleLogSlashCommand(HudController controller, string trimmed, string[] parts)
         {
-            var firstSpace = trimmed.IndexOf(' ');
+            var firstSpace = trimmed.IndexOfAny(new[] { ' ', '\t' });
             var arg = firstSpace >= 0 ? trimmed.Substring(firstSpace + 1).Trim() : string.Empty;
             if (string.IsNullOrWhiteSpace(arg))
             {
@@ -418,6 +426,8 @@ namespace Mag_ACClient
                 ShowInfo("Using Turbine Chat.");
             // The version string of the retail executable; options.ClientVersion is what login sends.
             ShowInfo("Client version 00.00.11.6096");
+            if (client?.Session.State == ClientSessionState.InWorld && IsPlayerPsr())
+                client.Session.Send(new GameMessageGetServerVersion());
             return true;
         }
 
@@ -541,6 +551,7 @@ namespace Mag_ACClient
             if (parts.Length < 2 || parts[1].Equals("usage", StringComparison.OrdinalIgnoreCase))
             {
                 controller.AddChatMessage(Usage, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                ShowNotValid();
                 return true;
             }
 
@@ -597,7 +608,7 @@ namespace Mag_ACClient
 
         private bool HandleLoadFileSlashCommand(HudController controller, string trimmed, string[] parts)
         {
-            var firstSpace = trimmed.IndexOf(' ');
+            var firstSpace = trimmed.IndexOfAny(new[] { ' ', '\t' });
             var fileName = firstSpace >= 0 ? trimmed.Substring(firstSpace + 1).Trim() : string.Empty;
             if (string.IsNullOrWhiteSpace(fileName))
             {
@@ -868,7 +879,7 @@ namespace Mag_ACClient
                         ShowNotice("Please specify a person to remove from your consent list.");
                         return true;
                     }
-                    client.Session.SendAction(new GameActionRemoveFromPlayerConsentList(string.Join(' ', parts, 2, parts.Length - 2)));
+                    client.Session.SendAction(new GameActionRemoveFromPlayerConsentList(JoinName(parts.AsSpan(2))));
                     return true;
                 default:
                     ShowNotice("Please specify a valid consent command.");
@@ -897,7 +908,7 @@ namespace Mag_ACClient
                 return true;
             }
 
-            var targetName = string.Join(' ', parts, 2, parts.Length - 2);
+            var targetName = JoinName(parts.AsSpan(2));
             if (sub == "add")
                 client.Session.SendAction(new GameActionAddPlayerPermission(targetName));
             else
@@ -1025,7 +1036,8 @@ namespace Mag_ACClient
                     return false;
             }
 
-            ShowChatResult(client.Chat.Submit(commandLine));
+            // No command was typed, so a refusal doesn't also call one invalid.
+            ShowChatResult(client.Chat.Submit(commandLine) with { AlsoNotValid = false });
             return true;
         }
 
@@ -1065,7 +1077,7 @@ namespace Mag_ACClient
                     }
                     else
                     {
-                        var found = Array.Find(client.Social.GetFriends(), f => string.Equals(f.Name, target, StringComparison.OrdinalIgnoreCase));
+                        var found = Array.Find(client.Social.GetFriends(), f => string.Equals(f.Name.TrimStart('+'), target, StringComparison.OrdinalIgnoreCase));
                         if (found.Id != 0)
                             client.RemoveFriend(found.Id);
                         else
@@ -1089,14 +1101,15 @@ namespace Mag_ACClient
                 return;
             }
 
-            // retail: gmFriendsUI::RecvNotice_ChatCommand_DisplayFriends, one text in the panel's order
             var lines = friends
                 .Select(f => (f.Name, Online: f.IsOnline && !f.AppearsOffline))
                 .Where(f => f.Online || !onlineOnly)
                 .OrderByDescending(f => f.Online).ThenBy(f => f.Name, StringComparer.Ordinal)
                 .Select(f => $"  {f.Name}{(f.Online ? " (Online)" : string.Empty)}")
                 .DefaultIfEmpty("  You have no friends that are online.");
-            ShowInfo("Your friends:\n" + string.Join('\n', lines));
+            ShowInfo("Your friends:");
+            foreach (var line in lines)
+                ShowInfo(line);
         }
 
         private bool HandleTitleSlashCommand(HudController controller, string[] parts)
