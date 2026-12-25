@@ -56,6 +56,9 @@ namespace Mag_ACClient.Core.Scripting
         private const double DefaultRecoverTimeout = 900;
         private const double DefaultPermitTimeout = 10;
 
+        // With the way over to a book, and as many as a hundred pages.
+        private const double DefaultReadTimeout = 60;
+
         // Every key in the packs may have to be tried, and then a lockpick again and again. An outfit is moved one item at a time.
         private const double DefaultUnlockTimeout = 60;
         private const double DefaultWearTimeout = 120;
@@ -234,6 +237,19 @@ namespace Mag_ACClient.Core.Scripting
             corpse["permit"] = new LuaFunction("corpse.permit", (context, _) => CorpsePermission(context, "corpse.permit", client.Corpses.PermitAsync));
             corpse["revoke"] = new LuaFunction("corpse.revoke", (context, _) => CorpsePermission(context, "corpse.revoke", client.Corpses.RevokeAsync));
             globals["corpse"] = corpse;
+
+            var book = new LuaTable();
+            book["read"] = new LuaFunction("book.read", BookRead);
+            globals["book"] = book;
+
+            var contract = new LuaTable();
+            contract["list"] = new LuaFunction("contract.list", (context, _) => Done(context.Return(ScriptValues.FromObjects(client.Contracts.GetAll(), ScriptValues.FromContract))));
+            contract["abandon"] = new LuaFunction("contract.abandon", ContractAbandon);
+            globals["contract"] = contract;
+
+            var quest = new LuaTable();
+            quest["list"] = new LuaFunction("quest.list", QuestList);
+            globals["quest"] = quest;
 
             var magic = new LuaTable();
             magic["best"] = new LuaFunction("magic.best", MagicBest);
@@ -1514,6 +1530,73 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// inventory.outfit() lists what the character wears and wields, to keep and to give to inventory.wear.
         /// </summary>
+        // ---------------------------------------------------------------- books and quests
+
+        private async ValueTask<int> BookRead(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "book.read", DefaultReadTimeout);
+
+            if (!TryGetItem(context, 0, "book.read", ThingsToUse, "nothing carried or nearby", out var id, out var problem))
+                return context.Return(LuaValue.Nil, problem);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var (answer, book) = await WaitAtMostAsync(timeout, token => client.Books.ReadAsync(id, token)).ConfigureAwait(false);
+
+                return book != null ? context.Return(ScriptValues.FromBook(book)) : context.Return(LuaValue.Nil, answer.Message ?? Describe(answer.Error));
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        private async ValueTask<int> ContractAbandon(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "contract.abandon", DefaultUseTimeout);
+            uint id;
+
+            if (context.HasArgument(0) && context.GetArgument(0).Type == LuaValueType.String)
+            {
+                // What was done for the wrong one would be lost, so a name has to fit just one.
+                var name = context.GetArgument(0).Read<string>();
+                var fitting = client.Contracts.GetAll().FindAll(contract => contract.Contract != null && ObjectSearch.FitsPattern(contract.Contract.ContractName, name));
+
+                if (fitting.Count != 1)
+                    return context.Return(false, fitting.Count == 0 ? $"no contract is called '{name}'" : $"{fitting.Count} contracts are called '{name}'");
+
+                id = fitting[0].Id;
+            }
+            else
+            {
+                id = ObjectId(context, 0, "contract.abandon");
+            }
+
+            return await ReturnUseAsync(context, timeout, token => client.Contracts.AbandonAsync(id, token)).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> QuestList(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 0, "quest.list", DefaultUseTimeout);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var (answer, quests) = await WaitAtMostAsync(timeout, token => client.Quests.ListAsync(token)).ConfigureAwait(false);
+
+                return quests != null
+                    ? context.Return(ScriptValues.FromObjects(quests, quest => ScriptValues.FromQuest(quest, timeProvider.GetUtcNow())))
+                    : context.Return(LuaValue.Nil, answer.Message);
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
         // ---------------------------------------------------------------- the character's own corpses
 
         private ValueTask<int> CorpseDeaths(LuaFunctionExecutionContext context, CancellationToken cancellationToken)

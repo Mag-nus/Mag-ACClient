@@ -91,6 +91,9 @@ namespace Mag_ACClient.Core
             Crafting = new Crafting(Session, Objects, Character, ItemUse, this.timeProvider);
             Corpses = new Corpses(Session, Objects, Character, Inventory, Container, Motion, this.timeProvider);
             Settings = new CharacterSettings(Session, Character);
+            Books = new Books(Session, Objects, ItemUse, this.timeProvider);
+            Contracts = new Contracts(Session, options.Physics?.Contracts, this.timeProvider);
+            Quests = new QuestLog(Chat, this.timeProvider);
 
             if (world != null)
             {
@@ -211,6 +214,21 @@ namespace Mag_ACClient.Core
         /// Changes the character's options.
         /// </summary>
         public CharacterSettings Settings { get; }
+
+        /// <summary>
+        /// Reads books.
+        /// </summary>
+        public Books Books { get; }
+
+        /// <summary>
+        /// The contracts the character has taken.
+        /// </summary>
+        public Contracts Contracts { get; }
+
+        /// <summary>
+        /// The quests the character has done, on an ACE server.
+        /// </summary>
+        public QuestLog Quests { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -366,6 +384,9 @@ namespace Mag_ACClient.Core
             Travel.Process(message);
             Locks.Process(message);
             Corpses.Process(message);
+            Books.Process(message);
+            Contracts.Process(message);
+            Quests.Process(message);
             TakeAppraisal(message);
 
             // The question about a craft is answered there, and nobody is to answer it again.
@@ -451,6 +472,9 @@ namespace Mag_ACClient.Core
             Travel.Reset();
             Crafting.Reset();
             Corpses.Reset();
+            Books.Reset();
+            Contracts.Reset();
+            Quests.Reset();
 
             lock (appraisalGate)
             {

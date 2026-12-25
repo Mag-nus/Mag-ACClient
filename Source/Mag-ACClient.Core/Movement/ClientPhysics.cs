@@ -46,6 +46,8 @@ namespace Mag_ACClient.Core.Movement
 
         internal XpTable Experience => Data.PortalDat.XpTable;
 
+        internal ContractTable Contracts => Data.PortalDat.ContractTable;
+
         internal SpellCatalog Spells { get; }
 
         /// <summary>

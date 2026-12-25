@@ -58,6 +58,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: crafting and tinkering (`craft`), by the chance the server says. Run against an ACE server (2026-12-25).
 - [x] Scripts: the best spell of a kind, its chance and range, components, and what a spell did (`magic`), and a mage in `hunt.lua`. Run against an ACE server (2026-12-25).
 - [x] Scripts: back to the character's own corpse (`corpse.recover`), letting others loot it (`corpse.permit`), and changing the character's options. Run against an ACE server (2026-12-25).
+- [x] Scripts: reading books (`book.read`), contracts (`contract.list`, `contract.abandon`), and the quests that can be done again (`quest.list`). Books and contracts run against an ACE server (2026-12-25).
+- [ ] Run `quest.list` against an ACE server that has `quest_info_enabled` on.
 - [ ] Scripts: a way planned over the whole map, with portals.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.

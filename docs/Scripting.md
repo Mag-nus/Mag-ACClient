@@ -323,6 +323,32 @@ end
 - A corpse appears a while after the `kill` event, so a script looks for it again for some seconds. `scripts/hunting/hunt.lua` does.
 - A locked chest is unlocked first with `unlock` (below). Hooks and a house's storage haven't been looked at.
 
+**Books, contracts and quests**
+
+| Function | Returns |
+|---|---|
+| `book.read(object, options)` | A book, a note or a sign: `name`, `pages`, a list of `{ text, author }`, `max_pages`, and when somebody inscribed it `inscription` and `scribe`. `nil` and why when there is nothing to read |
+| `contract.list()` | The contracts the character has, as the retail client's quest panel shows them |
+| `contract.abandon(contract, options)` | Gives one up, by its table, its `id` or its name: `true`, or `false` and why |
+| `quest.list(options)` | The quests the character has done, and when each can be done again. `nil` and why when the server doesn't tell |
+
+```lua
+for _, page in ipairs(book.read("Letter From Home").pages) do print(page.text) end
+
+for _, one in ipairs(contract.list()) do
+    print(one.name, one.status, one.progress)
+end
+
+for _, one in ipairs(quest.list() or {}) do
+    if one.ready then print(one.name .. " can be done again") end
+end
+```
+
+- **A contract** has `id`, `status` (`"available"`, `"in_progress"` or `"done"`), `count` and `progress` for one that is counted (`7` and `"7/20 Tuskers"`), `repeats_in` in seconds for one that is done for now, and `ends_in` for one with a time limit. With the dat files it also has `name`, `description`, who gives it (`start`) and takes it (`finish`), and where: `start_position`, `finish_position` and `area_position`, which `movement.go_to` takes.
+- **A quest** has `name` (the server's own, such as `"stipendtimer_monthly"`), `message`, `solves`, `max_solves` when there is a limit, `solved_ago` in seconds, `ready`, and `ready_in` in seconds, which one that can't be done again hasn't got.
+- `quest.list` is for ACE servers, and only for those that let players use `/myquests` (`quest_info_enabled`). Retail had nothing like it. It goes by the computer's clock, so a clock that is off shifts `ready`.
+- `options` may have `timeout`: 60 s for a book, and 10 s for the others.
+
 **The character's own corpse**
 
 | Function | Does |
@@ -871,6 +897,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`SpellEffects`**, in Core, keeps what the character's spells did. The server tells only in the chat, in a line such as "You cast Imperil Other II on Drudge Skulker, refreshing Imperil Other II", which comes before it answers the cast.
 - **The levels of a spell** have no number in the dat file that they share. `SpellCatalog` takes the spells with the same category, school, target and icon for one kind. The category alone has both Flame Bolt and Flame Arc.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
+- **`Books`**, in Core, opens a book by using it and asks for each page's text in turn, as the retail client does when its player turns the pages (`gmBookUI::OpenBook`, `SetCurPage`). The retail client also sends the text of a page that the player may write on back to the server when it turns it. `Books` only reads, and doesn't.
+- **`Contracts`**, in Core, keeps what the server tells of the character's contracts, and works out how each stands (`CPlayerSystem::UpdateContractTracker`, `gmContractsUI::FillProgressString`). **`QuestLog`** reads the lines of `/myquests`. They have no end, so it takes a second of silence for one.
 - **`Corpses`**, in Core, notes where the character died and what it wore when the server says that it died, which is before anything leaves it. The way back is this client's own: the retail client only tells its player where the last death outdoors was (`ClientCommunicationSystem::DoCorpse`).
 - **`CharacterSettings`**, in Core, changes an option. The server doesn't answer. 21 of the options go out by themselves at once, and a change to another goes out with all of them, as when the retail client's player applies them (`CPlayerModule::IsAutoSaveOption`, `PlayerOptionPage::SaveCurrentValues`).
 - **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
@@ -934,6 +962,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Refused:** declined, ignored by the option, busy with another offer, and not answered, which ACE says after 30 s. By the client: a door, a second patron, and the character's own vassal.
   - **A patron who logged out** was still `online` until `refresh`.
   - **Not tried there:** more than two members, a full patron, a locked allegiance and a ban.
+- **Books and contracts on FrostfACE,** on 2026-12-25: a letter read in the pack; five contracts that a server command gave, two of them abandoned. FrostfACE has `/myquests` off, so **`quest.list` hasn't run against a server** beyond being told so. A book that stands in the world hasn't been tried.
+- **Books and contracts against retail captures:** in 819 captures all 169 books that were opened and all 20,394 messages about contracts are read. In 158 the list of pages came before the answer to the use, and in 11 after it. None had the pages' text.
 - **Corpses on FrostfACE,** on 2026-12-25, with two new characters:
   - **Recovered:** from the lifestone at Holtburg on foot, two corpses in one go: six things in 24 s, and a breastplate that went back on. In a room indoors, two things in 2 s.
   - **Not walked to:** the corpse in Holtburg from a lifestone indoors, refused at once.

@@ -194,6 +194,105 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
+        public static LuaTable FromBook(Book book)
+        {
+            var table = new LuaTable();
+            table["id"] = book.Id;
+            table["name"] = book.Name ?? string.Empty;
+            table["max_pages"] = book.MaxPages;
+
+            if (!string.IsNullOrEmpty(book.Inscription))
+                table["inscription"] = book.Inscription;
+
+            if (!string.IsNullOrEmpty(book.ScribeName))
+                table["scribe"] = book.ScribeName;
+
+            table["pages"] = FromObjects(book.Pages, page =>
+            {
+                var entry = new LuaTable();
+                entry["text"] = page.Text ?? string.Empty;
+                entry["author"] = page.AuthorName ?? string.Empty;
+                return entry;
+            });
+
+            return table;
+        }
+
+        public static LuaTable FromContract(ContractState contract)
+        {
+            var table = new LuaTable();
+            table["id"] = contract.Id;
+
+            switch (contract.Stage)
+            {
+                case ContractStage.Available:
+                    table["status"] = "available";
+                    break;
+
+                case ContractStage.DoneOrPendingRepeat:
+                    table["status"] = "done";
+                    break;
+
+                default:
+                    table["status"] = "in_progress";
+                    break;
+            }
+
+            if (contract.Stage == ContractStage.ProgressCounter)
+                table["count"] = contract.Count;
+
+            if (contract.Progress != null)
+                table["progress"] = contract.Progress;
+
+            if (contract.EndsIn is TimeSpan endsIn)
+                table["ends_in"] = endsIn.TotalSeconds;
+
+            if (contract.RepeatsIn is TimeSpan repeatsIn)
+                table["repeats_in"] = repeatsIn.TotalSeconds;
+
+            if (contract.Contract is not Contract data)
+                return table;
+
+            table["name"] = data.ContractName;
+            table["description"] = data.Description;
+            SetPlace(table, "start", data.NameNPCStart, data.LocationNPCStart);
+            SetPlace(table, "finish", data.NameNPCEnd, data.LocationNPCEnd);
+            SetPlace(table, "area", null, data.LocationQuestArea);
+
+            return table;
+        }
+
+        public static LuaTable FromQuest(SolvedQuest quest, DateTimeOffset now)
+        {
+            var table = new LuaTable();
+            var left = quest.GetTimeLeft(now);
+            table["name"] = quest.Name;
+            table["message"] = quest.Message;
+            table["solves"] = quest.Solves;
+            table["solved_ago"] = Math.Max(0, (now - quest.LastSolved).TotalSeconds);
+            table["ready"] = left == TimeSpan.Zero;
+
+            if (quest.MaxSolves is int most)
+                table["max_solves"] = most;
+
+            if (left is TimeSpan time)
+                table["ready_in"] = time.TotalSeconds;
+
+            return table;
+        }
+
+        /// <summary>
+        /// Adds who or what is at a place of a contract, and the place, when the contract has them.
+        /// </summary>
+        private static void SetPlace(LuaTable table, string key, string name, ACE.DatLoader.Entity.Position place)
+        {
+            if (!string.IsNullOrEmpty(name))
+                table[key] = name;
+
+            if (place.ObjCellID != 0)
+                table[$"{key}_position"] = FromPosition(new WorldPosition(place.ObjCellID, place.Frame.Origin, place.Frame.Orientation));
+        }
+
         /// <summary>
         /// A death that the character hasn't been back from to its corpse.
         /// </summary>
