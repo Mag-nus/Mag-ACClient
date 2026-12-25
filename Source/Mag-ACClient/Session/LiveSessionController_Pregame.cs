@@ -270,7 +270,7 @@ namespace Mag_ACClient
                 if (!task.IsFaulted && !task.IsCanceled)
                     EnterCharacterSelect(ctx, task.Result, allowAutoEnter: false);
                 else
-                    pregame?.ShowDialog("Delete Failed", FormatLoginRejection("Could not delete character", task.Exception));
+                    pregame?.ShowDialog(FormatLoginRejection("Could not delete character", task.Exception));
             }
 
             DrainPregameMessages(ctx);
@@ -289,7 +289,7 @@ namespace Mag_ACClient
             var model = CharGenModel.FromDats();
             if (model == null)
             {
-                pregame?.ShowDialog("Character Creation Unavailable", "Character generation tables (0x0E000002 / 0x0E000004) were not found in the portal DAT.");
+                pregame?.ShowDialog("Character generation tables (0x0E000002 / 0x0E000004) were not found in the portal DAT.");
                 return;
             }
 
@@ -358,7 +358,7 @@ namespace Mag_ACClient
                 else if (characterError && client.Session.Characters is GameMessageCharacterList kept)
                     ReturnToCharacterSelect(ctx, kept, errMsg);
                 else
-                    charGen?.ShowError("Character Creation Failed", errMsg);
+                    charGen?.ShowError(errMsg);
                 return;
             }
 
@@ -386,7 +386,7 @@ namespace Mag_ACClient
             charGen = null;
             createTask = null;
             EnterCharacterSelect(ctx, list, allowAutoEnter: false);
-            pregame?.ShowDialog("Character Error", error);
+            pregame?.ShowDialog(error);
         }
 
         private void ReadPregameMessages(GameWindowContext ctx)
@@ -410,7 +410,7 @@ namespace Mag_ACClient
                             if (resp.Response == CharacterGenerationVerificationResponse.Ok && resp.Character is CharacterIdentity restored)
                                 pregame.MarkCharacterRestored(restored.Id);
                             else if (FormatCharacterRestoreResponse(resp.Response) is string refusal)
-                                pregame.ShowDialog("Restore Failed", refusal);
+                                pregame.ShowDialog(refusal);
                         }
                         break;
 
@@ -463,7 +463,7 @@ namespace Mag_ACClient
                             else if (phase == Phase.CharacterCreate && client.Session.Characters is GameMessageCharacterList kept)
                                 ReturnToCharacterSelect(ctx, kept, msgText);
                             else
-                                pregame?.ShowDialog("Character Error", msgText);
+                                pregame?.ShowDialog(msgText);
                         }
                         break;
 

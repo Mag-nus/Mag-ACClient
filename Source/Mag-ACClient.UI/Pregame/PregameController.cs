@@ -1115,7 +1115,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var prompt = GetRetailString(StrConfirmExit, "Are you sure you want to leave?");
-            dialog.ShowConfirm("Exit Asheron's Call", prompt, () => ExitRequested?.Invoke());
+            dialog.ShowConfirm(prompt, () => ExitRequested?.Invoke());
         }
 
         /// <summary>
@@ -1125,15 +1125,15 @@ namespace Mag_ACClient.UI
         {
             var warning = FormatDeleteWarning(slot.Name);
             var requiredWord = GetRetailString(StrDeleteWord, "DELETE");
-            dialog.ShowTextInputConfirm("Confirm Character Deletion", warning, requiredWord, () => DeleteCharacterRequested?.Invoke(slot));
+            dialog.ShowTextInputConfirm(warning, requiredWord, () => DeleteCharacterRequested?.Invoke(slot));
         }
 
         /// <summary>
         /// Shows a modal message dialog (used for CharacterError, delete/create failures, and notices).
         /// </summary>
-        public void ShowDialog(string title, string message, Action onDismiss = null)
+        public void ShowDialog(string message, Action onDismiss = null)
         {
-            dialog.ShowMessage(title, message, onDismiss);
+            dialog.ShowMessage(message, onDismiss);
         }
 
         /// <summary>

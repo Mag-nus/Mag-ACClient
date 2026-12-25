@@ -321,7 +321,7 @@ namespace Mag_ACClient
                 if (client != null && client.Session.State == ClientSessionState.CharacterSelect && client.Session.Characters is GameMessageCharacterList charList)
                 {
                     EnterCharacterSelect(ctx, charList, allowAutoEnter: false);
-                    pregame?.ShowDialog("Character Error", message);
+                    pregame?.ShowDialog(message);
                     return;
                 }
                 ShowDisconnected(ctx, message);

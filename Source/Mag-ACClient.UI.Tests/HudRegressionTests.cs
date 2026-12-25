@@ -320,7 +320,7 @@ namespace Mag_ACClient.UI.Tests
             UiRect Open(string text)
             {
                 var host = new RetailDialogHost();
-                host.ShowConfirm("Confirmation", text, () => { });
+                host.ShowConfirm(text, () => { });
                 host.Draw(new UiDrawList(), 1280, 720, MockTexSize, id => UiFont.LoadFromDat(id, MockTexSize), new UiRect(0, 0, 1280, 720));
                 return ((UiElement)frameField.GetValue(host)).Bounds;
             }

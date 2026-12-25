@@ -357,6 +357,7 @@ namespace Mag_ACClient.UI
             TooltipLayoutId = 0;
             TooltipDelay = null;
             MenuListId = 0;
+            MenuCentersPopup = false;
             MenuOpensUpward = false;
             ListFillsRowsFirst = false;
             MenuPopupElementId = 0;
@@ -632,6 +633,8 @@ namespace Mag_ACClient.UI
             // Retail UIElement_Menu (Type 6) properties: 0x2 list, 0x6/0x7 popup, 0x8 display, 0x9/0xA row template.
             if (state.Properties.TryGetValue(0x2u, out var pMenuList))
                 target.MenuListId = pMenuList.ValueEnum != 0 ? pMenuList.ValueEnum : (uint)pMenuList.ValueInt;
+            if (state.Properties.TryGetValue(0x3u, out var pMenuCentre))
+                target.MenuCentersPopup = pMenuCentre.ValueBool;
             if (state.Properties.TryGetValue(0x5u, out var pMenuUp))
                 target.MenuOpensUpward = pMenuUp.ValueBool;
             if (state.Properties.TryGetValue(0x5Cu, out var pListRowsFirst))
@@ -831,6 +834,8 @@ namespace Mag_ACClient.UI
                 TooltipDelay = sv.TooltipDelay.Value;
             if (sv.MenuListId.HasValue)
                 MenuListId = sv.MenuListId.Value;
+            if (sv.MenuCentersPopup.HasValue)
+                MenuCentersPopup = sv.MenuCentersPopup.Value;
             if (sv.MenuOpensUpward.HasValue)
                 MenuOpensUpward = sv.MenuOpensUpward.Value;
             if (sv.ListFillsRowsFirst.HasValue)

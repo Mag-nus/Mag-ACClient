@@ -90,7 +90,7 @@ namespace Mag_ACClient.UI
             dropdown.Scrollbar = popup.Children.Find(c => c.Type == UiElement.ScrollbarElementType);
 
             var anchorRect = menu.Bounds;
-            popup.AuthoredX = anchorRect.X;
+            popup.AuthoredX = menu.MenuCentersPopup ? anchorRect.X - (popup.AuthoredWidth - anchorRect.Width) / 2 : anchorRect.X;
             popup.AuthoredY = menu.MenuOpensUpward ? anchorRect.Y - popup.AuthoredHeight : anchorRect.Bottom - 1;
             popup.LeftEdge = popup.TopEdge = popup.RightEdge = popup.BottomEdge = 0;
             popup.ZLevel = DropdownZLevel;

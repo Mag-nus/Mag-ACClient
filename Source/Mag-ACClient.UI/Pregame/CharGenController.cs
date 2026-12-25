@@ -364,10 +364,9 @@ namespace Mag_ACClient.UI
 
         public UiElement FindElement(uint elementId) => root?.FindById(elementId);
 
-        public void ShowError(string title, string message)
+        public void ShowError(string message)
         {
-            dialog.ShowMessage(string.IsNullOrWhiteSpace(title) ? "Character Creation Error" : title,
-                string.IsNullOrWhiteSpace(message) ? "Could not create character." : message);
+            dialog.ShowMessage(string.IsNullOrWhiteSpace(message) ? "Could not create character." : message);
         }
 
         public void ShowWait(string message)
@@ -457,7 +456,6 @@ namespace Mag_ACClient.UI
         public void RequestExitConfirmation()
         {
             dialog.ShowConfirm(
-                "Exit Character Creation",
                 PregameController.GetRetailString(StrCharGenExitWarning, "Are you sure you want to exit character creation?"),
                 () => ExitConfirmed?.Invoke());
         }
@@ -467,7 +465,6 @@ namespace Mag_ACClient.UI
             if (CurrentPage == CharGenPage.Summary)
             {
                 dialog.ShowConfirm(
-                    "Randomize Character",
                     PregameController.GetRetailString(StrCharGenRandomizeWarning, "Randomizing your character will reset all customizations. Continue?"),
                     () =>
                     {
@@ -486,7 +483,7 @@ namespace Mag_ACClient.UI
             var formatted = CharGenModel.FormatName(Model.Name);
             if (string.IsNullOrEmpty(formatted))
             {
-                ShowError("Name Required", PregameController.GetRetailString(StrCharGenNoNameWarning, "You must enter a name for this character!"));
+                ShowError(PregameController.GetRetailString(StrCharGenNoNameWarning, "You must enter a name for this character!"));
                 return;
             }
 
@@ -495,7 +492,6 @@ namespace Mag_ACClient.UI
             if (!Model.IsOlthoi && Model.RemainingAttributeCredits > 0)
             {
                 dialog.ShowConfirm(
-                    "Unspent Credits",
                     PregameController.GetRetailString(StrCharGenCreditWarning, $"You have {Model.RemainingAttributeCredits} attribute credits left. Continue anyway?"),
                     SubmitCreation);
                 return;
@@ -509,7 +505,7 @@ namespace Mag_ACClient.UI
             var result = Model.BuildResult(targetSlot);
             if (!Model.VerifyResult(result, out _))
             {
-                ShowError("Character Creation Error", PregameController.GetRetailString(ComputeRetailStringHash("ID_Character_Err_NameDBDown"),
+                ShowError(PregameController.GetRetailString(ComputeRetailStringHash("ID_Character_Err_NameDBDown"),
                     "The server cannot create your new character at this time. Please try again later."));
                 return;
             }

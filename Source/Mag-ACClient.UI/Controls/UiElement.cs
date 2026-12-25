@@ -120,6 +120,7 @@ namespace Mag_ACClient.UI
             public uint? TooltipLayoutId;
             public float? TooltipDelay;
             public uint? MenuListId;
+            public bool? MenuCentersPopup;
             public bool? MenuOpensUpward;
             public bool? ListFillsRowsFirst;
             public uint? MenuPopupElementId;
@@ -252,6 +253,7 @@ namespace Mag_ACClient.UI
         public int MarginBottom { get; set; }
         public int TextScrollOffsetX { get; set; }
         public uint MenuListId { get; set; }
+        public bool MenuCentersPopup { get; set; }
         public bool MenuOpensUpward { get; set; }
         public bool ListFillsRowsFirst { get; set; }
         public uint MenuPopupElementId { get; set; }

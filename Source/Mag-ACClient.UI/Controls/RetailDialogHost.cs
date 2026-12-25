@@ -14,7 +14,7 @@ namespace Mag_ACClient.UI
 
     /// <summary>
     /// Reusable modal dialog overlay backed by retail layout <c>0x2100003C</c> (Confirmation <c>0x15</c>, Message <c>0x24</c>,
-    /// TextInputConfirm <c>0x2C</c>, Wait <c>0x31</c>, ConfirmMenu <c>0x1F</c>) with automatic text-fit centering, hover/press states, and headless fallback.
+    /// TextInputConfirm <c>0x2C</c>, Wait <c>0x31</c>, ConfirmMenu <c>0x1F</c>) with automatic text-fit centering and hover/press states.
     /// </summary>
     public sealed class RetailDialogHost
     {
@@ -56,7 +56,6 @@ namespace Mag_ACClient.UI
         private UiElement pressedBtnEl;
         private bool selectingInput;
 
-        private string title = string.Empty;
         private string message = string.Empty;
         private string requiredInput;
         private int authoredFrameHeight;
@@ -66,9 +65,6 @@ namespace Mag_ACClient.UI
         private Action onConfirm;
         private Action<string> onConfirmText;
         private Action onCancel;
-        private UiRect fallbackBox;
-        private UiRect fallbackOkRect;
-        private UiRect fallbackCancelRect;
 
         public RetailDialogKind Kind { get; private set; }
         public bool IsOpen => Kind != RetailDialogKind.None;
@@ -86,32 +82,32 @@ namespace Mag_ACClient.UI
             this.loadRetailLayouts = loadRetailLayouts;
         }
 
-        public void ShowMessage(string dialogTitle, string body, Action onDismiss = null)
+        public void ShowMessage(string body, Action onDismiss = null)
         {
-            Open(RetailDialogKind.Message, MessageRootId, dialogTitle, body, null, onDismiss, onDismiss);
+            Open(RetailDialogKind.Message, MessageRootId, body, null, onDismiss, onDismiss);
         }
 
-        public void ShowConfirm(string dialogTitle, string body, Action onYes, Action onNo = null)
+        public void ShowConfirm(string body, Action onYes, Action onNo = null)
         {
-            Open(RetailDialogKind.Confirm, ConfirmRootId, dialogTitle, body, null, onYes, onNo);
+            Open(RetailDialogKind.Confirm, ConfirmRootId, body, null, onYes, onNo);
         }
 
-        public void ShowTextInputConfirm(string dialogTitle, string body, string requiredWord, Action onDone, Action onCancelAction = null)
+        public void ShowTextInputConfirm(string body, string requiredWord, Action onDone, Action onCancelAction = null)
         {
-            Open(RetailDialogKind.TextInputConfirm, TextInputRootId, dialogTitle, body, requiredWord, onDone, onCancelAction);
+            Open(RetailDialogKind.TextInputConfirm, TextInputRootId, body, requiredWord, onDone, onCancelAction);
         }
 
-        public void ShowTextPrompt(string dialogTitle, string body, string initialText, Action<string> onDone, Action onCancelAction = null, int maxLength = 64)
+        public void ShowTextPrompt(string body, string initialText, Action<string> onDone, Action onCancelAction = null, int maxLength = 64)
         {
-            Open(RetailDialogKind.TextInputConfirm, TextInputRootId, dialogTitle, body, null, null, onCancelAction);
+            Open(RetailDialogKind.TextInputConfirm, TextInputRootId, body, null, null, onCancelAction);
             onConfirmText = onDone;
             Input.MaxLength = Math.Max(1, maxLength);
             Input.SetText(initialText);
         }
 
-        public void ShowConfirmMenu(string dialogTitle, string body, Action onAccept, Action onCancelAction = null)
+        public void ShowConfirmMenu(string body, Action onAccept, Action onCancelAction = null)
         {
-            Open(RetailDialogKind.ConfirmMenu, MenuRootId, dialogTitle, body, null, onAccept, onCancelAction);
+            Open(RetailDialogKind.ConfirmMenu, MenuRootId, body, null, onAccept, onCancelAction);
         }
 
         public void UpdateMessage(string body)
@@ -123,7 +119,7 @@ namespace Mag_ACClient.UI
 
         public void ShowWait(string body)
         {
-            Open(RetailDialogKind.Wait, WaitRootId, "Please Wait", body, null, null, null);
+            Open(RetailDialogKind.Wait, WaitRootId, body, null, null, null);
         }
 
         public void Dismiss(bool invokeCancel = false)
@@ -133,11 +129,10 @@ namespace Mag_ACClient.UI
             cb?.Invoke();
         }
 
-        private void Open(RetailDialogKind kind, uint rootId, string dialogTitle, string body, string requiredWord, Action confirmCb, Action cancelCb)
+        private void Open(RetailDialogKind kind, uint rootId, string body, string requiredWord, Action confirmCb, Action cancelCb)
         {
             ClearState();
             Kind = kind;
-            title = string.IsNullOrWhiteSpace(dialogTitle) ? "Notice" : dialogTitle;
             message = string.IsNullOrWhiteSpace(body) ? string.Empty : body;
             requiredInput = requiredWord;
             onConfirm = confirmCb;
@@ -207,7 +202,6 @@ namespace Mag_ACClient.UI
             hoveredBtnEl = null;
             pressedBtnEl = null;
             selectingInput = false;
-            title = string.Empty;
             message = string.Empty;
             requiredInput = null;
             Input.MaxLength = 16;
@@ -215,9 +209,6 @@ namespace Mag_ACClient.UI
             onConfirm = null;
             onConfirmText = null;
             onCancel = null;
-            fallbackBox = default;
-            fallbackOkRect = default;
-            fallbackCancelRect = default;
         }
 
         public void Draw(
@@ -228,18 +219,12 @@ namespace Mag_ACClient.UI
             Func<uint, UiFont> resolveFont,
             UiRect fullClip)
         {
-            if (!IsOpen)
+            if (!RetailDialogLoaded)
                 return;
 
-            if (activeRoot != null && frameEl != null)
-            {
-                LayoutRetailDialog(viewportWidth, viewportHeight, resolveFont);
-                SyncButtonStates();
-                activeRoot.EmitDraws(list, getTextureSize, resolveFont, fullClip);
-                return;
-            }
-
-            DrawFallback(list, viewportWidth, viewportHeight, resolveFont(PregameController.DefaultFontId), fullClip);
+            LayoutRetailDialog(viewportWidth, viewportHeight, resolveFont);
+            SyncButtonStates();
+            activeRoot.EmitDraws(list, getTextureSize, resolveFont, fullClip);
         }
 
         private void LayoutRetailDialog(int viewportWidth, int viewportHeight, Func<uint, UiFont> resolveFont)
@@ -319,69 +304,6 @@ namespace Mag_ACClient.UI
                 secondaryBtnEl.SyncButtonState(true, hoveredBtnEl == secondaryBtnEl, pressedBtnEl == secondaryBtnEl);
         }
 
-        private void DrawFallback(UiDrawList list, int viewportWidth, int viewportHeight, UiFont font, UiRect fullClip)
-        {
-            var boxW = Math.Min(420, Math.Max(260, viewportWidth - 40));
-            var boxH = Kind == RetailDialogKind.TextInputConfirm ? 170 : Kind == RetailDialogKind.Wait ? 100 : 140;
-            var bx = (viewportWidth - boxW) / 2;
-            var by = (viewportHeight - boxH) / 2;
-            var box = new UiRect(bx, by, boxW, boxH);
-            fallbackBox = box;
-
-            list.AddSolid(box, new UiColor(24, 22, 28, 245), fullClip);
-            var border = new UiColor(168, 145, 92, 255);
-            list.AddSolid(new UiRect(bx, by, boxW, 2), border, fullClip);
-            list.AddSolid(new UiRect(bx, by + boxH - 2, boxW, 2), border, fullClip);
-            list.AddSolid(new UiRect(bx, by, 2, boxH), border, fullClip);
-            list.AddSolid(new UiRect(bx + boxW - 2, by, 2, boxH), border, fullClip);
-
-            if (Kind == RetailDialogKind.Wait)
-            {
-                var lineH = font?.LineHeight ?? 16;
-                var textY = by + Math.Max(12, (boxH - lineH) / 2);
-                font?.EmitText(list, message, bx + 14, textY, boxW - 28, UiColor.White, null, box, horizontalJustification: 1u, oneLine: false);
-                fallbackOkRect = default;
-                fallbackCancelRect = default;
-                return;
-            }
-
-            font?.EmitText(list, title, bx + 14, by + 12, boxW - 28, new UiColor(245, 220, 150, 255), null, box, oneLine: true);
-            font?.EmitText(list, message, bx + 14, by + 38, boxW - 28, UiColor.White, null, new UiRect(bx + 14, by + 38, boxW - 28, boxH - 80), oneLine: false);
-
-            fallbackOkRect = default;
-            fallbackCancelRect = default;
-
-            if (Kind == RetailDialogKind.TextInputConfirm)
-            {
-                var inputRect = new UiRect(bx + 14, by + boxH - 72, boxW - 28, 26);
-                list.AddSolid(inputRect, new UiColor(10, 10, 14, 255), box);
-                font?.EmitText(list, Input.Text + "_", inputRect.X + 6, inputRect.Y + 5, inputRect.Width - 12, UiColor.White, null, inputRect, oneLine: true);
-
-                fallbackOkRect = new UiRect(bx + boxW - 186, by + boxH - 38, 80, 26);
-                fallbackCancelRect = new UiRect(bx + boxW - 96, by + boxH - 38, 80, 26);
-                list.AddSolid(fallbackOkRect, new UiColor(135, 45, 40, 255), box);
-                list.AddSolid(fallbackCancelRect, new UiColor(55, 58, 72, 255), box);
-                font?.EmitText(list, "Done", fallbackOkRect.X + 20, fallbackOkRect.Y + 6, fallbackOkRect.Width - 8, UiColor.White, null, fallbackOkRect, oneLine: true);
-                font?.EmitText(list, "Cancel", fallbackCancelRect.X + 16, fallbackCancelRect.Y + 6, fallbackCancelRect.Width - 8, UiColor.White, null, fallbackCancelRect, oneLine: true);
-                return;
-            }
-
-            if (Kind is RetailDialogKind.Confirm or RetailDialogKind.ConfirmMenu)
-            {
-                fallbackOkRect = new UiRect(bx + boxW - 186, by + boxH - 38, 80, 26);
-                fallbackCancelRect = new UiRect(bx + boxW - 96, by + boxH - 38, 80, 26);
-                list.AddSolid(fallbackOkRect, new UiColor(65, 88, 65, 255), box);
-                list.AddSolid(fallbackCancelRect, new UiColor(65, 58, 72, 255), box);
-                font?.EmitText(list, "Yes", fallbackOkRect.X + 26, fallbackOkRect.Y + 6, fallbackOkRect.Width - 8, UiColor.White, null, fallbackOkRect, oneLine: true);
-                font?.EmitText(list, "No", fallbackCancelRect.X + 30, fallbackCancelRect.Y + 6, fallbackCancelRect.Width - 8, UiColor.White, null, fallbackCancelRect, oneLine: true);
-                return;
-            }
-
-            fallbackOkRect = new UiRect(bx + (boxW - 84) / 2, by + boxH - 38, 84, 26);
-            list.AddSolid(fallbackOkRect, new UiColor(65, 72, 92, 255), box);
-            font?.EmitText(list, "OK", fallbackOkRect.X + 30, fallbackOkRect.Y + 6, fallbackOkRect.Width - 8, UiColor.White, null, fallbackOkRect, oneLine: true);
-        }
-
         public void HandleMouseMove(int x, int y)
         {
             if (!IsOpen || !RetailDialogLoaded)
@@ -392,7 +314,7 @@ namespace Mag_ACClient.UI
             hoveredBtnEl = HitButton(x, y);
         }
 
-        public bool Contains(int x, int y) => IsOpen && (RetailDialogLoaded ? frameEl.Bounds : fallbackBox).Contains(x, y);
+        public bool Contains(int x, int y) => RetailDialogLoaded && frameEl.Bounds.Contains(x, y);
 
         public bool HandleMouseDown(int x, int y, bool extendSelection = false)
         {
@@ -401,30 +323,21 @@ namespace Mag_ACClient.UI
             if (Kind == RetailDialogKind.Wait)
                 return true;
 
-            if (RetailDialogLoaded)
+            var btn = HitButton(x, y);
+            if (btn != null && btn.Enabled)
             {
-                var btn = HitButton(x, y);
-                if (btn != null && btn.Enabled)
-                {
-                    pressedBtnEl = btn;
-                    hoveredBtnEl = btn;
-                    foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
-                        UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
-                }
-                else if (menuEl != null && menuEl.Bounds.Contains(x, y))
-                    MenuPressed?.Invoke();
-                else if (inputFieldEl != null && inputFieldEl.Bounds.Contains(x, y))
-                {
-                    Input.MoveCaret(inputFieldEl.GetTextIndexAt(x, y), extendSelection);
-                    selectingInput = true;
-                }
-                return true;
+                pressedBtnEl = btn;
+                hoveredBtnEl = btn;
+                foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
+                    UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
             }
-
-            if (fallbackOkRect.Contains(x, y))
-                TriggerConfirm();
-            else if (fallbackCancelRect.Contains(x, y))
-                TriggerCancel();
+            else if (menuEl != null && menuEl.Bounds.Contains(x, y))
+                MenuPressed?.Invoke();
+            else if (inputFieldEl != null && inputFieldEl.Bounds.Contains(x, y))
+            {
+                Input.MoveCaret(inputFieldEl.GetTextIndexAt(x, y), extendSelection);
+                selectingInput = true;
+            }
             return true;
         }
 

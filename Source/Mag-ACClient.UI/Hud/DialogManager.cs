@@ -137,17 +137,17 @@ namespace Mag_ACClient.UI
             open.Add(dialog);
 
             if (request.IsTextPrompt)
-                dialog.Host.ShowTextPrompt("Input", request.Text, request.InitialInput, text => Respond(dialog, true, text), () => Respond(dialog, false));
+                dialog.Host.ShowTextPrompt(request.Text, request.InitialInput, text => Respond(dialog, true, text), () => Respond(dialog, false));
             else if (request.IsWait)
                 dialog.Host.ShowWait(request.Text);
             else if (request.Choices != null)
             {
-                dialog.Host.ShowConfirmMenu("Confirmation", request.Text, () => Respond(dialog, true), () => Respond(dialog, false));
+                dialog.Host.ShowConfirmMenu(request.Text, () => Respond(dialog, true), () => Respond(dialog, false));
                 dialog.SetChoice(request.InitialChoice ?? (request.Choices.Count > 0 ? request.Choices[0] : null));
                 dialog.Host.MenuPressed = () => MenuPressed?.Invoke(dialog);
             }
             else if (request.IsMessageOnly)
-                dialog.Host.ShowMessage("Notice", request.Text, () => Respond(dialog, true));
+                dialog.Host.ShowMessage(request.Text, () => Respond(dialog, true));
             else
             {
                 if (request.AutoCancelSeconds.HasValue)
@@ -155,7 +155,7 @@ namespace Mag_ACClient.UI
                     dialog.RemainingSeconds = Math.Max(1.0, request.AutoCancelSeconds.Value);
                     dialog.DisplaySeconds = (int)dialog.RemainingSeconds;
                 }
-                dialog.Host.ShowConfirm("Confirmation", request.Text, () => Respond(dialog, true), () => Respond(dialog, false));
+                dialog.Host.ShowConfirm(request.Text, () => Respond(dialog, true), () => Respond(dialog, false));
             }
         }
 

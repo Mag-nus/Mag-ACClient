@@ -170,7 +170,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(exited);
 
             var dismissed = false;
-            pregame.ShowDialog("Character Error", "Server could not delete your character.", () => dismissed = true);
+            pregame.ShowDialog("Server could not delete your character.", () => dismissed = true);
             Assert.IsTrue(pregame.HasActiveModal);
             DialogAnswers.Answer(pregame, accept: true);
             Assert.IsFalse(pregame.HasActiveModal);
