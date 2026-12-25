@@ -195,7 +195,7 @@ namespace Mag_ACClient.UI.Tests
                 "You were born on 11/1",
                 "You have played for 1 day 1 hour 1 minute.",
                 "You have died twice.\nEnlightenment Tiers: 3\n\nNatural Resistances: Indomitable\nDrain Resistances: Indomitable\nRegeneration Bonus: Resilient\n",
-                "Innate Strength: 100\nInnate Endurance: 100\nInnate Coordination: 60\nInnate Quickness: 10\nInnate Focus: 10\nInnate Self: 50\n\nChess Rank: 1525\nFishing Skill: 42\n\n",
+                "Innate Strength: 100\nInnate Endurance: 100\nInnate Coordination: 60\nInnate Quickness: 10\nInnate Focus: 10\nInnate Self: 50\n\nChess Rank: 1,525\nFishing Skill: 42\n\n",
                 "Your melee mastery is Swords.\nYour ranged mastery is Bows.\n\nYour summoning mastery is Necromancer.\n\nLuminance Augmentations:\n\n",
                 "Aura of Valor. Your Damage Rating is increased by 5.\n\nAura of Destruction. Your Seer grants you an increase to Damage Rating of 3.\n\n",
                 "Aura of Mana Flow. The mana consumption of your items is decreased by a rating of 15.",

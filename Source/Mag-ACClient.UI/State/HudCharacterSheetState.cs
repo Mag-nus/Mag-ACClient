@@ -222,7 +222,7 @@ namespace Mag_ACClient.UI
             Add("Innates", innateStrength, innateEndurance, innateCoordination, innateQuickness, innateFocus, innateSelf);
 
             text.Append('\n');
-            Add("Chess", IntVal(PropertyInt.ChessRank, 1400));
+            Add("Chess", IntVal(PropertyInt.ChessRank, 1400).ToString("N0", CultureInfo.InvariantCulture));
             Add("Fishing", IntVal(PropertyInt.FakeFishingSkill));
 
             text.Append('\n');
