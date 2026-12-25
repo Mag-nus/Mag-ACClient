@@ -83,6 +83,7 @@ namespace Mag_ACClient.Core
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, Trade, this.timeProvider);
             Container.Use = ItemUse.UseAsync;
             IdlePeace = new IdlePeace(Combat, ItemUse, this.timeProvider);
+            Resting = new Resting(Motion, Combat, IdlePeace, Character, MaximumVitals, this.timeProvider);
             Shop = new Shop(Objects, Character, Inventory, ItemUse, world, this.timeProvider);
 
             // retail: ClientUISystem::SetGroundObject
@@ -170,6 +171,11 @@ namespace Mag_ACClient.Core
         /// Puts the character at peace when nothing goes on, if it is asked to.
         /// </summary>
         public IdlePeace IdlePeace { get; }
+
+        /// <summary>
+        /// Has the character sit or lie down to recover.
+        /// </summary>
+        public Resting Resting { get; }
 
         /// <summary>
         /// Moves the character about.
@@ -396,6 +402,7 @@ namespace Mag_ACClient.Core
             Advancement.Process(message);
             Combat.Process(message);
             IdlePeace.Process(message);
+            Resting.Process(message);
 
             // Before the answer to a cast: whoever waits for it finds what the spell did.
             Spellcasting.Process(message);

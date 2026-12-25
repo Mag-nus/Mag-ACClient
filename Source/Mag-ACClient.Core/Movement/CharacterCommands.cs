@@ -89,6 +89,18 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
+        /// Presses the key of a posture, or the one that gets the character to its feet.
+        /// </summary>
+        /// <returns>None, or why the character won't.</returns>
+        public WeenieError TakePosture(MotionCommand posture)
+        {
+            LastRefusal = WeenieError.None;
+            HandleKeyboardCommand((uint)posture, start: true);
+
+            return LastRefusal;
+        }
+
+        /// <summary>
         /// The time, in seconds, that a jump takes to gather its power.
         /// </summary>
         public double GetJumpChargeTime(float power)

@@ -3,9 +3,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Common.Messages;
-using ACE.Networking.Common.Messages.GameEvents;
-using ACE.Networking.Common.Messages.GameMessages;
 
 using Mag_ACClient.Core.Networking;
 
@@ -67,6 +64,23 @@ namespace Mag_ACClient.Core
                         putAway = default;
                 }
             }
+        }
+
+        /// <summary>
+        /// Puts the character at peace now, and has its weapon drawn again for its next attack or spell.
+        /// It does nothing when the character is at peace already.
+        /// </summary>
+        /// <returns>Null, or why the retail client won't change the mode.</returns>
+        public string PutAway()
+        {
+            var mode = combat.Mode;
+            if (mode == CombatMode.NonCombat)
+                return null;
+
+            lock (gate)
+                putAway = mode;
+
+            return combat.SetMode(CombatMode.NonCombat);
         }
 
         /// <summary>
@@ -133,7 +147,7 @@ namespace Mag_ACClient.Core
             if (After == null)
                 return;
 
-            if (message.EventType() == GameEventType.EvasionDefenderNotification || HitTaken.TryRead(message, out _) || IsResisted(message))
+            if (HitTaken.IsAttack(message))
             {
                 lock (gate)
                     lastActive = timeProvider.GetTimestamp();
@@ -143,13 +157,6 @@ namespace Mag_ACClient.Core
         internal void Reset()
         {
             After = null;
-        }
-
-        // "You resist the spell cast by Drudge Sneaker"
-        private static bool IsResisted(ArrivedMessage message)
-        {
-            return message.Opcode == (uint)GameMessageOpcode.ServerMessage && message.TryRead(out GameMessageServerMessage line)
-                && line.Text != null && line.Text.StartsWith("You resist the spell cast by ", StringComparison.Ordinal);
         }
 
         private void Check(object state)
@@ -169,13 +176,11 @@ namespace Mag_ACClient.Core
 
                 if (mode == CombatMode.NonCombat || timeProvider.GetElapsedTime(lastActive) < after)
                     return;
-
-                putAway = mode;
             }
 
             try
             {
-                combat.SetMode(CombatMode.NonCombat);
+                PutAway();
             }
             catch (InvalidOperationException)
             {

@@ -175,6 +175,7 @@ end)
 | `character.option(name)` | Whether the character has an option on, by the name `/config` takes: `character.option("AutoRepeatAttack")` |
 | `character.option(name, value)` | Turns the option on or off, as the retail client's options panel does: `character.option("AutoAcceptFellowRequest", true)`. The server keeps it for the character |
 | `character.options()` | Every option, as a table of names to `true` or `false` |
+| `character.posture()` | `"stand"`, `"crouch"`, `"sit"` or `"lie"`; `nil` without the dat files. See Resting |
 | `character.in_portal_space()` | `true` from the server's teleport until the character has arrived |
 
 - **Lua passes a second value on only at the end of a list.** `print("Strength", character.attribute("Strength"))` shows both numbers, and `print(character.attribute("Strength"), "Strength")` only the base.
@@ -622,7 +623,7 @@ if bolt then cast(bolt, monster) else print(why) end
 | `movement.go_to(object, options)` | Goes to an object, or to a place, and waits until the character is there. Returns `true`, or `false` and why |
 | `movement.follow(object, options)` | Sets the character off after an object, until `movement.stop`. It returns at once |
 | `movement.following()` | Whether the character still follows something |
-| `movement.moving()` | Whether it walks, runs, turns or steps aside |
+| `movement.moving()` | Whether it walks, runs, turns or steps aside. Sitting down isn't moving |
 | `movement.on_ground()` | `false` in the air |
 
 - Those that move the character return `true`, or `false` and why.
@@ -753,7 +754,7 @@ while true do
 end
 ```
 
-- **Peace mode is for resting.** On an ACE server health and stamina come back twice as fast in it as in any combat mode, as long as the character doesn't run. Mana comes back at the same rate in both.
+- **Peace mode is for recovering.** On an ACE server health and stamina come back twice as fast in it as in any combat mode, as long as the character doesn't run. Mana comes back at the same rate in both.
   - Idle is: no attack or spell going on, and for that many seconds none that ended, no blow or spell that hit, missed or was resisted, and no change of mode.
   - It is for the character and not for one script, and lasts until it leaves the world. `combat.mode("peace")` is left as it is: only a weapon that was put away for idling is drawn again by itself. That takes 2 s.
 - A character not set to repeat strikes one blow, and the attack is over when the server says so.
@@ -765,6 +766,39 @@ end
   - With nothing to shoot nothing is sent, and the answer is `false, "You are out of ammunition!"`. When the last arrow goes during an attack, the last word is `"YouAreOutOfAmmunition"`, and the server has taken the character out of combat: put on more with `inventory.equip`, and go into missile mode again.
   - Shots that all hit a wall don't keep an attack going: at the timeout it is `false, "timed out"`, and the fourth value says how many did. An attack that times out, in melee too, first waits up to 3 s for the server to end it.
 - A spell is cast with `cast`.
+
+**Resting**
+
+| Function | Does |
+|---|---|
+| `rest(posture)` | Has the character `"sit"`, `"crouch"`, `"lie"` down or `"stand"` up, and returns at once. It stays that way until it moves or is told otherwise |
+| `rest(options)` | Has it lie down until it has recovered, waits for that, and gets it up. With no options it rests until health and stamina are full |
+
+- Both return `true`, or `false` and why. They take the dat files: see `--dats`.
+- `options` may have:
+  - `health`, `stamina` and `mana`: the part of its most to rest for, from 0 to 1. The ones left out don't matter.
+  - `posture`: `"sit"`, `"crouch"` or `"lie"`; lie if not given.
+  - `timeout`: the seconds it may take, 600 if not given.
+
+```lua
+while true do
+    local monster = world.nearest("monster")
+
+    if monster and monster.distance < 4 then
+        combat.attack(monster)
+    elseif character.health() < character.max_health() / 2 then
+        print(rest({ health = 0.9 }))       -- true, or false and "the character was attacked"
+    end
+
+    sleep(0.5)
+end
+```
+
+- **The lower, the faster, and the easier to hit.** On an ACE server health and stamina come back 2 times as fast crouching, 2.5 times sitting and 3 times lying down as standing at peace, and the character defends with 0.4, 0.3 and 0.2 of its skill. Mana comes back no faster.
+- **An attack gets it up,** whether or not it hurts: `false, "the character was attacked"`. That is for `rest(options)`. After `rest("sit")` it stays down unless the script does something about it.
+- The other answers are `"timed out"`, `"the character died"`, and `"the character got up"`, when it did something else meanwhile: a handler had it walk off or eat, for one. With nothing to recover from it doesn't lie down, and the answer is `true`.
+- **In a combat mode the weapon is put away first,** as the retail client lets nobody sit in one. The next `combat.attack`, `cast` or `cast_wand` draws it again, as after `combat.peace_when_idle`.
+- A character that is down can't jump. Walking and attacking get it up by themselves, and it can recall as it is.
 
 **Trading**
 
@@ -975,6 +1009,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - `LandMap` finds the walks over land, in squares of 12 m: around ground that is too steep, by the physics' own triangles, and around landblocks that are all water. `Motion` gets around houses and trees on the way. `RoomMap` tells which places of a dungeon hang together.
   - `portals.txt` has 4,529 portals and 62 places. `tools/portals.py` makes it from a release of ACE's world database (`ACEmulator/ACE-World-16PY-Patches`, AGPL-3.0). The retail client has no such list, and nothing of it is sent.
 - **`IdlePeace`**, in Core, looks twice a second whether the character is idle. **`Combat`** has `CharacterWorld` hold the character's ground: the server's word that it is to stick to its target, or go to it, is left out.
+- **`Resting`**, in Core, has the weapon put away, presses the key of a posture (`ACCmdInterp::OnAction`), and looks four times a second whether the character has recovered or was attacked. In 19 of 120 retail captures a player did it, mostly lying down.
 - **`Travel`**, in Core, takes the character through portals and recalls it (`ClientCommunicationSystem::DoLifestone` and the others). It goes by the teleport: the server doesn't answer a recall, and mostly answers the use of a portal after the teleport has begun.
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory`**, in Core, also splits and merges stacks, and `StackRules` has when that is allowed (`ItemHolder::IsMergeAttemptLegal`). The server doesn't say which stack is the new one: the client takes the next of that kind and size that it is told of, as the retail client does (`ACCWeenieObject::DeclareValid`).
@@ -1052,6 +1087,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Peace when idle:** 3 to 5 s after the last blow, and the weapon out again for the next attack. In 26 s stamina went up by 9 in melee mode and by 15 in peace mode.
   - **`hunt.lua`,** as it is and with `CHASE = true`. A drudge that threw things from 5 m killed the character that held its ground.
   - **Not tried there:** going after a creature that runs away in the middle of a fight, with a bow or as a mage, and a player killer, whose place ACE works out for itself.
+- **Resting on FrostfACE, 2026-12-25,** two new characters in Holtburg:
+  - **Recovery:** in 25 s stamina went up by 15 standing, 30 crouching, 38 sitting and 45 lying down, and mana by 5 in each.
+  - **Attacked** by a drudge while lying down: on its feet within 0.2 s of the blow.
+  - **From melee mode, also right after a fight:** sitting within 0.1 s, and it stayed so. An attack from lying down drew the weapon first.
+  - **It got up** for a walk, a recall, a change to melee mode, and to eat bread. A jump was refused.
+  - **Not tried there:** a missile or a spell that ends a rest, and a mage's rest for mana.
 - **Stacks, jewelry and salvage against an ACE server, 2026-12-24,** two new characters in Holtburg:
   - **Stacks:** split into the main pack and a sack, merged in part and whole, 7 of 250 dropped and picked up onto the stack again, and four of nine trade notes sold.
   - **Worn:** two rings, two bracelets and an amulet, a third or second of each refused; two shields, a torch, a sword and a bow in each other's place, and a shield refused with the bow.
@@ -1136,6 +1177,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Trading and fellowships, against the scripted server:** `TradeTests` and `FellowshipTests` have a script do each thing above, and compare what is sent byte for byte. They have each refusal, the server's answers as retail servers sent them or as ACE does, and what ends a trade or a fellowship in the middle of a request.
 - **Ways through the world:** `RouteTests` has one to every town, by level, quest and recall, and around steep ground. An island has none by land.
 - **Holding ground, chasing and resting, against the scripted server:** `HoldAndChaseTests` has a target out of reach, the server setting the character off, a creature that moves off in the middle of a fight, and the weapon put away and drawn again. `HuntingScriptTests` has `hunt.lua` stay and chase.
+- **Sitting and lying down, against the scripted server:** `RestingTests` has each posture as one message, a rest that ends with recovery, a blow that missed, a motion of the server's, the timeout and death, and one from melee mode, which waits for the server to put the weapon away.
 - **Traveling, against the scripted server:** `TravelTests` has a journey with `travel.to`, each recall, a portal beside the character and one it walks to, the refusals, and the `teleport` event. `HuntingScriptTests` has `hunt.lua` go through a portal, recall, and come back from a death.
 - **Recalls against retail captures:** `RetailTravelTests` holds what the client takes for a recall's end against a capture, or a folder. In 812 captures, 400 recalls teleported and 14 were refused, as the client would have it. One, in one capture, had neither. The slowest teleport began 18 s after the request.
 - **Allegiances, against the scripted server:** `AllegianceTests` has a script swear, break with its patron and with vassals, and list the members. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.
@@ -1160,7 +1202,6 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 
 - **A try of `follow` and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
 - Listing what is in a pack that is sold: its player may drop a full one on the shop.
-- A way planned over the whole map, with the portals on it: a script says which portals to take.
 - Locking a fellowship, which the retail client's window has no button for.
 - What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).

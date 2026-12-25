@@ -79,13 +79,37 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Whether the character is doing anything but standing, whoever has it do so.
         /// A blow it strikes where it stands isn't moving: its motion stays the blow until the server or its player gives it another.
+        /// Nor is sitting, crouching or lying.
         /// </summary>
-        public bool IsMoving => world != null && world.Read(body => body.Velocity != default || body.IsMovingTo() || !body.GetMotionInterp().IsStandingStill() && !IsInAction(body));
+        public bool IsMoving => world != null && world.Read(body => body.Velocity != default || body.IsMovingTo() || !body.GetMotionInterp().IsStandingStill() && !StaysInPlace(body));
 
-        private static bool IsInAction(PhysicsObj body)
+        /// <summary>
+        /// The character's posture: <see cref="MotionCommand.Crouch"/>, <see cref="MotionCommand.Sitting"/>, <see cref="MotionCommand.Sleeping"/>, or
+        /// <see cref="MotionCommand.Ready"/> when it is on its feet, whatever it does there.
+        /// It is null when the client doesn't move its character or the character has no body yet.
+        /// </summary>
+        public MotionCommand? Posture => world?.Read(body =>
+        {
+            var command = (MotionCommand)body.GetMotionInterp().InterpretedState.ForwardCommand;
+            return (MotionCommand?)(IsRest(command) ? command : MotionCommand.Ready);
+        });
+
+        /// <summary>
+        /// Whether the character's weapon is away, as its body has it: the server's word on a change of mode comes a while after the request.
+        /// </summary>
+        internal bool IsAtPeace => world != null && world.Read(body => body.GetMotionInterp().InterpretedState.CurrentStyle == (uint)MotionCommand.NonCombat);
+
+        private static bool StaysInPlace(PhysicsObj body)
         {
             var state = body.GetMotionInterp().InterpretedState;
-            return CharacterWorld.IsOnGround(body) && (state.ForwardCommand & (uint)CommandMask.Action) != 0 && state.SideStepCommand == 0 && state.TurnCommand == 0;
+            var isInAction = (state.ForwardCommand & (uint)CommandMask.Action) != 0;
+
+            return CharacterWorld.IsOnGround(body) && (isInAction || IsRest((MotionCommand)state.ForwardCommand)) && state.SideStepCommand == 0 && state.TurnCommand == 0;
+        }
+
+        private static bool IsRest(MotionCommand command)
+        {
+            return command == MotionCommand.Crouch || command == MotionCommand.Sitting || command == MotionCommand.Sleeping;
         }
 
         /// <summary>
@@ -233,6 +257,32 @@ namespace Mag_ACClient.Core
         /// Whether the character is following an object.
         /// </summary>
         public bool IsFollowing => world != null && world.IsFollowing;
+
+        /// <summary>
+        /// Has the character crouch, sit down, lie down or get to its feet, and returns at once.
+        /// It stays that way until it moves, or the server has it do something else.
+        /// retail: ACCmdInterp::OnAction, whose keys for these only ever start the motion
+        /// </summary>
+        /// <param name="posture">
+        /// <see cref="MotionCommand.Crouch"/>, <see cref="MotionCommand.Sitting"/>, <see cref="MotionCommand.Sleeping"/> or <see cref="MotionCommand.Ready"/>.
+        /// </param>
+        /// <param name="refusal">Why the character won't, such as <see cref="WeenieError.CantSitInCombat"/>, or None.</param>
+        /// <returns>Whether there is a character, and it did.</returns>
+        public bool TakePosture(MotionCommand posture, out WeenieError refusal)
+        {
+            if (posture != MotionCommand.Ready && !IsRest(posture))
+                throw new ArgumentOutOfRangeException(nameof(posture));
+
+            var error = WeenieError.None;
+            var done = world != null && world.Do(commands =>
+            {
+                error = commands.TakePosture(posture);
+                return error == WeenieError.None;
+            }, endsPursuit: true);
+
+            refusal = error;
+            return done;
+        }
 
         /// <summary>
         /// Jumps. The character first gathers the power for it, which takes up to a second, and this returns before that.

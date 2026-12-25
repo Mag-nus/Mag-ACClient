@@ -60,6 +60,7 @@ namespace Mag_ACClient.Core.Scripting
 
         // With the way over to a book, and as many as a hundred pages.
         private const double DefaultReadTimeout = 60;
+        private const double DefaultRestTimeout = 600;
 
         // Every key in the packs may have to be tried, and then a lockpick again and again. An outfit is moved one item at a time.
         private const double DefaultUnlockTimeout = 60;
@@ -154,6 +155,7 @@ namespace Mag_ACClient.Core.Scripting
             globals["use"] = new LuaFunction("use", Use);
             globals["unlock"] = new LuaFunction("unlock", Unlock);
             globals["craft"] = new LuaFunction("craft", Craft);
+            globals["rest"] = new LuaFunction("rest", Rest);
             globals["cast"] = new LuaFunction("cast", Cast);
             globals["cast_wand"] = new LuaFunction("cast_wand", CastWand);
             globals["give"] = new LuaFunction("give", Give);
@@ -186,6 +188,7 @@ namespace Mag_ACClient.Core.Scripting
             character["enchantments"] = new LuaFunction("character.enchantments", CharacterEnchantments);
             character["time_left"] = new LuaFunction("character.time_left", CharacterTimeLeft);
             character["position"] = new LuaFunction("character.position", CharacterPosition);
+            character["posture"] = new LuaFunction("character.posture", (context, _) => Done(context.Return(client.Motion.Posture is MotionCommand posture ? Describe(posture) : LuaValue.Nil)));
             character["in_portal_space"] = new LuaFunction("character.in_portal_space", (context, _) => Done(context.Return(client.Session.IsTeleporting)));
             character["experience"] = new LuaFunction("character.experience", CharacterExperience);
             character["skill_credits"] = new LuaFunction("character.skill_credits", (context, _) => Done(context.Return(client.Advancement.SkillCredits)));
@@ -2285,6 +2288,114 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// rest(posture) has the character sit down, crouch, lie down or stand up.
+        /// rest(options) has it lie down until it has recovered, and get up then, or when it is attacked.
+        /// </summary>
+        private async ValueTask<int> Rest(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (context.HasArgument(0) && context.GetArgument(0).Type == LuaValueType.String)
+            {
+                if (!TryGetPosture(context.GetArgument(0), out var wanted))
+                    throw Bad(context, 0, "rest", "'sit', 'crouch', 'lie' or 'stand'");
+
+                await script.PaceAsync().ConfigureAwait(false);
+
+                if (client.Motion.Posture == null)
+                    return ReturnMoved(context, false);
+
+                return ReturnUnless(context, await script.WaitOutOfTurnAsync(token => client.Resting.TakePostureAsync(wanted, token)).ConfigureAwait(false));
+            }
+
+            var options = Options(context, 0, "rest");
+            var timeout = Timeout(context, 0, "rest", DefaultRestTimeout);
+            var health = PartOf(context, options, "health");
+            var stamina = PartOf(context, options, "stamina");
+            var mana = PartOf(context, options, "mana");
+            var posture = MotionCommand.Sleeping;
+
+            if (options != null && options["posture"].Type != LuaValueType.Nil && (!TryGetPosture(options["posture"], out posture) || posture == MotionCommand.Ready))
+                throw Bad(context, 0, "rest", "posture as 'sit', 'crouch' or 'lie'");
+
+            // These are what resting is for.
+            if (health == null && stamina == null && mana == null)
+                health = stamina = 1;
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (client.Motion.Posture == null)
+                return ReturnMoved(context, false);
+
+            return ReturnUnless(context, await script.WaitOutOfTurnAsync(token =>
+                client.Resting.RestAsync(health ?? 0, stamina ?? 0, mana ?? 0, posture, timeout, token)).ConfigureAwait(false));
+        }
+
+        private static double? PartOf(LuaFunctionExecutionContext context, LuaTable options, string vital)
+        {
+            if (options == null || options[vital].Type == LuaValueType.Nil)
+                return null;
+
+            if (options[vital].TryRead<double>(out var part) && part > 0 && part <= 1)
+                return part;
+
+            throw Bad(context, 0, "rest", vital + " as a number from 0 to 1");
+        }
+
+        private static bool TryGetPosture(LuaValue value, out MotionCommand posture)
+        {
+            posture = MotionCommand.Ready;
+
+            if (!value.TryRead<string>(out var name))
+                return false;
+
+            switch (name.ToLowerInvariant())
+            {
+                case "stand":
+                    return true;
+
+                case "crouch":
+                    posture = MotionCommand.Crouch;
+                    return true;
+
+                case "sit":
+                    posture = MotionCommand.Sitting;
+                    return true;
+
+                case "lie":
+                    posture = MotionCommand.Sleeping;
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        private static string Describe(MotionCommand posture)
+        {
+            switch (posture)
+            {
+                case MotionCommand.Crouch:
+                    return "crouch";
+
+                case MotionCommand.Sitting:
+                    return "sit";
+
+                case MotionCommand.Sleeping:
+                    return "lie";
+
+                default:
+                    return "stand";
+            }
+        }
+
+        /// <summary>
+        /// Returns true, or false and why not.
+        /// </summary>
+        private static int ReturnUnless(LuaFunctionExecutionContext context, string refusal)
+        {
+            return refusal == null ? context.Return(true) : context.Return(false, refusal);
+        }
+
+        /// <summary>
         /// movement.face(object) turns the character to an object, and returns at once.
         /// </summary>
         private async ValueTask<int> MovementFace(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -2503,7 +2614,7 @@ namespace Mag_ACClient.Core.Scripting
             await script.PaceAsync().ConfigureAwait(false);
 
             var refusal = client.Combat.SetMode(wanted);
-            return refusal == null ? context.Return(true) : context.Return(false, refusal);
+            return ReturnUnless(context, refusal);
         }
 
         /// <summary>
@@ -2931,7 +3042,7 @@ namespace Mag_ACClient.Core.Scripting
             await script.PaceAsync().ConfigureAwait(false);
 
             var refusal = client.Trade.Accept();
-            return refusal == null ? context.Return(true) : context.Return(false, refusal);
+            return ReturnUnless(context, refusal);
         }
 
         /// <summary>

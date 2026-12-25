@@ -49,6 +49,21 @@ namespace Mag_ACClient.Core
             return true;
         }
 
+        /// <summary>
+        /// Whether one of the server's messages tells of an attack on the character, whether or not that hurt it.
+        /// </summary>
+        public static bool IsAttack(ArrivedMessage message)
+        {
+            return message.EventType() == GameEventType.EvasionDefenderNotification || TryRead(message, out _) || IsResisted(message);
+        }
+
+        // "You resist the spell cast by Drudge Sneaker"
+        private static bool IsResisted(ArrivedMessage message)
+        {
+            return message.Opcode == (uint)GameMessageOpcode.ServerMessage && message.TryRead(out GameMessageServerMessage line)
+                && line.Text != null && line.Text.StartsWith("You resist the spell cast by ", StringComparison.Ordinal);
+        }
+
         // "Critical hit! Tusker Guard sears you for 44 points with Flame Bolt VI."
         [GeneratedRegex(@"^(?:[A-Z][A-Za-z ]*! +)*(?<who>.+) \w+ you for (?<damage>[\d,]+) points? with (?<spell>[^.!]+)[.!]", RegexOptions.CultureInvariant)]
         private static partial Regex Bolt();
