@@ -114,7 +114,7 @@ namespace Mag_ACClient.Core.Tests
 
             var objects = new ObjectTable(ObjectTracking.All);
             var character = new CharacterState();
-            var rules = new SpellRules(DatFiles.Physics.Spells, objects, character);
+            var rules = new SpellRules(DatFiles.Physics.Spells, DatFiles.Physics.Skills, objects, character);
             string accountName = null;
 
             foreach (var message in CaptureMessages.Read(path))

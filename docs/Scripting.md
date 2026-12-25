@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, and choosing the best spell for it, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -146,7 +146,7 @@ end
 | `character.attribute(name)` | Two numbers, the base and what it is now with the enchantments on it: `local base, now = character.attribute("Strength")` |
 | `character.skill(name)` | By ACE's name for the skill, such as `"MeleeDefense"`: `name`, `training` (`untrained`, `trained` or `specialized`), `ranks` (what it was raised by), `bonus` (what it started with), `base` and `current` (without and with the enchantments), and for an untrained one `train_cost` in skill credits. `base`, `current` and `train_cost` take the dat files |
 | `character.skills()` | All of them, as a list of the same tables |
-| `character.spells()` | The spells the character knows, as a list: `spell` (its number), and with the dat files `name`, `school`, `level` (1 to 8), `mana` and `power` |
+| `character.spells()` | The spells the character knows, as a list: `spell` (its number), and with the dat files `name`, `school`, `level` (1 to 8), `mana`, `power`, `duration` in seconds, and `target` (`"self"`, `"creature"`, `"item"` or `"portal"`) |
 | `character.knows_spell(spell)` | `true` or `false`, by the spell's name or number |
 | `spell_info(spell)` | The same table as in `character.spells()`, for any spell, by name or number: `spell_info(2).name`. `nil` and why for one there isn't |
 | `character.option(name)` | Whether the character has an option on, by the name `/config` takes: `character.option("AutoRepeatAttack")` |
@@ -155,7 +155,7 @@ end
 
 - **Lua passes a second value on only at the end of a list.** `print("Strength", character.attribute("Strength"))` shows both numbers, and `print(character.attribute("Strength"), "Strength")` only the base.
 - **`time_left` counts any spell of the same kind that is as strong or stronger.** With Strength Self VI on, there is no need for Strength Self I, and the time is VI's. One that doesn't end gives `math.huge`. For a name that no spell has, or a name without the dat files, it is `nil` and why.
-- Of several spells of one kind only the strongest works, so `character.enchantments()` has only that one. The penalty for dying isn't in it, and nor are spells on an item itself, such as Impenetrability on a coat. What worn or wielded items give the character is, without a `time_left`.
+- Of several spells of one kind only the strongest works, so `character.enchantments()` has only that one. The penalty for dying isn't in it, and nor are spells on an item itself, such as Impenetrability on a coat: `character.time_left` counts one that the character cast on itself since it logged in. What worn or wielded items give the character is, without a `time_left`.
 - The time runs down to 0 a while before the server ends the spell: 10 to 16 s in the retail captures.
 
 **Spending experience and skill credits**
@@ -424,18 +424,42 @@ end
 | `cast(spell, target)` | Casts a spell on something: `cast("Flame Bolt I", world.nearest("monster"))` |
 | `cast(spell, target, options)` | The same, with `{ timeout = 30 }` for how long to wait for the server's answer |
 | `cast_wand(target, options)` | Casts the spell that is in the wand, orb or staff in the character's hand: `cast_wand(world.nearest("monster"))` |
+| `magic.best(spell, options)` | The strongest spell of a kind that the character can cast now, as in `character.spells()`, or `nil` and why there is none. `magic.best("Flame Bolt")` is Flame Bolt I for a beginner and VI for somebody better. `{ chance = 0.8 }` is how likely it has to be to come off, and `{ mana = 100 }` the most it may cost |
+| `magic.chance(spell)` | How likely a spell is to come off, from 0 to 1. Otherwise it fizzles |
+| `magic.range(spell)` | How far it reaches, in meters |
+| `magic.time_left(spell, target)` | How many seconds what the character cast on something still lasts there, 0 when it doesn't. A name without a level is any of the kind: `magic.time_left("Imperil Other", monster)`. Without a target it is `character.time_left` |
+| `magic.components(name)` | How many components of a name the character carries: `magic.components("Prismatic Taper")`, or with a pattern, `magic.components("*Scarab")`. Without a name, a list of all: `name` and `count` |
+| `magic.needs(spell)` | What a spell takes, as a list: `name`, `count` and `carried` |
+
+A character that weakens a monster, unless that is on it already, and then attacks it:
+
+```lua
+local monster = world.nearest("monster")
+
+if magic.time_left("Imperil Other", monster) == 0 then
+    local weaken = magic.best("Imperil Other")
+    if weaken then print(cast(weaken, monster)) end     -- true  landed, or true  resisted
+end
+
+local bolt, why = magic.best("Flame Bolt")
+if bolt then cast(bolt, monster) else print(why) end
+```
 
 - **The character has to be in magic mode,** with a wand in hand: `combat.mode("magic")`. Give it 2 s to draw the wand before the first cast.
-- `spell` is a name, a pattern with `*`, or the spell's number. Several spells can have one name; one that the character knows comes first, and then the lowest number. So write enough of the name: `"Incantation of Will*"` is the one for others, and `"Incantation of Will*Self"` the one for oneself.
+- `spell` is a name, a pattern with `*`, the spell's number, or a spell that `magic.best` or `character.spells()` gave. Several spells can have one name; one that the character knows comes first, and then the lowest number. So write enough of the name: `"Incantation of Will*"` is the one for others, and `"Incantation of Will*Self"` the one for oneself.
 - By name, the target is the first match the character carries, or else the nearest in the world. An item such as a piece of armor is a target too.
 - It waits for the server's answer, which comes when the gestures are done: 3 s for most spells, up to 14 s in the captures.
-- **`true` means the spell came off, not that it did anything:** the target may resist it, or a bolt may miss. The `chat` event has what the server says of that.
+- **`true` means the spell came off. What it did is a second value:** `"landed"`, `"resisted"`, or `"surpassed"` when something stronger of its kind is on the target already. It is nothing when the server hasn't said, as with a bolt that is still on its way, a portal or a recall. `combat.health()` has what a bolt did.
 - Otherwise it returns `false` and why: the server's reason (`"YourSpellFizzled"`, `"YouDontHaveEnoughManaToCast"`, `"YoureTooBusy"`), `"timed out"`, or what the retail client says when it won't ask the server:
   - a spell the character doesn't know, or doesn't have one of each component for. With the school's focus, or the augmentation for it, those are the scarabs and prismatic tapers;
   - no target for a spell that needs one, or one it can't be cast on.
+- Right after taking something from a corpse the server is busy for up to about 2 s, while the character stands up: `"YoureTooBusy"`. Try again, as `hunt.lua` does.
 - A target given for a spell on oneself, or for one without a target, is ignored, as in the retail client.
 - A character that is walking stops first, as in the retail client.
 - `cast` takes the dat files, which have the spells: see `--dats`. `cast_wand` doesn't.
+- **`magic.best` takes the strongest spell** that the character knows, has all the components and the mana for, and is likely enough to cast. `"Flame Bolt"`, `"Flame Bolt I"` and `"Flame Bolt VI"` all name the same kind, whatever the higher levels are called: Incantation of Flame Bolt is one of them too. Where a kind exists for oneself and for others, say which: `"Heal Self"`, `"Imperil Other"`. It doesn't count on Mana Conversion making a spell cheaper.
+- **`magic.time_left` knows only what the character itself cast** since it logged in, on a creature, a player or an item. Somebody else's spells aren't in it, and the server says nothing when one is taken off early. Augmentations that make spells last longer aren't counted either.
+- The retail client shows no chance. `magic.chance` is worked out as ACE does it, and retail's servers let about as many spells fizzle.
 - **`cast_wand` is the retail client's button for the wand's own spell.** The character needs neither to know the spell nor to have components for it. An object's `spell` says which one is in it.
   - Some wands work on others, and some only on the character: without a target it is cast on the character. With the wrong one it returns `false`, and `"Select your target before using the White Virindi Wand"`, `"Cannot use the White Virindi Wand on yourself"` or `"You can't use the Casting Stein on what you don't own"`.
   - The server may want a skill for it: `false, "Your_IsTooLowToUseItemMagic"`. The `chat` event with that error has the skill in its `text`.
@@ -715,7 +739,7 @@ end
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
 - `loadtest.lua` loads `AutoRecharge.lua` with `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
-**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what its rules for loot say from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
+**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon, from where it stands with a missile weapon, or as a mage with spells, takes what its rules for loot say from what it kills, uses a healing kit or a spell when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
 
 **`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, `stay-in-world.lua` keeps a character in the world for a load test, and `team.lua` shows several characters working together: each counts its runs, takes a spot that no other has, and talks to the others.
 
@@ -763,6 +787,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Advancement`**, in Core, raises and trains as the retail client's panels do (`gmAttributeUI`, `gmSkillUI`), and `SkillRules` works out how good the character is at a skill (`CACQualities::InqSkill`). The 2013 client is older than enlightenment, which adds to each trained skill. The server counts it in the captures of 2017, so ours does too, also for running and jumping.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both. The spell in a wand is cast by using the wand on its target (`gmSpellcastingUI::Cast`), without the rest of what a double-click on it does. `UseRules` has what may be used on what.
+- **`SpellEffects`**, in Core, keeps what the character's spells did. The server tells only in the chat, in a line such as "You cast Imperil Other II on Drudge Skulker, refreshing Imperil Other II", which comes before it answers the cast.
+- **The levels of a spell** have no number in the dat file that they share. `SpellCatalog` takes the spells with the same category, school, target and icon for one kind. The category alone has both Flame Bolt and Flame Arc.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
 - **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
 - **`MaximumVitals`** and **`EnchantmentRules`**, in Core, work out the most health, stamina and mana, and which enchantments work (`CACQualities::InqAttribute2nd`, `CEnchantmentRegistry`). The server sends neither.
@@ -858,6 +884,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Items against retail captures:** in 812 captures, 2,917 merges, 31 splits, 7 stacks dropped in part and 770 salvagings of 1,199 items are ones the client would send, byte for byte, and there is none it wouldn't have. 74 more requests were about something it hadn't been told of, or that was just gone. Of 488 pieces of jewelry, shields and weapons for the left hand put on, 470 went where the client puts them. The other 18 look dragged there: weapons to the left hand, and a few pieces of jewelry to the left side first. `RetailItemsTests` does the same for two captures, or for a folder.
 - **Raising and training, against the scripted server:** `AdvancementTests` has a script raise an attribute, a vital and a skill, train skills, and list its skills and spells with enchantments on. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.
 - **Raising and training against retail captures:** in 812 captures, 2,426 raises, 1,061 of them by ten, and 35 trainings are ones the client would send, byte for byte. 20 more were raises of a vital by ten with the experience for only one, which the retail client's button lets through by mistake; the server refused each, and ours doesn't ask. After a raise the server says what the attribute or skill is now: all 2,282 times, it is what the client works out. `RetailAdvancementTests` does the same for one capture, or for a folder.
+- **Fighting with magic, against an ACE server, 2026-12-25,** two new characters as mages:
+  - **`hunt.lua` as a mage** killed 5 to 7 drudges in each of three runs of 80 s. It weakened each, took loot, and looked after its stamina and mana with spells, with lower ones as the mana ran out.
+  - **What spells did:** `"landed"` and `"surpassed"` were as the server's lines have them, on the character, on worn armor and on monsters. No monster resisted one, so **`"resisted"` is by the retail captures only.**
+  - **`magic.best`** chose lower levels as the skill, the wanted chance and the mana allowed. The components were found by the names the items have.
+- **Fighting with magic, against the scripted server:** `MagicTests` has a script choose spells by skill, components and mana, count components, and weaken a monster until it is told that the spell has landed. `HuntingScriptTests` has `hunt.lua` fight as a mage.
+- **What spells did, against retail captures:** in 920 captures, the client knew what 1,874 of 1,901 enchantments, boosts and transfers had done when the server answered the cast. Of 2,032 casts that might have fizzled 88 did, and `magic.chance` expects 111. One character who did better than its skill makes half of that difference. `RetailMagicTests` does the same for one capture, or for a folder.
 - **Giving and casting, against the scripted server:** `GiveTests` and `SpellcastingTests` have a script give a stack, part of one and a single item, and cast on itself, on a creature, on an item and without a target, and compare what is sent byte for byte. They have each refusal, the server's reasons as retail servers sent them and as ACE does, a second cast refused as too busy while the first goes on, and a walking character that stops first.
 - **Casts against retail captures:** the client was asked about each of 124,350 casts in 339 captures. It would send 124,129 as retail did, on the same target. It would decline 175 of a spell the character didn't know, which the server refused too, and 46 on something the server had taken away up to 17 ms before. `RetailCastTests` does the same for three captures, or for a folder. Every caster in them had a focus or the augmentation, so **the components of a character without one are by the decompilation only.**
 - **Gives against retail captures:** 2,578 gives in 169 captures all pass the client's checks but two, in which the player gave an NPC the character itself. All but two offered the whole stack.
@@ -894,7 +926,6 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - An event for a blow struck. A script has the count, from `combat.attack`.
-- Attributes and skills with the enchantments on them.
 - Events for objects appearing and leaving, and for the character's own changes.
 - A team of scripts that run in more than one program.
 - Limits on a script's memory or time. A script that loops without waiting holds one thread until it is stopped.

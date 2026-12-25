@@ -275,6 +275,27 @@ namespace Mag_ACClient.Core.Scripting
             table["level"] = SpellCatalog.GetLevel(spell);
             table["mana"] = spell.BaseMana;
             table["power"] = spell.Power;
+
+            if (spell.Duration > 0)
+                table["duration"] = spell.Duration;
+
+            if (((SpellFlags)spell.Bitfield).HasFlag(SpellFlags.SelfTargeted))
+                table["target"] = "self";
+            else if (SpellCatalog.GetTargetType(spell) is var target && target != ItemType.None)
+                table["target"] = target == ItemType.Creature ? "creature" : target == ItemType.PortalMagicTarget ? "portal" : "item";
+
+            return table;
+        }
+
+        /// <summary>
+        /// A component that a spell takes: how many of it, and how many the character has.
+        /// </summary>
+        public static LuaTable FromComponent(SpellComponent component)
+        {
+            var table = new LuaTable();
+            table["name"] = component.Name;
+            table["count"] = component.Count;
+            table["carried"] = component.Carried;
             return table;
         }
 

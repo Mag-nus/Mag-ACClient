@@ -84,7 +84,7 @@ namespace Mag_ACClient.Core
 
             // retail: ClientUISystem::SetGroundObject
             Container.Changed = () => Shop.Close();
-            Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells);
+            Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells, options.Physics?.Skills, this.timeProvider);
 
             Travel = new Travel(Session, Objects, ItemUse, Motion, this.timeProvider);
             Locks = new Locks(Objects, ItemUse, AppraiseAsync, this.timeProvider);
@@ -338,6 +338,9 @@ namespace Mag_ACClient.Core
             Salvaging.Process(message);
             Advancement.Process(message);
             Combat.Process(message);
+
+            // Before the answer to a cast: whoever waits for it finds what the spell did.
+            Spellcasting.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
             Fellowship.Process(message);
@@ -418,6 +421,7 @@ namespace Mag_ACClient.Core
             Shop.Reset();
             Combat.Reset();
             ItemUse.Reset();
+            Spellcasting.Reset();
             Trade.Reset();
             Fellowship.Reset();
             Allegiance.Reset();

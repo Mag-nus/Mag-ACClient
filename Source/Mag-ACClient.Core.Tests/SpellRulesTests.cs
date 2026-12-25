@@ -51,7 +51,7 @@ namespace Mag_ACClient.Core.Tests
         public void EnterWorld()
         {
             spells = DatFiles.Physics.Spells;
-            rules = new SpellRules(spells, objects, character);
+            rules = new SpellRules(spells, DatFiles.Physics.Skills, objects, character);
 
             objects.Reset(Player);
             character.Reset(Player);

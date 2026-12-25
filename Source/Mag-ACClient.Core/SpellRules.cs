@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 
@@ -14,13 +15,20 @@ namespace Mag_ACClient.Core
     /// </summary>
     internal sealed class SpellRules
     {
+        // How far a spell reaches at most, in meters. retail: RADAR_OUTDOOR_RADIUS
+        private const double FarthestRange = 75;
+
+        private static readonly Skill[] magicSkills = { Skill.CreatureEnchantment, Skill.ItemEnchantment, Skill.LifeMagic, Skill.WarMagic, Skill.VoidMagic };
+
         private readonly SpellCatalog spells;
+        private readonly SkillTable skills;
         private readonly ObjectTable objects;
         private readonly CharacterState character;
 
-        public SpellRules(SpellCatalog spells, ObjectTable objects, CharacterState character)
+        public SpellRules(SpellCatalog spells, SkillTable skills, ObjectTable objects, CharacterState character)
         {
             this.spells = spells;
+            this.skills = skills;
             this.objects = objects;
             this.character = character;
         }
@@ -41,7 +49,7 @@ namespace Mag_ACClient.Core
             if (!character.KnowsSpell(spellId))
                 return $"The character doesn't know {spell.Name}.";
 
-            if (!HasComponents(spellId, spell, accountName))
+            if (!HasComponents(spellId, accountName))
                 return "You do not have all of this spell's components";
 
             if (((SpellFlags)spell.Bitfield).HasFlag(SpellFlags.SelfTargeted))
@@ -59,6 +67,154 @@ namespace Mag_ACClient.Core
 
             castOn = targetId;
             return WhyNotCastOn(targetType, targetId);
+        }
+
+        /// <summary>
+        /// The strongest spell of a kind that the character knows, has the mana and all the components for and is good enough to cast, or 0 and why
+        /// there is none.
+        /// The retail client leaves the choice to its player.
+        /// </summary>
+        /// <param name="spellId">Any spell of that kind.</param>
+        /// <param name="leastChance">How likely the spell has to be to come off, from 0 to 1.</param>
+        /// <param name="mana">The most mana it may cost. The skill Mana Conversion, which makes a spell cheaper now and then, isn't counted on.</param>
+        public uint FindBest(uint spellId, double leastChance, double mana, string accountName, out string problem)
+        {
+            problem = null;
+
+            foreach (var candidate in spells.GetKind(spellId))
+            {
+                if (!character.KnowsSpell(candidate))
+                    continue;
+
+                spells.TryGet(candidate, out var spell);
+                var lacking = GetComponents(candidate, accountName).Find(component => component.Carried < component.Count);
+
+                // Of several that can't be cast, the reason given is the weakest one's, which asks for the least.
+                if (GetChance(spell) < leastChance)
+                    problem = $"The character isn't good enough at {GetSkillName(spell)} for {spell.Name}.";
+                else if (lacking.Count != 0)
+                    problem = $"The character has {lacking.Carried} of the {lacking.Count} {lacking.Name}s for {spell.Name}.";
+                else if (spell.BaseMana > mana)
+                    problem = $"The character hasn't enough mana for {spell.Name}.";
+                else
+                    return candidate;
+            }
+
+            problem ??= spells.TryGet(spellId, out var asked) ? $"The character knows no spell like {asked.Name}." : $"There is no spell {spellId}.";
+            return 0;
+        }
+
+        /// <summary>
+        /// How likely the character is to get a spell off, from 0 to 1. A spell in a wand or another item always comes off.
+        /// The retail client has no such number. It is what ACE goes by (SkillCheck.GetMagicSkillChance, Player.GetCastingPreCheckStatus), and it
+        /// agrees with the retail captures: of 2,032 casts that might have fizzled 88 did, where this says 111, and one character who did better than
+        /// its skill makes half of the difference.
+        /// </summary>
+        public double GetChance(SpellBase spell)
+        {
+            var margin = GetSkill(spell) - (int)spell.Power;
+
+            return margin < -50 ? 0 : 1 / (1 + Math.Exp(-0.07 * margin));
+        }
+
+        /// <summary>
+        /// How far the character can cast a spell, in meters. retail: SpellExamineUI::DetermineSpellRange
+        /// </summary>
+        public double GetRange(SpellBase spell)
+        {
+            return Math.Min(spell.BaseRangeConstant + (double)spell.BaseRangeMod * GetSkill(spell), FarthestRange);
+        }
+
+        /// <summary>
+        /// How good the character is at a spell's school, or at its best one for a spell without a school.
+        /// </summary>
+        private int GetSkill(SpellBase spell)
+        {
+            var enchantments = character.GetEnchantments();
+            var skill = GetSkillOf(spell.School);
+
+            if (skill != Skill.None)
+                return SkillRules.GetSkill(character, skills, skill, enchantments);
+
+            var best = 0;
+            foreach (var one in magicSkills)
+                best = Math.Max(best, SkillRules.GetSkill(character, skills, one, enchantments));
+
+            return best;
+        }
+
+        private string GetSkillName(SpellBase spell)
+        {
+            return skills.SkillBaseHash.TryGetValue((uint)GetSkillOf(spell.School), out var skill) ? skill.Name : "magic";
+        }
+
+        /// <summary>
+        /// retail: CSpellBase::InqSkillForSpell
+        /// </summary>
+        private static Skill GetSkillOf(MagicSchool school)
+        {
+            switch (school)
+            {
+                case MagicSchool.WarMagic:
+                    return Skill.WarMagic;
+
+                case MagicSchool.LifeMagic:
+                    return Skill.LifeMagic;
+
+                case MagicSchool.ItemEnchantment:
+                    return Skill.ItemEnchantment;
+
+                case MagicSchool.CreatureEnchantment:
+                    return Skill.CreatureEnchantment;
+
+                case MagicSchool.VoidMagic:
+                    return Skill.VoidMagic;
+
+                default:
+                    return Skill.None;
+            }
+        }
+
+        /// <summary>
+        /// The components the character needs for a spell, each once, with how many of it the spell takes and how many the character has.
+        /// It is empty when the character needs none.
+        /// </summary>
+        public List<SpellComponent> GetComponents(uint spellId, string accountName)
+        {
+            var needed = new List<SpellComponent>();
+
+            if (!AreComponentsRequired || !spells.TryGet(spellId, out var spell))
+                return needed;
+
+            var carried = CountCarried();
+
+            foreach (var (classId, name) in spells.GetComponents(spellId, accountName, HasFocus(spell.School)))
+            {
+                var index = needed.FindIndex(component => component.ClassId == classId);
+
+                if (index < 0)
+                    needed.Add(new SpellComponent(classId, name, 1, carried.GetValueOrDefault(classId)));
+                else
+                    needed[index] = needed[index] with { Count = needed[index].Count + 1 };
+            }
+
+            return needed;
+        }
+
+        /// <summary>
+        /// How many the character has of each spell component, by the class of the item.
+        /// </summary>
+        public Dictionary<uint, int> CountCarried()
+        {
+            var carried = new Dictionary<uint, int>();
+
+            foreach (var item in ObjectSearch.GetCarried(objects))
+            {
+                if (spells.ComponentNames.ContainsKey(item.Weenie.ClassId))
+                    carried[item.Weenie.ClassId] = carried.GetValueOrDefault(item.Weenie.ClassId) + Math.Max(1, (int)item.StackSize);
+            }
+
+            return carried;
         }
 
         /// <summary>
@@ -89,25 +245,17 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Whether the character has one of each of a spell's components. How many it takes of each is the server's to check.
-        /// retail: ClientMagicSystem::AreSpellComponentsRequired, ComponentTracker::ComponentIsOwned
+        /// retail: ComponentTracker::ComponentIsOwned
         /// </summary>
-        private bool HasComponents(uint spellId, SpellBase spell, string accountName)
+        private bool HasComponents(uint spellId, string accountName)
         {
-            if (character.GetBool(PropertyBool.SpellComponentsRequired) == false)
-                return true;
-
-            var carried = new HashSet<uint>();
-            foreach (var item in ObjectSearch.GetCarried(objects))
-                carried.Add(item.Weenie.ClassId);
-
-            foreach (var component in spells.GetComponentClasses(spellId, accountName, HasFocus(spell.School)))
-            {
-                if (!carried.Contains(component))
-                    return false;
-            }
-
-            return true;
+            return GetComponents(spellId, accountName).TrueForAll(component => component.Carried > 0);
         }
+
+        /// <summary>
+        /// retail: ClientMagicSystem::AreSpellComponentsRequired
+        /// </summary>
+        private bool AreComponentsRequired => character.GetBool(PropertyBool.SpellComponentsRequired) != false;
 
         /// <summary>
         /// Whether the character has a school's focus among its packs, or the augmentation that stands in for it.

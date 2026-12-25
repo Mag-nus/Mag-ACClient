@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
+using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages.GameActions;
 using Mag_ACClient.Core.Movement;
@@ -16,30 +19,117 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class Spellcasting
     {
+        private const string NoDatFiles = "The client has no dat files, and so doesn't know the spells.";
+
         private readonly ClientSession session;
         private readonly ObjectTable objects;
+        private readonly CharacterState character;
         private readonly Combat combat;
         private readonly ItemUse itemUse;
         private readonly CharacterWorld world;
         private readonly SpellRules rules;
+        private readonly SpellEffects effects;
 
         /// <param name="world">What moves the character, or null.</param>
-        /// <param name="spells">The spells, or null without the dat files.</param>
-        internal Spellcasting(ClientSession session, ObjectTable objects, CharacterState character, Combat combat, ItemUse itemUse, CharacterWorld world, SpellCatalog spells)
+        /// <param name="spells">The spells, or null without the dat files, and likewise the skills.</param>
+        internal Spellcasting(ClientSession session, ObjectTable objects, CharacterState character, Combat combat, ItemUse itemUse, CharacterWorld world, SpellCatalog spells,
+            SkillTable skills, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
+            this.character = character;
             this.combat = combat;
             this.itemUse = itemUse;
             this.world = world;
             Spells = spells;
-            rules = spells == null ? null : new SpellRules(spells, objects, character);
+            rules = spells == null ? null : new SpellRules(spells, skills, objects, character);
+            effects = spells == null ? null : new SpellEffects(spells, timeProvider);
         }
 
         /// <summary>
         /// What the dat files say about the spells, or null for a client without them.
         /// </summary>
         public SpellCatalog Spells { get; }
+
+        /// <summary>
+        /// The strongest spell of a kind that the character can cast now: one it knows, has the mana and the components for and is good enough at.
+        /// </summary>
+        /// <param name="spellId">Any spell of that kind.</param>
+        /// <param name="leastChance">How likely it has to be to come off, from 0 to 1.</param>
+        /// <param name="mana">The most mana it may cost, or null for what the character has now.</param>
+        /// <param name="problem">Why there is none.</param>
+        /// <returns>The spell, or 0.</returns>
+        public uint FindBest(uint spellId, double leastChance, double? mana, out string problem)
+        {
+            if (rules == null)
+            {
+                problem = NoDatFiles;
+                return 0;
+            }
+
+            return rules.FindBest(spellId, leastChance, mana ?? character.Mana?.Current ?? 0, session.AccountName, out problem);
+        }
+
+        /// <summary>
+        /// How likely the character is to get a spell off, from 0 to 1, or null for one that isn't in the dat files.
+        /// </summary>
+        public double? GetChance(uint spellId)
+        {
+            return TryGetSpell(spellId, out var spell) ? rules.GetChance(spell) : null;
+        }
+
+        /// <summary>
+        /// How far the character can cast a spell, in meters, or null for one that isn't in the dat files.
+        /// </summary>
+        public double? GetRange(uint spellId)
+        {
+            return TryGetSpell(spellId, out var spell) ? rules.GetRange(spell) : null;
+        }
+
+        /// <summary>
+        /// The components the character needs for one cast of a spell. It is empty for a character that needs none.
+        /// </summary>
+        public List<SpellComponent> GetComponents(uint spellId)
+        {
+            return rules == null ? new List<SpellComponent>() : rules.GetComponents(spellId, session.AccountName);
+        }
+
+        /// <summary>
+        /// How many the character has of each spell component, by the class of the item. <see cref="SpellCatalog.ComponentNames"/> has their names.
+        /// </summary>
+        public Dictionary<uint, int> CountComponents()
+        {
+            return rules == null ? new Dictionary<uint, int>() : rules.CountCarried();
+        }
+
+        /// <summary>
+        /// For how many more seconds something has what a spell does, from the spell itself or from one of its kind that is as strong or stronger.
+        /// It is 0 when it hasn't, and infinite for what doesn't end.
+        /// The server lists only what is on the character itself. For anything else, and for the character's armor, this is what the character has
+        /// cast.
+        /// </summary>
+        public double GetTimeLeft(uint spellId, uint targetId)
+        {
+            var longest = 0.0;
+            TryGetSpell(spellId, out var spell);
+
+            if (targetId == session.CharacterId)
+            {
+                foreach (var enchantment in character.GetEnchantmentsInEffect())
+                {
+                    if (enchantment.SpellId == spellId || spell != null && enchantment.SpellCategory == spell.Category && enchantment.PowerLevel >= spell.Power)
+                        longest = Math.Max(longest, character.GetTimeLeft(enchantment) ?? double.PositiveInfinity);
+                }
+            }
+
+            return spell != null && objects.Contains(targetId) ? Math.Max(longest, effects.GetTimeLeft(spell, targetId)) : longest;
+        }
+
+        private bool TryGetSpell(uint spellId, out SpellBase spell)
+        {
+            spell = null;
+            return Spells != null && Spells.TryGet(spellId, out spell);
+        }
 
         /// <summary>
         /// Casts a spell, and waits for the server to say the character is done with it.
@@ -49,24 +139,24 @@ namespace Mag_ACClient.Core
         /// </summary>
         /// <param name="targetId">What to cast it on, or 0. A spell that takes no target, or only the caster, is cast whatever this is.</param>
         /// <param name="cancellationToken">Gives up waiting for the answer, which the retail client never does.</param>
-        public Task<UseResult> CastAsync(uint spellId, uint targetId = 0, CancellationToken cancellationToken = default)
+        public async Task<CastResult> CastAsync(uint spellId, uint targetId = 0, CancellationToken cancellationToken = default)
         {
             if (rules == null)
-                return Task.FromResult(UseResult.Declined("The client has no dat files, and so doesn't know the spells."));
+                return Declined(NoDatFiles);
 
             // The retail client shows its spell bar only in magic mode.
             if (combat.Mode != CombatMode.Magic)
-                return Task.FromResult(UseResult.Declined("The character isn't in magic mode."));
+                return Declined("The character isn't in magic mode.");
 
             var problem = rules.WhyNotCast(spellId, targetId, session.AccountName, out var castOn);
             if (problem != null)
-                return Task.FromResult(UseResult.Declined(problem));
+                return Declined(problem);
 
             world?.MaybeStopCompletely();
 
-            return castOn != 0
+            return await WatchAsync(spellId, castOn, () => castOn != 0
                 ? itemUse.CastAsync(new GameActionCastTargetedSpell(castOn, spellId), cancellationToken)
-                : itemUse.CastAsync(new GameActionCastUntargetedSpell(spellId), cancellationToken);
+                : itemUse.CastAsync(new GameActionCastUntargetedSpell(spellId), cancellationToken)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -92,20 +182,61 @@ namespace Mag_ACClient.Core
         /// </summary>
         /// <param name="targetId">What to cast it on. With 0 it is the character itself, for a spell that can be.</param>
         /// <param name="cancellationToken">Gives up waiting for the answer, which the retail client never does.</param>
-        public Task<UseResult> CastHeldAsync(uint targetId = 0, CancellationToken cancellationToken = default)
+        public async Task<CastResult> CastHeldAsync(uint targetId = 0, CancellationToken cancellationToken = default)
         {
             if (combat.Mode != CombatMode.Magic)
-                return Task.FromResult(UseResult.Declined("The character isn't in magic mode."));
+                return Declined("The character isn't in magic mode.");
 
             var caster = GetHeldCaster();
             if (caster == null)
-                return Task.FromResult(UseResult.Declined("The character holds nothing that has a spell in it."));
+                return Declined("The character holds nothing that has a spell in it.");
 
             // The retail client's player selects the character for this.
             if (targetId == 0 && UseRules.CanBeUsedOnSelf(caster))
                 targetId = session.CharacterId;
 
-            return itemUse.CastFromAsync(caster, targetId, cancellationToken);
+            return await WatchAsync(caster.Weenie.SpellId ?? 0, targetId, () => itemUse.CastFromAsync(caster, targetId, cancellationToken)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Takes what the server says a spell did.
+        /// </summary>
+        internal void Process(ArrivedMessage message)
+        {
+            effects?.Process(message);
+        }
+
+        /// <summary>
+        /// Forgets what belongs to a world session that is over.
+        /// </summary>
+        internal void Reset()
+        {
+            effects?.Reset();
+        }
+
+        /// <summary>
+        /// Casts, and notes what the server says of the spell meanwhile. It says it by the spell's name, which takes the dat files.
+        /// </summary>
+        private async Task<CastResult> WatchAsync(uint spellId, uint targetId, Func<Task<UseResult>> cast)
+        {
+            if (!TryGetSpell(spellId, out var spell))
+                return new CastResult(await cast().ConfigureAwait(false), CastOutcome.Unknown);
+
+            var watched = effects.Begin(spell, targetId, objects.TryGet(targetId, out var target) ? target.Name : null);
+
+            try
+            {
+                return new CastResult(await cast().ConfigureAwait(false), effects.End(watched));
+            }
+            finally
+            {
+                effects.End(watched);
+            }
+        }
+
+        private static CastResult Declined(string message)
+        {
+            return new CastResult(UseResult.Declined(message), CastOutcome.Unknown);
         }
     }
 }

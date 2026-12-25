@@ -224,7 +224,7 @@ namespace Mag_ACClient.Core.Tests
                     await ReportAsync(server, WeenieError.YoureTooBusy);
 
                 await FinishAsync(server, isReportedFirst ? WeenieError.None : WeenieError.YoureTooBusy);
-                Assert.AreEqual(new UseResult(true, WeenieError.YoureTooBusy, null), await second.WaitAsync(timeout));
+                Assert.AreEqual(new UseResult(true, WeenieError.YoureTooBusy, null), (await second.WaitAsync(timeout)).Answer);
                 Assert.IsFalse(first.IsCompleted);
 
                 // The same for something used in the middle of a cast.
@@ -237,7 +237,7 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual(new UseResult(true, WeenieError.YoureTooBusy, null), await use.WaitAsync(timeout));
 
                 await FinishAsync(server);
-                Assert.AreEqual(new UseResult(true, WeenieError.None, null), await first.WaitAsync(timeout));
+                Assert.AreEqual(new UseResult(true, WeenieError.None, null), (await first.WaitAsync(timeout)).Answer);
 
                 await client.DisposeAsync();
             }

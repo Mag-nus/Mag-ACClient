@@ -55,6 +55,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: portals and recalls (`travel.portal`, `travel.recall`), a `teleport` event, and `hunt.lua` trips by them and back from a death. Run against an ACE server (2026-12-24).
 - [x] Scripts: values kept from run to run (`saved`), and the scripts of one CLI working together (`team`). Run against an ACE server (2026-12-25).
 - [x] Scripts: a weapon in each hand, outfits (`inventory.outfit`, `wear`), and `unlock` for doors and chests, also on the way (`unlock` of `go_to`). Run against an ACE server (2026-12-25).
+- [x] Scripts: the best spell of a kind, its chance and range, components, and what a spell did (`magic`), and a mage in `hunt.lua`. Run against an ACE server (2026-12-25).
 - [ ] Scripts: a way planned over the whole map, with portals.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
@@ -110,7 +111,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Player state: properties, attributes, skills and vitals, kept up to date (`CharacterState`).
 - [x] Player state: spells and enchantments, kept up to date.
 - [x] Player state: the most each vital can be (`MaximumVitals`, with the dats), and how long an enchantment has left.
-- [ ] Player state: attributes and skills with enchantments applied. The run and jump skills have them (`CharacterAbilities`).
+- [x] Player state: attributes and skills with enchantments applied (`SkillRules`).
 - [x] Position and movement updates, when there are dat files (`CharacterWorld`).
 - [x] Chat: read and write every chat message (`ChatMessage`, `Chat`).
 - [x] Chat: the retail client's command words, and the commands that send something (`Chat.Submit`).

@@ -97,6 +97,10 @@ namespace Mag_ACClient.Core.Scripting
         // What require has loaded, by the name it was asked for.
         private readonly Dictionary<string, LuaValue> modules = new Dictionary<string, LuaValue>(StringComparer.Ordinal);
 
+        // How likely the spell that magic.best picks has to be to come off, unless the script says. One in five that fizzles still beats the level
+        // below.
+        private const double DefaultCastChance = 0.8;
+
         // The rules for loot, in the order they are tried, or null while the script has set none.
         private List<LootRule> lootRules;
 
@@ -207,6 +211,15 @@ namespace Mag_ACClient.Core.Scripting
             container["take"] = new LuaFunction("container.take", ContainerTake);
             container["close"] = new LuaFunction("container.close", ContainerClose);
             globals["container"] = container;
+
+            var magic = new LuaTable();
+            magic["best"] = new LuaFunction("magic.best", MagicBest);
+            magic["chance"] = new LuaFunction("magic.chance", (context, _) => MagicNumber(context, "magic.chance", client.Spellcasting.GetChance));
+            magic["range"] = new LuaFunction("magic.range", (context, _) => MagicNumber(context, "magic.range", client.Spellcasting.GetRange));
+            magic["time_left"] = new LuaFunction("magic.time_left", MagicTimeLeft);
+            magic["components"] = new LuaFunction("magic.components", MagicComponents);
+            magic["needs"] = new LuaFunction("magic.needs", MagicNeeds);
+            globals["magic"] = magic;
 
             var loot = new LuaTable();
             loot["rules"] = new LuaFunction("loot.rules", LootRules);
@@ -723,19 +736,110 @@ namespace Mag_ACClient.Core.Scripting
             if (spells == null && context.GetArgument(0).Type == LuaValueType.String)
                 return Done(context.Return(LuaValue.Nil, "a spell's name needs the dat files"));
 
-            // Without the dat files, only the spell itself.
-            SpellBase spell = null;
-            spells?.TryGet(spellId, out spell);
+            return Done(context.Return(client.Spellcasting.GetTimeLeft(spellId, client.Session.CharacterId)));
+        }
 
-            var longest = 0.0;
+        /// <summary>
+        /// magic.best(spell, options): the strongest spell of a kind that the character knows, has the mana and the components for and is good enough
+        /// to cast, or nil and why there is none. The kind is named by any of its spells, or by a spell's name without its level.
+        /// The options may say how likely it has to be to come off, and how much mana it may cost.
+        /// </summary>
+        private ValueTask<int> MagicBest(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var options = Options(context, 1, "magic.best");
+            var chance = DefaultCastChance;
 
-            foreach (var enchantment in client.Character.GetEnchantmentsInEffect())
+            if (options != null && options["chance"].Type != LuaValueType.Nil && (!options["chance"].TryRead(out chance) || !(chance >= 0 && chance <= 1)))
+                throw Bad(context, 1, "magic.best", "chance as a number from 0 to 1");
+
+            double? mana = null;
+            if (options != null && options["mana"].Type != LuaValueType.Nil)
+                mana = options["mana"].TryRead<double>(out var most) ? most : throw Bad(context, 1, "magic.best", "mana as a number");
+
+            if (!TryGetSpell(context, 0, "magic.best", out var spellId, out var problem, isKind: true))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            var best = client.Spellcasting.FindBest(spellId, chance, mana, out problem);
+            return Done(best == 0 ? context.Return(LuaValue.Nil, problem) : context.Return(ScriptValues.FromSpell(best, FindSpell(best))));
+        }
+
+        /// <summary>
+        /// magic.chance(spell) and magic.range(spell): a number that depends on how good the character is, or nil and why.
+        /// </summary>
+        private ValueTask<int> MagicNumber(LuaFunctionExecutionContext context, string function, Func<uint, double?> get)
+        {
+            if (!TryGetSpell(context, 0, function, out var spellId, out var problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            if (get(spellId) is double number)
+                return Done(context.Return(number));
+
+            return Done(context.Return(LuaValue.Nil, client.Spellcasting.Spells == null ? "the spells are in the dat files" : $"no spell has the number {spellId}"));
+        }
+
+        /// <summary>
+        /// magic.time_left(spell, target): for how many more seconds the target has what the spell does, as far as the character has cast it there.
+        /// Without a target it is the character itself. A name without a level is for a spell of any level.
+        /// </summary>
+        private ValueTask<int> MagicTimeLeft(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetSpell(context, 0, "magic.time_left", out var spellId, out var problem, isKind: true))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            if (client.Spellcasting.Spells == null)
+                return Done(context.Return(LuaValue.Nil, "the spells are in the dat files"));
+
+            var targetId = client.Session.CharacterId;
+            if (context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil
+                && !TryGetItem(context, 1, "magic.time_left", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            return Done(context.Return(client.Spellcasting.GetTimeLeft(spellId, targetId)));
+        }
+
+        /// <summary>
+        /// magic.components(name): how many the character has of a spell component. Without a name, it lists all that the character has.
+        /// </summary>
+        private ValueTask<int> MagicComponents(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil ? Text(context, 0, "magic.components") : null;
+
+            if (client.Spellcasting.Spells == null)
+                return Done(context.Return(LuaValue.Nil, "the spells are in the dat files"));
+
+            var names = client.Spellcasting.Spells.ComponentNames;
+            var carried = client.Spellcasting.CountComponents();
+
+            if (name == null)
             {
-                if (enchantment.SpellId == spellId || spell != null && enchantment.SpellCategory == spell.Category && enchantment.PowerLevel >= spell.Power)
-                    longest = Math.Max(longest, client.Character.GetTimeLeft(enchantment) ?? double.PositiveInfinity);
+                return Done(context.Return(ScriptValues.FromObjects(carried.OrderBy(one => names[one.Key], StringComparer.Ordinal).ToList(), one =>
+                {
+                    var table = new LuaTable();
+                    table["name"] = names[one.Key];
+                    table["count"] = one.Value;
+                    return table;
+                })));
             }
 
-            return Done(context.Return(longest));
+            var meant = names.Where(one => ObjectSearch.FitsPattern(one.Value, name)).ToList();
+
+            return Done(meant.Count == 0
+                ? context.Return(LuaValue.Nil, $"no spell component is called '{name}'")
+                : context.Return(meant.Sum(one => carried.GetValueOrDefault(one.Key))));
+        }
+
+        /// <summary>
+        /// magic.needs(spell) lists the components that one cast of a spell takes, with how many the character has of each.
+        /// </summary>
+        private ValueTask<int> MagicNeeds(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetSpell(context, 0, "magic.needs", out var spellId, out var problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            if (client.Spellcasting.Spells == null)
+                return Done(context.Return(LuaValue.Nil, "the spells are in the dat files"));
+
+            return Done(context.Return(ScriptValues.FromObjects(client.Spellcasting.GetComponents(spellId), ScriptValues.FromComponent)));
         }
 
         private ValueTask<int> CharacterOption(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -958,7 +1062,7 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// cast(spell, target, options) casts a spell the character knows, by its name or its number, and waits until the character is done with it.
         /// The target is looked for as use looks for one. A spell that takes no target, or only the caster, is cast whatever is given.
-        /// It returns whether the character got the spell off, and if not why.
+        /// It returns whether the character got the spell off, and if not why. For one that came off it also returns what the server has said it did.
         /// </summary>
         private async ValueTask<int> Cast(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
@@ -973,13 +1077,13 @@ namespace Mag_ACClient.Core.Scripting
                 return context.Return(false, problem);
 
             await SelectCreatureAsync(targetId).ConfigureAwait(false);
-            return await ReturnUseAsync(context, timeout, token => client.Spellcasting.CastAsync(spellId, targetId, token)).ConfigureAwait(false);
+            return await ReturnCastAsync(context, timeout, token => client.Spellcasting.CastAsync(spellId, targetId, token)).ConfigureAwait(false);
         }
 
         /// <summary>
         /// cast_wand(target, options) casts the spell that is in the wand, orb or staff the character holds, and waits until it is done with it.
         /// Without a target it is cast on the character itself, if it can be.
-        /// It returns whether the character got the spell off, and if not why.
+        /// It returns what cast does.
         /// </summary>
         private async ValueTask<int> CastWand(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
@@ -991,7 +1095,7 @@ namespace Mag_ACClient.Core.Scripting
                 return context.Return(false, problem);
 
             await SelectCreatureAsync(targetId).ConfigureAwait(false);
-            return await ReturnUseAsync(context, timeout, token => client.Spellcasting.CastHeldAsync(targetId, token)).ConfigureAwait(false);
+            return await ReturnCastAsync(context, timeout, token => client.Spellcasting.CastHeldAsync(targetId, token)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1008,12 +1112,17 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// A spell as a script names it: by its number, or by its name, in which a * stands for any run of characters.
+        /// A spell as a script names it: by the table that a function returned for it, by its number, or by its name, in which a * stands for any run
+        /// of characters.
         /// </summary>
-        private bool TryGetSpell(LuaFunctionExecutionContext context, int index, string function, out uint spellId, out string problem)
+        /// <param name="isKind">Whether the name may lack the level, and then stands for all the spells of the kind.</param>
+        private bool TryGetSpell(LuaFunctionExecutionContext context, int index, string function, out uint spellId, out string problem, bool isKind = false)
         {
             var value = context.HasArgument(index) ? context.GetArgument(index) : LuaValue.Nil;
             problem = null;
+
+            if (value.TryRead<LuaTable>(out var table))
+                value = table["spell"];
 
             if (value.Type == LuaValueType.Number && value.TryRead<double>(out var number) && number >= 0 && number <= uint.MaxValue)
             {
@@ -1026,9 +1135,11 @@ namespace Mag_ACClient.Core.Scripting
 
             // Without the dat files the client has no names, and casts nothing, whichever spell it is: Spellcasting says so.
             var name = value.Read<string>();
-            spellId = client.Spellcasting.Spells?.Find(name, client.Character.GetSpells()) ?? 0;
+            var spells = client.Spellcasting.Spells;
+            var known = client.Character.GetSpells();
+            spellId = spells == null ? 0 : isKind ? spells.FindKind(name, known) : spells.Find(name, known);
 
-            if (spellId == 0 && client.Spellcasting.Spells != null)
+            if (spellId == 0 && spells != null)
                 problem = $"no spell is called '{name}'";
 
             return problem == null;
@@ -1049,6 +1160,28 @@ namespace Mag_ACClient.Core.Scripting
                     return context.Return(true);
 
                 return context.Return(false, result.Message ?? Describe(result.Error));
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(false, "timed out");
+            }
+        }
+
+        /// <summary>
+        /// Casts in its turn, waits for the server's answer, and returns true and what the spell did, if the server has said, or false and why.
+        /// </summary>
+        private async ValueTask<int> ReturnCastAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<CastResult>> request)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
+
+                if (!result.Succeeded)
+                    return context.Return(false, result.Answer.Message ?? Describe(result.Answer.Error));
+
+                return result.Outcome == CastOutcome.Unknown ? context.Return(true) : context.Return(true, result.Outcome.ToString().ToLowerInvariant());
             }
             catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
             {

@@ -2,7 +2,7 @@
 -- itself, and keeps its spells up. It can also go to a vendor to sell what it took and restock, and come back.
 --
 -- It is a sample to start from. Put your own names in the settings below. It fights with a melee weapon, which it walks up to a monster
--- for, or with a bow or another missile weapon, which it shoots from where it stands. It heals with a healing kit.
+-- for, or from where it stands with a bow or another missile weapon, or with spells. It heals with a healing kit or a spell.
 -- It doesn't rest: take the character to a place it can hold before you start it.
 --
 -- Run it with:
@@ -28,10 +28,18 @@ local RANGE = 15                        -- meters: monsters further off than thi
 local WEAPON = nil                      -- the weapon to fight with, such as "*Sword*" or "Yumi". nil for the one in the hand at the start
 local AMMUNITION = nil                  -- what a bow shoots, such as "*Arrow", put on when there is none. nil for what is on at the start
 
+-- A spell's name without its level, such as "Flame Bolt", is the best one of the kind that the character can cast at the time.
+local ATTACK_SPELLS = {}                -- fight with spells and not with a weapon: { "Flame Bolt", "Frost Bolt" }. It takes the first it can cast
+local WEAKEN_WITH = {}                  -- what to cast on a monster before that, such as { "Imperil Other", "Fire Vulnerability Other" }
+local HEAL_SPELL = nil                  -- what heals it while it fights with spells, such as "Heal Self". nil for the healing kit
+local MANA_SPELL = nil                  -- what to cast when it runs low on mana, such as "Stamina to Mana Self"
+local STAMINA_SPELL = nil               -- and when it runs low on stamina, such as "Revitalize Self"
+local MANA_BELOW = 0.4                  -- low is less than this part of the mana or the stamina
+
 local HEAL_BELOW = 0.6                  -- heal when less than this part of the health is left
 local HEAL_WITH = "*Healing Kit*"
 
-local SPELLS = {}                       -- spells to keep on the character, such as { "Strength Self I", "Armor Self I" }
+local SPELLS = {}                       -- spells to keep on the character, such as { "Strength Self", "Armor Self I" }
 local CAST_AGAIN_AT = 120               -- seconds: a spell with less time left than this is cast again
 local WAND = "*Wand*"                   -- what to hold while casting
 
@@ -134,6 +142,9 @@ end
 ---------------------------------------------------------------- healing
 
 local function heal()
+    -- With spells it is part of the fight, because the character casts one at a time.
+    if HEAL_SPELL and combat.mode() == "magic" then return end
+
     local most = character.max_health()
     if not most then
         warn_once("the most health the character can have isn't known: --dats is missing")
@@ -153,8 +164,53 @@ end
 
 ---------------------------------------------------------------- spells
 
+-- Casts a spell. The server refuses while the character still stands up from picking something up, so it waits for that.
+local function cast_when_free(spell, target)
+    for try = 1, 6 do
+        local ok, why = cast(spell, target)
+        if ok or why ~= "YoureTooBusy" then return ok, why end
+        sleep(0.5)
+    end
+
+    return false, "YoureTooBusy"
+end
+
+-- Casts a spell, or the best of its kind when it is named without its level. Returns true and the spell when it came off, or false and why.
+local function cast_best(name, target)
+    local spell, why = spell_info(name), nil
+    if not spell then spell, why = magic.best(name) end
+
+    if not spell then
+        warn_once("can't cast " .. name .. ": " .. why)
+        return false, why
+    end
+
+    local ok, problem = cast_when_free(spell, target)
+    if ok then return true, spell end
+
+    log.debug(spell.name .. ": " .. problem)
+    return false, problem
+end
+
+-- Sees to the character's own health, stamina and mana, with one spell at most.
+local function tend()
+    local function is_low(what, most, part) return most ~= nil and what < most * part end
+    local tired = is_low(character.stamina(), character.max_stamina(), MANA_BELOW)
+
+    if HEAL_SPELL and is_low(character.health(), character.max_health(), HEAL_BELOW) then
+        cast_best(HEAL_SPELL)
+    elseif STAMINA_SPELL and tired then
+        cast_best(STAMINA_SPELL)
+    elseif MANA_SPELL and not tired and is_low(character.mana(), character.max_mana(), MANA_BELOW) then
+        cast_best(MANA_SPELL)                   -- it takes a share of the stamina: with little left it costs more than it gives
+    end
+end
+
 -- Puts the weapon back in the hand. A character that fights with its bare hands only puts the wand away.
 local function take_up_weapon()
+    if #ATTACK_SPELLS > 0 then return end   -- the wand is its weapon
+    combat.mode("peace")
+
     if WEAPON then
         hold(WEAPON)
     else
@@ -168,7 +224,7 @@ local function keep_spells()
     local missing = {}
 
     for _, spell in ipairs(SPELLS) do
-        local left, why = character.time_left(spell)
+        local left, why = magic.time_left(spell)
 
         if not left then
             warn_once(why)
@@ -185,19 +241,17 @@ local function keep_spells()
         for _, spell in ipairs(missing) do
             -- A spell can fizzle, so each is tried up to three times.
             for try = 1, 3 do
-                local ok, why = cast(spell)
+                local ok, result = cast_best(spell)
                 if ok then
-                    print("cast " .. spell)
+                    print("cast " .. result.name)
                     break
                 end
 
-                log.debug(spell .. ": " .. why)
-                if try == 3 then warn_once("couldn't cast " .. spell .. ": " .. why) end
+                if try == 3 then warn_once("couldn't cast " .. spell .. ": " .. result) end
             end
         end
     end
 
-    combat.mode("peace")
     take_up_weapon()
 end
 
@@ -228,7 +282,71 @@ local function load_weapon()
     return ok
 end
 
+-- The first spell to attack with that the character can cast now, or nil, for want of mana for one.
+local function attack_spell()
+    local why
+    for _, name in ipairs(ATTACK_SPELLS) do
+        local spell, problem = magic.best(name)
+        if spell then return spell end
+        why = problem
+    end
+
+    warn_once("can't attack: " .. why)
+    return nil
+end
+
+local function fight_with_spells(monster)
+    if not hold(WAND) or not be_in("magic") then
+        leave_until[monster.id] = now() + 10
+        return
+    end
+
+    local spell = attack_spell()
+    if spell and monster.distance > magic.range(spell) then
+        movement.go_to(monster, { within = magic.range(spell) - 2, timeout = 20 })
+    end
+
+    -- The monster may resist such a spell, and then it isn't on it.
+    for _, name in ipairs(WEAKEN_WITH) do
+        for try = 1, 3 do
+            if died or not world.get(monster.id) or magic.time_left(name, monster) ~= 0 then break end
+            tend()
+            cast_best(name, monster)
+        end
+    end
+
+    -- A bolt may fizzle, be resisted, or hit a wall. When several in a row do no harm, something is wrong.
+    local before = nil
+    local harmless = 0
+
+    while harmless < 6 and not died and world.get(monster.id) do
+        tend()
+
+        spell = attack_spell()
+        local ok, why = false, "no spell"
+        if spell then ok, why = cast_when_free(spell, monster) end
+
+        if not ok then
+            log.debug("no harm done: " .. why)
+            sleep(1)                            -- some mana comes back
+        end
+
+        local health = combat.health()          -- of the monster cast on. nil until the server says
+        if health == 0 then
+            leave_until[monster.id] = now() + 60    -- dead. Its body still lies there
+            return
+        end
+
+        if ok and health and (not before or health < before) then harmless = 0 else harmless = harmless + 1 end
+        before = health
+    end
+
+    leave_until[monster.id] = now() + 30
+end
+
 local function fight(monster)
+    if #ATTACK_SPELLS > 0 then return fight_with_spells(monster) end
+
     local weapon = in_hand()
     local shoots = weapon ~= nil and weapon.slot == "MissileWeapon"
 
@@ -580,6 +698,7 @@ while true do
     if died then come_back_from_death() end
 
     keep_spells()
+    if combat.mode() == "magic" then tend() end
     loot_kills()
 
     local monster = pick_monster()

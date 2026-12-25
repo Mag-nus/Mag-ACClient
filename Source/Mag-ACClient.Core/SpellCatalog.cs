@@ -25,15 +25,35 @@ namespace Mag_ACClient.Core
         // A spell with fewer components has no target. retail: SpellFormula::Complete
         private const int LeastComponents = 5;
 
+        /// <summary>
+        /// What the levels of one spell have in common.
+        /// The category alone isn't enough: Strength Self and Strength Other share one, and so do Flame Bolt and Flame Arc, which differ in their
+        /// icons.
+        /// </summary>
+        private readonly record struct Kind(SpellCategory Category, MagicSchool School, SpellFlags Flags, ItemType TargetType, SpellType Type, uint Icon);
+
         private readonly SpellTable table;
+        private readonly SpellComponentsTable components;
         private readonly Dictionary<uint, uint> componentClasses;
         private readonly Dictionary<uint, uint> focusClasses;
+        private readonly Lazy<Dictionary<Kind, List<uint>>> kinds;
 
         internal SpellCatalog(PortalDatDatabase portal)
         {
             table = portal.SpellTable;
+            components = portal.SpellComponentsTable;
             componentClasses = portal.ReadFromDat<DualDidMapper>(ComponentClassesFile).ClientEnumToID;
             focusClasses = portal.ReadFromDat<DualDidMapper>(FocusClassesFile).ClientEnumToID;
+
+            var names = new Dictionary<uint, string>();
+            foreach (var (component, classId) in componentClasses)
+            {
+                if (classId != 0 && components.SpellComponents.TryGetValue(component, out var described))
+                    names[classId] = described.Name;
+            }
+
+            ComponentNames = names;
+            kinds = new Lazy<Dictionary<Kind, List<uint>>>(SortByKind);
         }
 
         public bool TryGet(uint spellId, out SpellBase spell)
@@ -69,6 +89,62 @@ namespace Mag_ACClient.Core
             }
 
             return best;
+        }
+
+        /// <summary>
+        /// A spell of the kind a name is for, whatever its level, or 0. The name is a spell's own, or one without its level, such as Flame Bolt.
+        /// </summary>
+        /// <param name="known">The spells the character knows.</param>
+        public uint FindKind(string name, IReadOnlyCollection<uint> known)
+        {
+            // Every kind that has levels has a first one with a I after its name. An enchantment for a weapon that is cast on its holder is an aura.
+            foreach (var wording in new[] { name, $"{name} I", $"Aura of {name} I" })
+            {
+                var spellId = Find(wording, known);
+                if (spellId != 0)
+                    return spellId;
+            }
+
+            return 0;
+        }
+
+        /// <summary>
+        /// The spells of the same kind as one, itself among them, the strongest first. Some of them are spells that no character can learn.
+        /// </summary>
+        public IReadOnlyList<uint> GetKind(uint spellId)
+        {
+            return table.Spells.TryGetValue(spellId, out var spell) ? kinds.Value[KindOf(spell)] : Array.Empty<uint>();
+        }
+
+        private Dictionary<Kind, List<uint>> SortByKind()
+        {
+            var sorted = new Dictionary<Kind, List<uint>>();
+
+            foreach (var (spellId, spell) in table.Spells)
+            {
+                var kind = KindOf(spell);
+                if (!sorted.TryGetValue(kind, out var spells))
+                    sorted[kind] = spells = new List<uint>();
+
+                spells.Add(spellId);
+            }
+
+            foreach (var spells in sorted.Values)
+            {
+                spells.Sort((a, b) =>
+                {
+                    var byPower = table.Spells[b].Power.CompareTo(table.Spells[a].Power);
+                    return byPower != 0 ? byPower : a.CompareTo(b);
+                });
+            }
+
+            return sorted;
+        }
+
+        private static Kind KindOf(SpellBase spell)
+        {
+            return new Kind(spell.Category, spell.School, (SpellFlags)spell.Bitfield & (SpellFlags.Beneficial | SpellFlags.SelfTargeted), GetTargetType(spell),
+                spell.MetaSpellType, spell.Icon);
         }
 
         /// <summary>
@@ -133,21 +209,41 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// The classes of the items a character needs to have to cast a spell.
-        /// retail: ClientMagicSystem::GetAppropriateSpellFormula, SpellComponentTable::SCIDtoWCID
+        /// The spell components, by the class of the item each is. retail: SpellComponentTable::WCIDtoSCID
+        /// </summary>
+        public IReadOnlyDictionary<uint, string> ComponentNames { get; }
+
+        /// <summary>
+        /// The classes of the items a character needs to have to cast a spell, one for each that it takes.
         /// </summary>
         /// <param name="accountName">The account's name, which decides the tapers for a character without the school's focus.</param>
         /// <param name="hasFocus">Whether the character has the school's focus, or the augmentation that stands in for it.</param>
         internal List<uint> GetComponentClasses(uint spellId, string accountName, bool hasFocus)
         {
-            // retail: the client keeps the account's name in lower case. accountID::accountID
-            var formula = hasFocus ? GetFocusFormula(table.Spells[spellId]) : SpellTable.GetSpellFormula(table, spellId, accountName.ToLowerInvariant());
-            var classes = new List<uint>(formula.Count);
+            var classes = new List<uint>();
 
-            foreach (var component in formula)
-                classes.Add(componentClasses.GetValueOrDefault(component));
+            foreach (var (classId, _) in GetComponents(spellId, accountName, hasFocus))
+                classes.Add(classId);
 
             return classes;
+        }
+
+        /// <summary>
+        /// The components a character needs to cast a spell, one for each that it takes: the class of the item, and its name.
+        /// retail: ClientMagicSystem::GetAppropriateSpellFormula, SpellComponentTable::SCIDtoWCID
+        /// </summary>
+        /// <param name="accountName">The account's name, which decides the tapers for a character without the school's focus.</param>
+        /// <param name="hasFocus">Whether the character has the school's focus, or the augmentation that stands in for it.</param>
+        internal List<(uint ClassId, string Name)> GetComponents(uint spellId, string accountName, bool hasFocus)
+        {
+            // retail: the client keeps the account's name in lower case. accountID::accountID
+            var formula = hasFocus ? GetFocusFormula(table.Spells[spellId]) : SpellTable.GetSpellFormula(table, spellId, accountName.ToLowerInvariant());
+            var needed = new List<(uint, string)>(formula.Count);
+
+            foreach (var component in formula)
+                needed.Add((componentClasses.GetValueOrDefault(component), components.SpellComponents.TryGetValue(component, out var described) ? described.Name : null));
+
+            return needed;
         }
 
         /// <summary>
