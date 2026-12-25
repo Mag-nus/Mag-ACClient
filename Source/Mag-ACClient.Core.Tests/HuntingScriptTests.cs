@@ -44,6 +44,7 @@ namespace Mag_ACClient.Core.Tests
         private const uint StockedKit = 0x80000090;
         private const uint Gem = 0x80000062;
         private const uint Shell = 0x80000063;
+        private const uint Ust = 0x80000076;
 
         private const ushort StrengthSelf = 2;
 
@@ -221,6 +222,77 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
                 CollectionAssert.AreEqual(new[] { "You killed Drudge Prowler!" }, Printed(log), string.Join("\n", log.Entries));
                 Assert.IsFalse(log.Entries.Any(entry => entry.Contains("Warning")), string.Join("\n", log.Entries));
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// It has the things in a corpse examined where its rules need that, and salvages what it took for it: one material at a time.
+        /// </summary>
+        [TestMethod]
+        public async Task Hunt_GoesByItsRules_AndSalvages()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await EnterAsync(server, client);
+                await SetHealthAsync(server, client, 90);
+                await server.SendAsync(TestWorld.Carried(Ust, new WeenieDescription { Name = "Ust", ClassId = 20646, Type = ItemType.TinkeringTool }), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.TryGet(Ust, out _), "the salvaging tool");
+
+                var log = new NamedLog();
+                var script = Start(client, log, File.ReadAllText(RepoScripts.Find("hunting/hunt.lua"))
+                    .Replace("local MONSTERS = { \"*\" }", "local MONSTERS = {}")
+                    .Replace("local SALVAGE_AT = 10", "local SALVAGE_AT = 2")
+                    .Replace("    -- { keep = true, type", "    { keep = true, type")
+                    .Replace("    -- { salvage = true, material", "    { salvage = true, material"));
+                await WorldScript.WaitForAsync(() => log.Entries.Any(entry => entry.Contains("Script hunt.lua started")), "the script");
+                await Task.Delay(200);
+
+                await SendEventAsync(server, GameEventType.KillerNotification, writer => writer.WriteString16L("You killed Olthoi Soldier!"));
+                await server.SendAsync(Around(Corpse, "Corpse of Olthoi Soldier", 1.5f), GameMessageGroup.SmartboxQueue);
+                await ReceiveAsync(server, GameActionType.Use);
+
+                // A sword that isn't good enough to keep but is steel, a helm of iron, and one of poor workmanship.
+                await PutInCorpseAsync(server, Rock, "Fine Sword", ItemType.MeleeWeapon, MaterialType.Steel, 8);
+                await PutInCorpseAsync(server, Gem, "Iron Helm", ItemType.Armor, MaterialType.Iron, 7);
+                await PutInCorpseAsync(server, Shell, "Poor Helm", ItemType.Armor, MaterialType.Iron, 2);
+                await server.SendAsync(TestMessages.ViewContents(Character, stamp++, Corpse, Rock, Gem, Shell));
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                Assert.AreEqual("61000080", await ReceiveAsync(server, GameActionType.IdentifyObject));
+                await server.SendAsync(RecordingSender.WriteEvent(Character, stamp++, new GameEventIdentifyObjectResponse
+                {
+                    ObjectId = Rock,
+                    Success = true,
+                    Weapon = new WeaponProfile(DamageType.Slash, 30, Skill.HeavyWeapons, 40, 0.5, 1, 1, 1, 1, 0),
+                }));
+
+                foreach (var item in new[] { Rock, Gem })
+                {
+                    Assert.AreEqual(Convert.ToHexString(BitConverter.GetBytes(item)), (await ReceiveAsync(server, GameActionType.PutItemInContainer)).Substring(0, 8));
+                    await server.SendAsync(TestMessages.ItemPutInContainer(Character, stamp++, item, Character));
+                }
+
+                await ReceiveAsync(server, GameActionType.Use);
+                await SendEventAsync(server, GameEventType.CloseGroundContainer, writer => writer.Write(Corpse));
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                // Two requests, each for one thing.
+                foreach (var material in new[] { MaterialType.Steel, MaterialType.Iron })
+                {
+                    StringAssert.StartsWith(await ReceiveAsync(server, GameActionType.CreateTinkeringTool), "76000080" + "01000000");
+                    await server.SendAsync(RecordingSender.WriteEvent(Character, stamp++, new GameEventSalvageOperationsResult(Skill.Salvaging, Array.Empty<uint>(),
+                        new[] { new SalvageResult(material, 8, 5) }, 0)));
+                    await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+                }
+
+                await WorldScript.WaitForAsync(() => Printed(log).Length == 5, "the salvage");
+                Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
+                CollectionAssert.AreEquivalent(new[] { "You killed Olthoi Soldier!", "took Fine Sword", "took Iron Helm", "salvaged 5 units of Steel", "salvaged 5 units of Iron" }, Printed(log),
+                    string.Join("\n", log.Entries));
 
                 await script.DisposeAsync();
                 await client.DisposeAsync();
@@ -547,6 +619,16 @@ namespace Mag_ACClient.Core.Tests
             var kit = new WeenieDescription { Name = "Plain Healing Kit", ClassId = 1, IconId = 0x06000001, Type = ItemType.Misc, Value = 400 };
 
             return server.SendAsync(RecordingSender.WriteEvent(Character, stamp++, new GameEventApproachVendor(Shopkeeper, profile, new[] { new ItemProfile(-1, StockedKit, kit) })));
+        }
+
+        private static Task PutInCorpseAsync(ScriptedServer server, uint id, string name, ItemType type, MaterialType material, float workmanship)
+        {
+            return server.SendAsync(RecordingSender.Write(new GameMessageObjectCreate
+            {
+                ObjectId = id,
+                Physics = new PhysicsDescription { Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1) },
+                Weenie = new WeenieDescription { Name = name, ClassId = id & 0xFFFF, Type = type, ContainerId = Corpse, Material = material, Workmanship = workmanship },
+            }), GameMessageGroup.SmartboxQueue);
         }
 
         private static byte[] Around(uint id, string name, float distance)

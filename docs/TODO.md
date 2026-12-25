@@ -71,7 +71,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: fellowships, and the rest of trading (opening a trade, offering, declining, closing), each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
-- [ ] Scripts: events for objects appearing and leaving; values that scripts share.
+- [ ] Scripts: events for objects appearing and leaving.
+- [x] Scripts: rules for loot (`loot.rules`, `loot.check`), and an item's damage, bonuses and armor from `appraise`. `hunt.lua` goes by them. Run against an ACE server (2026-12-25).
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
 - [ ] Milestone 5 in the plan: the remaining commands.
 

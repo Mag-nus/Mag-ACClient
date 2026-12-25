@@ -31,6 +31,7 @@ namespace Mag_ACClient.Core.Scripting
     internal sealed class ScriptLibrary
     {
         private static readonly TimeSpan appraisalTimeout = TimeSpan.FromSeconds(10);
+        private const string NotAnswered = "the server didn't answer";
 
         // How long an attack may go on with no blow reported before the script takes it to be over, unless the script says.
         private const double DefaultAttackTimeout = 20;
@@ -91,6 +92,9 @@ namespace Mag_ACClient.Core.Scripting
 
         // What require has loaded, by the name it was asked for.
         private readonly Dictionary<string, LuaValue> modules = new Dictionary<string, LuaValue>(StringComparer.Ordinal);
+
+        // The rules for loot, in the order they are tried, or null while the script has set none.
+        private List<LootRule> lootRules;
 
         public ScriptLibrary(Script script, GameClient client, ScriptTeam team, SavedValues saved, ILogger logger, TimeProvider timeProvider)
         {
@@ -196,6 +200,11 @@ namespace Mag_ACClient.Core.Scripting
             container["take"] = new LuaFunction("container.take", ContainerTake);
             container["close"] = new LuaFunction("container.close", ContainerClose);
             globals["container"] = container;
+
+            var loot = new LuaTable();
+            loot["rules"] = new LuaFunction("loot.rules", LootRules);
+            loot["check"] = new LuaFunction("loot.check", LootCheck);
+            globals["loot"] = loot;
 
             var vendor = new LuaTable();
             vendor["open"] = new LuaFunction("vendor.open", VendorOpen);
@@ -827,12 +836,21 @@ namespace Mag_ACClient.Core.Scripting
 
         private async ValueTask<int> Appraise(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            var id = ObjectId(context, 0, "appraise");
+            return await AskForAppraisalAsync(ObjectId(context, 0, "appraise")).ConfigureAwait(false) is GameEventIdentifyObjectResponse appraisal
+                ? context.Return(ScriptValues.FromAppraisal(appraisal))
+                : context.Return(LuaValue.Nil, NotAnswered);
+        }
+
+        /// <summary>
+        /// What the server tells about an object, or null if it doesn't answer.
+        /// </summary>
+        private async ValueTask<GameEventIdentifyObjectResponse?> AskForAppraisalAsync(uint id)
+        {
             await script.PaceAsync().ConfigureAwait(false);
 
             try
             {
-                var appraisal = await script.WaitOutOfTurnAsync(async token =>
+                return await script.WaitOutOfTurnAsync(async token =>
                 {
                     // A server may not answer for an object it doesn't know.
                     using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -841,12 +859,10 @@ namespace Mag_ACClient.Core.Scripting
                         return await client.AppraiseAsync(id, limit.Token).ConfigureAwait(false);
                     }
                 }).ConfigureAwait(false);
-
-                return context.Return(ScriptValues.FromAppraisal(appraisal));
             }
             catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
             {
-                return context.Return(LuaValue.Nil, "the server didn't answer");
+                return null;
             }
         }
 
@@ -1340,6 +1356,100 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             return containers;
+        }
+
+        // ---------------------------------------------------------------- loot
+
+        /// <summary>
+        /// loot.rules(list) sets the rules that loot.check goes by. The first one that an item fits decides.
+        /// </summary>
+        private ValueTask<int> LootRules(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!context.HasArgument(0) || !context.GetArgument(0).TryRead<LuaTable>(out var list))
+                throw Bad(context, 0, "loot.rules", "a list of rules");
+
+            var rules = new List<LootRule>();
+
+            foreach (var (key, _) in list)
+            {
+                if (key.Type != LuaValueType.Number)
+                    throw Bad(context, 0, "loot.rules", "a list of rules, each in { } of its own,");
+            }
+
+            for (var i = 1; list[i].Type != LuaValueType.Nil; i++)
+            {
+                if (!list[i].TryRead<LuaTable>(out var rule))
+                    throw Bad(context, 0, "loot.rules", "a list of rules, each in { } of its own,");
+
+                try
+                {
+                    rules.Add(LootRule.Read(rule, client.Spellcasting.Spells));
+                }
+                catch (FormatException ex)
+                {
+                    throw new LuaRuntimeException(context.State, $"rule {i} of 'loot.rules': {ex.Message}", 1);
+                }
+            }
+
+            lootRules = rules;
+            return Done(context.Return());
+        }
+
+        /// <summary>
+        /// loot.check(item) returns what the rules say to do with an item and the number of the rule, or "leave" when none fits.
+        /// It has the item examined only when a rule can't be decided without.
+        /// </summary>
+        private async ValueTask<int> LootCheck(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var id = ObjectId(context, 0, "loot.check");
+            var rules = lootRules ?? throw new LuaRuntimeException(context.State, "loot.check needs rules: set them with loot.rules first", 1);
+
+            if (!client.Objects.TryGet(id, out var item))
+                return context.Return(LuaValue.Nil, "the client doesn't know that object");
+
+            AppraisedItem appraisal = null;
+
+            for (var i = 0; i < rules.Count; i++)
+            {
+                var rule = rules[i];
+
+                if (!rule.FitsUnexamined(item) || rule.UpTo is int most && CountCarried(item) >= most)
+                    continue;
+
+                if (rule.NeedsAppraisal)
+                {
+                    if (appraisal == null)
+                    {
+                        if (await AskForAppraisalAsync(id).ConfigureAwait(false) is not GameEventIdentifyObjectResponse answer)
+                            return context.Return(LuaValue.Nil, NotAnswered);
+
+                        appraisal = new AppraisedItem(answer);
+                    }
+
+                    if (!rule.FitsExamined(item, appraisal))
+                        continue;
+                }
+
+                return context.Return(rule.Action, i + 1);
+            }
+
+            return context.Return(LootRule.Leave);
+        }
+
+        /// <summary>
+        /// How many of a thing the character has besides that one, by its name. One that doesn't stack counts as one.
+        /// </summary>
+        private long CountCarried(KnownObject item)
+        {
+            var count = 0L;
+
+            foreach (var carried in ObjectSearch.GetCarried(client.Objects))
+            {
+                if (carried.Id != item.Id && ObjectSearch.IsNamed(carried, item.Name))
+                    count += Math.Max(1, carried.StackSize);
+            }
+
+            return count;
         }
 
         // ---------------------------------------------------------------- a vendor's shop

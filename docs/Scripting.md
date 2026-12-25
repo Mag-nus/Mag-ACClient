@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -194,7 +194,7 @@ end
 | `world.find(name, options)` | The nearest thing with that name |
 | `world.nearest(kind)` | The nearest thing of a kind |
 | `world.get(id)` | The object with that ID, wherever it is |
-| `appraise(object)` | What the server tells about it: `success`, `properties` (by ACE's names, such as `properties.Level`), `spells`, and a creature's `health` and `max_health`. `nil` and a reason if the server doesn't answer in 10 s |
+| `appraise(object)` | What the server tells about it: `success`, `properties` (by ACE's names, such as `properties.Level`), `spells` (an item's own) and `enchantments` (those cast on it), a creature's `health` and `max_health`, and an item's [numbers](#functions), such as `max_damage`. `nil` and a reason if the server doesn't answer in 10 s |
 
 - `options` is a table, and every part is optional: `{ partial = true, kind = "npc", within = 50 }`.
 - **Names are matched as Mag-Tools matches them:** the whole name, whatever its case. With `partial = true`, a name that has the text in it will do when no whole name matches.
@@ -279,6 +279,58 @@ end
 - For a corpse out of reach the server walks the character over, in a straight line. From further off go there first: `movement.go_to(corpse, { within = 1.5 })`.
 - A corpse appears a while after the `kill` event, so a script looks for it again for some seconds. `scripts/hunting/hunt.lua` does.
 - A chest that needs a key isn't unlocked. Hooks and a house's storage haven't been looked at.
+
+**Choosing loot**
+
+| Function | Does |
+|---|---|
+| `loot.rules(list)` | Sets the rules, in place of any before |
+| `loot.check(item)` | Returns what the rules say to do with an item, and the number of the rule. `"leave"` when none fits, and `nil` and a reason when the server doesn't answer |
+
+```lua
+loot.rules({
+    { keep = true, name = { "Pyreal", "*Trade Note*" } },
+    { keep = true, type = "Weapon", max_damage = 60, wield_level = { max = 150 } },
+    { keep = true, spell = { "Epic*", "Legendary*" } },
+    { salvage = true, material = "Steel", workmanship = 7 },
+    { sell = true, value = 5000 },
+})
+
+for _, item in ipairs(container.items()) do
+    if loot.check(item) == "keep" then container.take(item) end
+end
+```
+
+- **A rule** says what to do, one of `keep`, `salvage`, `sell` or `leave`, and what the item has to be like. All of its conditions have to be met. **The first rule that fits decides,** so put the ones that matter most first.
+- **`loot.check` only answers.** Taking, salvaging and selling is up to the script: `scripts/hunting/hunt.lua` does all three. What is salvaged is gone, so try rules with `keep` first.
+- **A number** is the least it has to be: `value = 5000` is 5,000 or more. `{ max = 150 }` is that or less, and `{ min = 5, max = 8 }` is between them.
+- **A text** can have a `*` in it for anything, and its case doesn't matter. A list, `{ "Steel", "Iron" }`, is any of them.
+- **An item without the number** a rule asks for doesn't fit it: a coin has no workmanship, so `workmanship = { max = 5 }` leaves coins alone.
+- **A mistake in a rule stops the script** when it sets the rules, and the log says which rule and what is wrong with it.
+
+What a rule can ask for has the name it has in an object's table, or in what `appraise` returns:
+
+| Condition | Is |
+|---|---|
+| `name`, `material`, `value`, `burden`, `stack`, `workmanship` | As in the object's table |
+| `type` | ACE's item type: `MeleeWeapon`, `MissileWeapon`, `Caster`, `Armor`, `Clothing`, `Jewelry`, `Gem`, `Writable` (scrolls) and so on. `Weapon` is both of the first two |
+| `wcid` | One weenie class ID, or a list of them |
+| `up_to` | Only while the character has fewer than this many of the same name: `{ keep = true, name = "Healing Kit", up_to = 5 }` |
+| `max_damage`, `min_damage`, `speed` | A weapon's. A lower speed is faster |
+| `damage_type` | `Slashing`, `Piercing`, `Bludgeoning`, `Fire`, `Cold`, `Acid`, `Electric` or `Nether` |
+| `skill` | The skill a weapon is used with, such as `HeavyWeapons` |
+| `damage_modifier`, `elemental_bonus` | What a bow adds: in percent, and in points |
+| `attack_bonus`, `melee_defense`, `missile_defense`, `magic_defense` | A weapon's or a wand's bonuses, in percent: `15` for +15% |
+| `mana_conversion`, `spell_damage` | A wand's, in percent. The second is against monsters |
+| `armor` | Armor or shield level |
+| `set` | The equipment set, by ACE's name, such as `Adepts` |
+| `wield_level`, `wield_skill` | What it takes to wield it, and 0 when it takes nothing. Mostly you want `{ max = ... }` |
+| `spell`, `spell_count` | One of its own spells by name, and how many of those it has to have: `spell = "Epic*", spell_count = 2`. The names take the dat files |
+| Any of ACE's property names | As in `properties`: `GearDamage = 3`, `SlayerCreatureType = "Undead"`, `Retained = false` |
+
+- **From `max_damage` on, the item has to be examined,** which is a request to the server for each item, about 0.15 s on FrostfACE. `loot.check` does so only when the rules before haven't decided and the rest of the rule fits. So give such a rule a `type` too.
+- The numbers are the ones that the retail client's examination window shows. Armor also has `protection` there, a table of its level against each kind of damage: `appraise(item).protection.Fire`.
+- When the character's skill isn't enough to tell all about an item, no rule fits it that needs it examined.
 
 **Vendors**
 
@@ -642,7 +694,7 @@ end
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
 - `loadtest.lua` loads `AutoRecharge.lua` with `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
-**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for its worth and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. What to fight, take, cast, sell and buy is at the top of the file. It needs the dat files.
+**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what its rules for loot say from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
 
 **`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, `stay-in-world.lua` keeps a character in the world for a load test, and `team.lua` shows several characters working together: each counts its runs, takes a spot that no other has, and talks to the others.
 
@@ -676,6 +728,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Script`** runs one file for one `GameClient`: it reads the file, makes the state, runs the main part, and hands events to handlers. **`ScriptLibrary`** has the functions, and **`ScriptValues`** makes the tables.
 - **Whoever runs the script gives it the server's messages** (`Script.OnMessage`), since a client's messages have one reader. The CLI's session and the TUI's loop each do.
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
+- **`LootRule`** is one rule for loot. **`AppraisedItem`**, in Core, has an item's numbers from its appraisal, worked out and rounded as the retail client's examination window does (`ItemExamineUI`).
 - **`ScriptTeam`** is what the scripts of one program share. The CLI makes one and gives it to every session, and each server's scripts have their own part of it. **`SavedValues`** is one character's file. It is written beside the old one and then put in its place, so a program that is killed leaves one or the other whole. Both hold values as JSON (`ScriptData`), because a Lua value belongs to its own script.
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
 - **`Trade`**, in Core, is the character's trade. The retail client keeps it twice, and so does this: what its window shows (`gmSecureTradeUI`), which a script sees, and what accepting sends back (`ClientTradeSystem`, `Trade`). When the two have a different number of items, a notice goes out in place of the trade, as from the retail client. `ItemUse` opens a trade, because using a player is what does it there.
@@ -762,6 +815,11 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **A fight together:** one claimed three drudges in turn, told the other, and both attacked: a sword and a wand's lightning. The other was refused each claim. Both added up their kills and saved them.
   - **200 questions** to a script that began to listen 3 s late: all were answered, in 2.7 s.
   - **Not tried:** more than two characters.
+- **Loot rules on FrostfACE,** on 2026-12-25, with two new characters, deleted afterwards:
+  - **30 random items** of the server's sixth tier were checked in 4.4 s, and each decision agrees with the item's numbers. 17 of them were salvaged in one go.
+  - **`hunt.lua`, with only its settings changed:** it killed drudges, took what the rules said, and salvaged it between fights. It didn't sell in this run.
+- **Loot rules, against the scripted server:** `LootTests` has the order of the rules, what is examined and what isn't, each kind of condition, and each mistake in a rule. `HuntingScriptTests` has `hunt.lua` examine, take and salvage.
+- **Appraisals against retail captures:** in 160 captures, players examined 26,337 items. All of their numbers are within what an item can have, and every spell on them is in the dat files. 11 were without success.
 - **Saved values and teamwork, against the scripted server:** `SavedValuesTests` has what is saved read by the next script and by people, what can't be saved, a broken file left as it is, and a folder that can't be written. `ScriptTeamTests` has two scripts share values and messages, race for a hundred claims, and answer each other at once, and runs `team.lua`. The CLI's tests have two sessions in one team.
 - **Melee, against the scripted server:** `MeleeTests` has the wait for the bar, the stop before it, and a blow that isn't sent because it was cancelled, its target is gone or the character left melee mode. `SpellcastingTests` has a script cast from a wand.
 - **Melee and wands against retail captures:** in 920 captures, 74,050 melee attacks are ones the client would send, and are rebuilt byte for byte. 370 more were on something the server had just taken away. 719 attacks below full power came right after the character stopped, and all but 16 waited for the bar as the client does, most of them within 0.2 s of it. After a stop, many at full power went out sooner than a full bar, evenly spread over that second, so **the wait at full power, and the faster bar for two weapons, are by the decompilation only.** All 21 casts from a wand and 3,031 uses of one thing on another are ones the client would ask for, but for 2 with something it hadn't been told of. `RetailMeleeTests` does the same for two captures, or for a folder.

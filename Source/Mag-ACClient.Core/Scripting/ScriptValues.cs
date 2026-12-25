@@ -407,9 +407,9 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
-        private static void SetNumber(LuaTable table, string name, long? number)
+        private static void SetNumber(LuaTable table, string name, double? number)
         {
-            if (number is long given)
+            if (number is double given)
                 table[name] = given;
         }
 
@@ -493,7 +493,8 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// What the server told about an object: its properties by ACE's names for them, its spells, and a creature's health.
+        /// What the server told about an object: its properties by ACE's names for them, its spells, an item's numbers as the retail client shows
+        /// them, and a creature's health.
         /// </summary>
         public static LuaTable FromAppraisal(in GameEventIdentifyObjectResponse appraisal)
         {
@@ -523,11 +524,36 @@ namespace Mag_ACClient.Core.Scripting
 
             table["properties"] = properties;
 
-            var known = appraisal.Spells ?? [];
-            var spells = new LuaTable(known.Count, 0);
-            for (var i = 0; i < known.Count; i++)
-                spells[i + 1] = known[i];
-            table["spells"] = spells;
+            var item = new AppraisedItem(appraisal);
+            table["spells"] = FromNumbers(item.Spells);
+            table["enchantments"] = FromNumbers(item.Enchantments);
+
+            SetNumber(table, "max_damage", item.MaxDamage);
+            SetNumber(table, "min_damage", item.MinDamage);
+            SetNumber(table, "damage_modifier", item.DamageModifier);
+            SetNumber(table, "elemental_bonus", item.ElementalBonus);
+            SetNumber(table, "speed", item.Speed);
+            SetNumber(table, "attack_bonus", item.AttackBonus);
+            SetNumber(table, "melee_defense", item.MeleeDefense);
+            SetNumber(table, "missile_defense", item.MissileDefense);
+            SetNumber(table, "magic_defense", item.MagicDefense);
+            SetNumber(table, "mana_conversion", item.ManaConversion);
+            SetNumber(table, "spell_damage", item.SpellDamage);
+            SetNumber(table, "armor", item.ArmorLevel);
+            table["wield_level"] = item.WieldLevel;
+            table["wield_skill"] = item.WieldSkill;
+
+            if (item.DamageType != DamageType.Undef)
+                table["damage_type"] = string.Join(", ", AppraisedItem.GetNames(item.DamageType));
+
+            if (item.Skill != Skill.None)
+                table["skill"] = item.Skill.ToString();
+
+            if (item.Set != EquipmentSet.Invalid)
+                table["set"] = item.Set.ToString();
+
+            if (item.Protection is ArmorProfile protection && item.ArmorLevel is double armor)
+                table["protection"] = FromProtection(protection, armor);
 
             if (appraisal.Creature is CreatureProfile creature)
             {
@@ -536,6 +562,33 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             return table;
+        }
+
+        /// <summary>
+        /// What a piece of armor's level comes to against each kind of damage. retail: AppraisalSystem::DamageResistanceToString
+        /// </summary>
+        private static LuaTable FromProtection(in ArmorProfile protection, double armor)
+        {
+            var table = new LuaTable();
+            table["Slashing"] = Math.Round(armor * protection.Slashing);
+            table["Piercing"] = Math.Round(armor * protection.Piercing);
+            table["Bludgeoning"] = Math.Round(armor * protection.Bludgeoning);
+            table["Fire"] = Math.Round(armor * protection.Fire);
+            table["Cold"] = Math.Round(armor * protection.Cold);
+            table["Acid"] = Math.Round(armor * protection.Acid);
+            table["Electric"] = Math.Round(armor * protection.Lightning);
+            table["Nether"] = Math.Round(armor * protection.Nether);
+            return table;
+        }
+
+        private static LuaTable FromNumbers(IReadOnlyList<uint> numbers)
+        {
+            var list = new LuaTable(numbers.Count, 0);
+
+            for (var i = 0; i < numbers.Count; i++)
+                list[i + 1] = numbers[i];
+
+            return list;
         }
     }
 }

@@ -125,7 +125,13 @@ namespace Mag_ACClient.Core.Tests
                 var busy = Start(first, "busy", @"
                     print('busy')
                     while not team.get('all sent') do sleep(0.01) end
+                    -- A timer has its turn after the messages that came before it, and by then those are waiting.
+                    local in_order = false
+                    local stop = every(0.01, function() in_order = true end)
+                    while not in_order do sleep(0.01) end
+                    stop()
                     print(wait_for('team', 5).message, wait_for('team', 5).message)
+                    team.set('has room', true)
                     print('one at a time')
                     on('team', function(note)
                         print(note.message)
@@ -138,7 +144,7 @@ namespace Mag_ACClient.Core.Tests
                     for i = 1, 50 do team.say('too many') end
                     for i = 1, 100 do team.say(i) end
                     team.set('all sent', true)
-                    sleep(0.2)
+                    while not team.get('has room') do sleep(0.01) end
                     print(team.say('last'))");
 
                 await Task.WhenAll(busy.Completion, hasty.Completion).WaitAsync(timeout);
@@ -146,7 +152,7 @@ namespace Mag_ACClient.Core.Tests
                 CollectionAssert.AreEqual(new[] { "1" }, Printed("hasty"));
 
                 var expected = new[] { "busy", "1\t2", "one at a time" }.Concat(Enumerable.Range(3, 98).Select(number => number.ToString())).Append("last").ToArray();
-                CollectionAssert.AreEqual(expected, Printed("busy"));
+                Assert.AreEqual(string.Join("\n", expected), string.Join("\n", Printed("busy")));
 
                 // An answer that comes at once, a hundred times over.
                 var echo = Start(first, "echo", "on('team', function(note) if note.message == 'end' then logout() end team.tell(note.from, note.message) end)\nprint('ready')");

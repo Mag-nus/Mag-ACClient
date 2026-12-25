@@ -12,8 +12,10 @@
 -- can't walk.
 --
 -- A trip to a vendor starts from where the character then stands. It goes on foot, through portals and by recalls, as the settings say.
--- It heals itself on the way and doesn't fight. It sells only what this run of the script took from corpses for its worth: nothing named in TAKE, and
--- nothing the character had before.
+-- It heals itself on the way and doesn't fight.
+--
+-- What it takes from a corpse, and what it does with it, is up to the rules in LOOT. It sells and salvages only what this run of the script took
+-- to sell or to salvage, and nothing the character had before. What is salvaged is gone, so try your rules with keep first.
 --
 -- docs/Scripting.md lists every function used here.
 
@@ -33,8 +35,15 @@ local SPELLS = {}                       -- spells to keep on the character, such
 local CAST_AGAIN_AT = 120               -- seconds: a spell with less time left than this is cast again
 local WAND = "*Wand*"                   -- what to hold while casting
 
-local TAKE = { "Pyreal", "*Trade Note*", "*Mana Stone*", "*Key" }   -- what to take from a corpse, whatever it is worth
-local TAKE_WORTH = 2000                 -- take anything worth at least this much too; nil for only the names above
+-- What to do with the things in a corpse: keep, sell or salvage them, or leave them there. The first rule that a thing fits decides, and
+-- what fits none is left. A number is the least it has to be. docs/Scripting.md lists all that a rule can ask for.
+local LOOT = {
+    { keep = true, name = { "Pyreal", "*Trade Note*", "*Mana Stone*", "*Key" } },
+    { sell = true, value = 2000 },
+    -- { keep = true, type = "Weapon", max_damage = 60, wield_level = { max = 150 } },
+    -- { salvage = true, material = { "Steel", "Iron" }, workmanship = 7 },
+}
+local SALVAGE_AT = 10                   -- salvage when there are this many things to. It takes an Ust
 
 local VENDOR = nil                      -- who to sell to and buy from, such as "Shopkeeper*". nil for no trips
 local WAY_TO_VENDOR = {}                -- places to go by, in order, the last one near the vendor: { "42.1N, 33.6E", "42.4N, 33.9E" }
@@ -262,7 +271,9 @@ end
 
 local kills = {}                        -- kills whose corpse hasn't been looked into: the server's line, and until when to look
 local looked_into = {}                  -- corpses already opened, or refused, by ID
-local to_sell = {}                      -- what was taken only for its worth, by ID
+local to_do = {}                        -- what to do with the things taken, "sell" or "salvage", by ID
+
+loot.rules(LOOT)
 
 on("kill", function(kill)
     print(kill.text)
@@ -278,11 +289,16 @@ local function find_corpse(kill)
     return nil
 end
 
-local function is_worth_taking(item)
-    return fits(item.name, TAKE) or (TAKE_WORTH ~= nil and item.value >= TAKE_WORTH)
+-- What there is to sell, or to salvage. Something taken may since have been used, dropped, or put on a stack.
+local function things_to(action)
+    local things = {}
+    for _, item in ipairs(inventory.items()) do
+        if to_do[item.id] == action then table.insert(things, item) end
+    end
+    return things
 end
 
-local function loot(corpse)
+local function search(corpse)
     looked_into[corpse.id] = true
 
     if corpse.distance > REACH then movement.go_to(corpse, { within = 1.5, timeout = 20 }) end
@@ -294,11 +310,14 @@ local function loot(corpse)
     end
 
     for _, item in ipairs(container.items()) do
-        if is_worth_taking(item) then
+        local action, why_not = loot.check(item)
+        if not action then
+            print("left the " .. item.name .. ": " .. why_not)
+        elseif action ~= "leave" then
             ok, why = container.take(item)
             if ok then
                 print("took " .. (item.stack > 1 and item.stack .. " " or "") .. item.name)
-                if not fits(item.name, TAKE) then to_sell[item.id] = true end
+                if action ~= "keep" then to_do[item.id] = action end
             else
                 print("couldn't take the " .. item.name .. ": " .. why)
             end
@@ -315,12 +334,26 @@ local function loot_kills()
 
         if corpse then
             table.remove(kills, 1)
-            loot(corpse)
+            search(corpse)
         elseif now() > kills[1].give_up_at then
             table.remove(kills, 1)
         else
             sleep(0.5)
         end
+    end
+end
+
+-- Breaks down what was taken for it.
+local function salvage()
+    local things = things_to("salvage")
+    local ok, made = inventory.salvage(things)
+
+    if ok then
+        for _, bag in ipairs(made) do print("salvaged " .. bag.units .. " units of " .. bag.material) end
+    else
+        -- Without a salvaging tool, for one. They stay in the packs, and the script doesn't try again.
+        log.warn("kept " .. #things .. " things to salvage: " .. made)
+        for _, item in ipairs(things) do to_do[item.id] = nil end
     end
 end
 
@@ -378,15 +411,6 @@ end
 
 local next_trip_at = 0                  -- by now()
 
--- What there is to sell. Something taken may since have been used, dropped, or put on a stack.
-local function things_to_sell()
-    local things = {}
-    for _, item in ipairs(inventory.items()) do
-        if to_sell[item.id] then table.insert(things, item) end
-    end
-    return things
-end
-
 -- How many of something the character has, in its packs or on it. What doesn't stack has a stack of 0, and is one.
 local function count(name)
     local total = 0
@@ -400,7 +424,7 @@ end
 
 local function wants_a_trip()
     if not VENDOR or now() < next_trip_at then return false end
-    if #things_to_sell() >= SELL_AT then return true end
+    if #things_to("sell") >= SELL_AT then return true end
 
     for _, want in ipairs(BUY) do
         if count(want.name) == 0 then return true end
@@ -412,14 +436,14 @@ local function sell()
     local things = {}
     local worth = 0
 
-    for _, item in ipairs(things_to_sell()) do
+    for _, item in ipairs(things_to("sell")) do
         local price, why = vendor.price(item)
         if price then
             table.insert(things, item)
             worth = worth + price
         else
             print("kept the " .. item.name .. ": " .. why)
-            to_sell[item.id] = nil
+            to_do[item.id] = nil
         end
     end
 
@@ -561,6 +585,8 @@ while true do
     local monster = pick_monster()
     if monster then
         fight(monster)
+    elseif #things_to("salvage") >= SALVAGE_AT then
+        salvage()
     elseif wants_a_trip() then
         make_a_trip()
     else
