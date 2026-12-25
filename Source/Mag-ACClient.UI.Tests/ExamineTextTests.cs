@@ -97,6 +97,19 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void Capacity_UnlimitedContainerGetsNoLine()
+        {
+            static IEnumerable<string> Held(byte items, byte containers) => ItemAppraisalFormatter.Format(new AppraisalData
+            {
+                Appraisal = Appraisal(),
+                Object = new WeenieDescription { ItemsCapacity = items, ContainersCapacity = containers }
+            }).Select(l => l.Text).Where(t => t.StartsWith("Can hold"));
+
+            CollectionAssert.AreEqual(new[] { "Can hold up to 120 items and 10 containers." }, Held(120, 10).ToList());
+            Assert.IsFalse(Held(255, 255).Any());
+        }
+
+        [TestMethod]
         public void CharacterPage_ListsRetailsRows()
         {
             var data = new AppraisalData { IsCharacterPage = true };

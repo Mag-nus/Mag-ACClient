@@ -627,8 +627,9 @@ namespace Mag_ACClient.UI
             if (appraisal.Hook != null)
                 return;
 
-            var items = data.Object?.ItemsCapacity ?? 0;
-            var containers = data.Object?.ContainersCapacity ?? 0;
+            // retail reads the capacity bytes as signed: 255 is -1, no limit, and gets no line
+            var items = (sbyte)(data.Object?.ItemsCapacity ?? 0);
+            var containers = (sbyte)(data.Object?.ContainersCapacity ?? 0);
             var capacity = items > 0 ? (containers > 0 ? $"{items} items and {containers} containers" : $"{items} items")
                 : containers > 0 ? $"{containers} containers" : null;
             if (capacity != null)
