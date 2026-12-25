@@ -241,6 +241,8 @@ namespace Mag_ACClient
                 ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
                 if (preferences != null)
                     hud.ApplyPreferences(preferences);
+                // retail: gmGamePlayUI::RecvNotice_PlayerDescReceived, the saved layout is in place when the portal tunnel shows
+                TryLoadCharacterScreenLayout(ctx);
                 StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
             }
 
@@ -288,6 +290,15 @@ namespace Mag_ACClient
                         SyncLiveSky(ctx, force: true);
                     }
                 }
+                // retail handles the server's messages in the portal tunnel, so the welcome lines show there.
+                // Not before the player is here: until then a rejection belongs to the code that reads the entry's outcome.
+                if (client?.Objects.Player != null)
+                {
+                    DrainInboundMessages(ctx);
+                    if (phase != Phase.EnteringWorld)
+                        return;
+                }
+
                 var entryStillLoading = !entryPortalCompleted
                     && (!(client?.Session.IsReadyForLoginComplete ?? false)
                         || !playerBodyInitialized
