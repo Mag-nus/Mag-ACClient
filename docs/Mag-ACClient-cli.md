@@ -287,7 +287,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with a hundred sessions against an ACE server.
 3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#how-it-is-built), under "Not done".
 4. Movement, for scripts. **Done.** Of it `go_to` has been tried against a server, through doors and over 1 km.
-5. Remaining slash commands. Vendors, trades, fellowships, portals and recalls are done, for scripts.
+5. Remaining slash commands. Vendors, trades, fellowships, portals, recalls, stacks and salvage are done, for scripts.
 
 **Checked in milestones 1 and 2:**
 

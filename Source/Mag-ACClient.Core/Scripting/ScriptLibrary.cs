@@ -45,6 +45,9 @@ namespace Mag_ACClient.Core.Scripting
         private const double DefaultPickUpTimeout = 30;
         private const double DefaultContainerTimeout = 30;
         private const double DefaultShopTimeout = 30;
+
+        // The server answered a salvaging within 0.1 s in the retail captures, and ACE doesn't when it takes none of the things.
+        private const double DefaultSalvageTimeout = 10;
         private const double DefaultTradeTimeout = 30;
 
         // Whoever is invited to a fellowship has 30 s to answer on ACE, and the server says so when they haven't.
@@ -160,6 +163,9 @@ namespace Mag_ACClient.Core.Scripting
             inventory["pick_up"] = new LuaFunction("inventory.pick_up", InventoryPickUp);
             inventory["drop"] = new LuaFunction("inventory.drop", InventoryDrop);
             inventory["move"] = new LuaFunction("inventory.move", InventoryMove);
+            inventory["split"] = new LuaFunction("inventory.split", InventorySplit);
+            inventory["merge"] = new LuaFunction("inventory.merge", InventoryMerge);
+            inventory["salvage"] = new LuaFunction("inventory.salvage", InventorySalvage);
             inventory["equip"] = new LuaFunction("inventory.equip", InventoryEquip);
             inventory["dequip"] = new LuaFunction("inventory.dequip", InventoryDequip);
             globals["inventory"] = inventory;
@@ -856,26 +862,137 @@ namespace Mag_ACClient.Core.Scripting
             return await ReturnMoveAsync(context, timeout, () => client.Inventory.PickUpAsync(id)).ConfigureAwait(false);
         }
 
-        private ValueTask<int> InventoryDrop(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        /// <summary>
+        /// inventory.drop(item, options) drops something the character carries, or as many of a stack as the options say.
+        /// </summary>
+        private async ValueTask<int> InventoryDrop(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            if (!TryGetItem(context, 0, "inventory.drop", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem))
-                return Done(context.Return(false, problem));
+            var timeout = Timeout(context, 1, "inventory.drop", DefaultPickUpTimeout);
+            var amount = Amount(context, 1, "inventory.drop");
 
-            return MoveItem(context, () => client.Inventory.DropAsync(id));
+            if (!TryGetItem(context, 0, "inventory.drop", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnMoveAsync(context, timeout, () => client.Inventory.DropAsync(id, amount)).ConfigureAwait(false);
         }
 
-        private ValueTask<int> InventoryMove(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        private async ValueTask<int> InventoryMove(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            if (!TryGetItem(context, 0, "inventory.move", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem))
-                return Done(context.Return(false, problem));
+            if (!TryGetItem(context, 0, "inventory.move", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem) ||
+                !TryGetPack(context, 1, "inventory.move", out var pack, out problem))
+                return context.Return(false, problem);
 
             // With no container, the character's main pack.
-            var container = client.Session.CharacterId;
-            if (context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil &&
-                !TryGetItem(context, 1, "inventory.move", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out container, out problem))
-                return Done(context.Return(false, problem));
+            var container = pack ?? client.Session.CharacterId;
 
-            return MoveItem(context, () => client.Inventory.PutInContainerAsync(id, container));
+            return await ReturnMoveAsync(context, TimeSpan.FromSeconds(DefaultPickUpTimeout), () => client.Inventory.MoveAsync(id, container)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// inventory.split(item, amount, container) takes so many of a stack for a new one, and returns the new one.
+        /// With no container the new stack goes where there is room.
+        /// </summary>
+        private async ValueTask<int> InventorySplit(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!context.HasArgument(1) || WholeNumber(context.GetArgument(1)) is not int amount)
+                throw Bad(context, 1, "inventory.split", "how many to take, a whole number from 1");
+
+            if (!TryGetItem(context, 0, "inventory.split", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem) ||
+                !TryGetPack(context, 2, "inventory.split", out var pack, out problem))
+                return context.Return(false, problem);
+
+            var stackId = 0u;
+            var count = await ReturnMoveAsync(context, TimeSpan.FromSeconds(DefaultPickUpTimeout), async () =>
+            {
+                var split = await client.Inventory.SplitAsync(id, amount, pack).ConfigureAwait(false);
+                stackId = split.StackId;
+                return split.Result;
+            }).ConfigureAwait(false);
+
+            return client.Objects.TryGet(stackId, out var stack) ? context.Return(ScriptValues.FromObject(stack, null)) : count;
+        }
+
+        /// <summary>
+        /// inventory.merge(item, stack, options) puts a stack, or as many of it as the options say, on another of its kind.
+        /// By name, the second is the first such stack that isn't the one to be moved.
+        /// </summary>
+        private async ValueTask<int> InventoryMerge(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 2, "inventory.merge", DefaultPickUpTimeout);
+            var amount = Amount(context, 2, "inventory.merge");
+
+            if (!TryGetItem(context, 0, "inventory.merge", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem))
+                return context.Return(false, problem);
+
+            if (!TryGetItem(context, 1, "inventory.merge", () => ObjectSearch.GetCarried(client.Objects).FindAll(other => other.Id != id), "nothing else carried",
+                out var stackId, out problem))
+                return context.Return(false, problem);
+
+            return await ReturnMoveAsync(context, timeout, () => client.Inventory.MergeAsync(id, stackId, amount)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// inventory.salvage(items, options) breaks an item, or each of a list of items, down into salvage, and returns what that made.
+        /// </summary>
+        private async ValueTask<int> InventorySalvage(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "inventory.salvage", DefaultSalvageTimeout);
+
+            if (!TryGetItems(context, "inventory.salvage", out var ids, out var problem))
+                return context.Return(false, problem);
+
+            IReadOnlyList<GameEventSalvageOperationsResult> reports = null;
+            var count = await ReturnUseAsync(context, timeout, async token =>
+            {
+                var outcome = await client.Salvaging.SalvageAsync(ids, token).ConfigureAwait(false);
+                if (outcome.Result.Succeeded)
+                    reports = outcome.Reports;
+
+                return outcome.Result;
+            }).ConfigureAwait(false);
+
+            return reports == null ? count : context.Return(true, ScriptValues.FromSalvage(reports));
+        }
+
+        /// <summary>
+        /// A pack the character carries, as an argument that can be left out: it is null then.
+        /// </summary>
+        private bool TryGetPack(LuaFunctionExecutionContext context, int index, string function, out uint? pack, out string problem)
+        {
+            pack = null;
+            problem = null;
+
+            if (!context.HasArgument(index) || context.GetArgument(index).Type == LuaValueType.Nil)
+                return true;
+
+            if (!TryGetItem(context, index, function, () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out problem))
+                return false;
+
+            pack = id;
+            return true;
+        }
+
+        /// <summary>
+        /// The first argument as things the character carries: one, by name too, or a list of them.
+        /// </summary>
+        private bool TryGetItems(LuaFunctionExecutionContext context, string function, out List<uint> ids, out string problem)
+        {
+            ids = new List<uint>();
+            problem = null;
+
+            if (context.HasArgument(0) && context.GetArgument(0).TryRead<LuaTable>(out var list) && list["id"].Type == LuaValueType.Nil)
+            {
+                for (var i = 1; list[i].Type != LuaValueType.Nil; i++)
+                    ids.Add(ObjectId(list[i]) ?? throw Bad(context, 0, function, "an item, or a list of items"));
+
+                return true;
+            }
+
+            if (!TryGetItem(context, 0, function, () => ObjectSearch.GetCarried(client.Objects), "nothing the character carries", out var id, out problem))
+                return false;
+
+            ids.Add(id);
+            return true;
         }
 
         /// <summary>
@@ -1117,17 +1234,18 @@ namespace Mag_ACClient.Core.Scripting
         private async ValueTask<int> VendorSell(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var timeout = Timeout(context, 1, "vendor.sell", DefaultShopTimeout);
-            var ids = new List<uint>();
+            var amount = Amount(context, 1, "vendor.sell");
 
-            if (context.HasArgument(0) && context.GetArgument(0).TryRead<LuaTable>(out var list) && list["id"].Type == LuaValueType.Nil)
-            {
-                for (var i = 1; list[i].Type != LuaValueType.Nil; i++)
-                    ids.Add(ObjectId(list[i]) ?? throw Bad(context, 0, "vendor.sell", "an item, or a list of items"));
-            }
-            else if (TryGetItem(context, 0, "vendor.sell", () => ObjectSearch.GetCarried(client.Objects), "nothing the character carries", out var id, out var problem))
-                ids.Add(id);
-            else
+            if (!TryGetItems(context, "vendor.sell", out var ids, out var problem))
                 return context.Return(false, problem);
+
+            if (amount is int part)
+            {
+                if (ids.Count != 1)
+                    throw Bad(context, 0, "vendor.sell", "one item, for an amount of it");
+
+                return await ReturnUseAsync(context, timeout, token => client.Shop.SellPartAsync(ids[0], part, token)).ConfigureAwait(false);
+            }
 
             return await ReturnUseAsync(context, timeout, token => client.Shop.SellAsync(ids, token)).ConfigureAwait(false);
         }
@@ -1633,24 +1751,6 @@ namespace Mag_ACClient.Core.Scripting
             return found != null;
         }
 
-        private async ValueTask<int> MoveItem(LuaFunctionExecutionContext context, Func<Task<InventoryResult>> request)
-        {
-            await script.PaceAsync().ConfigureAwait(false);
-            var result = await script.WaitOutOfTurnAsync(token => request().WaitAsync(token)).ConfigureAwait(false);
-
-            switch (result.Outcome)
-            {
-                case InventoryOutcome.Moved:
-                    return context.Return(true);
-
-                case InventoryOutcome.Busy:
-                    return context.Return(false, "busy: the server hasn't answered the last item request yet");
-
-                default:
-                    return context.Return(false, Describe(result.Error));
-            }
-        }
-
         // ---------------------------------------------------------------- traveling
 
         /// <summary>
@@ -1925,10 +2025,15 @@ namespace Mag_ACClient.Core.Scripting
             if (options == null || options["amount"].Type == LuaValueType.Nil)
                 return null;
 
-            if (options["amount"].TryRead<double>(out var wanted) && wanted >= 1 && wanted <= int.MaxValue && wanted == Math.Floor(wanted))
-                return (int)wanted;
+            return WholeNumber(options["amount"]) ?? throw Bad(context, index, function, "amount as a whole number from 1");
+        }
 
-            throw Bad(context, index, function, "amount as a whole number from 1");
+        /// <summary>
+        /// A whole number from 1, or null for anything else.
+        /// </summary>
+        private static int? WholeNumber(LuaValue value)
+        {
+            return value.TryRead<double>(out var number) && number >= 1 && number <= int.MaxValue && number == Math.Floor(number) ? (int)number : null;
         }
 
         /// <summary>

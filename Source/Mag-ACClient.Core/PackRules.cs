@@ -38,6 +38,41 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Why the retail client wouldn't put an item in a container, or null. What a house's hook takes isn't looked at: the server says.
+        /// retail: ItemHolder::AttemptToPlaceInContainer_IsContainerLegal, ItemHolder::AttemptToPlaceInContainer
+        /// </summary>
+        /// <param name="container">The character, for its main pack, or another container.</param>
+        /// <param name="traded">What the character offers in a trade.</param>
+        /// <param name="takesSlot">Whether it takes a slot of its own there even if it comes from the same container, as a part of a stack does.</param>
+        public static string WhyNotPlacedIn(ObjectTable objects, KnownObject container, KnownObject item, uint playerId, uint[] traded, bool takesSlot)
+        {
+            if (container.Id == item.Id)
+                return "You cannot place an object within itself!";
+
+            if (container.Id != playerId && (container.Weenie.ObjectFlags & ObjectDescriptionFlag.Openable) == 0)
+                return $"The {container.Name} is locked";
+
+            if (Array.IndexOf(traded, container.Id) >= 0)
+                return $"The {container.Name} is being traded";
+
+            if (item.ContainerId == container.Id && !takesSlot || GetFreeSlots(objects, container, item.IsContainer) > 0)
+                return null;
+
+            if (container.Id == playerId)
+                return WhyNoRoom(container, item);
+
+            return item.IsContainer ? $"The {container.Name} can fit no more containers!" : $"The {container.Name} is completely full!";
+        }
+
+        /// <summary>
+        /// What the retail client says when none of the character's packs has room for an item.
+        /// </summary>
+        public static string WhyNoRoom(KnownObject player, KnownObject item)
+        {
+            return item.IsContainer ? $"{player.Name} can carry no more containers!" : $"{player.Name} is completely full!";
+        }
+
+        /// <summary>
         /// The stack in the character's packs that an item is added to: one of its kind, with room for all of it. Null when there is none.
         /// retail: ItemHolder::AttemptAutoMerge, ItemHolder::IsMergeAttemptLegal
         /// </summary>

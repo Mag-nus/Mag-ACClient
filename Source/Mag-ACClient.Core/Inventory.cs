@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Buffers.Binary;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +8,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
+using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
@@ -30,11 +31,15 @@ namespace Mag_ACClient.Core
         // How many things in the way the client will put in the pack for one item: a weapon, then a shield or the ammunition.
         private const int MostUnblocking = 3;
 
+        // How long after a split the retail client takes a stack it is told of for the new one. retail: ACCWeenieObject::splitTime
+        private static readonly TimeSpan longestSplit = TimeSpan.FromSeconds(10);
+
         private readonly ClientSession session;
         private readonly ObjectTable objects;
         private readonly CharacterState character;
         private readonly Combat combat;
         private readonly Trade trade;
+        private readonly CharacterWorld world;
         private readonly Lock gate = new Lock();
 
         private uint pendingItem;
@@ -43,13 +48,20 @@ namespace Mag_ACClient.Core
         // The last error the server reported while the request was waiting for its answer.
         private WeenieError reportedError;
 
-        internal Inventory(ClientSession session, ObjectTable objects, CharacterState character, Combat combat, Trade trade)
+        // The new stack that a split is to make: its kind, its size, and who waits to be told of it.
+        private uint splitClassId;
+        private uint splitSize;
+        private TaskCompletionSource<uint> splitStack;
+
+        /// <param name="world">The character's place in the world, or null for a client without physics.</param>
+        internal Inventory(ClientSession session, ObjectTable objects, CharacterState character, Combat combat, Trade trade, CharacterWorld world)
         {
             this.session = session;
             this.objects = objects;
             this.character = character;
             this.combat = combat;
             this.trade = trade;
+            this.world = world;
         }
 
         /// <summary>
@@ -72,6 +84,129 @@ namespace Mag_ACClient.Core
         public Task<InventoryResult> PutInContainerAsync(uint itemId, uint containerId, uint slot = 0)
         {
             return RequestAsync(itemId, new GameActionPutItemInContainer(itemId, containerId, (int)slot));
+        }
+
+        /// <summary>
+        /// Moves an item to a container, as the retail client does when its player drags it there.
+        /// retail: ItemHolder::AttemptToPlaceInContainer
+        /// </summary>
+        /// <param name="containerId">The character's ID for its main pack, or a side pack.</param>
+        public async Task<EquipResult> MoveAsync(uint itemId, uint containerId)
+        {
+            // retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
+            if (combat.IsAttackInProgress)
+                return EquipResult.Declined("You cannot move or use an item while attacking");
+
+            if (!objects.TryGet(itemId, out var item))
+                return EquipResult.Declined("The client doesn't know of that object.");
+
+            if (!objects.TryGet(containerId, out var container))
+                return EquipResult.Declined("The destination container is not valid!");
+
+            var playerId = session.CharacterId;
+            var problem = PackRules.WhyNotPlaced(item, playerId) ?? PackRules.WhyNotPlacedIn(objects, container, item, playerId, trade.GetOwnItems(), false);
+            if (problem != null)
+                return EquipResult.Declined(problem);
+
+            return EquipResult.From(await PutInContainerAsync(itemId, containerId).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Takes some of a stack that the character carries for a new stack.
+        /// retail: ItemHolder::AttemptToPlaceInContainer, ACCWeenieObject::UIAttemptSplitToContainer
+        /// </summary>
+        /// <param name="amount">How many go to the new stack, which has to leave some in the old one.</param>
+        /// <param name="containerId">Where the new stack goes: the character's ID for its main pack, or a side pack. With none, it is the main pack,
+        /// or the first side pack with room when that is full.</param>
+        public async Task<SplitResult> SplitAsync(uint itemId, int amount, uint? containerId = null)
+        {
+            var result = Prepare(out var item, out var container);
+            if (result != null)
+                return new SplitResult(EquipResult.Declined(result), 0);
+
+            var made = new TaskCompletionSource<uint>(async);
+
+            lock (gate)
+            {
+                // Told of only while no request is out, so that one that is refused as busy doesn't take the place of the split before it.
+                if (pending == null)
+                {
+                    splitClassId = item.Weenie.ClassId;
+                    splitSize = (uint)amount;
+                    splitStack = made;
+                }
+            }
+
+            var split = EquipResult.From(await RequestAsync(itemId, new GameActionStackableSplitToContainer(itemId, container.Id, 0, amount)).ConfigureAwait(false));
+            if (split.Outcome != InventoryOutcome.Moved)
+                return new SplitResult(split, 0);
+
+            // The server tells of the new stack before it says that the old one is smaller, or just after.
+            Task told = made.Task;
+            await told.WaitAsync(longestSplit).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            return new SplitResult(split, made.Task.IsCompletedSuccessfully ? made.Task.Result : 0);
+
+            string Prepare(out KnownObject stack, out KnownObject pack)
+            {
+                pack = null;
+
+                if (!objects.TryGet(itemId, out stack))
+                    return "The client doesn't know of that object.";
+
+                if (combat.IsAttackInProgress)
+                    return "You cannot move or use an item while attacking";
+
+                var player = objects.Player;
+                if (player == null)
+                    return "The character isn't in the world yet.";
+
+                if (!PackRules.IsCarried(objects, stack, player.Id))
+                    return $"You must first pick up the {stack.Name}";
+
+                var most = StackRules.GetSize(stack);
+                if (amount < 1 || amount >= most)
+                    return $"The character can't split {amount} from the {stack.Name}: there are {most} in the stack.";
+
+                if (containerId == null)
+                {
+                    pack = PackRules.FindPack(objects, player, stack);
+                    return pack == null ? PackRules.WhyNoRoom(player, stack) : null;
+                }
+
+                if (!objects.TryGet(containerId.GetValueOrDefault(), out pack))
+                    return "The destination container is not valid!";
+
+                return PackRules.WhyNotPlacedIn(objects, pack, stack, player.Id, trade.GetOwnItems(), true);
+            }
+        }
+
+        /// <summary>
+        /// Puts a stack that the character carries, or some of it, on another of its kind: as many as there is room for.
+        /// retail: ItemHolder::AttemptMerge, ACCWeenieObject::UIAttemptMerge
+        /// </summary>
+        /// <param name="amount">How many, or null for all of it.</param>
+        public async Task<EquipResult> MergeAsync(uint itemId, uint stackId, int? amount = null)
+        {
+            // retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
+            if (combat.IsAttackInProgress)
+                return EquipResult.Declined("You cannot move or use an item while attacking");
+
+            if (!objects.TryGet(itemId, out var item) || !objects.TryGet(stackId, out var stack))
+                return EquipResult.Declined("The client doesn't know of that object.");
+
+            foreach (var one in new[] { item, stack })
+            {
+                if (!PackRules.IsCarried(objects, one, session.CharacterId))
+                    return EquipResult.Declined($"You must first pick up the {one.Name}");
+            }
+
+            var problem = StackRules.WhyNotMerged(stack, item, trade.GetOwnItems()) ?? WhyNotSoMany(item, amount, "move");
+            if (problem != null)
+                return EquipResult.Declined(problem);
+
+            var added = StackRules.GetAmountToAdd(stack, item, amount);
+
+            return EquipResult.From(await RequestAsync(itemId, new GameActionStackableMerge(itemId, stackId, added)).ConfigureAwait(false));
         }
 
         /// <summary>
@@ -101,12 +236,12 @@ namespace Mag_ACClient.Core
                 return EquipResult.Declined(problem);
 
             if (PackRules.FindStack(objects, player, item, trade.GetOwnItems()) is KnownObject stack)
-                return EquipResult.From(await RequestAsync(itemId, new GameActionStackableMerge(itemId, stack.Id, (int)Math.Max(1, item.StackSize))).ConfigureAwait(false));
+                return EquipResult.From(await RequestAsync(itemId, new GameActionStackableMerge(itemId, stack.Id, StackRules.GetSize(item))).ConfigureAwait(false));
 
             if (PackRules.FindPack(objects, player, item) is KnownObject pack)
                 return EquipResult.From(await PutInContainerAsync(itemId, pack.Id).ConfigureAwait(false));
 
-            return EquipResult.Declined(item.IsContainer ? $"{player.Name} can carry no more containers!" : $"{player.Name} is completely full!");
+            return EquipResult.Declined(PackRules.WhyNoRoom(player, item));
         }
 
         /// <summary>
@@ -124,8 +259,8 @@ namespace Mag_ACClient.Core
         /// Clothing and armor go on wherever they fit, unless something worn is in the way.
         /// A weapon goes in the hand, and ammunition to its weapon: what is in the way is put in the packs first, one request at a time.
         /// More of what is there already is added to that stack, as much as there is room for.
-        /// Jewelry and shields aren't done yet.
-        /// retail: ItemHolder::DetermineUseResult, CPlayerSystem::AutoWear, CPlayerSystem::AutoWield
+        /// A shield goes on the arm in the same way, unless the weapon in the hand leaves no arm for it, and jewelry goes where nothing is.
+        /// retail: ItemHolder::DetermineUseResult, CPlayerSystem::AutoSort, CPlayerSystem::AutoWear, CPlayerSystem::AutoWield
         /// </summary>
         public async Task<EquipResult> EquipAsync(uint itemId)
         {
@@ -150,11 +285,8 @@ namespace Mag_ACClient.Core
                 var isForTheHand = (item.Weenie.CombatUse ?? CombatUse.None) != CombatUse.None || (item.Weenie.Type & ItemType.Caster) != 0 ||
                     (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldOnUse) != 0;
 
-                if (!isForTheHand)
+                if (!isForTheHand && (valid & WornInLayers) != 0)
                 {
-                    if ((valid & WornInLayers) == 0)
-                        return EquipResult.Declined($"This client doesn't put on the {item.Name} yet: only clothing, armor and weapons.");
-
                     // retail: nothing may be worn over the same layer of the same part of the body.
                     foreach (var worn in wielded)
                     {
@@ -166,13 +298,14 @@ namespace Mag_ACClient.Core
                     return EquipResult.From(await WieldAsync(itemId, valid).ConfigureAwait(false));
                 }
 
-                var step = WieldRules.GetNextStep(item, wielded, trade.GetOwnItems());
+                var step = isForTheHand ? WieldRules.GetNextStep(item, wielded, trade.GetOwnItems(), combat.Mode != CombatMode.NonCombat)
+                    : WieldRules.GetJewelryStep(item, wielded);
 
                 if (step.Problem != null)
                     return EquipResult.Declined(step.Problem);
 
                 if (step.Stack != null)
-                    return EquipResult.From(await RequestAsync(itemId, new GameActionStackableMerge(itemId, step.Stack.Id, WieldRules.GetAmountToAdd(step.Stack, item))).ConfigureAwait(false));
+                    return EquipResult.From(await RequestAsync(itemId, new GameActionStackableMerge(itemId, step.Stack.Id, StackRules.GetAmountToAdd(step.Stack, item))).ConfigureAwait(false));
 
                 if (step.Blocker == null)
                     return EquipResult.From(await WieldAsync(itemId, step.Location).ConfigureAwait(false));
@@ -202,12 +335,52 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Drops an item on the ground.
-        /// retail: ACCWeenieObject::UIAttemptPutIn3D
+        /// Drops an item that the character carries on the ground, or some of a stack.
+        /// retail: ItemHolder::AttemptPlaceIn3D, ACCWeenieObject::UIAttemptPutIn3D, ACCWeenieObject::UIAttemptSplitTo3D
         /// </summary>
-        public Task<InventoryResult> DropAsync(uint itemId)
+        /// <param name="amount">How many of a stack, or null for all of it.</param>
+        public async Task<EquipResult> DropAsync(uint itemId, int? amount = null)
         {
-            return RequestAsync(itemId, new GameActionDropItem(itemId));
+            // retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
+            if (combat.IsAttackInProgress)
+                return EquipResult.Declined("You cannot move or use an item while attacking");
+
+            if (!objects.TryGet(itemId, out var item))
+                return EquipResult.Declined("The client doesn't know of that object.");
+
+            var problem = WhyNotLetGo(item) ?? WhyNotSoMany(item, amount, "drop");
+            if (problem != null)
+                return EquipResult.Declined(problem);
+
+            if (world != null && world.Read(body => !CharacterWorld.IsOnGround(body)))
+                return EquipResult.Declined("You cannot do that in mid air");
+
+            if (amount is int part && part < StackRules.GetSize(item))
+                return EquipResult.From(await RequestAsync(itemId, new GameActionStackableSplitTo3D(itemId, part)).ConfigureAwait(false));
+
+            return EquipResult.From(await RequestAsync(itemId, new GameActionDropItem(itemId)).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Why the retail client wouldn't drop an item or give it away, or null.
+        /// retail: ItemHolder::AttemptPlaceIn3D
+        /// </summary>
+        private string WhyNotLetGo(KnownObject item)
+        {
+            if (!PackRules.IsCarried(objects, item, session.CharacterId))
+                return $"You must first pick up the {item.Name}";
+
+            if (Array.IndexOf(trade.GetOwnItems(), item.Id) >= 0)
+                return $"You are trading the {item.Name}, it cannot be dropped";
+
+            return null;
+        }
+
+        private static string WhyNotSoMany(KnownObject item, int? amount, string verb)
+        {
+            var most = StackRules.GetSize(item);
+
+            return amount < 1 || amount > most ? $"The character can't {verb} {amount} of the {item.Name}: there are {most} in the stack." : null;
         }
 
         /// <summary>
@@ -231,25 +404,19 @@ namespace Mag_ACClient.Core
             if (targetId == playerId)
                 return EquipResult.Declined($"The retail client puts the {item.Name} in the main pack when it is given to the character itself: move it there instead.");
 
-            if (!PackRules.IsCarried(objects, item, playerId))
-                return EquipResult.Declined($"You must first pick up the {item.Name}");
-
-            if (Array.IndexOf(trade.GetOwnItems(), itemId) >= 0)
-                return EquipResult.Declined($"You are trading the {item.Name}, it cannot be dropped");
+            var problem = WhyNotLetGo(item);
+            if (problem != null)
+                return EquipResult.Declined(problem);
 
             if (!objects.TryGet(targetId, out var target))
                 return EquipResult.Declined("The client doesn't know of the target.");
 
-            var problem = WhyNotGivenTo(item, target);
+            problem = WhyNotGivenTo(item, target) ?? WhyNotSoMany(item, amount, "give");
             if (problem != null)
                 return EquipResult.Declined(problem);
 
-            // retail: ItemHolder::GetObjectSplitSize. Something that doesn't stack counts as one.
-            var most = (int)Math.Max(1, item.StackSize);
-            if (amount < 1 || amount > most)
-                return EquipResult.Declined($"The character can't give {amount} of the {item.Name}: there are {most} in the stack.");
-
-            return EquipResult.From(await RequestAsync(itemId, new GameActionGiveObjectRequest(targetId, itemId, amount ?? most)).ConfigureAwait(false));
+            // retail: ItemHolder::GetObjectSplitSize
+            return EquipResult.From(await RequestAsync(itemId, new GameActionGiveObjectRequest(targetId, itemId, amount ?? StackRules.GetSize(item))).ConfigureAwait(false));
         }
 
         /// <summary>
@@ -291,6 +458,12 @@ namespace Mag_ACClient.Core
 
                     break;
 
+                case GameMessageOpcode.ObjectCreate:
+                    if (message.Data.Length >= 8)
+                        OnCreated(BinaryPrimitives.ReadUInt32LittleEndian(message.Data.Slice(4)));
+
+                    break;
+
                 // retail: ACCWeenieObject::ServerSaysMoveItem ends the request if it was for this item.
                 case GameMessageOpcode.GameEvent:
                     if (ItemMove.TryRead(message, out var move))
@@ -306,6 +479,26 @@ namespace Mag_ACClient.Core
 
                     break;
             }
+        }
+
+        /// <summary>
+        /// Takes a thing the server tells of for the new stack of a split, when it is of that kind and size.
+        /// retail: ACCWeenieObject::DeclareValid, which goes by the same two
+        /// </summary>
+        private void OnCreated(uint objectId)
+        {
+            TaskCompletionSource<uint> made;
+
+            lock (gate)
+            {
+                if (splitStack == null || !objects.TryGet(objectId, out var known) || known.Weenie.ClassId != splitClassId || known.StackSize != splitSize || objectId == pendingItem)
+                    return;
+
+                made = splitStack;
+                splitStack = null;
+            }
+
+            made.TrySetResult(objectId);
         }
 
         /// <summary>
@@ -351,6 +544,8 @@ namespace Mag_ACClient.Core
                 abandoned = pending;
                 pending = null;
                 pendingItem = 0;
+                splitStack?.TrySetCanceled();
+                splitStack = null;
             }
 
             abandoned?.TrySetCanceled();

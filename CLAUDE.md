@@ -65,7 +65,7 @@ Both solutions have one platform, x64, as ACE's does. The libraries build as Any
 
 To see the terminal client against a real server, set `MAG_ACCLIENT_LIVE_SERVER=<host:port>` and `MAG_ACCLIENT_LIVE_ACCOUNTS=<accounts file>` and run `LiveTests` in `Mag-ACClient-tui.Tests` with `--logger "console;verbosity=detailed"`. It uses the file's first account and prints the screen. Run it only when the user has said to connect.
 
-To run the message readers, the object table, the trades, the fellowships, the recalls or the character's movement over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader, the table, the trade, the fellowship, `Travel` or anything in `Movement/`. All of them take about 30 minutes for 120 captures. Run it from a copy of the test project's `bin` folder, beside a link to `resources`, if you want to build meanwhile.
+To run the message readers, the object table, the trades, the fellowships, the recalls, the items or the character's movement over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader, the table, the trade, the fellowship, `Travel`, `StackRules`, `Salvaging` or anything in `Movement/`. All of them take about 30 minutes for 120 captures. Run it from a copy of the test project's `bin` folder, beside a link to `resources`, if you want to build meanwhile.
 
 `Mag-ACClient-cli.Tests` and `Mag-ACClient-tui.Tests` reference `Mag-ACClient.Core.Tests` for its helpers. Keep a helper that more than one of them uses in a file of its own in its `Helpers` folder.
 

@@ -231,7 +231,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Sells things the character has to the vendor whose shop is open, all of them in one sale. A stack is sold whole.
+        /// Sells things the character has to the vendor whose shop is open, all of them in one sale. A stack is sold whole: <see cref="SellPartAsync"/> sells some of one.
         /// It is sent as the retail client sends its player's list, which has a stack's size in it.
         /// A single thing sold by itself goes out as one there, whatever its stack, and is sold whole all the same.
         /// The server may take some of them and not the others: the result is then its line about those, and not a success.
@@ -273,6 +273,46 @@ namespace Mag_ACClient.Core
                 return UseResult.Declined("There is nothing to sell");
 
             return await SendAsync(buyer, new GameActionSell(buyer, sold), 0, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Sells some of a stack to the vendor whose shop is open. The retail client has its player split the stack first, and so does this:
+        /// the new stack needs a free slot in the character's packs.
+        /// retail: ItemHolder::AttemptPlaceIn3D, "You must split the stack before selling it."
+        /// </summary>
+        /// <param name="cancellationToken">Gives up waiting for the server.</param>
+        public async Task<UseResult> SellPartAsync(uint itemId, int amount, CancellationToken cancellationToken = default)
+        {
+            if (Profile is not VendorProfile vendor)
+                return UseResult.Declined("No shop is open");
+
+            if (!objects.TryGet(itemId, out var item))
+                return UseResult.Declined("The client doesn't know of that object.");
+
+            if (amount == ShopRules.GetAmount(item))
+                return await SellAsync(new[] { itemId }, cancellationToken).ConfigureAwait(false);
+
+            // Not after the stack is split.
+            var problem = WhyNotSold(vendor, item);
+            if (problem != null)
+                return UseResult.Declined($"{item.Name}: {problem}");
+
+            var split = await inventory.SplitAsync(itemId, amount).WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            switch (split.Result.Outcome)
+            {
+                case InventoryOutcome.Moved when split.StackId != 0:
+                    return await SellAsync(new[] { split.StackId }, cancellationToken).ConfigureAwait(false);
+
+                case InventoryOutcome.Moved:
+                    return UseResult.Refused("The stack was split, but the server didn't tell of the new one, and nothing was sold");
+
+                case InventoryOutcome.Refused:
+                    return new UseResult(true, split.Result.Error, null);
+
+                default:
+                    return UseResult.Declined(split.Result.Message ?? "You can only move or use one item at a time");
+            }
         }
 
         /// <summary>

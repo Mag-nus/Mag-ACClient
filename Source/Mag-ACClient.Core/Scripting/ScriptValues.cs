@@ -34,6 +34,12 @@ namespace Mag_ACClient.Core.Scripting
             table["value"] = known.Value;
             table["burden"] = known.Weenie.Burden ?? 0;
 
+            if (known.Weenie.Material is MaterialType material && material != MaterialType.Unknown)
+                table["material"] = material.ToString();
+
+            if (known.Weenie.Workmanship is float workmanship)
+                table["workmanship"] = workmanship;
+
             if (distance is float meters)
                 table["distance"] = meters;
 
@@ -47,6 +53,30 @@ namespace Mag_ACClient.Core.Scripting
             {
                 table["wielder"] = known.WielderId;
                 table["slot"] = known.WieldLocation.ToString();
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// What salvaging gave: a list with an entry for each material.
+        /// </summary>
+        public static LuaTable FromSalvage(IReadOnlyList<GameEventSalvageOperationsResult> reports)
+        {
+            var table = new LuaTable();
+            var count = 0;
+
+            foreach (var report in reports)
+            {
+                foreach (var result in report.Results)
+                {
+                    var entry = new LuaTable();
+                    entry["material"] = result.Material.ToString();
+                    entry["units"] = result.Units;
+                    entry["workmanship"] = result.Workmanship;
+                    entry["skill"] = report.SkillUsed.ToString();
+                    table[++count] = entry;
+                }
             }
 
             return table;

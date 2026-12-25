@@ -239,7 +239,7 @@ namespace Mag_ACClient.Core.Tests
             if ((location & (WieldRules.WeaponSlot | EquipMask.MissileAmmo)) == 0 || !objects.TryGet(itemId, out var item))
                 return;
 
-            var step = WieldRules.GetNextStep(item, objects.GetWielded(objects.PlayerId), Array.Empty<uint>());
+            var step = WieldRules.GetNextStep(item, objects.GetWielded(objects.PlayerId), Array.Empty<uint>(), false);
 
             if (step.Location == location)
                 totals.Wields++;
@@ -252,9 +252,9 @@ namespace Mag_ACClient.Core.Tests
             if (!objects.TryGet(itemId, out var item) || !objects.TryGet(stackId, out var stack) || stack.WielderId != objects.PlayerId || item.WielderId == objects.PlayerId)
                 return;
 
-            var step = WieldRules.GetNextStep(item, objects.GetWielded(objects.PlayerId), Array.Empty<uint>());
+            var step = WieldRules.GetNextStep(item, objects.GetWielded(objects.PlayerId), Array.Empty<uint>(), false);
 
-            if (step.Stack?.Id == stackId && WieldRules.GetAmountToAdd(stack, item) == amount)
+            if (step.Stack?.Id == stackId && StackRules.GetAmountToAdd(stack, item) == amount)
                 totals.Merges++;
             else
                 totals.OtherWields.Add($"{where}: retail added {amount} {item.Name} to the {stack.StackSize} worn, and the client: {Describe(step)}");

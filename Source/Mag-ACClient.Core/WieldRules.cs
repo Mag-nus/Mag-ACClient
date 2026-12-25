@@ -6,8 +6,7 @@ using ACE.Entity.Enum;
 namespace Mag_ACClient.Core
 {
     /// <summary>
-    /// How the retail client gets a weapon into the character's hand, or ammunition to its weapon, when its player uses it.
-    /// Shields and weapons for the left hand aren't here.
+    /// How the retail client gets a weapon or a shield into the character's hands, ammunition to its weapon, and jewelry on, when its player uses it.
     /// retail: CPlayerSystem::AutoWield
     /// </summary>
     internal static class WieldRules
@@ -17,9 +16,57 @@ namespace Mag_ACClient.Core
         /// </summary>
         public const EquipMask WeaponSlot = (EquipMask)0x3500000;
 
+        // What a weapon for the left hand would be in the right one: melee, missile or two-handed.
+        private const EquipMask EitherHand = (EquipMask)0x2500000;
+
+        // Where jewelry goes, in the order the retail client looks, and what it says when all of a kind of place is taken.
+        // A ring and a bracelet go on the right side first.
+        private static readonly (EquipMask First, EquipMask Second, string Taken)[] jewelryPlaces =
+        {
+            (EquipMask.NeckWear, EquipMask.None, "You're already wearing jewelry on your neck."),
+            (EquipMask.TrinketOne, EquipMask.None, "You're already wearing a trinket."),
+            (EquipMask.SigilOne, EquipMask.None, "You're already using aetheria of Lyr."),
+            (EquipMask.SigilTwo, EquipMask.None, "You're already using aetheria of Kor."),
+            (EquipMask.SigilThree, EquipMask.None, "You're already using aetheria of Tem."),
+            (EquipMask.WristWearRight, EquipMask.WristWearLeft, "You're already wearing jewelry on both wrists."),
+            (EquipMask.FingerWearRight, EquipMask.FingerWearLeft, "You're already wearing jewelry on both hands."),
+        };
+
+        /// <summary>
+        /// Where a piece of jewelry goes: a place that is free. Nothing is taken off for it.
+        /// retail: CPlayerSystem::AutoSort, which has AutoWield move nothing out of the way
+        /// </summary>
+        /// <param name="wielded">What the character wears and wields.</param>
+        public static WieldStep GetJewelryStep(KnownObject item, List<KnownObject> wielded)
+        {
+            var valid = item.Weenie.ValidLocations ?? EquipMask.None;
+            var taken = EquipMask.None;
+            string problem = null;
+
+            foreach (var worn in wielded)
+                taken |= worn.WieldLocation;
+
+            foreach (var place in jewelryPlaces)
+            {
+                if ((valid & (place.First | place.Second)) == 0)
+                    continue;
+
+                if ((taken & place.First) == 0)
+                    return WieldStep.Wield(place.First);
+
+                if (place.Second != EquipMask.None && (taken & place.Second) == 0)
+                    return WieldStep.Wield(place.Second);
+
+                problem ??= place.Taken;
+            }
+
+            return WieldStep.Decline(problem ?? $"The {item.Name} isn't something to wear or wield.");
+        }
+
         /// <param name="wielded">What the character wears and wields.</param>
         /// <param name="traded">What the character offers in a trade, which is no part of a stack that is added to.</param>
-        public static WieldStep GetNextStep(KnownObject item, List<KnownObject> wielded, uint[] traded)
+        /// <param name="isInCombat">Whether the character is in another combat mode than peace.</param>
+        public static WieldStep GetNextStep(KnownObject item, List<KnownObject> wielded, uint[] traded, bool isInCombat)
         {
             KnownObject weapon = null;
             KnownObject shield = null;
@@ -36,6 +83,21 @@ namespace Mag_ACClient.Core
             }
 
             var valid = item.Weenie.ValidLocations ?? EquipMask.None;
+
+            // retail: CPlayerSystem::AutoWieldIsLegal
+            if ((valid & EquipMask.MissileAmmo) != 0 && weapon != null && AmmoTypeOf(weapon) != AmmoType.None && AmmoTypeOf(weapon) != AmmoTypeOf(item))
+                return WieldStep.Decline($"Cannot be used with {weapon.Name}");
+
+            if ((valid & EquipMask.Shield) != 0 && weapon != null && NeedsBothHands(weapon))
+                return WieldStep.Decline($"A shield may not be worn with the {weapon.Name}");
+
+            if ((valid & EquipMask.Held) != 0 && isInCombat && (item.Weenie.Type & ItemType.Caster) == 0)
+                return WieldStep.Decline($"Cannot hold {item.Name} while in combat");
+
+            // retail: ItemHolder::DetermineUseResult has the left side for what is marked so.
+            if ((valid & EitherHand) != 0 && (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldLeft) != 0)
+                valid = EquipMask.Shield;
+
             var hand = valid & WeaponSlot;
 
             if (hand != 0)
@@ -52,12 +114,11 @@ namespace Mag_ACClient.Core
                 return WieldStep.Wield(hand);
             }
 
+            if ((valid & EquipMask.Shield) != 0)
+                return shield == null ? WieldStep.Wield(EquipMask.Shield) : WieldStep.PutAway(shield);
+
             if ((valid & EquipMask.MissileAmmo) != 0)
             {
-                // retail: CPlayerSystem::AutoWieldIsLegal
-                if (weapon != null && AmmoTypeOf(weapon) != AmmoType.None && AmmoTypeOf(weapon) != AmmoTypeOf(item))
-                    return WieldStep.Decline($"Cannot be used with {weapon.Name}");
-
                 if (ammunition == null)
                     return WieldStep.Wield(EquipMask.MissileAmmo);
 
@@ -70,25 +131,12 @@ namespace Mag_ACClient.Core
                 return WieldStep.PutAway(ammunition);
             }
 
-            return WieldStep.Decline($"This client doesn't wield the {item.Name} yet: only weapons and ammunition.");
+            return GetJewelryStep(item, wielded);
         }
 
-        /// <summary>
-        /// How many of a stack go on another: all of it, or as many as there is room for.
-        /// retail: ItemHolder::AttemptMerge
-        /// </summary>
-        public static int GetAmountToAdd(KnownObject stack, KnownObject item)
-        {
-            return (int)Math.Min(Math.Max(1, item.StackSize), (stack.Weenie.MaxStackSize ?? 0) - Math.Max(1, stack.StackSize));
-        }
-
-        /// <summary>
-        /// retail: ItemHolder::IsMergeAttemptLegal
-        /// </summary>
         private static bool CanAddTo(KnownObject stack, KnownObject item, uint[] traded)
         {
-            return stack.Id != item.Id && stack.Weenie.ClassId == item.Weenie.ClassId && (item.Weenie.MaxStackSize ?? 0) > 1 && (stack.Weenie.MaxStackSize ?? 0) > 1
-                && GetAmountToAdd(stack, item) > 0 && Array.IndexOf(traded, stack.Id) < 0 && Array.IndexOf(traded, item.Id) < 0;
+            return StackRules.WhyNotMerged(stack, item, traded) == null;
         }
 
         /// <summary>

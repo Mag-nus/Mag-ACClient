@@ -153,6 +153,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** none found. The retail client hands the event to a function that does nothing with it (`CM_Fellowship::DispatchUI_FellowUpdateDone`, acclient.c:702950).
 - **Fix and ease:** trivial: don't send it. Nothing else in ACE.Server uses the event.
 
+## 29. What can't be salvaged is left out without a word
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, and by captures. Not tried live, because our client declines such items first.
+- **ACE:** `Player.HandleSalvaging` (`Player_Crafting.cs:144`) skips an item that it can't find, that has no material or workmanship, or that is retained. `GameEventSalvageOperationsResult` writes an empty list where the items left out go. When none of the items is taken, no event is sent at all. When the results come from several skills, there is one event for each.
+- **Retail:** in 812 captures, each of 956 salvagings was answered with exactly one event. 140 of those list what was left out, such as items that the request before had used up. The retail client names them: "The following were not suitable for salvaging: ..." (`GenerateNonSuitablesString`, acclient.c:402501).
+- **Impact:** the player isn't told that an item was left. A client that waits for the answer waits for nothing; ours gives up after 10 s.
+- **Fix and ease:** easy: collect the IDs that are skipped, write them in the event, and send one even when nothing was made. Whether retail put several skills in one event isn't checked.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

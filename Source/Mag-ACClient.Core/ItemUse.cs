@@ -293,7 +293,7 @@ namespace Mag_ACClient.Core
                     return $"The retail client puts the {item.Name} on when it is used: equip it instead.";
 
                 case 6:
-                    return $"The retail client opens its salvaging panel when the {item.Name} is used, which this client doesn't have.";
+                    return $"The retail client opens its salvaging panel when the {item.Name} is used: salvage the items with it instead.";
 
                 case 7:
                     return $"The retail client begins a game when the {item.Name} is used, which this client can't play.";

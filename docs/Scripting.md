@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using and giving items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, answering the server's questions, trading, and fellowships. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, answering the server's questions, trading, and fellowships. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -168,7 +168,7 @@ end
 - **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
 - Things more than 1 km off are left out: after a teleport the client still knows what it left behind for a while. `world.get` finds those too.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
-- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
+- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, `material` (such as `Iron`) and `workmanship` when it has them, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
 - Wherever a function takes an object, it takes the table or the ID. The `inventory` functions that act on an item also take its name or a pattern.
 
 **What the character carries**
@@ -179,8 +179,11 @@ end
 | `inventory.equipped()` | What is worn and wielded |
 | `inventory.find(name, options)` | One thing carried or worn, by name; `{ partial = true }` as above |
 | `inventory.pick_up(object, options)` | Picks an item up. `options` may have `timeout`: how long to wait for the server's answer, 30 s if not given |
-| `inventory.drop(object)` | Drops it on the ground |
-| `inventory.move(object, container)` | Puts it in a side pack, or with no container in the main pack |
+| `inventory.drop(item, options)` | Drops it on the ground, or `{ amount = 5 }` of a stack |
+| `inventory.move(item, container)` | Puts it in a side pack, or with no container in the main pack |
+| `inventory.split(item, amount, container)` | Takes so many of a stack for a new one, and returns the new one: `inventory.split("Arrow", 50)`. It goes in the side pack given, or with none wherever there is room |
+| `inventory.merge(item, stack, options)` | Puts a stack on another of its kind, or `{ amount = 5 }` of it, as many as there is room for |
+| `inventory.salvage(items, options)` | Breaks an item, or each in a list of items, down into bags of salvage. It returns `true` and what that made |
 | `inventory.equip(item)` | Wears or wields something from the pack, as the retail client does when its player uses the item. By name, it is the first match that isn't already on |
 | `inventory.dequip(item)` | Takes off something worn or wielded, into the packs |
 
@@ -191,8 +194,32 @@ end
   - Clothing and armor go on wherever they fit. If something worn is in the way, nothing is sent and the answer is `false, "You must remove your Leather Boots to wear that"`.
   - A weapon goes in the hand. What is in the way is put in the pack first, one request at a time: the weapon in the hand, a shield if the new weapon needs both hands, or ammunition of the wrong kind.
   - Ammunition goes to its weapon: the whole stack, or as much as there is room for when the character has the same kind on. Another kind that is on goes to the pack first. Thrown weapons are added to those in the hand in the same way. The refusals are `"Cannot be used with Yumi"` and `"You cannot wield more Arrows"`.
-  - Nothing is put on from when an attack is sent until the server says its first blow is over.
-  - Jewelry and shields aren't done yet.
+  - A shield goes on the arm, in place of the one there. With a bow, a two-handed weapon or a caster in the hand the answer is `"A shield may not be worn with the Yumi"`.
+  - Jewelry goes where nothing is, a ring or a bracelet on the right side first. Nothing is taken off for it: `"You're already wearing jewelry on both hands."`.
+- **Nothing is moved, dropped, split, merged or put on** from when an attack is sent until the server says its first blow is over. Something offered in a trade isn't dropped or merged, and nothing goes in a pack that is offered.
+- **`split` returns the new stack,** a table like any other object, or `false` and why. It has to leave some in the old stack.
+
+```lua
+-- Break everything down that is made of something and cost little.
+local things = {}
+for _, item in ipairs(inventory.items()) do
+    if item.material and item.workmanship and item.value < 5000 then table.insert(things, item) end
+end
+
+local ok, made = inventory.salvage(things)
+if ok then
+    for _, one in ipairs(made) do print(one.units .. " " .. one.material) end
+else
+    print("not salvaged: " .. made)
+end
+```
+
+- **What is salvaged is gone,** and `salvage` asks nothing: the script has decided. Pick by `material`, `workmanship`, `value` and `name`.
+  - It takes a salvaging tool (an Ust) in the packs, and finds it by itself.
+  - What it made is a list with `material`, `units`, `workmanship` and `skill`, an entry for each material. The bags are in the packs when it returns.
+  - An item of no material, a full bag and an item marked as retained can't be salvaged. If one of those is in the list, nothing is sent.
+  - Different materials go one after another, half a second each, unless the character's option `SalvageMultipleMaterialsAtOnce` is on.
+  - `options` may have `timeout`, for each call: 10 s if not given. An ACE server that takes none of the items doesn't answer, and that ends in `"timed out"`.
 
 **Corpses and chests**
 
@@ -228,7 +255,7 @@ end
 | `vendor.items()` | What it sells, each with `cost`, what one costs, and `amount` when it has only so many. Empty when no shop is open |
 | `vendor.buy(item, options)` | Buys one of something, or `{ amount = 5 }` of it: `vendor.buy("Healing Kit", { amount = 5 })` |
 | `vendor.price(item)` | What the vendor would pay for something the character carries, all of the stack, or `nil` and why it wouldn't buy it |
-| `vendor.sell(item, options)` | Sells something the character carries, or each thing in a list of items in one sale |
+| `vendor.sell(item, options)` | Sells something the character carries, or `{ amount = 5 }` of a stack, or each thing in a list of items in one sale |
 | `vendor.current()` | The vendor whose shop is open, or `nil`. Its `money` is what the character can spend there. For a vendor that takes something else than pyreals, `currency` is that thing's name and `currency_wcid` its number |
 | `vendor.close()` | Closes the shop |
 
@@ -247,7 +274,7 @@ end
 - `open`, `buy` and `sell` return `true`, or `false` and why: the server's line (`"You are too encumbered to sell that!"`), what the retail client says when it won't ask the server (`"You don't have enough money"`), or `"timed out"`.
 - **What is sold is gone.** `sell` takes whatever the vendor buys, worn things too, and asks nothing.
 - **A sale can go through in part.** The server may take some of a list and not the rest. `sell` then returns `false` and the server's line.
-- A stack is sold whole. A pack has to be empty.
+- **Part of a stack** is split off first, as the retail client's player has to, and that takes a free place in the packs. If the vendor then refuses it, the two stacks stay as they are. A pack has to be empty.
 - What was bought goes where the server puts it, and `inventory.items()` has it a moment after `buy` returns. So has `money` what a sale brought.
 - The main pack needs a free place for each thing bought, and one for any number of something that stacks, even when there is room in a side pack. That is the retail client's rule.
 - **One shop is open at a time.** It closes when the character walks away, and when it opens a corpse or a chest.
@@ -508,7 +535,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt select[p] item` | `inventory.find`, `world.find`: a script holds what it found, and there is no selection | Done |
 | `/mt drop[p] item` | `inventory.drop(inventory.find(name))` | Done |
 | `/mt loot[p] item` | `inventory.pick_up(object)` for an item on the ground, `container.open` and `container.take` for one in a corpse or a chest | Done |
-| `/mt equip[p] item`, `/mt dequip[p] item` | `inventory.equip(name)`, `inventory.dequip(name)`, with `*` in the name for a partial match | Done for clothing, armor and weapons |
+| `/mt equip[p] item`, `/mt dequip[p] item` | `inventory.equip(name)`, `inventory.dequip(name)`, with `*` in the name for a partial match | Done |
 | `/mt click yes`, `/mt click no` | `on("confirmation", ...)` | Done |
 | `/mt use[p] item [on target]`, `usei`, `usel`, `use closestnpc` ... | `use(object)`, `use(object, target)`; `world.nearest("npc")` picks the target | Done |
 | `/mt give[p] item to target` | `give(item, target)`, with `*` in a name for a partial match | Done |
@@ -533,6 +560,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Fellowship`**, in Core, is the fellowship the character is in (`ClientFellowshipSystem`), with what the buttons of the retail client's fellowship window do (`gmFellowshipUI`).
 - **`Travel`**, in Core, takes the character through portals and recalls it (`ClientCommunicationSystem::DoLifestone` and the others). It goes by the teleport: the server doesn't answer a recall, and mostly answers the use of a portal after the teleport has begun.
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
+- **`Inventory`**, in Core, also splits and merges stacks, and `StackRules` has when that is allowed (`ItemHolder::IsMergeAttemptLegal`). The server doesn't say which stack is the new one: the client takes the next of that kind and size that it is told of, as the retail client does (`ACCWeenieObject::DeclareValid`).
+- **`Salvaging`**, in Core, is the retail client's salvaging panel (`gmSalvageUI`).
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
@@ -582,11 +611,19 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Portals:** from 86 m away in 19 s, and from 26 m on the other side in 14 s.
   - **`hunt.lua`, with only its settings changed:** through two portals to a vendor, back by a recall, and back to the hunt after a death.
   - **Not tried there:** the house, mansion and hometown recalls that succeed, the arenas', and a portal that refuses the character.
+- **Stacks, jewelry and salvage against an ACE server, 2026-12-24,** two new characters in Holtburg:
+  - **Stacks:** split into the main pack and a sack, merged in part and whole, 7 of 250 dropped and picked up onto the stack again, and four of nine trade notes sold.
+  - **Worn:** two rings, two bracelets and an amulet, a third or second of each refused; two shields, a torch, a sword and a bow in each other's place, and a shield refused with the bow.
+  - **Salvage:** six things of five materials in 2.5 s.
+  - **Refused:** a drop in the middle of a jump and one of something offered in a trade, by the client; splitting what is offered, by the server.
+  - **Not tried there:** a cloak, a trinket, aetheria, a weapon for the left hand, and several materials at once.
 - **Not run against a server:** a locked chest, a corpse the character may not loot, a tinker, and three of the macros.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **Shooting, against the scripted server:** `MissileTests` has a script shoot until its arrows are gone and put on more. It has the wait until the character is ready, a shot cancelled before it goes, a killing shot, one that hits a wall, one that lands after the attack is over, a character that stops first, and ammunition and thrown weapons put on, added to and put away.
 - **Shooting against retail captures:** in 201 captures, 9,286 missile attacks are ones the client would send, and are rebuilt byte for byte. 12 more were on something the server had just taken away. 31 went out while the last the server had said of the character was something else than standing ready. All 1,054 weapons and stacks of ammunition wielded, and 2 added to, are what `equip` does. `RetailMissileTests` does the same for two captures, or for a folder. The attacks were all with bows and crossbows, so **thrown weapons, slings and atlatls are by the decompilation only.**
+- **Items, against the scripted server:** `ItemsTests` has a script split and merge stacks, drop part of one and salvage, and puts on jewelry, shields and a weapon for the left hand. It compares what is sent byte for byte, and has the refusals and the server's answers in retail's order and in ACE's.
+- **Items against retail captures:** in 812 captures, 2,917 merges, 31 splits, 7 stacks dropped in part and 770 salvagings of 1,199 items are ones the client would send, byte for byte, and there is none it wouldn't have. 74 more requests were about something it hadn't been told of, or that was just gone. Of 488 pieces of jewelry, shields and weapons for the left hand put on, 470 went where the client puts them. The other 18 look dragged there: weapons to the left hand, and a few pieces of jewelry to the left side first. `RetailItemsTests` does the same for two captures, or for a folder.
 - **Giving and casting, against the scripted server:** `GiveTests` and `SpellcastingTests` have a script give a stack, part of one and a single item, and cast on itself, on a creature, on an item and without a target, and compare what is sent byte for byte. They have each refusal, the server's reasons as retail servers sent them and as ACE does, a second cast refused as too busy while the first goes on, and a walking character that stops first.
 - **Casts against retail captures:** the client was asked about each of 124,350 casts in 339 captures. It would send 124,129 as retail did, on the same target. It would decline 175 of a spell the character didn't know, which the server refused too, and 46 on something the server had taken away up to 17 ms before. `RetailCastTests` does the same for three captures, or for a folder. Every caster in them had a focus or the augmentation, so **the components of a character without one are by the decompilation only.**
 - **Gives against retail captures:** 2,578 gives in 169 captures all pass the client's checks but two, in which the player gave an NPC the character itself. All but two offered the whole stack.
@@ -615,14 +652,13 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 **Not done:**
 
 - **A try of `follow` and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
-- Selling part of a stack: the retail client splits it first. Listing what is in a pack that is sold: its player may drop a full one on the shop.
+- Listing what is in a pack that is sold: its player may drop a full one on the shop.
 - A way planned over the whole map, with the portals on it: a script says which portals to take. Unlocking a door.
-- Locking a fellowship, which the retail client's window has no button for. `inventory.drop` and the other moves don't look whether an item is offered in a trade.
+- Locking a fellowship, which the retail client's window has no button for.
 - The spells that a wand or another item casts when it is used.
 - The time the retail client's power bar takes before a melee attack, and its stop. Ours goes out at once.
 - A list of the spells the character knows, and a spell's name from its number.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
-- Equipping jewelry and shields; the retail client's "Cannot hold while in combat" refusal.
 - An event for a blow struck. A script has the count, from `combat.attack`.
 - Attributes and skills with the enchantments on them.
 - Events for objects appearing and leaving, and for the character's own changes.

@@ -122,6 +122,19 @@ namespace Mag_ACClient.Core.Tests
         }
 
         /// <summary>
+        /// Something in the character's main pack.
+        /// </summary>
+        public static byte[] Carried(uint id, WeenieDescription weenie)
+        {
+            return RecordingSender.Write(new GameMessageObjectCreate
+            {
+                ObjectId = id,
+                Physics = new PhysicsDescription { Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1) },
+                Weenie = weenie with { ContainerId = Character },
+            });
+        }
+
+        /// <summary>
         /// Reads the client's messages up to one of the character's events, by which time the client's state has taken it in.
         /// </summary>
         public static async Task ReadUntilEventAsync(GameClient client, uint stamp)

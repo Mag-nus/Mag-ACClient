@@ -124,10 +124,11 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Containers: hooks and a house's storage, and unlocking a chest.
 - [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
 - [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster).
-- [ ] Item moves: the retail client's refusal for something offered in a trade ("You are trading the %s, it cannot be dropped"). Only `GiveAsync` has it.
-- [ ] Items: refuse a drop and a move between packs while an attack is beginning, as the retail client does and as picking up, giving, equipping and `ItemUse` do ("You cannot move or use an item while attacking").
+- [x] Item moves: the retail client's refusals for something offered in a trade, in mid air, and while an attack is beginning.
 - [x] Items: give, the whole stack or part of it (`Inventory.GiveAsync`).
-- [ ] Items: split stacks, and merge two the character carries. What it picks up is merged.
+- [x] Items: split stacks, merge two, drop and sell part of one (`Inventory.SplitAsync`, `MergeAsync`, `DropAsync`, `Shop.SellPartAsync`).
+- [x] Items: put on jewelry and shields (`Inventory.EquipAsync`).
+- [x] Items: salvage (`GameClient.Salvaging`).
 - [x] Combat: melee and missile attacks (`GameClient.Combat`).
 - [ ] Combat: before a melee attack, stop the character and wait until it is ready and the power bar has filled, as the retail client does and as our missile attacks do.
 - [x] Spellcasting (`GameClient.Spellcasting`).

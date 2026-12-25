@@ -698,12 +698,7 @@ namespace Mag_ACClient.Tui
                     break;
 
                 case 'D' when verbs.Contains("[D]"):
-                    MoveItem(row, "drop", async inventory =>
-                    {
-                        var dropped = await inventory.DropAsync(row.Id).ConfigureAwait(false);
-                        return new EquipResult(dropped.Outcome, dropped.Error, null);
-                    });
-
+                    MoveItem(row, "drop", inventory => inventory.DropAsync(row.Id));
                     break;
             }
         }

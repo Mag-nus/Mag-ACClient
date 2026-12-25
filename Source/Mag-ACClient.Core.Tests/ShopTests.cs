@@ -204,6 +204,58 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public async Task PartOfAStack_IsSplitOff_AndSold()
+        {
+            const uint Bundle = 0x80000070;
+
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await EnterAsync(server, client);
+                await OpenAsync(server, client, trade);
+
+                Assert.AreEqual(5u, client.Objects.TryGet(Notes, out var notes) ? notes.StackSize : 0);
+                Assert.IsFalse((await client.Shop.SellPartAsync(Notes, 6).WaitAsync(timeout)).Sent);
+                StringAssert.StartsWith((await client.Shop.SellPartAsync(Rock, 1).WaitAsync(timeout)).Message, "Rock: ");
+
+                var log = new NamedLog();
+                var script = Start(client, log, @"
+                    command_delay(0)
+                    print(vendor.sell('Trade Note', { amount = 4 }))
+                    print(vendor.sell('Trade Note', { amount = 1 }))
+                    print(vendor.sell('Trade Note', { amount = 1 }))
+                    print(pcall(vendor.sell, { inventory.find('Sword'), inventory.find('Rock') }, { amount = 1 }))");
+
+                // Four of the five go to a stack of their own, in the main pack, and that is sold.
+                Assert.AreEqual("62000080" + "01000050" + "00000000" + "04000000", await ReceiveAsync(server, GameActionType.StackableSplitToContainer));
+                await server.SendAsync(TestMessages.ItemCreate(Bundle, "Trade Note", Character, stackSize: 4, maxStackSize: 100, value: 400, type: ItemType.PromissoryNote,
+                    classId: notes.Weenie.ClassId), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemPutInContainer(Character, stamp++, Bundle, Character));
+                await server.SendAsync(TestMessages.StackSize(1, Notes, 1, 100));
+
+                Assert.AreEqual("60000070" + "01000000" + "04000000" + "70000080", await ReceiveAsync(server, GameActionType.Sell));
+                await server.SendAsync(TestMessages.ItemRemoved(Bundle));
+                await ShowAsync(server, trade, stock);
+                await AnswerUseAsync(server);
+
+                // One of one is all of it, which is sold as it is.
+                Assert.AreEqual("60000070" + "01000000" + "01000000" + "62000080", await ReceiveAsync(server, GameActionType.Sell));
+                await server.SendAsync(TestMessages.ItemRemoved(Notes));
+                await ShowAsync(server, trade, stock);
+                await AnswerUseAsync(server);
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = Printed(log);
+                CollectionAssert.AreEqual(new[] { "true", "true", "false\tnothing the character carries is called 'Trade Note'" }, printed.Take(3).ToArray(), string.Join("\n", printed));
+                StringAssert.Contains(printed[3], "one item, for an amount of it expected");
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task OnlyOneRequest_IsMadeAtATime()
         {
             using (var server = new ScriptedServer())

@@ -68,7 +68,8 @@ namespace Mag_ACClient.Core
             Trade = new Trade(Session, Objects, world, this.timeProvider);
             Fellowship = new Fellowship(Session, Objects, Character);
             Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
-            Inventory = new Inventory(Session, Objects, Character, Combat, Trade);
+            Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world);
+            Salvaging = new Salvaging(Session, Objects, Character, Trade, this.timeProvider);
             Motion = new Motion(world);
 
             if (world != null)
@@ -121,6 +122,11 @@ namespace Mag_ACClient.Core
         /// Moves the character's items.
         /// </summary>
         public Inventory Inventory { get; }
+
+        /// <summary>
+        /// Breaks the character's items down into salvage.
+        /// </summary>
+        public Salvaging Salvaging { get; }
 
         /// <summary>
         /// The container in the world that the character has open.
@@ -308,6 +314,7 @@ namespace Mag_ACClient.Core
 
             // After the shop: whoever waits for a purchase finds the shop as it is after it.
             Inventory.Process(message);
+            Salvaging.Process(message);
             Combat.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
@@ -381,6 +388,7 @@ namespace Mag_ACClient.Core
         private void ForgetRequests()
         {
             Inventory.Reset();
+            Salvaging.Reset();
             Container.Reset();
             Shop.Reset();
             Combat.Reset();
