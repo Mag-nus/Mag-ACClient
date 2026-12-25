@@ -63,6 +63,10 @@ namespace Mag_ACClient.UI
         private EquipMask ValidLocations => appraisal.Hook?.ValidLocations ?? data.Object?.ValidLocations ?? EquipMask.None;
         private AmmoType AmmoType => appraisal.Hook?.AmmoType ?? data.Object?.AmmoType ?? AmmoType.None;
         private ObjectDescriptionFlag ObjectFlags => data.Object?.ObjectFlags ?? 0;
+        // A hook answers for the item on it.
+        // retail: ACCWeenieObject::IsHook with IsHookedItemHealer or IsHookedItemLockpick
+        private bool Healer => (ObjectFlags & ObjectDescriptionFlag.Healer) != 0 || appraisal.Hook?.Flags.HasFlag(HookFlags.IsHealer) == true;
+        private bool Lockpick => (ObjectFlags & ObjectDescriptionFlag.Lockpick) != 0 || appraisal.Hook?.Flags.HasFlag(HookFlags.IsLockpick) == true;
 
         private void Build()
         {
@@ -162,7 +166,7 @@ namespace Mag_ACClient.UI
                 (PropertyInt.GearLifeResist, "Life Resist")
             }.Where(r => ints.GetValueOrDefault(r.Item1) > 0).Select(r => $"{r.Item2} {ints[r.Item1]}").ToList();
             if (ratings.Count > 0)
-                Add("Ratings: " + string.Join(", ", ratings));
+                Add("Ratings: " + string.Join(", ", ratings) + ".");
             var vitality = ints.GetValueOrDefault(PropertyInt.GearMaxHealth);
             if (vitality > 0)
                 Add($"This item adds {vitality} Vitality.");
@@ -561,14 +565,14 @@ namespace Mag_ACClient.UI
             if (ints.GetValueOrDefault(PropertyInt.HeritageGroup) is var heritage && heritage != 0 && AppraisalSystem.HeritageName(heritage) is { } heritageName)
                 requirements.Add(heritageName);
             var skillLevel = ints.GetValueOrDefault(PropertyInt.ItemSkillLevelLimit);
-            if (skillLevel > 0 && ints.TryGetValue(PropertyInt.AppraisalItemSkill, out var skill))
-                requirements.Add($"{AppraisalSystem.SkillName(skill)}: {skillLevel}");
+            if (skillLevel > 0 && ints.TryGetValue(PropertyInt.AppraisalItemSkill, out var skill) && AppraisalSystem.InqSkillName(skill) is { } skillName)
+                requirements.Add($"{skillName}: {skillLevel}");
             var attributeLevel = ints.GetValueOrDefault(PropertyInt.ItemAttributeLevelLimit);
-            if (attributeLevel > 0 && ints.TryGetValue(PropertyInt.ItemAttributeLimit, out var attribute))
-                requirements.Add($"{AppraisalSystem.AttributeName(attribute)}: {attributeLevel}");
+            if (attributeLevel > 0 && ints.TryGetValue(PropertyInt.ItemAttributeLimit, out var attribute) && AppraisalSystem.AttributeName(attribute) is { Length: > 0 } attributeName)
+                requirements.Add($"{attributeName}: {attributeLevel}");
             var vitalLevel = ints.GetValueOrDefault(PropertyInt.ItemAttribute2ndLevelLimit);
-            if (vitalLevel > 0 && ints.TryGetValue(PropertyInt.ItemAttribute2ndLimit, out var vital))
-                requirements.Add($"{AppraisalSystem.VitalName(vital)}: {vitalLevel}");
+            if (vitalLevel > 0 && ints.TryGetValue(PropertyInt.ItemAttribute2ndLimit, out var vital) && AppraisalSystem.VitalName(vital) is { Length: > 0 } vitalName)
+                requirements.Add($"{vitalName}: {vitalLevel}");
             if (requirements.Count > 0)
                 Add("Activation requires " + string.Join(", ", requirements));
 
@@ -593,7 +597,7 @@ namespace Mag_ACClient.UI
 
         private void BoostValue()
         {
-            if ((ObjectFlags & ObjectDescriptionFlag.Healer) != 0 || !ints.TryGetValue(PropertyInt.BoostValue, out var amount)
+            if (Healer || !ints.TryGetValue(PropertyInt.BoostValue, out var amount)
                 || !ints.TryGetValue(PropertyInt.BoosterEnum, out var vital))
                 return;
             var (name, verb) = vital switch
@@ -609,7 +613,7 @@ namespace Mag_ACClient.UI
 
         private void HealKit()
         {
-            if ((ObjectFlags & ObjectDescriptionFlag.Healer) == 0)
+            if (!Healer)
                 return;
             if (ints.TryGetValue(PropertyInt.BoostValue, out var bonus))
                 Add($"Bonus to Healing Skill: {bonus}", gap: true);
@@ -619,6 +623,10 @@ namespace Mag_ACClient.UI
 
         private void Capacity()
         {
+            // An occupied hook shows neither its own room nor pages.
+            if (appraisal.Hook != null)
+                return;
+
             var items = data.Object?.ItemsCapacity ?? 0;
             var containers = data.Object?.ContainersCapacity ?? 0;
             var capacity = items > 0 ? (containers > 0 ? $"{items} items and {containers} containers" : $"{items} items")
@@ -631,6 +639,9 @@ namespace Mag_ACClient.UI
 
         private void Lock()
         {
+            if (appraisal.Hook != null)
+                return;
+
             var hasResistance = ints.TryGetValue(PropertyInt.ResistLockpick, out var resistance);
             if (bools.TryGetValue(PropertyBool.Locked, out var locked))
             {
@@ -671,7 +682,7 @@ namespace Mag_ACClient.UI
                 Add("Number of uses remaining:  Unlimited");
             else if (ints.TryGetValue(PropertyInt.Structure, out var uses))
                 Add($"Number of uses remaining: {uses}");
-            else if (!appraisal.Success && (ObjectFlags & (ObjectDescriptionFlag.Healer | ObjectDescriptionFlag.Lockpick)) != 0)
+            else if (!appraisal.Success && (Healer || Lockpick))
                 Add("Number of uses remaining:  Unknown", gap: true);
         }
 
@@ -771,7 +782,7 @@ namespace Mag_ACClient.UI
                         limits += limit + "\n";
                 }
                 Add(string.Empty);
-                Add(limits.TrimEnd('\n'));
+                Add(limits);
             }
 
             if (int64s.TryGetValue(PropertyInt64.AugmentationCost, out var augmentation))

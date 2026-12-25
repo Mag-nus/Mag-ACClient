@@ -170,8 +170,11 @@ namespace Mag_ACClient.UI
 
         public static string WeaponSkillName(Skill skill) => WeaponSkillNames.GetValueOrDefault(skill);
 
-        public static string SkillName(int skill) =>
-            DatManager.PortalDat?.SkillTable?.SkillBaseHash.TryGetValue((uint)skill, out var entry) == true ? entry.Name : "Unknown Skill";
+        public static string SkillName(int skill) => InqSkillName(skill) ?? "Unknown Skill";
+
+        // retail: SkillSystem::InqSkillName, which fails for a skill the table lacks
+        public static string InqSkillName(int skill) =>
+            DatManager.PortalDat?.SkillTable?.SkillBaseHash.TryGetValue((uint)skill, out var entry) == true ? entry.Name : null;
 
         public static string AttributeName(int attribute) => attribute switch
         {
