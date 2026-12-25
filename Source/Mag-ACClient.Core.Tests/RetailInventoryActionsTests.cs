@@ -158,7 +158,7 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(InventoryOutcome.Moved, (await sh.WaitAsync(Timeout)).Outcome);
 
             // 5. Dual-wield offhand weapon unblocks shield and wields into EquipMask.Shield.
-            var off = client.Inventory.EquipAsync(OffhandSword, leftHand: true);
+            var off = client.Inventory.EquipAsync(OffhandSword, inLeftHand: true);
             var unblockShield = await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(Timeout);
             Assert.AreEqual(Shield, BitConverter.ToUInt32(unblockShield.Data, 12));
             await server.SendAsync(TestMessages.ItemPutInContainer(Character, 10, Shield, Character));

@@ -672,7 +672,7 @@ namespace Mag_ACClient
                 case RetailUseAction.WieldLeft:
                     WatchEquipTask(client.Inventory.EquipAsync(
                         objectId,
-                        leftHand: plan.Action == RetailUseAction.WieldLeft,
+                        inLeftHand: plan.Action == RetailUseAction.WieldLeft ? true : null,
                         amount: SplitFor(objectId),
                         picksUp: true));
                     break;

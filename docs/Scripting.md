@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, and allegiances. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -67,7 +67,7 @@ end
 - **It ends** when it reaches its end with no handlers or timers left, when it calls `logout()`, when it is stopped, or on an error. With handlers or timers it stays.
 - **An error stops it**, and the log names the file and line: `walk.lua:12: attempt to index a nil value`. The character stays in the world. In the CLI a session that ends with a failed script makes the exit code 1.
 - **`pcall`** runs a function and catches its error, for a script that would rather carry on.
-- Each script has a Lua state of its own and can't reach another session's.
+- Each script has a Lua state of its own and can't reach another session's, but through [`team`](#functions).
 
 **What a function gives back**
 
@@ -101,6 +101,7 @@ end
 | `death` | `text`: the line the server sends a character that has died, such as "Frozen Wight Sorcerer's attack stops you cold!" | — |
 | `fellowship` | `kind`, `fellowship` (its name), and `player` and `player_id`: somebody, the character too, came into the character's fellowship or left it, or leads it now | — |
 | `kill` | The character killed something. `text`: the server's line for it, which has the creature's name in it. `creature` and `creature_id`, when it was the one the character last attacked or cast on | — |
+| `team` | `from`, `from_id` and `script`: whose script sent the character's script a message, with `team.say` or `team.tell`. `message`: what it sent. `to_all`: whether it went to the whole team | — |
 | `teleport` | `position`, as `character.position()` has it. The character has arrived somewhere: through a portal, by a recall or a spell, after its death, or because somebody else took it there | — |
 | `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player | — |
 
@@ -193,14 +194,14 @@ end
 | `world.find(name, options)` | The nearest thing with that name |
 | `world.nearest(kind)` | The nearest thing of a kind |
 | `world.get(id)` | The object with that ID, wherever it is |
-| `appraise(object)` | What the server tells about it: `success`, `properties` (by ACE's names, such as `properties.Level`), `spells`, and a creature's `health` and `max_health`. `nil` and a reason if the server doesn't answer in 10 s |
+| `appraise(object)` | What the server tells about it: `success`, `properties` (by ACE's names, such as `properties.Level`), `spells` (an item's own) and `enchantments` (those cast on it), a creature's `health` and `max_health`, and an item's [numbers](#functions), such as `max_damage`. `nil` and a reason if the server doesn't answer in 10 s |
 
 - `options` is a table, and every part is optional: `{ partial = true, kind = "npc", within = 50 }`.
 - **Names are matched as Mag-Tools matches them:** the whole name, whatever its case. With `partial = true`, a name that has the text in it will do when no whole name matches.
 - **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
 - Things more than 1 km off are left out: after a teleport the client still knows what it left behind for a while. `world.get` finds those too.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
-- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, `material` (such as `Iron`) and `workmanship` when it has them, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
+- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, `material` (such as `Iron`) and `workmanship` when it has them, `spell` (the number of the spell in it, such as a wand's) when it has one, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
 - Wherever a function takes an object, it takes the table or the ID. The `inventory` functions that act on an item also take its name or a pattern.
 
 **What the character carries**
@@ -216,8 +217,10 @@ end
 | `inventory.split(item, amount, container)` | Takes so many of a stack for a new one, and returns the new one: `inventory.split("Arrow", 50)`. It goes in the side pack given, or with none wherever there is room |
 | `inventory.merge(item, stack, options)` | Puts a stack on another of its kind, or `{ amount = 5 }` of it, as many as there is room for |
 | `inventory.salvage(items, options)` | Breaks an item, or each in a list of items, down into bags of salvage. It returns `true` and what that made |
-| `inventory.equip(item)` | Wears or wields something from the pack, as the retail client does when its player uses the item. By name, it is the first match that isn't already on |
+| `inventory.equip(item, options)` | Wears or wields something from the pack, as the retail client does when its player uses the item. By name, it is the first match that isn't already on. `{ hand = "left" }` or `{ hand = "right" }` says which hand holds a weapon |
 | `inventory.dequip(item)` | Takes off something worn or wielded, into the packs |
+| `inventory.outfit()` | What is worn and wielded, as a list to keep: `id`, `name`, and `hand = "left"` for a weapon in the left hand |
+| `inventory.wear(outfit, options)` | Changes into such a list: takes off everything else, and puts on what isn't on yet. `options` may have `timeout`: 120 s if not given |
 
 - The server answers one item request at a time. A second one sent before the answer returns `false, "busy..."`.
 - **What is picked up goes where the retail client puts it:** on a stack of the same thing with room for all of it, or else in the main pack, or else in the first side pack with room. When all are full nothing is sent, and the answer is `false, "First is completely full!"`, with the character's name.
@@ -228,6 +231,22 @@ end
   - Ammunition goes to its weapon: the whole stack, or as much as there is room for when the character has the same kind on. Another kind that is on goes to the pack first. Thrown weapons are added to those in the hand in the same way. The refusals are `"Cannot be used with Yumi"` and `"You cannot wield more Arrows"`.
   - A shield goes on the arm, in place of the one there. With a bow, a two-handed weapon or a caster in the hand the answer is `"A shield may not be worn with the Yumi"`.
   - Jewelry goes where nothing is, a ring or a bracelet on the right side first. Nothing is taken off for it: `"You're already wearing jewelry on both hands."`.
+- **A weapon in each hand:** `inventory.equip("Dagger", { hand = "left" })` does what dropping the dagger on the shield's place does in the retail client. Only a melee weapon for one hand can go there. A shield or a weapon that is there goes to the pack first. To move a weapon from one hand to the other, name it by its table or its ID.
+- **An outfit** can be kept for later runs with `saved.set`, since an item keeps its ID. You can also write one yourself, with names: every name is for one item, and what is already on is taken first.
+
+```lua
+-- Put your melee gear on, run this once, and then change back into it from any script of this character.
+saved.set("melee", inventory.outfit())
+
+inventory.wear({ "Yumi", "Arrow", "Leather Cap" })     -- only these three
+inventory.wear({ "Short Sword", { name = "Dagger", hand = "left" }, "Leather Cap" })
+
+local ok, why = inventory.wear(saved.get("melee"))
+if not ok then print(why) end                          -- "Yumi: the character carries nothing of that name; ..."
+```
+
+  - `wear` returns `true` when all of the list is on. Otherwise it does what it can and returns `false` and what is wrong with each item. Everything else comes off, so a list with a name misspelled leaves that place empty.
+  - Taking things off needs room in the packs.
 - **Nothing is moved, dropped, split, merged or put on** from when an attack is sent until the server says its first blow is over. Something offered in a trade isn't dropped or merged, and nothing goes in a pack that is offered.
 - **`split` returns the new stack,** a table like any other object, or `false` and why. It has to leave some in the old stack.
 
@@ -277,7 +296,59 @@ end
 - **One is open at a time.** Opening another closes the first. So does walking away from it, as in the retail client.
 - For a corpse out of reach the server walks the character over, in a straight line. From further off go there first: `movement.go_to(corpse, { within = 1.5 })`.
 - A corpse appears a while after the `kill` event, so a script looks for it again for some seconds. `scripts/hunting/hunt.lua` does.
-- A chest that needs a key isn't unlocked. Hooks and a house's storage haven't been looked at.
+- A locked chest is unlocked first with `unlock` (below). Hooks and a house's storage haven't been looked at.
+
+**Choosing loot**
+
+| Function | Does |
+|---|---|
+| `loot.rules(list)` | Sets the rules, in place of any before |
+| `loot.check(item)` | Returns what the rules say to do with an item, and the number of the rule. `"leave"` when none fits, and `nil` and a reason when the server doesn't answer |
+
+```lua
+loot.rules({
+    { keep = true, name = { "Pyreal", "*Trade Note*" } },
+    { keep = true, type = "Weapon", max_damage = 60, wield_level = { max = 150 } },
+    { keep = true, spell = { "Epic*", "Legendary*" } },
+    { salvage = true, material = "Steel", workmanship = 7 },
+    { sell = true, value = 5000 },
+})
+
+for _, item in ipairs(container.items()) do
+    if loot.check(item) == "keep" then container.take(item) end
+end
+```
+
+- **A rule** says what to do, one of `keep`, `salvage`, `sell` or `leave`, and what the item has to be like. All of its conditions have to be met. **The first rule that fits decides,** so put the ones that matter most first.
+- **`loot.check` only answers.** Taking, salvaging and selling is up to the script: `scripts/hunting/hunt.lua` does all three. What is salvaged is gone, so try rules with `keep` first.
+- **A number** is the least it has to be: `value = 5000` is 5,000 or more. `{ max = 150 }` is that or less, and `{ min = 5, max = 8 }` is between them.
+- **A text** can have a `*` in it for anything, and its case doesn't matter. A list, `{ "Steel", "Iron" }`, is any of them.
+- **An item without the number** a rule asks for doesn't fit it: a coin has no workmanship, so `workmanship = { max = 5 }` leaves coins alone.
+- **A mistake in a rule stops the script** when it sets the rules, and the log says which rule and what is wrong with it.
+
+What a rule can ask for has the name it has in an object's table, or in what `appraise` returns:
+
+| Condition | Is |
+|---|---|
+| `name`, `material`, `value`, `burden`, `stack`, `workmanship` | As in the object's table |
+| `type` | ACE's item type: `MeleeWeapon`, `MissileWeapon`, `Caster`, `Armor`, `Clothing`, `Jewelry`, `Gem`, `Writable` (scrolls) and so on. `Weapon` is both of the first two |
+| `wcid` | One weenie class ID, or a list of them |
+| `up_to` | Only while the character has fewer than this many of the same name: `{ keep = true, name = "Healing Kit", up_to = 5 }` |
+| `max_damage`, `min_damage`, `speed` | A weapon's. A lower speed is faster |
+| `damage_type` | `Slashing`, `Piercing`, `Bludgeoning`, `Fire`, `Cold`, `Acid`, `Electric` or `Nether` |
+| `skill` | The skill a weapon is used with, such as `HeavyWeapons` |
+| `damage_modifier`, `elemental_bonus` | What a bow adds: in percent, and in points |
+| `attack_bonus`, `melee_defense`, `missile_defense`, `magic_defense` | A weapon's or a wand's bonuses, in percent: `15` for +15% |
+| `mana_conversion`, `spell_damage` | A wand's, in percent. The second is against monsters |
+| `armor` | Armor or shield level |
+| `set` | The equipment set, by ACE's name, such as `Adepts` |
+| `wield_level`, `wield_skill` | What it takes to wield it, and 0 when it takes nothing. Mostly you want `{ max = ... }` |
+| `spell`, `spell_count` | One of its own spells by name, and how many of those it has to have: `spell = "Epic*", spell_count = 2`. The names take the dat files |
+| Any of ACE's property names | As in `properties`: `GearDamage = 3`, `SlayerCreatureType = "Undead"`, `Retained = false` |
+
+- **From `max_damage` on, the item has to be examined,** which is a request to the server for each item, about 0.15 s on FrostfACE. `loot.check` does so only when the rules before haven't decided and the rest of the rule fits. So give such a rule a `type` too.
+- The numbers are the ones that the retail client's examination window shows. Armor also has `protection` there, a table of its level against each kind of damage: `appraise(item).protection.Fire`.
+- When the character's skill isn't enough to tell all about an item, no rule fits it that needs it examined.
 
 **Vendors**
 
@@ -334,6 +405,7 @@ end
 | `use(object)` | Uses an item the character carries, or a thing in the world such as a door or an NPC |
 | `use(object, target)` | Uses one thing on another: `use("Healing Kit", character.id())` |
 | `use(object, target, options)` | The same, with `{ timeout = 30 }` for how long to wait for the server's answer, 10 s if not given. With no target, `use(object, nil, options)` |
+| `unlock(object, options)` | Unlocks a door or a chest with a key or a lockpick from the packs. By name, it is the nearest such door or chest |
 
 - It waits for the server's answer and returns `true`, or `false` and why: the server's error (`"YoureTooBusy"`), `"timed out"`, or what the retail client says when it won't ask the server.
 - By name, each thing is the first match the character carries, or else the nearest match in the world.
@@ -351,6 +423,7 @@ end
 | `cast(spell)` | Casts a spell that takes no target, or one on the character itself: `cast("Strength Self I")` |
 | `cast(spell, target)` | Casts a spell on something: `cast("Flame Bolt I", world.nearest("monster"))` |
 | `cast(spell, target, options)` | The same, with `{ timeout = 30 }` for how long to wait for the server's answer |
+| `cast_wand(target, options)` | Casts the spell that is in the wand, orb or staff in the character's hand: `cast_wand(world.nearest("monster"))` |
 
 - **The character has to be in magic mode,** with a wand in hand: `combat.mode("magic")`. Give it 2 s to draw the wand before the first cast.
 - `spell` is a name, a pattern with `*`, or the spell's number. Several spells can have one name; one that the character knows comes first, and then the lowest number. So write enough of the name: `"Incantation of Will*"` is the one for others, and `"Incantation of Will*Self"` the one for oneself.
@@ -362,7 +435,11 @@ end
   - no target for a spell that needs one, or one it can't be cast on.
 - A target given for a spell on oneself, or for one without a target, is ignored, as in the retail client.
 - A character that is walking stops first, as in the retail client.
-- It takes the dat files, which have the spells: see `--dats`.
+- `cast` takes the dat files, which have the spells: see `--dats`. `cast_wand` doesn't.
+- **`cast_wand` is the retail client's button for the wand's own spell.** The character needs neither to know the spell nor to have components for it. An object's `spell` says which one is in it.
+  - Some wands work on others, and some only on the character: without a target it is cast on the character. With the wrong one it returns `false`, and `"Select your target before using the White Virindi Wand"`, `"Cannot use the White Virindi Wand on yourself"` or `"You can't use the Casting Stein on what you don't own"`.
+  - The server may want a skill for it: `false, "Your_IsTooLowToUseItemMagic"`. The `chat` event with that error has the skill in its `text`.
+  - The character isn't stopped first, as it isn't by the retail client.
 
 **Moving**
 
@@ -409,7 +486,8 @@ end
   - `"the server moved the character"`: it moved the character itself, as it does to use something out of reach, or it teleported it.
   - `"stopped"`: a handler told the character to do something else.
 - **A way goes around what the client has loaded:** the land, the buildings and the objects, where they stand when it looks.
-  - A closed door that a player may use counts as open for a way. The character stands before it, uses it as `use` does, and goes on when it has opened. A door that hasn't opened after 5 s counts as a wall for a minute: a locked one says nothing else. With `path = "straight"` no door is opened.
+  - A closed door that a player may use counts as open for a way. The character stands before it, uses it as `use` does, and goes on when it has opened. A door that is locked, or hasn't opened after 5 s, counts as a wall for a minute. With `path = "straight"` no door is opened.
+  - With `unlock = true` the character unlocks a locked door in its way, as `unlock` does, and goes through: `movement.go_to(place, { unlock = true })`. Each door is tried once. It isn't done unless you ask, because it can use up a key.
   - While a door opens, the server may turn the character to it or take it there. That doesn't end the way.
   - A door is used once. When the client can't use it then, because the character attacks or an item is being moved, it counts as one that didn't open.
   - A door that the character is sent to is walked up to and left as it is.
@@ -464,6 +542,7 @@ travel.recall("lifestone")
 - **`combat.kills()` can be more than the attacks made:** a weapon that sweeps kills creatures beside its target.
 - **Reach.** Within 4 m the server strikes without the character having to walk (ACE's `StickyDistance`). For a creature further off, the server has the character run to it. With the dat files it does, which hasn't been tried against a server. Without them the server waits: at the timeout the script tells it to stop and gets `false, "timed out"`.
 - A character not set to repeat strikes one blow, and the attack is over when the server says so.
+- **In melee the character stops and the attack goes out `power` seconds later,** the time the retail client's power bar takes to get there. With a weapon in each hand the bar takes 0.8 of that. A `power` of 0 goes out at once. `combat.cancel()` or another combat mode before then means that nothing is sent.
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s. In missile mode there is no need to wait.
 - **With a bow, a crossbow, an atlatl or thrown weapons,** `combat.mode("missile")` and then `combat.attack` do what the retail client does when its player holds the attack key:
   - The character stops. The attack is sent once it stands with its weapon drawn and loaded, and then for `accuracy` seconds more, the time the retail client's bar takes. If it isn't ready within 10 s, the answer is `false, "The character didn't get ready to shoot."`.
@@ -566,7 +645,61 @@ end
 - **By name,** `swear` takes the nearest such player. `break_vassal` takes a vassal wherever they are, in the world or not, and does nothing when the name fits more than one.
 - **How fresh it is:** on ACE, `online`, `level` and `passed_up` are as they were at the last change of who is in the allegiance, or at the last `refresh`. A retail server kept them up to date.
 
-**Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it.
+**What a script remembers**
+
+| Function | Does |
+|---|---|
+| `saved.get(name, default)` | What was saved under that name, or `default` when there is nothing |
+| `saved.set(name, value)` | Saves a value, for this run and all later ones. `saved.set(name, nil)` forgets it |
+| `saved.all()` | Everything that is saved, as a table of values by name |
+
+```lua
+-- Counts kills over all runs.
+on("kill", function()
+    saved.set("kills", saved.get("kills", 0) + 1)
+end)
+```
+
+- **Each character has its own values,** and all scripts that it runs see the same ones.
+- **A value** is text, a number, `true`, `false`, or a table: a list such as `{ "Drudge", "Mite" }`, or values by name such as `{ north = 42.1, east = 33.6 }`, with more tables in it if you like. A function can't be saved, nor a table with IDs for its keys: use `tostring(id)` as the name.
+- **A table is saved as it is at that moment.** After changing one, save it again.
+- **They are in a file,** `saved/<server>/<character> <ID>.json` in the client's own folder, written each time a value changes. You can read it, and change it while the character's script isn't running.
+- `saved.kills = 5` saves nothing, so it stops the script and says what to write. So does the same with `team`.
+- `saved.set` returns `true`, or `false` and why when the file can't be written, which the log says too. A file that can't be read stops the script, so that nothing is written over it.
+
+**Teamwork**
+
+| Function | Does |
+|---|---|
+| `team.members()` | The characters whose scripts run in the same CLI, on the same server: `name`, `id`, `script` (its file's name), `level`, `health`, `max_health` and the same for `stamina` and `mana`, `position`, and `me`, which is `true` for the character itself |
+| `team.say(message)` | Sends a message to every other script. Returns how many there are |
+| `team.tell(name, message)` | Sends one to the script of one character. Returns `true`, or `false` and why |
+| `team.claim(what)` | Claims something: a name you make up, such as `"north spot"`, or an object. Returns `true` if it is this script's now, or `false` and the name of the character that has it |
+| `team.release(what)` | Gives it up. Returns whether the script had it |
+| `team.set(name, value)` | Sets a value that every script sees. `nil` takes it away |
+| `team.get(name, default)` | Reads one, or `default` when there is none |
+| `team.add(name, number)` | Adds to one, 1 if no number is given, and returns the sum |
+
+```lua
+-- Calls the others to what this character fights, and helps when they call.
+on("team", function(note)
+    if note.message.target then combat.attack(note.message.target) end
+end)
+
+local monster = world.nearest("monster")
+if monster and team.claim(monster) then
+    team.say({ target = monster.id })
+    combat.attack(monster)
+end
+```
+
+- **Messages arrive as `team` events,** with `on("team", ...)` or `wait_for("team")`. A message can be anything that can be saved. One that comes before the script listens waits for it, up to the last 100.
+- **A claim is for what only one should do:** when two ask at the same moment, one gets it. It is free again when its script ends.
+- **Use `team.add` for a sum,** not `team.get` and then `team.set`: another script could change the value in between.
+- **It is all in memory:** the values last as long as the program, whichever script set them. The server hears nothing of any of it.
+- **A team is the scripts of one program.** Those of a second CLI, or of the TUI, aren't in it. In the TUI the character is alone in its team.
+
+**Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it, and keeps values with `saved`.
 
 ## Scripts in the repo
 
@@ -582,9 +715,9 @@ end
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
 - `loadtest.lua` loads `AutoRecharge.lua` with `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
-**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for its worth and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. What to fight, take, cast, sell and buy is at the top of the file. It needs the dat files.
+**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what its rules for loot say from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
 
-**`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, and `stay-in-world.lua` keeps a character in the world for a load test.
+**`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, `stay-in-world.lua` keeps a character in the world for a load test, and `team.lua` shows several characters working together: each counts its runs, takes a spot that no other has, and talks to the others.
 
 ## Mag-Tools commands
 
@@ -616,6 +749,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Script`** runs one file for one `GameClient`: it reads the file, makes the state, runs the main part, and hands events to handlers. **`ScriptLibrary`** has the functions, and **`ScriptValues`** makes the tables.
 - **Whoever runs the script gives it the server's messages** (`Script.OnMessage`), since a client's messages have one reader. The CLI's session and the TUI's loop each do.
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
+- **`LootRule`** is one rule for loot. **`AppraisedItem`**, in Core, has an item's numbers from its appraisal, worked out and rounded as the retail client's examination window does (`ItemExamineUI`).
+- **`ScriptTeam`** is what the scripts of one program share. The CLI makes one and gives it to every session, and each server's scripts have their own part of it. **`SavedValues`** is one character's file. It is written beside the old one and then put in its place, so a program that is killed leaves one or the other whole. Both hold values as JSON (`ScriptData`), because a Lua value belongs to its own script.
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
 - **`Trade`**, in Core, is the character's trade. The retail client keeps it twice, and so does this: what its window shows (`gmSecureTradeUI`), which a script sees, and what accepting sends back (`ClientTradeSystem`, `Trade`). When the two have a different number of items, a notice goes out in place of the trade, as from the retail client. `ItemUse` opens a trade, because using a player is what does it there.
 - **`Fellowship`**, in Core, is the fellowship the character is in (`ClientFellowshipSystem`), with what the buttons of the retail client's fellowship window do (`gmFellowshipUI`).
@@ -624,9 +759,10 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory`**, in Core, also splits and merges stacks, and `StackRules` has when that is allowed (`ItemHolder::IsMergeAttemptLegal`). The server doesn't say which stack is the new one: the client takes the next of that kind and size that it is told of, as the retail client does (`ACCWeenieObject::DeclareValid`).
 - **`Salvaging`**, in Core, is the retail client's salvaging panel (`gmSalvageUI`).
+- **`Locks`**, in Core, unlocks doors and chests. The retail client has nothing like it: its player uses a key on a lock, and that is what is sent. The answer to a lockpick that failed has no error in it, so the client goes by the server's word that the door or chest is no longer locked. In the retail captures that comes with the answer, or up to 0.4 s after it.
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Advancement`**, in Core, raises and trains as the retail client's panels do (`gmAttributeUI`, `gmSkillUI`), and `SkillRules` works out how good the character is at a skill (`CACQualities::InqSkill`). The 2013 client is older than enlightenment, which adds to each trained skill. The server counts it in the captures of 2017, so ours does too, also for running and jumping.
-- **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both.
+- **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both. The spell in a wand is cast by using the wand on its target (`gmSpellcastingUI::Cast`), without the rest of what a double-click on it does. `UseRules` has what may be used on what.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
 - **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
 - **`MaximumVitals`** and **`EnchantmentRules`**, in Core, work out the most health, stamina and mana, and which enchantments work (`CACQualities::InqAttribute2nd`, `CEnchantmentRegistry`). The server sends neither.
@@ -679,7 +815,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Worn:** two rings, two bracelets and an amulet, a third or second of each refused; two shields, a torch, a sword and a bow in each other's place, and a shield refused with the bow.
   - **Salvage:** six things of five materials in 2.5 s.
   - **Refused:** a drop in the middle of a jump and one of something offered in a trade, by the client; splitting what is offered, by the server.
-  - **Not tried there:** a cloak, a trinket, aetheria, a weapon for the left hand, and several materials at once.
+  - **Not tried there:** a cloak, a trinket, aetheria, and several materials at once.
 - **Leveling against an ACE server, 2026-12-24,** two new characters given experience with a server command:
   - **Raised and trained:** four attributes, the three vitals and four skills by up to 23 points, and two skills trained, each request answered within about 0.1 s. The sample above raised 259 points in 26 s, and stopped when the next one cost too much.
   - **Refused, all by the client:** more points than there are, more experience and more credits than the character had, and training a trained skill and one that is retired. So the server's own refusals haven't been seen there.
@@ -689,9 +825,33 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Refused:** declined, ignored by the option, busy with another offer, and not answered, which ACE says after 30 s. By the client: a door, a second patron, and the character's own vassal.
   - **A patron who logged out** was still `online` until `refresh`.
   - **Not tried there:** more than two members, a full patron, a locked allegiance and a ban.
-- **Not run against a server:** a locked chest, a corpse the character may not loot, a tinker, and three of the macros.
+- **Not run against a server:** a corpse the character may not loot, a tinker, and three of the macros.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
+- **Melee and wands on FrostfACE,** on 2026-12-25, with two new characters that were deleted afterwards:
+  - **One blow at a time,** with one-handed and two-handed weapons at a power of 0, 0.5 and 1: a stronger one took up to a second longer. It struck after running, and a cancel or peace mode 0.4 s into a full bar sent nothing. With repeated attacks, fights of 3 and 7 blows.
+  - **From a wand:** a stein's spell on the character, a recall orb that took it away, and lightning that killed two drudges, 2 s each. Refused by the server: too little skill, and a dead target. By the client: no target, the wrong one, and peace mode.
+- **Saved values and teamwork on FrostfACE,** on 2026-12-25, with the CLI itself and two new characters at a time, deleted afterwards:
+  - **`team.lua`** twice in a row: each character counted its second run, had a spot of its own, and got the other's place.
+  - **A fight together:** one claimed three drudges in turn, told the other, and both attacked: a sword and a wand's lightning. The other was refused each claim. Both added up their kills and saved them.
+  - **200 questions** to a script that began to listen 3 s late: all were answered, in 2.7 s.
+  - **Not tried:** more than two characters.
+- **Loot rules on FrostfACE,** on 2026-12-25, with two new characters, deleted afterwards:
+  - **30 random items** of the server's sixth tier were checked in 4.4 s, and each decision agrees with the item's numbers. 17 of them were salvaged in one go.
+  - **`hunt.lua`, with only its settings changed:** it killed drudges, took what the rules said, and salvaged it between fights. It didn't sell in this run.
+- **Gear and locks on FrostfACE,** on 2026-12-25, with two new characters, deleted afterwards:
+  - **Outfits:** two weapons, a sword and a shield, a bow, and the two weapons with their hands swapped, each change in 0.2 s, and in combat mode in 2.3 to 3.5 s. One was saved, and put on by the next run.
+  - **Fighting with a sword and a dagger:** three drudges killed in melee mode.
+  - **Chests:** a wrong key was refused, the right one opened the chest, and a rare key that opens anything was left alone. A lockpick opened another chest at the first try, and failed ten times on a door that was too hard for it.
+  - **Doors:** `go_to` with `unlock` was told that a door was locked, tried a lockpick and then the right key, and was through in 1.7 s. Without it the character turned to another way, too long for the 40 s it had.
+  - **Not tried there:** an outfit with full packs, and a door that somebody else has open.
+- **Gear and locks, against the scripted server:** `GearAndLockTests` has a script unlock a chest, hold a weapon in each hand and change outfits, and compares what is sent. It has the refusals, and an answer to a lockpick before and after the lock opens. `CharacterWorldTests` has a locked door left at once, unlocked on the way, and given up.
+- **Gear and locks against retail captures:** `RetailLockTests` has the client read what became of 416 keys and lockpicks used in 920 captures. It has each of the 307 locks that opened and the 5 lockpicks that failed right. The server refused 103, and said nothing of one. The 27 weapons that players put in the left hand go where the client puts them.
+- **Loot rules, against the scripted server:** `LootTests` has the order of the rules, what is examined and what isn't, each kind of condition, and each mistake in a rule. `HuntingScriptTests` has `hunt.lua` examine, take and salvage.
+- **Appraisals against retail captures:** in 160 captures, players examined 26,337 items. All of their numbers are within what an item can have, and every spell on them is in the dat files. 11 were without success.
+- **Saved values and teamwork, against the scripted server:** `SavedValuesTests` has what is saved read by the next script and by people, what can't be saved, a broken file left as it is, and a folder that can't be written. `ScriptTeamTests` has two scripts share values and messages, race for a hundred claims, and answer each other at once, and runs `team.lua`. The CLI's tests have two sessions in one team.
+- **Melee, against the scripted server:** `MeleeTests` has the wait for the bar, the stop before it, and a blow that isn't sent because it was cancelled, its target is gone or the character left melee mode. `SpellcastingTests` has a script cast from a wand.
+- **Melee and wands against retail captures:** in 920 captures, 74,050 melee attacks are ones the client would send, and are rebuilt byte for byte. 370 more were on something the server had just taken away. 719 attacks below full power came right after the character stopped, and all but 16 waited for the bar as the client does, most of them within 0.2 s of it. After a stop, many at full power went out sooner than a full bar, evenly spread over that second, so **the wait at full power, and the faster bar for two weapons, are by the decompilation only.** All 21 casts from a wand and 3,031 uses of one thing on another are ones the client would ask for, but for 2 with something it hadn't been told of. `RetailMeleeTests` does the same for two captures, or for a folder.
 - **Shooting, against the scripted server:** `MissileTests` has a script shoot until its arrows are gone and put on more. It has the wait until the character is ready, a shot cancelled before it goes, a killing shot, one that hits a wall, one that lands after the attack is over, a character that stops first, and ammunition and thrown weapons put on, added to and put away.
 - **Shooting against retail captures:** in 201 captures, 9,286 missile attacks are ones the client would send, and are rebuilt byte for byte. 12 more were on something the server had just taken away. 31 went out while the last the server had said of the character was something else than standing ready. All 1,054 weapons and stacks of ammunition wielded, and 2 added to, are what `equip` does. `RetailMissileTests` does the same for two captures, or for a folder. The attacks were all with bows and crossbows, so **thrown weapons, slings and atlatls are by the decompilation only.**
 - **Items, against the scripted server:** `ItemsTests` has a script split and merge stacks, drop part of one and salvage, and puts on jewelry, shields and a weapon for the left hand. It compares what is sent byte for byte, and has the refusals and the server's answers in retail's order and in ACE's.
@@ -729,16 +889,14 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 
 - **A try of `follow` and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
 - Listing what is in a pack that is sold: its player may drop a full one on the shop.
-- A way planned over the whole map, with the portals on it: a script says which portals to take. Unlocking a door.
+- A way planned over the whole map, with the portals on it: a script says which portals to take.
 - Locking a fellowship, which the retail client's window has no button for.
 - What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.
-- The spells that a wand or another item casts when it is used.
-- The time the retail client's power bar takes before a melee attack, and its stop. Ours goes out at once.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - An event for a blow struck. A script has the count, from `combat.attack`.
 - Attributes and skills with the enchantments on them.
 - Events for objects appearing and leaving, and for the character's own changes.
-- A pool of values that scripts share.
+- A team of scripts that run in more than one program.
 - Limits on a script's memory or time. A script that loops without waiting holds one thread until it is stopped.
 - A published Native AOT build with a script in it. Lua-CSharp says it needs no code generation at run time; that is untried here.
 - 1,000 scripted sessions against a server. The 19 KB above is the states alone.

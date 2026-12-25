@@ -42,9 +42,10 @@ namespace Mag_ACClient.Cli
             this.timeProvider = timeProvider ?? TimeProvider.System;
             gate = new LoginGate(launchDelay, this.timeProvider, firstRetryWait);
             log = createLogger("cli");
+            var team = new ScriptTeam();
 
             foreach (var session in sessions)
-                runners.Add(new SessionRunner(session, createOptions, gate, createLogger(session.Account), this.timeProvider, createLogger(session.Account + "/script")));
+                runners.Add(new SessionRunner(session, createOptions, gate, createLogger(session.Account), this.timeProvider, createLogger(session.Account + "/script"), team));
         }
 
         public IReadOnlyList<SessionRunner> Sessions => runners;

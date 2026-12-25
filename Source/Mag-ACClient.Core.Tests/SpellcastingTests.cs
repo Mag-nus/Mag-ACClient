@@ -230,14 +230,143 @@ namespace Mag_ACClient.Core.Tests
                 // The same for something used in the middle of a cast.
                 var use = client.ItemUse.UseAsync(Gem);
                 await server.ReceiveActionAsync(GameActionType.Use).WaitAsync(timeout);
-                await FinishAsync(server, WeenieError.YoureTooBusy);
-                Assert.AreEqual(new UseResult(true, WeenieError.YoureTooBusy, null), await use.WaitAsync(timeout));
+                if (isReportedFirst)
+                    await ReportAsync(server, WeenieError.YoureTooBusy);
+
+                await FinishAsync(server, isReportedFirst ? WeenieError.None : WeenieError.YoureTooBusy);
+                Assert.AreEqual(new UseResult(true, WeenieError.YoureTooBusy, null) { Reported = isReportedFirst }, await use.WaitAsync(timeout));
 
                 await FinishAsync(server);
                 Assert.AreEqual(new UseResult(true, WeenieError.None, null), await first.WaitAsync(timeout));
 
                 await client.DisposeAsync();
             }
+        }
+
+        /// <summary>
+        /// A character without the skill for the magic of an item is told so just before an answer without an error, in the captures and by ACE.
+        /// </summary>
+        [TestMethod]
+        public async Task AUse_IsRefused_WhenTheCharacterCannotUseTheMagicOfTheItem()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await EnterAsync(server, client);
+
+                var use = client.ItemUse.UseAsync(Gem);
+                await server.ReceiveActionAsync(GameActionType.Use).WaitAsync(timeout);
+                await ReportAsync(server, WeenieErrorWithString.Your_IsTooLowToUseItemMagic, "Arcane Lore");
+                await FinishAsync(server);
+                Assert.AreEqual(new UseResult(true, (WeenieError)WeenieErrorWithString.Your_IsTooLowToUseItemMagic, null) { Reported = true }, await use.WaitAsync(timeout));
+
+                // An error about something else isn't the answer to the use.
+                use = client.ItemUse.UseAsync(Gem);
+                await server.ReceiveActionAsync(GameActionType.Use).WaitAsync(timeout);
+                await ReportAsync(server, WeenieErrorWithString.LockedFellowshipCannotRecruit_, "Bob");
+                await FinishAsync(server);
+                Assert.IsTrue((await use.WaitAsync(timeout)).Succeeded);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// The spell that is in a wand is cast by using the wand, and the server answers it as it does a cast.
+        /// It takes no dat files.
+        /// </summary>
+        [TestMethod]
+        public async Task AScript_CastsTheSpellInTheWand()
+        {
+            const uint Stein = 0x80000030;
+            const uint Orb = 0x80000031;
+
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await EnterAsync(server, client);
+
+                // As in the captures: a stein that works on whoever holds it, and an orb for creatures from afar.
+                await server.SendAsync(TestMessages.ItemCreate(Stein, "Casting Stein", Character, type: ItemType.Caster, usable: (Usable)0xA0004, targetType: ItemType.Creature,
+                    spellId: 1679), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Orb, "Orb", Character, type: ItemType.Caster, usable: Usable.SourceWieldedTargetRemoteNeverWalk,
+                    targetType: ItemType.Creature, spellId: 71), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Orb), "the stein and the orb");
+
+                var log = new NamedLog();
+                var script = Start(client, log, @"
+                    command_delay(0)
+                    print(cast_wand())
+                    combat.mode('magic')
+                    print(cast_wand())
+                    print(inventory.find('Casting Stein').spell, inventory.find('Wand').spell)
+                    print(use('Casting Stein', character.id()))
+                    chat.say('the stein')
+                    while inventory.find('Casting Stein').slot ~= 'Held' do sleep(0.02) end
+                    print(cast_wand())
+                    print(cast_wand(character.id()))
+                    print(cast_wand('Olthoi Soldier'))
+                    chat.say('the orb')
+                    while inventory.find('Orb').slot ~= 'Held' do sleep(0.02) end
+                    print(cast_wand())
+                    print(cast_wand('Drudge'))
+                    print(cast_wand('Shield'))
+                    print(cast_wand('Olthoi Soldier'))
+                    print(use('Orb', 'Olthoi Soldier'))
+                    print(cast_wand('Olthoi Soldier', { timeout = 0.3 }))");
+
+                await server.ReceiveActionAsync(GameActionType.Talk).WaitAsync(timeout);
+                await SwapAsync(server, Wand, Stein);
+
+                // Without a target it is for the character itself.
+                Assert.AreEqual("30000080" + "01000050", await ReceiveCastAsync(server, GameActionType.UseWithTarget));
+                await FinishAsync(server);
+
+                Assert.AreEqual("30000080" + "01000050", await ReceiveCastAsync(server, GameActionType.UseWithTarget));
+                await ReportAsync(server, WeenieError.YourSpellFizzled);
+                await FinishAsync(server);
+
+                await server.ReceiveActionAsync(GameActionType.Talk).WaitAsync(timeout);
+                await SwapAsync(server, Stein, Orb);
+
+                Assert.AreEqual("31000080" + "50000070", await ReceiveCastAsync(server, GameActionType.UseWithTarget));
+                await ReportAsync(server, WeenieError.YourSpellCannotBeCastInside);
+                await FinishAsync(server);
+
+                // The one this server never answers.
+                await ReceiveCastAsync(server, GameActionType.UseWithTarget);
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                CollectionAssert.AreEqual(new[]
+                {
+                    "false\tThe character isn't in magic mode.",
+                    "false\tThe character holds nothing that has a spell in it.",
+                    "1679\tnil",
+                    "false\tThe retail client puts the Casting Stein on when it is used: equip it instead.",
+                    "true",
+                    "false\tYourSpellFizzled",
+                    "false\tYou can't use the Casting Stein on what you don't own",
+                    "false\tSelect your target before using the Orb",
+                    "false\tnothing carried or nearby is called 'Drudge'",
+                    "false\tCannot use the Orb with the Shield",
+                    "false\tYourSpellCannotBeCastInside",
+                    "false\tThe retail client puts the Orb in the pack when it is used: move it there instead.",
+                    "false\ttimed out",
+                }, Printed(log), string.Join("\n", log.Entries));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// Puts what the character holds in its pack, and something else in its hand.
+        /// </summary>
+        private async Task SwapAsync(ScriptedServer server, uint held, uint item)
+        {
+            await server.SendAsync(TestMessages.ItemPutInContainer(Character, stamp++, held, Character));
+            await server.SendAsync(TestMessages.ItemWielded(Character, stamp++, item, EquipMask.Held));
         }
 
         [TestMethod]
@@ -329,6 +458,15 @@ namespace Mag_ACClient.Core.Tests
         private Task ReportAsync(ScriptedServer server, WeenieError error)
         {
             return SendEventAsync(server, GameEventType.WeenieError, writer => writer.Write((uint)error));
+        }
+
+        private Task ReportAsync(ScriptedServer server, WeenieErrorWithString error, string text)
+        {
+            return SendEventAsync(server, GameEventType.WeenieErrorWithString, writer =>
+            {
+                writer.Write((uint)error);
+                writer.WriteString16L(text);
+            });
         }
 
         private Task FinishAsync(ScriptedServer server, WeenieError error = WeenieError.None)

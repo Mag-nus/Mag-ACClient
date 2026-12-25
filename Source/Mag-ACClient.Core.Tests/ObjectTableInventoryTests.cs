@@ -320,6 +320,52 @@ namespace Mag_ACClient.Core.Tests
             Send(TestMessages.PublicUpdate((uint)GameMessageOpcode.PublicUpdatePropertyBool, sequence, Chest, (uint)PropertyBool.Locked, writer => writer.Write(value)));
         }
 
+        /// <summary>
+        /// Two players may fight when both are player killers of the same kind, which the server says of each as it changes.
+        /// </summary>
+        [TestMethod]
+        public void APlayerKillersStatus_DecidesWhoMayBeAttacked()
+        {
+            const ObjectDescriptionFlag Flags = ObjectDescriptionFlag.Player | ObjectDescriptionFlag.Attackable;
+
+            Send(TestMessages.ObjectCreate(Other, Here, Vector3.One, Quaternion.Identity, Sequences(instance: 1, position: 1), "A player", ItemType.Creature, Flags));
+            var ownFlags = Get(Player).Weenie.ObjectFlags;
+            Assert.IsFalse(CombatRules.IsAttackable(table, Other));
+
+            SetStatusOfOther(1, PlayerKillerStatus.PKLite);
+            Assert.AreEqual(Flags | ObjectDescriptionFlag.PkLiteStatus, Get(Other).Weenie.ObjectFlags);
+            Assert.IsFalse(CombatRules.IsAttackable(table, Other));
+
+            SetOwnStatus(1, PlayerKillerStatus.PK);
+            Assert.AreEqual(ownFlags | ObjectDescriptionFlag.PlayerKiller, Get(Player).Weenie.ObjectFlags);
+            Assert.IsFalse(CombatRules.IsAttackable(table, Other));
+
+            SetOwnStatus(2, PlayerKillerStatus.PKLite);
+            Assert.IsTrue(CombatRules.IsAttackable(table, Other));
+
+            SetStatusOfOther(3, PlayerKillerStatus.NPK);
+            Assert.AreEqual(Flags, Get(Other).Weenie.ObjectFlags);
+            Assert.IsFalse(CombatRules.IsAttackable(table, Other));
+
+            // Older than the last.
+            SetStatusOfOther(2, PlayerKillerStatus.PKLite);
+            Assert.IsFalse(CombatRules.IsAttackable(table, Other));
+
+            // Anybody may attack one of these.
+            SetStatusOfOther(4, PlayerKillerStatus.Free);
+            Assert.IsTrue(CombatRules.IsAttackable(table, Other));
+        }
+
+        private void SetStatusOfOther(byte sequence, PlayerKillerStatus status)
+        {
+            Send(TestMessages.PublicUpdate((uint)GameMessageOpcode.PublicUpdatePropertyInt, sequence, Other, (uint)PropertyInt.PlayerKillerStatus, writer => writer.Write((uint)status)));
+        }
+
+        private void SetOwnStatus(byte sequence, PlayerKillerStatus status)
+        {
+            Send(TestMessages.PrivateUpdate((uint)GameMessageOpcode.PrivateUpdatePropertyInt, sequence, (uint)PropertyInt.PlayerKillerStatus, writer => writer.Write((uint)status)));
+        }
+
         [TestMethod]
         public void TrackingTheOwnCharacter_FollowsNoItems()
         {

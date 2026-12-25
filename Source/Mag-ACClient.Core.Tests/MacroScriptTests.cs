@@ -338,11 +338,11 @@ namespace Mag_ACClient.Core.Tests
                 // As each file's first lines say to: a script with the macros in a folder beside it, here the files as they are.
                 var macros = Path.Combine(directory, "macros");
                 Directory.CreateDirectory(macros);
-                var names = Directory.GetFiles(MacrosFolder(), "*.lua").Select(Path.GetFileNameWithoutExtension).OrderBy(name => name, StringComparer.Ordinal).ToList();
+                var names = Directory.GetFiles(RepoScripts.Find("macros"), "*.lua").Select(Path.GetFileNameWithoutExtension).OrderBy(name => name, StringComparer.Ordinal).ToList();
                 CollectionAssert.AreEqual(new[] { "AutoPercentConfirmation", "AutoRecharge", "AutoTradeAccept", "LogOutOnDeath" }, names);
 
                 foreach (var name in names)
-                    File.Copy(Path.Combine(MacrosFolder(), name + ".lua"), Path.Combine(macros, name + ".lua"));
+                    File.Copy(Path.Combine(RepoScripts.Find("macros"), name + ".lua"), Path.Combine(macros, name + ".lua"));
 
                 var path = Path.Combine(directory, "mine.lua");
                 File.WriteAllText(path, string.Concat(names.Select(name => $"require(\"macros.{name}\")\n")) + "print('macro loaded')\n");
@@ -396,7 +396,7 @@ namespace Mag_ACClient.Core.Tests
                 // The two files as they are, where the load test expects them, but for its waits, which are cut short.
                 var macros = Path.Combine(directory, "macros");
                 Directory.CreateDirectory(macros);
-                File.Copy(Path.Combine(MacrosFolder(), "AutoRecharge.lua"), Path.Combine(macros, "AutoRecharge.lua"));
+                File.Copy(Path.Combine(RepoScripts.Find("macros"), "AutoRecharge.lua"), Path.Combine(macros, "AutoRecharge.lua"));
 
                 var settings = new List<(string Old, string New)>
                 {
@@ -409,7 +409,7 @@ namespace Mag_ACClient.Core.Tests
                     settings.Add(("local LOG_WHAT_IS_HEARD = false ", "local LOG_WHAT_IS_HEARD = true "));
 
                 var path = Path.Combine(directory, "loadtest.lua");
-                var source = File.ReadAllText(Path.Combine(MacrosFolder(), "..", "loadtest.lua"));
+                var source = File.ReadAllText(Path.Combine(RepoScripts.Find("macros"), "..", "loadtest.lua"));
                 File.WriteAllText(path, WithSettings("loadtest.lua", source, settings.ToArray()));
 
                 var log = new NamedLog();
@@ -460,7 +460,7 @@ namespace Mag_ACClient.Core.Tests
         /// </summary>
         private string Macro(string name, params (string Old, string New)[] settings)
         {
-            var source = File.ReadAllText(Path.Combine(MacrosFolder(), name + ".lua"));
+            var source = File.ReadAllText(Path.Combine(RepoScripts.Find("macros"), name + ".lua"));
 
             source = WithSettings(name + ".lua", source, settings);
 
@@ -483,19 +483,6 @@ namespace Mag_ACClient.Core.Tests
             }
 
             return source;
-        }
-
-        private static string MacrosFolder()
-        {
-            for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder != null; folder = folder.Parent)
-            {
-                var macros = Path.Combine(folder.FullName, "scripts", "macros");
-                if (Directory.Exists(macros))
-                    return macros;
-            }
-
-            Assert.Inconclusive("The repo's scripts/macros folder wasn't found above the test's own folder.");
-            return null;
         }
 
         /// <summary>

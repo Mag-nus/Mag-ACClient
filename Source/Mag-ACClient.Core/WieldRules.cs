@@ -70,8 +70,11 @@ namespace Mag_ACClient.Core
         /// <param name="wielded">What the character wears and wields.</param>
         /// <param name="traded">What the character offers in a trade, which is no part of a stack that is added to.</param>
         /// <param name="isInCombat">Whether the character is in another combat mode than peace.</param>
-        /// <param name="leftHand">Whether a melee weapon goes in the left hand, or null to go by the weapon.</param>
-        public static WieldStep GetNextStep(KnownObject item, List<KnownObject> wielded, uint[] traded, bool isInCombat, bool? leftHand = null)
+        /// <param name="inLeftHand">
+        /// Whether a weapon goes in the left hand, as when the retail client's player drops it on the place of the shield, or in the right one.
+        /// Null is for a player who only uses it.
+        /// </param>
+        public static WieldStep GetNextStep(KnownObject item, List<KnownObject> wielded, uint[] traded, bool isInCombat, bool? inLeftHand = null)
         {
             KnownObject weapon = null;
             KnownObject shield = null;
@@ -89,11 +92,15 @@ namespace Mag_ACClient.Core
 
             var valid = item.Weenie.ValidLocations ?? EquipMask.None;
 
+            // retail: gmPaperDollUI::AcceptDragObject has only a melee weapon and what goes there anyway for the place of the shield.
+            if (inLeftHand == true && (valid & (EquipMask.MeleeWeapon | EquipMask.Shield)) == 0 || inLeftHand == false && (valid & WeaponSlot) == 0)
+                return WieldStep.Decline($"The {item.Name} can't be held in the {(inLeftHand.Value ? "left" : "right")} hand");
+
             if (WhyNotWielded(item, wielded, isInCombat) is { } refusal)
                 return WieldStep.Decline(refusal);
 
             // retail: ItemHolder::DetermineUseResult has the left side for what is marked so.
-            if ((valid & EitherHand) != 0 && (leftHand ?? (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldLeft) != 0))
+            if ((valid & EitherHand) != 0 && (inLeftHand ?? (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldLeft) != 0))
                 valid = EquipMask.Shield;
 
             var hand = valid & WeaponSlot;
@@ -151,6 +158,14 @@ namespace Mag_ACClient.Core
                 return $"Cannot hold {item.Name} while in combat";
 
             return null;
+        }
+
+        /// <summary>
+        /// Whether a weapon is in the left hand, where a shield would be.
+        /// </summary>
+        public static bool IsInLeftHand(KnownObject worn)
+        {
+            return (worn.WieldLocation & EquipMask.Shield) != 0 && ((worn.Weenie.ValidLocations ?? EquipMask.None) & EquipMask.Shield) == 0;
         }
 
         private static bool CanAddTo(KnownObject stack, KnownObject item, uint[] traded)

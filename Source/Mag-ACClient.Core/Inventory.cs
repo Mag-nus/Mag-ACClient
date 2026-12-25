@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -326,11 +327,13 @@ namespace Mag_ACClient.Core
         /// A shield goes on the arm in the same way, unless the weapon in the hand leaves no arm for it, and jewelry goes where nothing is.
         /// retail: ItemHolder::DetermineUseResult, CPlayerSystem::AutoSort, CPlayerSystem::AutoWear, CPlayerSystem::AutoWield
         /// </summary>
+        /// <param name="inLeftHand">
+        /// Whether to hold a weapon in the left hand or in the right one, also when it is in the other one now, or null for wherever using it puts it.
+        /// </param>
         /// <param name="slot">The paper doll's slot it is dropped on, or null for a use.</param>
-        /// <param name="leftHand">Whether a melee weapon that is used goes in the left hand.</param>
         /// <param name="amount">How many of a stack, or null for all of it.</param>
         /// <param name="picksUp">Whether one that lies in the world or a chest is picked up into its place.</param>
-        public async Task<EquipResult> EquipAsync(uint itemId, EquipMask? slot = null, bool leftHand = false, int? amount = null, bool picksUp = false)
+        public async Task<EquipResult> EquipAsync(uint itemId, bool? inLeftHand = null, EquipMask? slot = null, int? amount = null, bool picksUp = false)
         {
             var playerId = session.CharacterId;
 
@@ -353,7 +356,8 @@ namespace Mag_ACClient.Core
                         return EquipResult.Declined(refusal);
                 }
 
-                if (item.WielderId == playerId && (slot == null || (item.WieldLocation & slot.Value) != 0))
+                if (item.WielderId == playerId && (slot == null || (item.WieldLocation & slot.Value) != 0)
+                    && (inLeftHand == null || inLeftHand == ((item.WieldLocation & EquipMask.Shield) != 0)))
                     return EquipResult.Declined($"The {item.Name} is already being worn");
 
                 var valid = item.Weenie.ValidLocations ?? EquipMask.None;
@@ -371,7 +375,7 @@ namespace Mag_ACClient.Core
 
                 WieldStep step;
 
-                if (!isForTheHand && (valid & WornInLayers) != 0)
+                if (!isForTheHand && inLeftHand == null && (valid & WornInLayers) != 0)
                 {
                     // retail: nothing may be worn over the same layer of the same part of the body.
                     var under = LayerInTheWay(wielded, item, valid);
@@ -387,10 +391,10 @@ namespace Mag_ACClient.Core
                 }
                 else
                 {
-                    // A slot that is dropped on says which hand; a use goes by what is asked for, and by the weapon.
-                    bool? toLeft = isMelee && slot != null ? slot == EquipMask.Shield : isMelee && leftHand ? true : null;
+                    // A melee weapon dropped on a slot goes to that hand; otherwise it is what is asked for, or up to the weapon.
+                    var toLeft = isMelee && slot != null ? slot == EquipMask.Shield : inLeftHand;
 
-                    step = isForTheHand
+                    step = isForTheHand || inLeftHand != null
                         ? WieldRules.GetNextStep(item, wielded, trade.GetOwnItems(), combat.Mode != CombatMode.NonCombat, toLeft)
                         : WieldRules.GetJewelryStep(item, wielded, slot);
                 }
@@ -462,6 +466,63 @@ namespace Mag_ACClient.Core
                 return EquipResult.Declined("The character isn't wearing or wielding that.");
 
             return await PickUpAsync(itemId, preferredContainerId, amount).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// What the character wears and wields now. <see cref="WearAsync"/> changes back into it.
+        /// </summary>
+        public List<OutfitItem> GetOutfit()
+        {
+            var outfit = new List<OutfitItem>();
+
+            foreach (var worn in objects.GetWielded(session.CharacterId))
+                outfit.Add(new OutfitItem(worn.Id, WieldRules.IsInLeftHand(worn)));
+
+            return outfit;
+        }
+
+        /// <summary>
+        /// Changes into an outfit: takes off everything else, and then puts on what isn't on yet.
+        /// The retail client has nothing like it. Its player would move each item as this does, and what goes out for each is the same.
+        /// </summary>
+        /// <param name="cancellationToken">Leaves the rest as it is.</param>
+        /// <returns>What couldn't be moved, and why. The rest is done all the same.</returns>
+        public async Task<List<(uint ItemId, EquipResult Result)>> WearAsync(IReadOnlyCollection<OutfitItem> outfit, CancellationToken cancellationToken = default)
+        {
+            var playerId = session.CharacterId;
+            var problems = new List<(uint, EquipResult)>();
+
+            foreach (var worn in objects.GetWielded(playerId))
+            {
+                // A weapon that belongs in the other hand comes off as well: the two may have to change places.
+                if (!outfit.Contains(new OutfitItem(worn.Id, WieldRules.IsInLeftHand(worn))))
+                    await MoveOneAsync(worn.Id, () => UnequipAsync(worn.Id)).ConfigureAwait(false);
+            }
+
+            // What the left hand may hold depends on what is in the right one.
+            foreach (var item in outfit.OrderBy(item => item.InLeftHand))
+            {
+                if (!objects.TryGet(item.ItemId, out var known) || known.WielderId != playerId)
+                    await MoveOneAsync(item.ItemId, () => EquipAsync(item.ItemId, item.InLeftHand ? true : null)).ConfigureAwait(false);
+            }
+
+            return problems;
+
+            async Task MoveOneAsync(uint itemId, Func<Task<EquipResult>> move)
+            {
+                EquipResult result;
+
+                do
+                {
+                    // Something else may be moving an item too, and there is one request at a time.
+                    await WhenIdleAsync(cancellationToken).ConfigureAwait(false);
+                    result = await move().WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                while (result.Outcome == InventoryOutcome.Busy);
+
+                if (result.Outcome != InventoryOutcome.Moved)
+                    problems.Add((itemId, result));
+            }
         }
 
         /// <summary>

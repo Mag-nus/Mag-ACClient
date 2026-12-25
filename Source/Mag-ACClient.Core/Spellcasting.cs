@@ -11,13 +11,13 @@ namespace Mag_ACClient.Core
 {
     /// <summary>
     /// Casts the character's spells, as the retail client does when its player casts one from the spell bar.
-    /// It takes the dat files (<see cref="GameClientOptions.Physics"/>), which say what each spell is cast on and what it needs.
-    /// A wand's own spell isn't here: that is a use of the wand.
+    /// The character's own spells take the dat files (<see cref="GameClientOptions.Physics"/>), which say what each is cast on and what it needs.
     /// retail: ClientMagicSystem
     /// </summary>
     public sealed class Spellcasting
     {
         private readonly ClientSession session;
+        private readonly ObjectTable objects;
         private readonly Combat combat;
         private readonly ItemUse itemUse;
         private readonly CharacterWorld world;
@@ -28,6 +28,7 @@ namespace Mag_ACClient.Core
         internal Spellcasting(ClientSession session, ObjectTable objects, CharacterState character, Combat combat, ItemUse itemUse, CharacterWorld world, SpellCatalog spells)
         {
             this.session = session;
+            this.objects = objects;
             this.combat = combat;
             this.itemUse = itemUse;
             this.world = world;
@@ -66,6 +67,45 @@ namespace Mag_ACClient.Core
             return castOn != 0
                 ? itemUse.CastAsync(new GameActionCastTargetedSpell(castOn, spellId), cancellationToken)
                 : itemUse.CastAsync(new GameActionCastUntargetedSpell(spellId), cancellationToken);
+        }
+
+        /// <summary>
+        /// The wand or other caster in the character's hand, if it has a spell of its own, or null.
+        /// The number of the spell is in its description, <see cref="KnownObject.Weenie"/>.
+        /// retail: gmSpellcastingUI::UpdateEndowmentIcon
+        /// </summary>
+        public KnownObject GetHeldCaster()
+        {
+            foreach (var item in objects.GetWielded(objects.PlayerId))
+            {
+                if ((item.WieldLocation & EquipMask.Held) != 0 && UseRules.CastsSpell(item))
+                    return item;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Casts the spell that is in the wand or other caster in the character's hand, and waits for the server to say the character is done.
+        /// The answer is as for a spell of the character's own. A character that moves isn't stopped for it.
+        /// retail: gmSpellcastingUI::Cast, ItemHolder::UseObject
+        /// </summary>
+        /// <param name="targetId">What to cast it on. With 0 it is the character itself, for a spell that can be.</param>
+        /// <param name="cancellationToken">Gives up waiting for the answer, which the retail client never does.</param>
+        public Task<UseResult> CastHeldAsync(uint targetId = 0, CancellationToken cancellationToken = default)
+        {
+            if (combat.Mode != CombatMode.Magic)
+                return Task.FromResult(UseResult.Declined("The character isn't in magic mode."));
+
+            var caster = GetHeldCaster();
+            if (caster == null)
+                return Task.FromResult(UseResult.Declined("The character holds nothing that has a spell in it."));
+
+            // The retail client's player selects the character for this.
+            if (targetId == 0 && UseRules.CanBeUsedOnSelf(caster))
+                targetId = session.CharacterId;
+
+            return itemUse.CastFromAsync(caster, targetId, cancellationToken);
         }
     }
 }

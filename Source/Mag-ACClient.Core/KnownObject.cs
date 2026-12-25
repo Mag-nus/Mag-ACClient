@@ -176,6 +176,8 @@ namespace Mag_ACClient.Core
 
         internal byte? LockSequence { get; private set; }
 
+        internal byte? KillerStatusSequence { get; private set; }
+
         internal ushort StateSequence { get; private set; }
 
         internal ushort MovementSequence { get; private set; }
@@ -348,9 +350,6 @@ namespace Mag_ACClient.Core
                         case PropertyInt.ShowableOnRadar:
                             weenie = weenie with { RadarBehavior = (RadarBehavior)value };
                             break;
-                        case PropertyInt.PlayerKillerStatus:
-                            weenie = weenie with { ObjectFlags = WithPlayerKillerStatus(weenie.ObjectFlags, (PlayerKillerStatus)value) };
-                            break;
                         case PropertyInt.HookType:
                             weenie = weenie with { HookType = (HookType)value };
                             break;
@@ -424,22 +423,6 @@ namespace Mag_ACClient.Core
             return changed;
         }
 
-        /// <summary>
-        /// retail: PublicWeenieDesc::SetPlayerKillerStatus
-        /// </summary>
-        private static ObjectDescriptionFlag WithPlayerKillerStatus(ObjectDescriptionFlag flags, PlayerKillerStatus status)
-        {
-            flags &= ~(ObjectDescriptionFlag.PlayerKiller | ObjectDescriptionFlag.PkLiteStatus | ObjectDescriptionFlag.FreePkStatus);
-
-            return status switch
-            {
-                PlayerKillerStatus.PK => flags | ObjectDescriptionFlag.PlayerKiller,
-                PlayerKillerStatus.PKLite => flags | ObjectDescriptionFlag.PkLiteStatus,
-                PlayerKillerStatus.Free => flags | ObjectDescriptionFlag.FreePkStatus,
-                _ => flags,
-            };
-        }
-
         internal KnownObject WithState(PhysicsState state, ushort sequence)
         {
             var changed = (KnownObject)MemberwiseClone();
@@ -496,6 +479,7 @@ namespace Mag_ACClient.Core
             again.WielderSequence = null;
             again.StackSequence = null;
             again.LockSequence = null;
+            again.KillerStatusSequence = null;
 
             // retail: SmartBox::UpdateVisualDesc
             if (ObjectSequences.IsNewer(AppearanceSequence, sequences.Appearance))
@@ -628,6 +612,17 @@ namespace Mag_ACClient.Core
             var changed = (KnownObject)MemberwiseClone();
             changed.Weenie = Weenie with { ObjectFlags = isLocked ? flags : flags | ObjectDescriptionFlag.Openable };
             changed.LockSequence = sequence;
+            return changed;
+        }
+
+        /// <summary>
+        /// The same object, a player killer or not.
+        /// </summary>
+        internal KnownObject WithKillerStatus(PlayerKillerStatus status, byte sequence)
+        {
+            var changed = (KnownObject)MemberwiseClone();
+            changed.Weenie = Weenie with { ObjectFlags = CombatRules.WithKillerStatus(Weenie.ObjectFlags, status) };
+            changed.KillerStatusSequence = sequence;
             return changed;
         }
 

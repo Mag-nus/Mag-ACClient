@@ -156,7 +156,7 @@ namespace Mag_ACClient.Core.Tests
                     print(combat.mode('melee'), combat.mode())
                     print(combat.attack(character.id() + 99))
                     print(combat.attack(target, { height = 'low', power = 0.75 }))
-                    print(combat.attack(target, { timeout = 0.2 }))
+                    print(combat.attack(target, { timeout = 0.2, power = 0 }))
                     print(combat.mode('peace'), combat.mode(), combat.kills())");
 
                 // Into melee mode, which the client takes up without waiting to be told.
@@ -176,7 +176,7 @@ namespace Mag_ACClient.Core.Tests
 
                 // A long fight: blows keep coming, so the script's limit, which is on the time with no blow, doesn't end it.
                 // When they stop and the server says nothing more, the client tells it to stop and gives up waiting.
-                Assert.AreEqual("40000070" + "02000000" + "0000003F", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout)));
+                Assert.AreEqual("40000070" + "02000000" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout)));
                 await Task.Delay(150);
                 await server.SendAsync(TestMessages.BlowLanded(Character, 8, "Olthoi Soldier", 80));
                 await Task.Delay(150);

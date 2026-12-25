@@ -92,9 +92,13 @@ namespace Mag_ACClient.Core
             Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells);
 
             Travel = new Travel(Session, Objects, ItemUse, Motion, this.timeProvider);
+            Locks = new Locks(Objects, ItemUse, AppraiseAsync, this.timeProvider);
 
             if (world != null)
+            {
                 world.Use = objectId => _ = UseUnansweredAsync(objectId);
+                world.Unlock = async (objectId, cancellationToken) => (await Locks.UnlockAsync(objectId, cancellationToken: cancellationToken).ConfigureAwait(false)).Succeeded;
+            }
 
             ending = EndWithSessionAsync();
         }
@@ -194,6 +198,11 @@ namespace Mag_ACClient.Core
         /// Takes the character through portals and recalls it.
         /// </summary>
         public Travel Travel { get; }
+
+        /// <summary>
+        /// Unlocks doors and chests with the character's keys and lockpicks.
+        /// </summary>
+        public Locks Locks { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -794,6 +803,7 @@ namespace Mag_ACClient.Core
             Fellowship.Process(message);
             Allegiance.Process(message);
             Travel.Process(message);
+            Locks.Process(message);
             TakeAppraisal(message);
 
             if (handler != null)

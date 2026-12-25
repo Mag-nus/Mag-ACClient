@@ -99,8 +99,9 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Whether the character is doing anything but standing, whoever has it do so.
+        /// A blow it strikes where it stands isn't moving: its motion stays the blow until the server or its player gives it another.
         /// </summary>
-        public bool IsMoving => world != null && world.Read(body => body.Velocity != default || body.IsMovingTo() || !body.GetMotionInterp().IsStandingStill());
+        public bool IsMoving => world != null && world.Read(body => body.Velocity != default || body.IsMovingTo() || !body.GetMotionInterp().IsStandingStill() && !IsInAction(body));
         public bool IsJumpPending => world != null && world.IsJumpPending;
         public double JumpChargeSeconds => world != null ? world.JumpChargeSeconds : 1.0;
 
@@ -123,6 +124,12 @@ namespace Mag_ACClient.Core
         {
             add { if (world != null) world.HouseBarrierHit += value; }
             remove { if (world != null) world.HouseBarrierHit -= value; }
+        }
+
+        private static bool IsInAction(PhysicsObj body)
+        {
+            var state = body.GetMotionInterp().InterpretedState;
+            return CharacterWorld.IsOnGround(body) && (state.ForwardCommand & (uint)CommandMask.Action) != 0 && state.SideStepCommand == 0 && state.TurnCommand == 0;
         }
 
         /// <summary>
@@ -213,8 +220,9 @@ namespace Mag_ACClient.Core
         /// <param name="timeout">How long it may take.</param>
         /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="cancellationToken">Stops the character, and the task then ends with <see cref="PursuitOutcome.Stopped"/>.</param>
+        /// <param name="unlocks">Whether it unlocks the doors in its way, with whatever key or lockpick the character has (<see cref="Locks"/>).</param>
         public async Task<PursuitOutcome> GoToAsync(uint objectId, float within, TimeSpan timeout, PathFinding finding = PathFinding.Walk,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, bool unlocks = false)
         {
             CheckIsDistance(within);
 
@@ -224,7 +232,7 @@ namespace Mag_ACClient.Core
             if (world == null)
                 return PursuitOutcome.NoCharacter;
 
-            var outcome = world.Pursue(objectId, within, follows: false, timeout.TotalSeconds, finding, out var pursuit);
+            var outcome = world.Pursue(objectId, within, follows: false, timeout.TotalSeconds, finding, out var pursuit, unlocks);
             if (outcome != PursuitOutcome.Done)
                 return outcome;
 
@@ -242,8 +250,9 @@ namespace Mag_ACClient.Core
         /// <param name="timeout">How long it may take.</param>
         /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="cancellationToken">Stops the character, and the task then ends with <see cref="PursuitOutcome.Stopped"/>.</param>
+        /// <param name="unlocks">Whether it unlocks the doors in its way, with whatever key or lockpick the character has (<see cref="Locks"/>).</param>
         public async Task<PursuitOutcome> GoToPlaceAsync(WorldPosition place, bool isHeightKnown, float within, TimeSpan timeout,
-            PathFinding finding = PathFinding.Walk, CancellationToken cancellationToken = default)
+            PathFinding finding = PathFinding.Walk, CancellationToken cancellationToken = default, bool unlocks = false)
         {
             CheckIsDistance(within);
 
@@ -253,7 +262,7 @@ namespace Mag_ACClient.Core
             if (world == null)
                 return PursuitOutcome.NoCharacter;
 
-            var outcome = world.Pursue(place, isHeightKnown, Math.Max(within, NearestToPlace), timeout.TotalSeconds, finding, out var pursuit);
+            var outcome = world.Pursue(place, isHeightKnown, Math.Max(within, NearestToPlace), timeout.TotalSeconds, finding, out var pursuit, unlocks);
             if (outcome != PursuitOutcome.Done)
                 return outcome;
 

@@ -10,6 +10,7 @@ using AnimationFrame = ACE.DatLoader.Entity.AnimationFrame;
 using AnimationHook = ACE.DatLoader.Entity.AnimationHook;
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
@@ -128,6 +129,11 @@ namespace Mag_ACClient.Core.Movement
         /// It is called after a frame, with no lock held, and nothing waits for the server's answer.
         /// </summary>
         public Action<uint> Use { get; set; }
+
+        /// <summary>
+        /// Unlocks a door that is in the character's way, and returns whether it is unlocked now. It is called as <see cref="Use"/> is.
+        /// </summary>
+        public Func<uint, CancellationToken, Task<bool>> Unlock { get; set; }
 
         /// <summary>
         /// How many objects the world holds, the character among them.
@@ -414,7 +420,8 @@ namespace Mag_ACClient.Core.Movement
         /// <param name="timeout">The seconds it may take, or null for no limit.</param>
         /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="begun">What it does from now on, when the answer is <see cref="PursuitOutcome.Done"/>.</param>
-        public PursuitOutcome Pursue(uint objectId, float within, bool follows, double? timeout, PathFinding finding, out Pursuit begun)
+        /// <param name="unlocks">Whether it unlocks the doors in its way.</param>
+        public PursuitOutcome Pursue(uint objectId, float within, bool follows, double? timeout, PathFinding finding, out Pursuit begun, bool unlocks = false)
         {
             begun = null;
 
@@ -426,7 +433,7 @@ namespace Mag_ACClient.Core.Movement
                 if (BodyInWorld(objectId) == null)
                     return PursuitOutcome.NoObject;
 
-                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding), ref begun);
+                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding) { Unlocks = unlocks }, ref begun);
             }
 
             FlushUnlessClosed();
@@ -441,7 +448,9 @@ namespace Mag_ACClient.Core.Movement
         /// <param name="timeout">The seconds it may take.</param>
         /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="begun">What it does from now on, when the answer is <see cref="PursuitOutcome.Done"/>.</param>
-        public PursuitOutcome Pursue(in WorldPosition place, bool isHeightKnown, float within, double timeout, PathFinding finding, out Pursuit begun)
+        /// <param name="unlocks">Whether it unlocks the doors in its way.</param>
+        public PursuitOutcome Pursue(in WorldPosition place, bool isHeightKnown, float within, double timeout, PathFinding finding, out Pursuit begun,
+            bool unlocks = false)
         {
             begun = null;
 
@@ -462,6 +471,7 @@ namespace Mag_ACClient.Core.Movement
                 {
                     Place = new Destination(place, isHeightKnown),
                     GoesInLegs = !isInDungeon,
+                    Unlocks = unlocks,
                 };
 
                 Begin(toPlace, ref begun);
@@ -634,11 +644,12 @@ namespace Mag_ACClient.Core.Movement
         public bool Tick()
         {
             bool stepped;
-            uint doorToUse;
+            uint doorToUse, doorToUnlock;
+            Pursuit unlocking;
             lock (gate)
-                stepped = StepLocked(out doorToUse);
+                stepped = StepLocked(out doorToUse, out doorToUnlock, out unlocking);
 
-            AfterStep(doorToUse);
+            AfterStep(doorToUse, doorToUnlock, unlocking);
             return stepped;
         }
 
@@ -950,23 +961,26 @@ namespace Mag_ACClient.Core.Movement
             if (!gate.TryEnter())
                 return;
 
-            uint doorToUse;
+            uint doorToUse, doorToUnlock;
+            Pursuit unlocking;
 
             try
             {
-                StepLocked(out doorToUse);
+                StepLocked(out doorToUse, out doorToUnlock, out unlocking);
             }
             finally
             {
                 gate.Exit();
             }
 
-            AfterStep(doorToUse);
+            AfterStep(doorToUse, doorToUnlock, unlocking);
         }
 
-        private bool StepLocked(out uint doorToUse)
+        private bool StepLocked(out uint doorToUse, out uint doorToUnlock, out Pursuit unlocking)
         {
             doorToUse = 0;
+            doorToUnlock = 0;
+            unlocking = null;
 
             try
             {
@@ -1001,6 +1015,8 @@ namespace Mag_ACClient.Core.Movement
                 {
                     var outcome = pursuit.Step(commands, DestinationOf(pursuit), now, doors);
                     doorToUse = pursuit.TakeDoorToUse();
+                    doorToUnlock = pursuit.TakeDoorToUnlock();
+                    unlocking = pursuit;
 
                     if (outcome is PursuitOutcome ended)
                         EndPursuit(ended);
@@ -1030,13 +1046,51 @@ namespace Mag_ACClient.Core.Movement
             }
         }
 
-        private void AfterStep(uint doorToUse)
+        private void AfterStep(uint doorToUse, uint doorToUnlock, Pursuit unlocking)
         {
             // That the character stands goes out before the use.
             FlushUnlessClosed();
 
             if (doorToUse != 0)
                 Use?.Invoke(doorToUse);
+
+            if (doorToUnlock != 0)
+                _ = UnlockAsync(unlocking, doorToUnlock);
+        }
+
+        /// <summary>
+        /// Has a door unlocked for the character on its way, and gives that up when the character does.
+        /// </summary>
+        private async Task UnlockAsync(Pursuit unlocking, uint doorId)
+        {
+            var isOpen = false;
+
+            try
+            {
+                if (Unlock != null)
+                {
+                    using (var ended = new CancellationTokenSource())
+                    {
+                        var work = Unlock(doorId, ended.Token);
+
+                        if (await Task.WhenAny(work, unlocking.Completion).ConfigureAwait(false) != work)
+                            ended.Cancel();
+
+                        isOpen = await work.ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The way is over, or the character has left the world.
+            }
+            catch (InvalidOperationException)
+            {
+                // The connection has closed.
+            }
+
+            lock (gate)
+                unlocking.OnUnlocked(doorId, isOpen);
         }
 
         private void FlushUnlessClosed()
@@ -1168,6 +1222,25 @@ namespace Mag_ACClient.Core.Movement
                         else
                             waiting.Add(attached.ChildId, message, now);
                     }
+                    break;
+
+                // Used, a locked door or chest makes this sound, and stays as it is.
+                case GameMessageOpcode.Sound:
+                    if (pursuit != null && message.TryRead(out GameMessageSound heard) && heard.Sound == Sound.OpenFailDueToLock)
+                        pursuit.OnLocked(heard.ObjectId);
+                    break;
+
+                // retail: ACCWeenieObject::OnStatUpdated
+                case GameMessageOpcode.PublicUpdatePropertyInt:
+                    if (message.TryRead(out GameMessagePublicUpdatePropertyInt number) && number.Property == PropertyInt.PlayerKillerStatus
+                        && objects.TryGetValue(number.ObjectId, out var other))
+                        other.Weenie.SetKillerStatus((PlayerKillerStatus)number.Value);
+                    break;
+
+                case GameMessageOpcode.PrivateUpdatePropertyInt:
+                    if (message.TryRead(out GameMessagePrivateUpdatePropertyInt own) && own.Property == PropertyInt.PlayerKillerStatus
+                        && objects.TryGetValue(characterId, out var self))
+                        self.Weenie.SetKillerStatus((PlayerKillerStatus)own.Value);
                     break;
 
                 // Who holds what decides what goes with whom.

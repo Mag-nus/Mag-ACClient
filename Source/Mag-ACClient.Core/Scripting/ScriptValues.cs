@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 
 using Lua;
 
 using ACE.DatLoader.Entity;
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
@@ -42,6 +44,9 @@ namespace Mag_ACClient.Core.Scripting
             if (known.Weenie.Workmanship is float workmanship)
                 table["workmanship"] = workmanship;
 
+            if ((known.Weenie.SpellId ?? 0) != 0)
+                table["spell"] = known.Weenie.SpellId.Value;
+
             if (distance is float meters)
                 table["distance"] = meters;
 
@@ -56,6 +61,23 @@ namespace Mag_ACClient.Core.Scripting
                 table["wielder"] = known.WielderId;
                 table["slot"] = known.WieldLocation.ToString();
             }
+
+            return table;
+        }
+
+        /// <summary>
+        /// Something the character wears or wields: enough to find it again, in another run of a script too.
+        /// </summary>
+        public static LuaTable FromOutfitItem(OutfitItem item, ObjectTable objects)
+        {
+            var table = new LuaTable();
+            table["id"] = item.ItemId;
+
+            if (objects.TryGet(item.ItemId, out var known))
+                table["name"] = known.Name ?? string.Empty;
+
+            if (item.InLeftHand)
+                table["hand"] = "left";
 
             return table;
         }
@@ -361,6 +383,53 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
+        /// <summary>
+        /// A message that one script of the team sent to another.
+        /// </summary>
+        public static LuaTable FromTeamMessage(Script sender, JsonElement message, bool isToAll)
+        {
+            var table = new LuaTable();
+            table["from"] = sender.CharacterName;
+            table["from_id"] = sender.Client.Session.CharacterId;
+            table["script"] = sender.Name;
+            table["message"] = ScriptData.ToLua(message);
+            table["to_all"] = isToAll;
+            return table;
+        }
+
+        /// <summary>
+        /// One of the team's scripts and its character, as that character's own client knows it.
+        /// </summary>
+        public static LuaTable FromTeamMember(Script member, bool isMe)
+        {
+            var client = member.Client;
+            var most = client.MaximumVitals;
+
+            var table = new LuaTable();
+            table["name"] = member.CharacterName;
+            table["id"] = client.Session.CharacterId;
+            table["script"] = member.Name;
+            table["me"] = isMe;
+            SetNumber(table, "level", client.Character.GetInt(PropertyInt.Level));
+            SetNumber(table, "health", client.Character.Health?.Current);
+            SetNumber(table, "max_health", most.Health);
+            SetNumber(table, "stamina", client.Character.Stamina?.Current);
+            SetNumber(table, "max_stamina", most.Stamina);
+            SetNumber(table, "mana", client.Character.Mana?.Current);
+            SetNumber(table, "max_mana", most.Mana);
+
+            if (client.Objects.Player is KnownObject player && player.Position.IsInWorld)
+                table["position"] = FromPosition(player.Position);
+
+            return table;
+        }
+
+        private static void SetNumber(LuaTable table, string name, double? number)
+        {
+            if (number is double given)
+                table[name] = given;
+        }
+
         public static LuaTable FromFellowshipChange(in FellowshipChange change)
         {
             var table = new LuaTable();
@@ -441,7 +510,8 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// What the server told about an object: its properties by ACE's names for them, its spells, and a creature's health.
+        /// What the server told about an object: its properties by ACE's names for them, its spells, an item's numbers as the retail client shows
+        /// them, and a creature's health.
         /// </summary>
         public static LuaTable FromAppraisal(in GameEventIdentifyObjectResponse appraisal)
         {
@@ -471,11 +541,36 @@ namespace Mag_ACClient.Core.Scripting
 
             table["properties"] = properties;
 
-            var known = appraisal.Spells ?? [];
-            var spells = new LuaTable(known.Count, 0);
-            for (var i = 0; i < known.Count; i++)
-                spells[i + 1] = known[i];
-            table["spells"] = spells;
+            var item = new AppraisedItem(appraisal);
+            table["spells"] = FromNumbers(item.Spells);
+            table["enchantments"] = FromNumbers(item.Enchantments);
+
+            SetNumber(table, "max_damage", item.MaxDamage);
+            SetNumber(table, "min_damage", item.MinDamage);
+            SetNumber(table, "damage_modifier", item.DamageModifier);
+            SetNumber(table, "elemental_bonus", item.ElementalBonus);
+            SetNumber(table, "speed", item.Speed);
+            SetNumber(table, "attack_bonus", item.AttackBonus);
+            SetNumber(table, "melee_defense", item.MeleeDefense);
+            SetNumber(table, "missile_defense", item.MissileDefense);
+            SetNumber(table, "magic_defense", item.MagicDefense);
+            SetNumber(table, "mana_conversion", item.ManaConversion);
+            SetNumber(table, "spell_damage", item.SpellDamage);
+            SetNumber(table, "armor", item.ArmorLevel);
+            table["wield_level"] = item.WieldLevel;
+            table["wield_skill"] = item.WieldSkill;
+
+            if (item.DamageType != DamageType.Undef)
+                table["damage_type"] = string.Join(", ", AppraisedItem.GetNames(item.DamageType));
+
+            if (item.Skill != Skill.None)
+                table["skill"] = item.Skill.ToString();
+
+            if (item.Set != EquipmentSet.Invalid)
+                table["set"] = item.Set.ToString();
+
+            if (item.Protection is ArmorProfile protection && item.ArmorLevel is double armor)
+                table["protection"] = FromProtection(protection, armor);
 
             if (appraisal.Creature is CreatureProfile creature)
             {
@@ -484,6 +579,33 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             return table;
+        }
+
+        /// <summary>
+        /// What a piece of armor's level comes to against each kind of damage. retail: AppraisalSystem::DamageResistanceToString
+        /// </summary>
+        private static LuaTable FromProtection(in ArmorProfile protection, double armor)
+        {
+            var table = new LuaTable();
+            table["Slashing"] = Math.Round(armor * protection.Slashing);
+            table["Piercing"] = Math.Round(armor * protection.Piercing);
+            table["Bludgeoning"] = Math.Round(armor * protection.Bludgeoning);
+            table["Fire"] = Math.Round(armor * protection.Fire);
+            table["Cold"] = Math.Round(armor * protection.Cold);
+            table["Acid"] = Math.Round(armor * protection.Acid);
+            table["Electric"] = Math.Round(armor * protection.Lightning);
+            table["Nether"] = Math.Round(armor * protection.Nether);
+            return table;
+        }
+
+        private static LuaTable FromNumbers(IReadOnlyList<uint> numbers)
+        {
+            var list = new LuaTable(numbers.Count, 0);
+
+            for (var i = 0; i < numbers.Count; i++)
+                list[i + 1] = numbers[i];
+
+            return list;
         }
     }
 }

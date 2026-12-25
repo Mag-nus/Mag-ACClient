@@ -109,14 +109,14 @@ namespace Mag_ACClient.Core
             if (DetermineUseResult(item) == 5)
                 return await TradeWithAsync(objectId, cancellationToken).ConfigureAwait(false);
 
-            if ((UsableOf(item) & Usable.TargetMask) != 0)
+            if ((UseRules.UsableOf(item) & Usable.TargetMask) != 0)
                 return UseResult.Declined($"Choose a target for the {item.Name}");
 
-            if ((UsableOf(item) & Usable.No) != 0)
+            if ((UseRules.UsableOf(item) & Usable.No) != 0)
                 return UseResult.Declined($"The {item.Name} cannot be used");
 
             // retail: CPlayerSystem::UsingItem, which comes after the use has gone out.
-            Action sent = item.IsContainer && !IsOwnedByPlayer(item) ? () => container.OnUsed(item) : null;
+            Action sent = item.IsContainer && !UseRules.IsOwnedByPlayer(objects, item) ? () => container.OnUsed(item) : null;
 
             return await SendAsync(new GameActionUse(objectId), new Request(), cancellationToken, sent).ConfigureAwait(false);
         }
@@ -143,16 +143,48 @@ namespace Mag_ACClient.Core
                 return UseResult.Declined(problem);
 
             // The retail client uses such a thing at once, without a target.
-            if ((UsableOf(item) & Usable.TargetMask) == 0)
+            if ((UseRules.UsableOf(item) & Usable.TargetMask) == 0)
                 return UseResult.Declined($"The {item.Name} isn't used on a target.");
 
-            problem = WhyNotUsedOn(item, target);
+            problem = UseRules.WhyNotUsedOn(objects, item, target, trade.GetOwnItems());
             if (problem != null)
                 return UseResult.Declined(problem);
 
             // The retail client won't drain a retained item with a mana stone that is empty. Whether a stone is empty is in how it glows, which
             // this client doesn't follow once the stone is created, so that is left to the server.
             return await SendAsync(new GameActionUseWithTarget(objectId, targetId), new Request(), cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Has a wielded caster cast the spell that is in it, and waits for the server's answer. The server answers it as it does any cast.
+        /// retail: gmSpellcastingUI::Cast, which uses the caster without looking at what a double-click on it would do
+        /// </summary>
+        internal async Task<UseResult> CastFromAsync(KnownObject caster, uint targetId, CancellationToken cancellationToken)
+        {
+            await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
+
+            var problem = WhyNotUsedNow(caster, isDoubleClick: false);
+            if (problem != null)
+                return UseResult.Declined(problem);
+
+            if ((UseRules.UsableOf(caster) & Usable.TargetMask) == 0)
+            {
+                return (UseRules.UsableOf(caster) & Usable.No) != 0
+                    ? UseResult.Declined($"The {caster.Name} cannot be used")
+                    : await SendAsync(new GameActionUse(caster.Id), new Request { IsCast = true }, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (targetId == 0)
+                return UseResult.Declined($"Select your target before using the {caster.Name}");
+
+            if (!objects.TryGet(targetId, out var target))
+                return UseResult.Declined("The client doesn't know of the target.");
+
+            problem = UseRules.WhyNotUsedOn(objects, caster, target, trade.GetOwnItems());
+            if (problem != null)
+                return UseResult.Declined(problem);
+
+            return await SendAsync(new GameActionUseWithTarget(caster.Id, targetId), new Request { IsCast = true }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -257,13 +289,13 @@ namespace Mag_ACClient.Core
                     return new RetailUsePlan(RetailUseAction.None, $"The {item.Name} cannot be used");
             }
 
-            if (item.WieldLocation == EquipMask.None && LeastLimited(UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
+            if (item.WieldLocation == EquipMask.None && UseRules.LeastLimited(UseRules.UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
                 return new RetailUsePlan(RetailUseAction.None, $"You must wield the {item.Name} to use it");
 
-            if ((UsableOf(item) & Usable.TargetMask) != 0)
+            if ((UseRules.UsableOf(item) & Usable.TargetMask) != 0)
                 return new RetailUsePlan(RetailUseAction.UseWithTarget, null);
 
-            if ((UsableOf(item) & Usable.No) != 0)
+            if ((UseRules.UsableOf(item) & Usable.No) != 0)
                 return new RetailUsePlan(RetailUseAction.None, $"The {item.Name} cannot be used");
 
             return new RetailUsePlan(RetailUseAction.Use, null);
@@ -278,7 +310,7 @@ namespace Mag_ACClient.Core
                 return "The client doesn't know of that object.";
             if (!objects.TryGet(targetId, out var target))
                 return "The client doesn't know of the target.";
-            return WhyNotUsedOn(item, target);
+            return UseRules.WhyNotUsedOn(objects, item, target, trade.GetOwnItems());
         }
 
         private bool IsInsideContainer(KnownObject item, uint rootContainerId)
@@ -305,6 +337,8 @@ namespace Mag_ACClient.Core
         {
             if (message.TryReadEvent(out GameEventWeenieError reported))
                 Note(reported.Error);
+            else if (message.TryReadEvent(out GameEventWeenieErrorWithString reportedWithText) && IsRefusalOfMagic((WeenieError)reportedWithText.Error))
+                Note((WeenieError)reportedWithText.Error);
             else if (message.TryReadEvent(out GameEventUseDone done))
                 Answer(done.Error);
         }
@@ -353,12 +387,33 @@ namespace Mag_ACClient.Core
             }
 
             // In the retail captures the answer to a cast never has an error in it: what went wrong was reported just before.
+            // So was a use's being refused because the character was busy with the last one, or can't use the magic of the item.
             // ACE puts most of a cast's errors in the answer.
-            var reported = answered.IsCast && error == WeenieError.None && answered.Error != WeenieError.None;
+            var reported = error == WeenieError.None && answered.Error != WeenieError.None
+                && (answered.IsCast || answered.Error == WeenieError.YoureTooBusy || IsRefusalOfMagic(answered.Error));
             if (reported)
                 error = answered.Error;
 
             answered.Answer.TrySetResult(new UseResult(true, error, null) { Reported = reported });
+        }
+
+        /// <summary>
+        /// Whether an error says that the character doesn't have what the magic of an item takes.
+        /// </summary>
+        private static bool IsRefusalOfMagic(WeenieError error)
+        {
+            switch (error)
+            {
+                case WeenieError.YourArcaneLoreIsTooLowToUseMagic:
+                case WeenieError.YourAllegianceRankIsTooLowToUseMagic:
+                case (WeenieError)WeenieErrorWithString.Your_IsTooLowToUseItemMagic:
+                case (WeenieError)WeenieErrorWithString.YouMustBe_ToUseItemMagic:
+                case (WeenieError)WeenieErrorWithString.YouMustSpecialize_ToUseItemMagic:
+                    return true;
+
+                default:
+                    return false;
+            }
         }
 
         /// <summary>
@@ -413,7 +468,8 @@ namespace Mag_ACClient.Core
         /// Why the retail client wouldn't ask the server to use a thing just now, whatever it is used on, or null.
         /// retail: ItemHolder::UseObject, ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
         /// </summary>
-        private string WhyNotUsedNow(KnownObject item)
+        /// <param name="isDoubleClick">Whether what a double-click on it would do counts.</param>
+        private string WhyNotUsedNow(KnownObject item, bool isDoubleClick = true)
         {
             if (inventory.IsRequestPending)
                 return "You can only move or use one item at a time";
@@ -421,7 +477,7 @@ namespace Mag_ACClient.Core
             if (combat.IsAttackInProgress)
                 return "You cannot move or use an item while attacking";
 
-            switch (DetermineUseResult(item))
+            switch (isDoubleClick ? DetermineUseResult(item) : 1)
             {
                 case 2:
                     return $"The retail client puts the {item.Name} in the pack when it is used: move it there instead.";
@@ -441,7 +497,7 @@ namespace Mag_ACClient.Core
             if (IsTraded(item))
                 return $"You cannot use the {item.Name} because you are trading it";
 
-            if (item.WieldLocation == EquipMask.None && LeastLimited(UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
+            if (item.WieldLocation == EquipMask.None && UseRules.LeastLimited(UseRules.UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
                 return $"You must wield the {item.Name} to use it";
 
             return null;
@@ -465,7 +521,7 @@ namespace Mag_ACClient.Core
             if (isWithinReach && (item.WielderId == 0 || item.WielderId == playerId) && !item.IsContainer)
                 return 2;
 
-            if (IsOwnedByPlayer(item))
+            if (UseRules.IsOwnedByPlayer(objects, item))
             {
                 var isForTheHand = (weenie.CombatUse ?? CombatUse.None) != CombatUse.None || (weenie.Type & ItemType.Caster) != 0 || (weenie.ObjectFlags & ObjectDescriptionFlag.WieldOnUse) != 0;
                 if (isForTheHand && item.WielderId != playerId)
@@ -483,7 +539,7 @@ namespace Mag_ACClient.Core
                 return 7;
             }
 
-            if ((UsableOf(item) & Usable.No) == 0)
+            if ((UseRules.UsableOf(item) & Usable.No) == 0)
                 return 1;
 
             return (weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 && item.Id != playerId ? 5 : 0;
@@ -495,100 +551,11 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Why the retail client wouldn't ask the server to use a thing on a target, or null.
-        /// retail: ItemHolder::TargetCompatibleWithObject
-        /// </summary>
-        private string WhyNotUsedOn(KnownObject item, KnownObject target)
-        {
-            var uses = UsableOf(item) & Usable.SourceMask;
-            var targetUses = (Usable)((uint)(UsableOf(item) & Usable.TargetMask) >> 16);
-
-            if (!IsOwnedByPlayer(item))
-            {
-                switch (LeastLimited(uses))
-                {
-                    case Usable.Contained:
-                        return $"You must own the {item.Name} to use it";
-
-                    case Usable.Wielded:
-                        return $"You must wield the {item.Name} to use it";
-                }
-            }
-
-            if (IsTraded(target))
-                return $"You can't use the {item.Name} on an item you are trading";
-
-            // The character is its own, so these are about something else.
-            if (!IsOwnedByPlayer(target))
-            {
-                switch (LeastLimited(targetUses))
-                {
-                    case Usable.Contained:
-                        return $"You can't use the {item.Name} on what you don't own";
-
-                    case Usable.Wielded:
-                        return $"You can't use the {item.Name} on what you aren't wielding";
-                }
-            }
-
-            if (target.Id == session.CharacterId && (targetUses & Usable.Self) == 0)
-                return $"Cannot use the {item.Name} on yourself";
-
-            if ((target.Weenie.Type & (item.Weenie.TargetType ?? ItemType.None)) == 0)
-                return $"Cannot use the {item.Name} with the {target.Name}";
-
-            return null;
-        }
-
-        /// <summary>
-        /// How a thing may be used, which the server leaves out when it has nothing to say about it.
-        /// </summary>
-        private static Usable UsableOf(KnownObject item)
-        {
-            return item.Weenie.Usable ?? Usable.Undef;
-        }
-
-        /// <summary>
-        /// The widest of the ways a thing may be used or used on: from afar, in view, carried, wielded.
-        /// retail: ItemUses::GetLeastLimitedSourceUse, ItemUses::GetLeastLimitedTargetUse
-        /// </summary>
-        private static Usable LeastLimited(Usable uses)
-        {
-            if ((uses & Usable.Remote) != 0)
-                return Usable.Remote;
-
-            if ((uses & Usable.Viewed) != 0)
-                return Usable.Viewed;
-
-            if ((uses & Usable.Contained) != 0)
-                return Usable.Contained;
-
-            if ((uses & Usable.Wielded) != 0)
-                return Usable.Wielded;
-
-            return uses & Usable.Self;
-        }
-
-        /// <summary>
         /// Whether the character offers a thing in its trade.
         /// </summary>
         private bool IsTraded(KnownObject thing)
         {
             return Array.IndexOf(trade.GetOwnItems(), thing.Id) >= 0;
-        }
-
-        /// <summary>
-        /// Whether a thing is the character, or on it: in its pack or a side pack, or worn.
-        /// retail: ACCWeenieObject::IsOwnedByPlayer
-        /// </summary>
-        private bool IsOwnedByPlayer(KnownObject thing)
-        {
-            var playerId = session.CharacterId;
-
-            if (thing.Id == playerId || thing.ContainerId == playerId || thing.WielderId == playerId)
-                return true;
-
-            return thing.ContainerId != 0 && objects.TryGet(thing.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
         /// <param name="sent">What to do as soon as it has gone out, or null.</param>

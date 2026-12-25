@@ -85,7 +85,7 @@ namespace Mag_ACClient.Core.Movement
         private const float DoorsNear = 6f;
 
         // How long it waits for a door it has used. A retail server's doors opened 0.4 s after the use at the median: 1,010 uses in 300 captures.
-        // The server answers the use of a door that stays shut like any other, so the time is all there is to tell a locked one by.
+        // The server says of a locked one that it is. In the retail captures it didn't 5 times in 309, and then the time is all there is to tell by.
         private const double DoorOpensWithin = 5.0;
 
         // How long a door that didn't open counts as one that won't.
@@ -148,6 +148,12 @@ namespace Mag_ACClient.Core.Movement
         private double doorUsedAt;
         private uint doorToUse;
 
+        // Whether the server has said that this door is locked, whether it is being unlocked, and the doors that this was tried on.
+        private bool isLocked;
+        private bool isUnlocking;
+        private uint doorToUnlock;
+        private readonly HashSet<uint> tried = new HashSet<uint>();
+
         // The doors that didn't open, and when that was found.
         private readonly Dictionary<uint, double> shut = new Dictionary<uint, double>();
         private readonly Func<uint, bool> isShut;
@@ -185,6 +191,11 @@ namespace Mag_ACClient.Core.Movement
         public bool Follows { get; }
 
         /// <summary>
+        /// Whether a locked door in the way is to be unlocked.
+        /// </summary>
+        public bool Unlocks { get; init; }
+
+        /// <summary>
         /// How many searches for a way it has made.
         /// </summary>
         public int Searches => searches;
@@ -204,6 +215,39 @@ namespace Mag_ACClient.Core.Movement
             doorToUse = 0;
 
             return id;
+        }
+
+        /// <summary>
+        /// The door that is to be unlocked, or 0. It is given out once, and the character stands before it until <see cref="OnUnlocked"/>.
+        /// </summary>
+        public uint TakeDoorToUnlock()
+        {
+            var id = doorToUnlock;
+            doorToUnlock = 0;
+
+            return id;
+        }
+
+        /// <summary>
+        /// The server has said that a door is locked, as it does when somebody uses it.
+        /// </summary>
+        public void OnLocked(uint doorId)
+        {
+            if (door != null && door.Id == doorId && !double.IsNaN(doorUsedAt))
+                isLocked = true;
+        }
+
+        /// <summary>
+        /// The end of what <see cref="TakeDoorToUnlock"/> asked for. A door that is unlocked is used again.
+        /// </summary>
+        public void OnUnlocked(uint doorId, bool isOpen)
+        {
+            if (door == null || door.Id != doorId || !isUnlocking)
+                return;
+
+            isUnlocking = false;
+            isLocked = !isOpen;
+            doorUsedAt = isOpen ? double.NaN : doorUsedAt;
         }
 
         /// <summary>
@@ -333,6 +377,8 @@ namespace Mag_ACClient.Core.Movement
 
                 door = closed;
                 doorUsedAt = double.NaN;
+                isLocked = false;
+                isUnlocking = false;
                 stoodAt = default;
 
                 return null;
@@ -498,8 +544,15 @@ namespace Mag_ACClient.Core.Movement
             if (!Doors.CanBeOpened(waitedFor))
                 return true;
 
-            if (double.IsNaN(doorUsedAt) || now - doorUsedAt < DoorOpensWithin)
+            if (isUnlocking || double.IsNaN(doorUsedAt) || !isLocked && now - doorUsedAt < DoorOpensWithin)
                 return false;
+
+            if (Unlocks && tried.Add(waitedFor.Id))
+            {
+                isUnlocking = true;
+                doorToUnlock = waitedFor.Id;
+                return false;
+            }
 
             shut[waitedFor.Id] = now;
             return true;

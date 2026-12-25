@@ -533,7 +533,7 @@ namespace Mag_ACClient.Core.Tests
                     await FailAsync(client, "every.lua", "every(0, print)"));
                 Assert.AreEqual("delay.lua:1: bad argument #1 to 'command_delay' (a number of seconds, from 0 to 3600 expected, got number)",
                     await FailAsync(client, "delay.lua", "command_delay(-1)"));
-                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'chat', 'confirmation', 'death', 'fellowship', 'kill', 'teleport', 'trade'; 'tell' isn't, and expected, got string)",
+                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'chat', 'confirmation', 'death', 'fellowship', 'kill', 'team', 'teleport', 'trade'; 'tell' isn't, and expected, got string)",
                     await FailAsync(client, "event.lua", "on('tell', print)"));
                 Assert.AreEqual("kind.lua:1: bad argument #1 to 'world.nearest' (a kind of object, such as 'npc' or 'portal'; 'dog' isn't one, and expected, got string)",
                     await FailAsync(client, "kind.lua", "world.nearest('dog')"));

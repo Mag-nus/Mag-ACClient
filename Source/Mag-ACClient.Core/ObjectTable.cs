@@ -499,6 +499,22 @@ namespace Mag_ACClient.Core
                 return;
             }
 
+            if (opcode == GameMessageOpcode.PublicUpdatePropertyInt && message.TryRead(out GameMessagePublicUpdatePropertyInt number)
+                && number.Property == PropertyInt.PlayerKillerStatus)
+            {
+                if (tracking == ObjectTracking.All)
+                    OnKillerStatusChanged(number.ObjectId, (PlayerKillerStatus)number.Value, number.Sequence);
+
+                return;
+            }
+
+            if (opcode == GameMessageOpcode.PrivateUpdatePropertyInt && message.TryRead(out GameMessagePrivateUpdatePropertyInt own)
+                && own.Property == PropertyInt.PlayerKillerStatus)
+            {
+                OnKillerStatusChanged(playerId, (PlayerKillerStatus)own.Value, own.Sequence);
+                return;
+            }
+
             // A property update's object comes after its one-byte sequence, and a private one names none.
             if (PropertyUpdate.IsPropertyUpdate((uint)opcode))
             {
@@ -911,6 +927,21 @@ namespace Mag_ACClient.Core
                 return;
 
             objects[update.ObjectId] = existing.WithLock(update.Value, update.Sequence);
+        }
+
+        /// <summary>
+        /// Whether a player may be attacked goes by this.
+        /// retail: ACCWeenieObject::OnStatUpdated
+        /// </summary>
+        private void OnKillerStatusChanged(uint objectId, PlayerKillerStatus status, byte sequence)
+        {
+            if (!objects.TryGetValue(objectId, out var existing))
+                return;
+
+            if (existing.KillerStatusSequence.HasValue && PropertyUpdate.IsStale(existing.KillerStatusSequence.Value, sequence))
+                return;
+
+            objects[objectId] = existing.WithKillerStatus(status, sequence);
         }
 
         /// <summary>
