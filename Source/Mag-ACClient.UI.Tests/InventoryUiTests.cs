@@ -214,6 +214,25 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.FindElement(0x100001A4u).Visible);
             Assert.AreEqual("50", hud.FindElement(0x100001A3u).Text);
 
+            // The chest strip has only the chest's pack slots, and the empty one takes a pack but no item.
+            var houseChest = new HudItemEntry { ObjectId = ChestId, Name = "Chest", Icon = chest.Icon, IsContainer = true, ItemsCapacity = 120, ContainersCapacity = 1 };
+            hud.SetGroundContainer(ChestId, houseChest, ChestId, Array.Empty<HudItemEntry>(), new[] { loot });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var chestStrip = hud.FindElement(0x10000067u);
+            Assert.AreEqual(1, chestStrip.Children.Count(c => c.Visible));
+            var chestPackSlot = chestStrip.Children[0];
+            uint StateOverChestPackSlot(UiElement from)
+            {
+                Assert.IsTrue(hud.HandleMouseDown(from.Bounds.X + 10, from.Bounds.Y + 10));
+                hud.HandleMouseMove(chestPackSlot.Bounds.X + 10, chestPackSlot.Bounds.Y + 10);
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+                var state = chestPackSlot.FindById(UiElement.ItemSlotDragAcceptId).StateId;
+                hud.CancelItemDrag();
+                return state;
+            }
+            Assert.AreEqual(UiElement.DragAcceptStateAccept, StateOverChestPackSlot(sidePackSlot));
+            Assert.AreEqual(UiElement.DragAcceptStateRefuse, StateOverChestPackSlot(invSlot0));
+
             // Close Ground Container notifies and hides.
             uint closedContainer = 0;
             hud.GroundContainerClosed = id => closedContainer = id;

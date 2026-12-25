@@ -22,6 +22,7 @@ namespace Mag_ACClient.UI
         public EquipMask ValidLocations { get; init; }
         public bool IsContainer { get; init; }
         public int ItemsCapacity { get; init; }
+        public int ContainersCapacity { get; init; }
         public int ItemCount { get; init; }
         public float StructureFraction { get; init; } = 1f;
         public float? ManaFraction { get; init; }

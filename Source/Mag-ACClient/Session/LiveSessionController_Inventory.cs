@@ -1174,6 +1174,7 @@ namespace Mag_ACClient
                 ValidLocations = w.ValidLocations ?? EquipMask.None,
                 IsContainer = isContainer,
                 ItemsCapacity = w.ItemsCapacity ?? 0,
+                ContainersCapacity = w.ContainersCapacity ?? 0,
                 ItemCount = containedItemCount,
                 StructureFraction = structure,
                 ContainerId = item.ContainerId,

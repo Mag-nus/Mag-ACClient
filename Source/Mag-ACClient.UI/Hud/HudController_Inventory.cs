@@ -641,14 +641,17 @@ namespace Mag_ACClient.UI
 
             if (groundSubPacksEl != null && groundSubPacksEl.Children.Count > 0)
             {
+                // retail: UIElement_ItemList::ItemList_UpdateContainerListSize, a slot for each pack the container can hold
+                var packSlots = Math.Max(GroundContainer.RootContainer?.ContainersCapacity ?? 0, GroundContainer.SubContainers.Count);
                 for (var i = 0; i < groundSubPacksEl.Children.Count; i++)
                 {
                     var slot = groundSubPacksEl.Children[i];
+                    slot.Visible = i < packSlots;
                     if (i < GroundContainer.SubContainers.Count)
                     {
                         var sub = GroundContainer.SubContainers[i];
                         var isOpen = sub.ObjectId == GroundContainer.ActiveContainerId;
-                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && sub.ObjectId != draggedId ? UiElement.DragAcceptStateIntoContainer : 0u;
+                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && sub.ObjectId != draggedId ? PackDragState(sub.ItemCount, sub.ItemsCapacity) : 0u;
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(sub.Icon),
@@ -660,7 +663,11 @@ namespace Mag_ACClient.UI
                             tooltip: sub.Name);
                     }
                     else
+                    {
                         UiElement.ResetItemSlotEmpty(slot);
+                        if (ReferenceEquals(slot, dragHoverEl))
+                            ShowEmptySlotDragAccept(slot, activeItemDrag.Value.Item.IsContainer ? UiElement.DragAcceptStateAccept : UiElement.DragAcceptStateRefuse);
+                    }
                 }
             }
 
