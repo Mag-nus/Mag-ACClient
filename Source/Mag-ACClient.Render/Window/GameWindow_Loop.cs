@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.OpenGL;
+using Silk.NET.Windowing;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
@@ -411,8 +413,25 @@ namespace Mag_ACClient.Render
             offscreenHeight = height;
         }
 
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmFlush();
+
+        // A driver waiting for the refresh itself can keep a core busy doing it, so a framed window waits on the desktop compositor instead.
+        // A borderless one is left to the driver: the compositor may be bypassed there, and the frames would tear.
+        private void WaitForRefresh()
+        {
+            var onCompositor = syncToRefresh && OperatingSystem.IsWindows() && window.WindowBorder != WindowBorder.Hidden;
+            var driverSync = syncToRefresh && !onCompositor;
+            if (window.VSync != driverSync)
+                window.VSync = driverSync;
+            if (onCompositor)
+                DwmFlush();
+        }
+
         private void OnRender(double deltaTime)
         {
+            WaitForRefresh();
+
             var freqMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             var renderTick0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var renderAlloc0 = GC.GetAllocatedBytesForCurrentThread();

@@ -286,6 +286,7 @@ void main()
         private double heldEditKeyElapsed;
         private double heldEditKeyNextRepeat;
         private bool runByDefault = true;
+        private bool syncToRefresh;
         private float cameraStiffness = FollowCamera.DefaultStiffness;
         private float cameraAdjustmentSpeed = FollowCamera.DefaultAdjustmentSpeed;
         private bool alignCameraToSlope = true;
@@ -551,7 +552,7 @@ void main()
                 IsVisible = !UseOffscreenBuffer,
                 // retail: the framed window is a fixed size, without resize edges or a maximise button
                 WindowBorder = borderlessFullscreen ? WindowBorder.Hidden : WindowBorder.Fixed,
-                VSync = !options.HeadlessWindow
+                VSync = syncToRefresh = !options.HeadlessWindow
             };
 
             window = Window.Create(windowOptions);
@@ -2000,7 +2001,7 @@ void main()
             }
             if (window != null && !UseOffscreenBuffer)
             {
-                window.VSync = prefs.SyncToRefresh;
+                syncToRefresh = prefs.SyncToRefresh;
                 if (windowPreferencesChanged && !options.SkipWorldRender)
                     ApplyWindowPresentation(renderWorld: true, options.Hud);
             }
