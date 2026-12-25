@@ -173,6 +173,52 @@ namespace Mag_ACClient
         /// <summary>
         /// Where the character is and what is selected, for the automation bridge: null before the character is in the world.
         /// </summary>
+        /// <summary>
+        /// Where the client has its own character now, or null out of the world.
+        /// </summary>
+        public WorldPosition? BodyPlace => playerBodyInitialized ? new WorldPosition(playerBody.CellId, playerBody.Origin, playerBody.Orientation) : null;
+
+        /// <summary>
+        /// The objects around the character, nearest first, for the live bridge, or null out of the world.
+        /// A bearing is how far to turn to face the object, clockwise. The screen point is that of a spot <paramref name="lift"/> metres
+        /// above the object's place, and null when it is out of view.
+        /// </summary>
+        public object DescribeNearby(GameWindowContext ctx, float radius, string filter, float lift)
+        {
+            if (BodyPlace is not WorldPosition place)
+                return null;
+
+            var heading = WorldGeometry.GetHeading(place);
+            var (width, height) = ctx.ViewportSize;
+            var found = new List<object>();
+
+            foreach (var (known, _) in ObjectSearch.GetNearby(client.Objects))
+            {
+                var distance = place.Distance(known.Position);
+                if (distance > radius || !string.IsNullOrEmpty(filter) && !ObjectSearch.IsNamedLike(known, filter, partial: true))
+                    continue;
+
+                var origin = known.Position.Frame.Origin;
+                var spot = new Vector3(known.Position.LandblockX * WorldPosition.LandblockLength + origin.X,
+                    known.Position.LandblockY * WorldPosition.LandblockLength + origin.Y, origin.Z + lift);
+                var shown = ctx.TryProjectWorldToScreen(spot, out var point, out _) && point.X >= 0 && point.X < width && point.Y >= 0 && point.Y < height;
+
+                found.Add(new
+                {
+                    id = $"{known.Id:X8}",
+                    name = known.Name,
+                    distance = MathF.Round(distance, 2),
+                    bearing = Math.Round(Math.IEEERemainder(place.Heading(known.Position) - heading, 360), 1),
+                    screen = shown ? new[] { (int)point.X, (int)point.Y } : null
+                });
+
+                if (found.Count == 40)
+                    break;
+            }
+
+            return found;
+        }
+
         public object DescribeGame()
         {
             if (!playerBodyInitialized)
@@ -187,7 +233,8 @@ namespace Mag_ACClient
                 selectedName = selected?.Name,
                 cell = $"{playerBody.CellId:X8}",
                 origin = new[] { origin.X, origin.Y, origin.Z },
-                orientationWXYZ = new[] { turn.W, turn.X, turn.Y, turn.Z }
+                orientationWXYZ = new[] { turn.W, turn.X, turn.Y, turn.Z },
+                heading = Math.Round(WorldGeometry.GetHeading(BodyPlace.Value), 1)
             };
         }
 

@@ -13,6 +13,9 @@ using System.Threading;
 
 using Silk.NET.Input;
 
+using ACE.Entity;
+
+using Mag_ACClient.Core;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
 
@@ -29,14 +32,13 @@ namespace Mag_ACClient
             public string RawLine { get; init; }
             public ManualResetEventSlim Done { get; } = new ManualResetEventSlim(false);
             public string Response { get; set; }
-            public bool WaitingScreenshot { get; set; }
-            public string ScreenshotPath { get; set; }
-            public long WaitUntilFrame { get; set; }
+            // For a command that takes several frames: called each frame until it gives the response.
+            public Func<GameWindowContext, object> Poll { get; set; }
         }
 
         private readonly int port;
         private readonly Func<string> getPhaseName;
-        private readonly Func<object> describeGame;
+        private readonly Func<LiveSessionController> getLive;
         private readonly ConcurrentQueue<PendingCommand> pending = new ConcurrentQueue<PendingCommand>();
         private readonly Dictionary<uint, UiFont> dumpFontCache = new Dictionary<uint, UiFont>();
         private TcpListener listener;
@@ -44,9 +46,9 @@ namespace Mag_ACClient
         private volatile bool running;
         private PendingCommand activeCommand;
 
-        public LiveBridgeServer(int port, Func<string> getPhaseName = null, Func<object> describeGame = null)
+        public LiveBridgeServer(int port, Func<string> getPhaseName = null, Func<LiveSessionController> getLive = null)
         {
-            this.describeGame = describeGame;
+            this.getLive = getLive;
             this.port = port;
             this.getPhaseName = getPhaseName ?? (() => "Offline");
         }
@@ -75,36 +77,14 @@ namespace Mag_ACClient
 
             if (activeCommand != null)
             {
-                if (activeCommand.WaitingScreenshot)
-                {
-                    if (ctx.HasPendingScreenshot)
-                        return;
-                    var (w, h) = ctx.ViewportSize;
-                    activeCommand.Response = JsonSerializer.Serialize(new
-                    {
-                        ok = true,
-                        path = activeCommand.ScreenshotPath,
-                        width = w,
-                        height = h
-                    });
-                    activeCommand.Done.Set();
-                    activeCommand = null;
+                var result = activeCommand.Poll(ctx);
+                if (result == null)
                     return;
-                }
 
-                if (activeCommand.WaitUntilFrame > 0)
-                {
-                    if (ctx.RenderFrameCount < activeCommand.WaitUntilFrame)
-                        return;
-                    activeCommand.Response = JsonSerializer.Serialize(new
-                    {
-                        ok = true,
-                        frame = ctx.RenderFrameCount
-                    });
-                    activeCommand.Done.Set();
-                    activeCommand = null;
-                    return;
-                }
+                activeCommand.Response = JsonSerializer.Serialize(result);
+                activeCommand.Done.Set();
+                activeCommand = null;
+                return;
             }
 
             var budget = 8;
@@ -237,8 +217,13 @@ namespace Mag_ACClient
                         if (!string.IsNullOrEmpty(dir))
                             Directory.CreateDirectory(dir);
                         ctx.RequestScreenshot(path);
-                        cmd.WaitingScreenshot = true;
-                        cmd.ScreenshotPath = path;
+                        cmd.Poll = window =>
+                        {
+                            if (window.HasPendingScreenshot)
+                                return null;
+                            var (w, h) = window.ViewportSize;
+                            return new { ok = true, path, width = w, height = h };
+                        };
                         return true;
                     }
 
@@ -445,8 +430,32 @@ namespace Mag_ACClient
                     case "wait_frames":
                     {
                         var count = Math.Clamp(GetInt(root, "count", 3), 1, 120);
-                        cmd.WaitUntilFrame = ctx.RenderFrameCount + count;
+                        var until = ctx.RenderFrameCount + count;
+                        cmd.Poll = window => window.RenderFrameCount < until ? null : new { ok = true, frame = window.RenderFrameCount };
                         return true;
+                    }
+
+                    case "turn":
+                    {
+                        // Positive is clockwise, to the right.
+                        var degrees = GetFloat(root, "degrees", 0);
+                        var sign = MathF.Sign(degrees);
+                        return Drive(cmd, ctx, sign < 0 ? "A" : "D", Math.Abs(degrees),
+                            (from, to) => sign * Math.IEEERemainder(WorldGeometry.GetHeading(to) - WorldGeometry.GetHeading(from), 360), coastSeconds: 0.03);
+                    }
+
+                    case "move":
+                    {
+                        // Negative goes backwards. The character slides on after its key is let go, so that is done early.
+                        var metres = GetFloat(root, "metres", 0);
+                        return Drive(cmd, ctx, metres < 0 ? "S" : "W", Math.Abs(metres), (from, to) => from.Distance(to), coastSeconds: 0.15);
+                    }
+
+                    case "nearby":
+                    {
+                        var nearby = getLive?.Invoke()?.DescribeNearby(ctx, GetFloat(root, "radius", 30), GetString(root, "filter"), GetFloat(root, "lift", 0.5f));
+                        cmd.Response = nearby == null ? ErrorJson("not in the world") : JsonSerializer.Serialize(new { ok = true, objects = nearby });
+                        return false;
                     }
 
                     case "close":
@@ -466,6 +475,65 @@ namespace Mag_ACClient
                 cmd.Response = ErrorJson(ex.Message);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Holds a movement key until the character has gone as far as asked, stops getting on, or has taken too long,
+        /// and answers once the character has come to rest.
+        /// </summary>
+        private bool Drive(PendingCommand cmd, GameWindowContext ctx, string key, double goal, Func<WorldPosition, WorldPosition, double> progress,
+            double coastSeconds = 0)
+        {
+            if (getLive?.Invoke()?.BodyPlace is not WorldPosition last)
+            {
+                cmd.Response = ErrorJson("not in the world");
+                return false;
+            }
+
+            string stopped = null;
+            var done = 0.0;
+            var furthest = 0.0;
+            var start = ctx.ElapsedSeconds;
+            // Under the time a client is kept waiting for its answer.
+            var deadline = ctx.ElapsedSeconds + 12;
+            var stalled = ctx.ElapsedSeconds + 1;
+            ctx.SetAutomationKey(key, true);
+
+            cmd.Poll = window =>
+            {
+                var live = getLive();
+                var place = window.InPortalSpace ? null : live?.BodyPlace;
+                if (place is WorldPosition at)
+                {
+                    done += progress(last, at);
+                    last = at;
+                }
+
+                if (done > furthest + 0.05)
+                {
+                    furthest = done;
+                    stalled = window.ElapsedSeconds + (stopped == null ? 1 : 0.25);
+                }
+
+                if (stopped == null)
+                {
+                    var coast = done / (window.ElapsedSeconds - start) * coastSeconds;
+                    stopped = done + coast >= goal ? "done" : place == null ? "left" : window.ElapsedSeconds >= stalled ? "blocked"
+                        : window.ElapsedSeconds >= deadline ? "timeout" : null;
+                    if (stopped != null)
+                    {
+                        window.SetAutomationKey(key, false);
+                        stalled = window.ElapsedSeconds + 0.25;
+                    }
+                    return null;
+                }
+
+                if (place != null && window.ElapsedSeconds < stalled && window.ElapsedSeconds < deadline + 1)
+                    return null;
+
+                return new { ok = true, stopped, done = Math.Round(done, 2), game = live?.DescribeGame() };
+            };
+            return true;
         }
 
         private static void DispatchClick(GameWindowContext ctx, int x, int y, bool right, bool dbl)
@@ -618,7 +686,7 @@ namespace Mag_ACClient
                 client = "mag",
                 phase,
                 inWorld = phase == "InWorld",
-                game = describeGame?.Invoke(),
+                game = getLive?.Invoke()?.DescribeGame(),
                 camera = new
                 {
                     cell = $"{cell:X8}",
@@ -661,6 +729,9 @@ namespace Mag_ACClient
                 return parsed;
             return fallback;
         }
+
+        private static float GetFloat(JsonElement obj, string prop, float fallback) =>
+            obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetSingle(out var n) ? n : fallback;
 
         private static bool GetBool(JsonElement obj, string prop, bool fallback)
         {

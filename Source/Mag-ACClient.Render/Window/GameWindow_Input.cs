@@ -960,6 +960,7 @@ namespace Mag_ACClient.Render
                 "delete" or "del" => Key.Delete,
                 "tab" => Key.Tab,
                 "space" => Key.Space,
+                "shift" => Key.ShiftLeft,
                 "up" => Key.Up,
                 "down" => Key.Down,
                 "left" => Key.Left,
