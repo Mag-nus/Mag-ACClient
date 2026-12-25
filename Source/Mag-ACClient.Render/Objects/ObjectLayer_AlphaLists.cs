@@ -25,6 +25,9 @@ namespace Mag_ACClient.Render
         private int viewportWidth;
         private int viewportHeight;
 
+        // where the 3D view starts in the window, from its bottom left, for the scissor boxes
+        internal (int X, int Y) ViewportOrigin { get; set; }
+
         /// <summary>
         /// Squared distance of the part being drawn. The surfaces of cells come before all else, as retail draws the cells first.
         /// </summary>

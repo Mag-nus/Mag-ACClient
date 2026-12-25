@@ -479,7 +479,7 @@ namespace Mag_ACClient.UI
         public const uint ExamineCreatureViewportElementId = 0x10000148u;
 
         // Retail Examine (0x2100006B), Book (0x10000182), Vendor (0x10000062), and SecureTrade (0x1000005F / 0x2100000D) ElementIds.
-        private const uint ExamineRootId = 0x100005F2u;
+        private const uint ExamineRootId = 0x100005F7u;
 
         private const uint ExamineTitleId = 0x1000012Du;
         private const uint ExamineCloseBtnId = 0x100005F3u;
@@ -617,17 +617,11 @@ namespace Mag_ACClient.UI
 
         private void MountExaminePanel()
         {
-            // Floaty Examine panel 0x2100006B (root 0x100005F2, retail 310x400 with 8-piece borders, title bar, close button, and 3 examine pages).
-            var examine = UiElement.FromLayoutElement(LayoutExamine, ExamineRootId);
+            // Floaty Examine panel (310x400 with 8-piece borders, title bar, close button, and 3 examine pages).
+            var examine = UiElement.FromLayoutChild(LayoutMainHud, ExamineRootId);
             if (examine != null)
             {
                 examinePanel = examine;
-                PlaceAsInMainHud(examine, 0x100005F7u);
-                examine.LeftEdge = 2;
-                examine.TopEdge = 2;
-                examine.RightEdge = 1;
-                examine.BottomEdge = 1;
-                examine.ZLevel = 6;
                 examine.Draggable = true;
                 examine.Visible = ShowExaminePanel;
                 examine.ApplyFloatyLockState(LockUi);

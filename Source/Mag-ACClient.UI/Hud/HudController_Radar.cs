@@ -10,7 +10,7 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        private const uint RadarRootId = 0x100006D3u;
+        private const uint RadarRootId = 0x100006D2u;
         private const uint RadarDiscId = 0x1000003Fu;
         private const uint RadarRadiusPropertyId = 0x1000002Du;
         private const uint RadarCoordsId = 0x1000003Eu;
@@ -191,16 +191,9 @@ namespace Mag_ACClient.UI
 
         private void MountRadar(UiElement radar)
         {
-            // Radar 0x21000074 (120x140, top-right).
             if (radar != null)
             {
                 radarPanel = radar;
-                PlaceAsInMainHud(radar, 0x100006D2u);
-                radar.LeftEdge = 2;
-                radar.TopEdge = 1;
-                radar.RightEdge = 1;
-                radar.BottomEdge = 0;
-                radar.ZLevel = 10;
                 radar.Draggable = true;
                 radar.ApplyFloatyLockState(LockUi);
 

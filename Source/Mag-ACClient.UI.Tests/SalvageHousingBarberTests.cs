@@ -225,7 +225,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNotNull(barberRoot, "Barber modal root (0x10000598) should be mounted.");
             Assert.IsNotNull(kbRoot, "Keyboard modal root (0x1000001F) should be mounted.");
             Assert.IsNotNull(combRoot, "Combat bar root (0x100006B5) should be mounted.");
-            Assert.IsGreaterThan(combRoot.ZLevel, barberRoot.ZLevel, "Retail draws the barber page under the floating windows (higher ZLevel = underneath).");
+            Assert.IsGreaterThan(combRoot.ZLevel, hud.FindElement(0x1000049Au).ZLevel, "Retail draws the 3D view, which holds the barber page, under the floating windows (higher ZLevel = underneath).");
             Assert.IsLessThan(combRoot.ZLevel, kbRoot.ZLevel, "Keyboard modal ZLevel must render above combat bar (lower ZLevel = on top).");
             applyBtn.Clicked?.Invoke(applyBtn);
             Assert.IsTrue(applied.HasValue);

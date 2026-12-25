@@ -19,26 +19,20 @@ namespace Mag_ACClient.UI
     public sealed partial class HudController : IUiScreen
     {
         public const uint LayoutMainHud = 0x21000005u;
-        public const uint LayoutVitals = 0x2100006Cu;
-        public const uint LayoutSideBySideVitals = 0x21000075u;
         public const uint LayoutEnvironment = 0x2100006Du;
-        public const uint LayoutChat = 0x2100006Fu;
         public const uint LayoutFloatyChat = 0x2100005Bu;
-        public const uint LayoutRadar = 0x21000074u;
-        public const uint LayoutToolbar = 0x21000070u;
-        public const uint LayoutExamine = 0x2100006Bu;
-        public const uint LayoutPanels = 0x2100006Eu;
         public const uint LayoutVendor = 0x21000012u;
         public const uint LayoutInventory = 0x21000022u;
         public const uint LayoutPaperdoll = 0x21000024u;
-        public const uint LayoutMapWindow = 0x21000027u;
         public const uint LayoutSpellbook = 0x21000032u;
         public const uint LayoutKeyboard = 0x21000009u;
-        public const uint LayoutSalvage = 0x2100000Cu;
-        public const uint LayoutSlumlord = 0x2100000Eu;
         public const uint LayoutHouse = 0x21000025u;
         public const uint LayoutMiniGame = 0x2100001Fu;
         public const uint DefaultFontId = 0x40000001u;
+
+        internal const uint WorldViewId = 0x1000049Au;
+        private const uint FramerateDisplayId = 0x10000047u;
+        private const uint ScreenNoticeBoxId = 0x10000046u;
 
         private const uint SelectionBorderTextureId = 0x06000F7Eu;
 
@@ -112,8 +106,6 @@ namespace Mag_ACClient.UI
         public bool ShowFramerateDisplay { get; set; }
         public float CurrentFps { get; private set; }
         public float DegradeBias { get; set; }
-        // behind every window: what retail hangs on the world view itself
-        private const int WorldViewZLevel = 100;
         private UiElement framerateEl;
         private double fpsAccumSeconds;
         private int fpsAccumFrames;
@@ -143,28 +135,16 @@ namespace Mag_ACClient.UI
                 RetailLayoutsLoaded = TryMountRetailHud();
         }
 
-        // A window's place and size in the main HUD's layout.
-        private static void PlaceAsInMainHud(UiElement window, uint mainHudElementId)
-        {
-            if (UiElement.FromLayoutChild(LayoutMainHud, mainHudElementId) is not { } place)
-                return;
-
-            window.AuthoredX = place.AuthoredX;
-            window.AuthoredY = place.AuthoredY;
-            window.ResizeAuthored(place.AuthoredWidth, place.AuthoredHeight);
-        }
-
         private bool TryMountRetailHud()
         {
-            var vitals = UiElement.FromLayoutElement(LayoutVitals, VitalsRootId);
-            var radar = UiElement.FromLayoutElement(LayoutRadar, RadarRootId);
-            var chat = UiElement.FromLayoutElement(LayoutChat, ChatRootId);
-            var toolbar = UiElement.FromLayoutElement(LayoutToolbar, ToolbarRootId);
+            var vitals = UiElement.FromLayoutChild(LayoutMainHud, VitalsRootId);
+            var radar = UiElement.FromLayoutChild(LayoutMainHud, RadarRootId);
+            var chat = UiElement.FromLayoutChild(LayoutMainHud, ChatRootId);
+            var toolbar = UiElement.FromLayoutChild(LayoutMainHud, ToolbarRootId);
             if (vitals == null && radar == null && chat == null && toolbar == null)
                 return false;
 
-            worldViewEl = UiElement.FromLayoutChild(LayoutMainHud, 0x1000049Au);
-
+            MountWorldView();
             MountVitals(vitals);
             MountRadar(radar);
             MountChat(chat);
@@ -179,10 +159,28 @@ namespace Mag_ACClient.UI
             MountIndicators();
             MountExaminePanel();
             MountKeyboardModal();
-            MountServiceWindows();
-            MountStandaloneMap();
+            MountBarberPage();
 
             return true;
+        }
+
+        // retail: the view's frame, the framerate display, the screen notices and the barber page are parts of the 3D view, under every window
+        private void MountWorldView()
+        {
+            worldViewEl = UiElement.FromLayoutChild(LayoutMainHud, WorldViewId);
+            if (worldViewEl == null)
+                return;
+
+            // The view's other parts are unused here, and one repeats the power bar's element ids.
+            worldViewEl.Children.RemoveAll(child => child.Type != UiElement.ResizeBarElementType
+                && child.ElementId is not (FramerateDisplayId or ScreenNoticeBoxId or BarberRootId));
+            // the view itself takes no mouse, so a click inside its frame reaches the world
+            worldViewEl.MouseVisible = false;
+            foreach (var child in worldViewEl.Children)
+                if (child.ElementId != BarberRootId && child.Type != UiElement.ResizeBarElementType)
+                    PassMouseThrough(child);
+            worldViewEl.ApplyFloatyLockState(LockUi);
+            root.AddChild(worldViewEl);
         }
 
         private static UiElement BindMeter(UiElement rootEl, uint meterId) =>
@@ -423,7 +421,7 @@ namespace Mag_ACClient.UI
                 sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"{tag} X:{x} Y: {y} W: {w} H: {h}"));
             }
 
-            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"<SBOX> X:0 Y: 0 W: {viewportWidth} H: {viewportHeight}"));
+            AppendTag("<SBOX>", worldViewEl);
             AppendTag("<CHAT>", chatPanel);
             AppendTag("<FCH1>", floatingChatPanels[0]);
             AppendTag("<FCH2>", floatingChatPanels[1]);
@@ -458,14 +456,9 @@ namespace Mag_ACClient.UI
                 if (!TryParseScreenLayoutLine(line, out var tag, out var x, out var y, out var w, out var h))
                     continue;
 
-                if (tag == "<SBOX>")
-                {
-                    applied++;
-                    continue;
-                }
-
                 var panel = tag switch
                 {
+                    "<SBOX>" => worldViewEl,
                     "<CHAT>" => chatPanel,
                     "<FCH1>" => floatingChatPanels[0],
                     "<FCH2>" => floatingChatPanels[1],
@@ -536,6 +529,8 @@ namespace Mag_ACClient.UI
             return end > 0 && int.TryParse(num.Slice(0, end), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
         }
 
+        public UiRect WorldView => worldViewEl?.Bounds ?? default;
+
         public Action<HudController> CustomSync { get; set; }
         public Action<UiDrawList, UiFont, UiRect> CustomOverlayDraw { get; set; }
 
@@ -586,7 +581,7 @@ namespace Mag_ACClient.UI
             currentFontResolver = cachedResolveFontDelegate;
             var fullClip = new UiRect(0, 0, viewportWidth, viewportHeight);
             var overlayFont = ResolveFontCached(DefaultFontId);
-            UI.TargetIndicator.Emit(list, TargetIndicator, viewportWidth, viewportHeight);
+            UI.TargetIndicator.Emit(list, TargetIndicator, worldViewEl?.Bounds ?? fullClip);
             root.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
 
             CustomOverlayDraw?.Invoke(list, overlayFont, fullClip);
@@ -645,14 +640,11 @@ namespace Mag_ACClient.UI
 
         private void MountFramerateDisplay()
         {
-            framerateEl = UiElement.FromLayoutChild(0x2100000Fu, 0x10000047u);
+            framerateEl = worldViewEl?.FindById(FramerateDisplayId);
             if (framerateEl == null)
                 return;
 
-            framerateEl.ZLevel = WorldViewZLevel;
             framerateEl.Visible = false;
-            PassMouseThrough(framerateEl);
-            root.AddChild(framerateEl);
         }
 
         private static void PassMouseThrough(UiElement element)

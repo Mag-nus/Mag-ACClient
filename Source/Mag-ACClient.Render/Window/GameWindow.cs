@@ -165,8 +165,8 @@ void main()
         private Matrix4x4 lastView = Matrix4x4.Identity;
         private Matrix4x4 lastProjection = Matrix4x4.Identity;
         private RenderOrigin lastRenderOrigin;
-        private int lastViewportW;
-        private int lastViewportH;
+        // where in the window the world was last drawn
+        private UiRect lastWorldView;
 
         private const uint PortalTunnelSetupId = 0x02000306u;
         private const uint PortalTunnelAnimId = 0x030005ACu;
@@ -455,7 +455,7 @@ void main()
 
         internal float GetGameViewDistance()
         {
-            var aspect = lastViewportH > 0 ? lastViewportW / (float)lastViewportH : options.Width / (float)Math.Max(1, options.Height);
+            var aspect = lastWorldView.Height > 0 ? lastWorldView.Width / (float)lastWorldView.Height : options.Width / (float)Math.Max(1, options.Height);
             return TeleportAnim.ViewDistanceFromFov(GetVerticalFovRadians(aspect));
         }
 
@@ -1493,18 +1493,19 @@ void main()
 
         internal TargetIndicatorState ProjectTargetIndicator(Vector3 worldCenter, float worldRadius, UiColor tint)
         {
-            if (inPortalSpace || options.SkipWorldRender || lastViewportW <= 0 || lastViewportH <= 0)
+            if (inPortalSpace || options.SkipWorldRender || lastWorldView.Width <= 0 || lastWorldView.Height <= 0)
                 return default;
 
-            return TargetIndicator.Project(lastRenderOrigin.ToRelativeWorld(worldCenter), worldRadius, in lastView, in lastProjection, lastViewportW, lastViewportH, tint);
+            return TargetIndicator.Project(lastRenderOrigin.ToRelativeWorld(worldCenter), worldRadius, in lastView, in lastProjection, lastWorldView.Width, lastWorldView.Height, tint);
         }
 
+        internal UiRect LastWorldView => lastWorldView;
         internal Matrix4x4 LastViewMatrix => lastView;
         internal Matrix4x4 LastProjectionMatrix => lastProjection;
 
         internal bool TryProjectWorldToScreen(Vector3 worldPos, out Vector2 screenPos, out float ndcDepth)
         {
-            if (inPortalSpace || options.SkipWorldRender || lastViewportW <= 0 || lastViewportH <= 0)
+            if (inPortalSpace || options.SkipWorldRender || lastWorldView.Width <= 0 || lastWorldView.Height <= 0)
             {
                 screenPos = default;
                 ndcDepth = 0f;
@@ -1512,7 +1513,17 @@ void main()
             }
 
             var vp = lastView * lastProjection;
-            return WorldOverlayLayer.TryProjectWorldToScreen(lastRenderOrigin.ToRelativeWorld(worldPos), in vp, lastViewportW, lastViewportH, out screenPos, out ndcDepth);
+            var visible = WorldOverlayLayer.TryProjectWorldToScreen(lastRenderOrigin.ToRelativeWorld(worldPos), in vp, lastWorldView.Width, lastWorldView.Height, out screenPos, out ndcDepth);
+            screenPos += new Vector2(lastWorldView.X, lastWorldView.Y);
+            return visible;
+        }
+
+        // retail: the world is drawn only inside the 3D view element, and the rest of the screen stays black
+        private UiRect WorldViewRect(int width, int height)
+        {
+            var whole = new UiRect(0, 0, width, height);
+            var view = ActiveScreen?.WorldView.Intersect(whole) ?? default;
+            return view.Width > 0 && view.Height > 0 ? view : whole;
         }
 
         internal uint UploadDynamicTexture(uint existingId, int width, int height, byte[] rgba) =>
@@ -2037,10 +2048,11 @@ void main()
         internal (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(float fbX, float fbY)
         {
             var (vpW, vpH) = ViewportSize;
-            var w = Math.Max(1f, vpW);
-            var h = Math.Max(1f, vpH);
-            var clampedX = Math.Clamp(fbX, 0f, w - 1f);
-            var clampedY = Math.Clamp(fbY, 0f, h - 1f);
+            var viewRect = WorldViewRect(vpW, vpH);
+            var w = Math.Max(1f, viewRect.Width);
+            var h = Math.Max(1f, viewRect.Height);
+            var clampedX = Math.Clamp(fbX - viewRect.X, 0f, w - 1f);
+            var clampedY = Math.Clamp(fbY - viewRect.Y, 0f, h - 1f);
             var ndcX = 2f * clampedX / w - 1f;
             var ndcY = 1f - 2f * clampedY / h;
 

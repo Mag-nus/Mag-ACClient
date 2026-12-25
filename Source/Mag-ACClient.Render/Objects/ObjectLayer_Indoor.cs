@@ -448,7 +448,7 @@ namespace Mag_ACClient.Render
             var y0 = Math.Clamp((int)MathF.Floor((rect.MinY * 0.5f + 0.5f) * viewportHeight) - 1, 0, viewportHeight);
             var x1 = Math.Clamp((int)MathF.Ceiling((rect.MaxX * 0.5f + 0.5f) * viewportWidth) + 1, 0, viewportWidth);
             var y1 = Math.Clamp((int)MathF.Ceiling((rect.MaxY * 0.5f + 0.5f) * viewportHeight) + 1, 0, viewportHeight);
-            gl.Scissor(x0, y0, (uint)Math.Max(0, x1 - x0), (uint)Math.Max(0, y1 - y0));
+            gl.Scissor(ViewportOrigin.X + x0, ViewportOrigin.Y + y0, (uint)Math.Max(0, x1 - x0), (uint)Math.Max(0, y1 - y0));
         }
 
         private readonly HashSet<uint> drawnDynamicCellsScratch = new HashSet<uint>();

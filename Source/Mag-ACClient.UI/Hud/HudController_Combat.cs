@@ -261,7 +261,6 @@ namespace Mag_ACClient.UI
             if (comb != null)
             {
                 combPanel = comb;
-                comb.ZLevel = 9;
                 comb.Draggable = true;
                 comb.Visible = false;
                 comb.PopulateItemListSlots();
@@ -303,7 +302,6 @@ namespace Mag_ACClient.UI
             if (pbar != null)
             {
                 powerBarPanel = pbar;
-                pbar.ZLevel = 8;
                 pbar.Draggable = true;
                 pbar.Visible = false;
                 pbar.ApplyFloatyLockState(LockUi);

@@ -435,19 +435,29 @@ namespace Mag_ACClient.Render
             gl.ClearColor(0f, 0f, 0f, 1f);
             gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit | ClearBufferMask.StencilBufferBit);
 
+            // before the world, which is drawn where the layout puts the 3D view
+            var uiLayoutH = !UseOffscreenBuffer && !options.SkipWorldRender && options.FullScreen && window != null
+                ? Math.Min(size.Y, GetDesktopBounds().Size.Y)
+                : size.Y;
+            if (ActiveScreen != null && (ActiveScreen is not HudController hudScreen || hudScreen.ViewportWidth != size.X || hudScreen.ViewportHeight != uiLayoutH))
+                ActiveScreen.Layout(size.X, uiLayoutH);
+
             if (!options.SkipWorldRender)
             {
                 var p0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 DrainStreamingUploads(inPortalSpace ? PortalUploadBudgetMs : InWorldUploadBudgetMs);
                 tStream = (System.Diagnostics.Stopwatch.GetTimestamp() - p0) * freqMs;
 
-                var aspect = size.X / (float)Math.Max(1, size.Y);
+                var worldView = WorldViewRect(size.X, size.Y);
+                gl.Viewport(worldView.X, size.Y - worldView.Bottom, (uint)worldView.Width, (uint)worldView.Height);
+                if (objectLayer != null)
+                    objectLayer.ViewportOrigin = (worldView.X, size.Y - worldView.Bottom);
+                var aspect = worldView.Width / (float)Math.Max(1, worldView.Height);
                 var vfov = GetVerticalFovRadians(aspect);
                 var zNear = TeleportAnim.DefaultZNear;
                 if (viewDistanceOverride is float vdist)
                     (vfov, zNear) = TeleportAnim.SetViewDistanceProjection(vdist);
-                lastViewportW = size.X;
-                lastViewportH = size.Y;
+                lastWorldView = worldView;
                 if (!options.HeadlessWindow && pendingClientSize == null && size.X > 0 && size.Y > 0)
                 {
                     worldWidth = size.X;
@@ -593,7 +603,7 @@ namespace Mag_ACClient.Render
                         tOutStatic = (System.Diagnostics.Stopwatch.GetTimestamp() - pSt0) * freqMs;
 
                         var pBld0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        var outdoorBuildingPortalsDrawn = objectLayer != null && objectLayer.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, frustumPlanes);
+                        var outdoorBuildingPortalsDrawn = objectLayer != null && objectLayer.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, worldView.Width, worldView.Height, skipBuildingCells, allEmitters, frustumPlanes);
                         tBuildings = (System.Diagnostics.Stopwatch.GetTimestamp() - pBld0) * freqMs;
 
                         var pAnim0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -627,14 +637,14 @@ namespace Mag_ACClient.Render
                             if (outdoorBuildingPortalsDrawn || hasNonDummyOutsidePortal)
                                 gl.Clear(ClearBufferMask.DepthBufferBit);
 
-                            objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters);
+                            objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, worldView.Width, worldView.Height, indoorVis, allEmitters);
                             tIndoor = (System.Diagnostics.Stopwatch.GetTimestamp() - pInd0) * freqMs;
                         }
                     }
                     else if (viewerIndoorScene != null)
                     {
                         var pInd0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters);
+                        objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, worldView.Width, worldView.Height, indoorVis, allEmitters);
                         tIndoor = (System.Diagnostics.Stopwatch.GetTimestamp() - pInd0) * freqMs;
                     }
 
@@ -647,16 +657,13 @@ namespace Mag_ACClient.Render
                             worldOverlayLayer.Render(in viewProjection);
                     }
                 }
+
+                gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
             }
 
             if (!uiHidden && ActiveScreen != null && uiLayer != null)
             {
                 var pUi0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                var uiLayoutH = !UseOffscreenBuffer && !options.SkipWorldRender && options.FullScreen && window != null
-                    ? Math.Min(size.Y, GetDesktopBounds().Size.Y)
-                    : size.Y;
-                if (ActiveScreen is not HudController hudScreen || hudScreen.ViewportWidth != size.X || hudScreen.ViewportHeight != uiLayoutH)
-                    ActiveScreen.Layout(size.X, uiLayoutH);
                 ActiveScreen.BuildDrawList(uiDrawList, cachedUiGetTextureSize, null, cachedUiResolveIcon);
                 if (ActiveScreen is CharGenController cg)
                     SetCharacterPreview(cg.GetPreviewState());

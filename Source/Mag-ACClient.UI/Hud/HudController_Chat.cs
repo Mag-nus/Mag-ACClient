@@ -309,7 +309,6 @@ namespace Mag_ACClient.UI
                     continue;
 
                 panel.Visible = false;
-                panel.ZLevel = 9;
                 panel.ClipChildren = true;
                 panel.ApplyFloatyLockState(LockUi);
 
@@ -741,7 +740,7 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private const uint ChatRootId = 0x10000600u;
+        private const uint ChatRootId = 0x10000601u;
         private const uint ChatLogTextId = 0x10000011u;
         private const uint ChatScrollbarId = 0x10000012u;
         private const uint ChatEntryId = 0x10000016u;
@@ -815,16 +814,9 @@ namespace Mag_ACClient.UI
 
         private void MountChat(UiElement chat)
         {
-            // Chat 0x2100006F (410x100, bottom-left).
             if (chat != null)
             {
                 chatPanel = chat;
-                PlaceAsInMainHud(chat, 0x10000601u);
-                chat.LeftEdge = 1;
-                chat.TopEdge = 2;
-                chat.RightEdge = 0;
-                chat.BottomEdge = 1;
-                chat.ZLevel = 10;
                 chat.ClipChildren = true;
                 chat.Draggable = true;
                 chat.ApplyFloatyLockState(LockUi);

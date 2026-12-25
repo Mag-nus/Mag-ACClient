@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Mag_ACClient.UI
 {
-    // Moves, sizes and stacks the floating windows under the root, and remembers where the dats put them.
+    // Moves and sizes the floating windows under the root, and remembers where the dats put them.
     internal sealed class HudWindowManager
     {
         private readonly UiElement root;
@@ -27,28 +27,12 @@ namespace Mag_ACClient.UI
         private int resizeStartH;
         private bool resizedThisGesture;
 
-        private uint nextFloatyFrontOrder = 100u;
-
         public HudWindowManager(UiElement root)
         {
             this.root = root;
         }
 
         public bool IsMovingOrSizing => draggingElement != null || resizingPanel != null;
-
-        public void BringToFront(UiElement hit)
-        {
-            if (hit == null)
-                return;
-            var panel = hit;
-            while (panel.Parent != null && panel.Parent != root)
-                panel = panel.Parent;
-            if (panel.Parent != root || !panel.Draggable)
-                return;
-
-            // retail: UIRegion::BringToFront only reorders within the panel's own z-level
-            panel.UiReadOrder = ++nextFloatyFrontOrder;
-        }
 
         public void BeginDrag(UiElement hit, int x, int y)
         {
@@ -195,6 +179,7 @@ namespace Mag_ACClient.UI
                 newY = bottomEdge - newH;
             }
 
+            newW = Math.Max(newW, LeastWidth(panel, newH));
             RememberDatPlacement(panel);
             panel.LeftEdge = 1;
             panel.RightEdge = 0;
@@ -238,7 +223,7 @@ namespace Mag_ACClient.UI
                     clampedW = Math.Min(panel.MaxWidth, clampedW);
                 if (panel.MaxHeight > 0)
                     clampedH = Math.Min(panel.MaxHeight, clampedH);
-                panel.ResizeAuthored(clampedW, clampedH);
+                panel.ResizeAuthored(Math.Max(clampedW, LeastWidth(panel, clampedH)), clampedH);
             }
 
             var maxX = Math.Max(0, viewportWidth - Math.Max(1, panel.AuthoredWidth));
@@ -263,6 +248,10 @@ namespace Mag_ACClient.UI
 
             datPlacements.Clear();
         }
+
+        // retail: gmSmartBoxUI::ResizeTo keeps the 3D view's width at 0.8 of its height or more
+        private static int LeastWidth(UiElement panel, int height) =>
+            panel.ElementId == HudController.WorldViewId ? (int)(height * 0.8) : 0;
 
         private void RememberDatPlacement(UiElement panel) =>
             datPlacements.TryAdd(panel, (panel.AuthoredX, panel.AuthoredY, panel.AuthoredWidth, panel.AuthoredHeight,

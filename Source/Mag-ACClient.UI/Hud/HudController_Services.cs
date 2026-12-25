@@ -708,13 +708,11 @@ namespace Mag_ACClient.UI
         private const uint MiniGameStalemateBtnId = 0x10000177u;
 
         private const uint SalvagePageId = 0x1000005Eu;
-        private const uint SalvageRootId = 0x10000073u;
         private const uint SalvageItemsListId = 0x10000074u;
         private const uint SalvageScrollId = 0x10000075u;
         private const uint SalvageButtonId = 0x10000076u;
         private const uint SalvageCloseBtnId = 0x10000078u;
         private const uint SlumlordPageId = 0x10000060u;
-        private const uint SlumlordRootId = 0x1000008Cu;
         private const uint SlumlordBuyTabId = 0x1000008Eu;
         private const uint SlumlordMaintTabId = 0x1000008Fu;
         private const uint SlumlordBuyPageId = 0x10000090u;
@@ -841,49 +839,15 @@ namespace Mag_ACClient.UI
             return font;
         }
 
-        private void MountServiceWindows()
+        private void MountBarberPage()
         {
-            if (salvagePage == null)
-            {
-                var standaloneSalvage = UiElement.FromLayoutElement(LayoutSalvage, SalvageRootId);
-                if (standaloneSalvage != null)
-                {
-                    salvagePage = standaloneSalvage;
-                    standaloneSalvage.Visible = false;
-                    standaloneSalvage.ZLevel = 8;
-                    standaloneSalvage.Draggable = true;
-                    standaloneSalvage.PopulateItemListSlots();
-                    BindSalvageElements(standaloneSalvage);
-                    root.AddChild(standaloneSalvage);
-                }
-            }
-
-            if (slumlordPage == null)
-            {
-                var standaloneSlumlord = UiElement.FromLayoutElement(LayoutSlumlord, SlumlordRootId);
-                if (standaloneSlumlord != null)
-                {
-                    slumlordPage = standaloneSlumlord;
-                    standaloneSlumlord.Visible = false;
-                    standaloneSlumlord.ZLevel = 8;
-                    standaloneSlumlord.Draggable = true;
-                    standaloneSlumlord.PopulateItemListSlots();
-                    BindSlumlordElements(standaloneSlumlord);
-                    root.AddChild(standaloneSlumlord);
-                }
-            }
-
-            // The gameplay layout places the barber page.
-            var barber = UiElement.FromLayoutChild(0x2100000Fu, BarberRootId);
+            var barber = worldViewEl?.FindById(BarberRootId);
             if (barber != null)
             {
                 barberModalPanel = barber;
                 barber.Visible = false;
-                // retail: under every other window, so above their highest level here
-                barber.ZLevel = 12;
                 barber.ClipChildren = true;
                 BindBarberModalElements(barber);
-                root.AddChild(barber);
             }
         }
 

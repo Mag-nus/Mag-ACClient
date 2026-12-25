@@ -6,8 +6,8 @@ namespace Mag_ACClient.UI
     public sealed partial class HudController
     {
         // Retail child ElementIds inside the EoR floaty layouts.
-        private const uint VitalsRootId = 0x100005F9u;
-        private const uint SideBySideVitalsRootId = 0x100006D4u;
+        private const uint VitalsRootId = 0x100005FAu;
+        private const uint SideBySideVitalsRootId = 0x100006D5u;
         private const uint HpMeterId = 0x100000E6u;
         private const uint StamMeterId = 0x100000ECu;
         private const uint ManaMeterId = 0x100000EEu;
@@ -66,19 +66,9 @@ namespace Mag_ACClient.UI
 
         private void MountVitals(UiElement vitals)
         {
-            // Vitals 0x2100006C (160x58, top-center).
             if (vitals != null)
             {
                 vitalsPanel = vitals;
-                vitals.AuthoredX = 320;
-                vitals.AuthoredY = 0;
-                vitals.AuthoredWidth = 160;
-                vitals.AuthoredHeight = 58;
-                vitals.LeftEdge = 3;
-                vitals.TopEdge = 1;
-                vitals.RightEdge = 3;
-                vitals.BottomEdge = 0;
-                vitals.ZLevel = 10;
                 vitals.Draggable = true;
                 vitals.ApplyFloatyLockState(LockUi);
 
@@ -91,20 +81,10 @@ namespace Mag_ACClient.UI
                 root.AddChild(vitals);
             }
 
-            // Side-by-Side Vitals 0x21000075 (460x26, top-center; retail gmFloatySideVitalsUI).
-            var sideVitals = UiElement.FromLayoutElement(LayoutSideBySideVitals, SideBySideVitalsRootId);
+            var sideVitals = UiElement.FromLayoutChild(LayoutMainHud, SideBySideVitalsRootId);
             if (sideVitals != null)
             {
                 sideVitalsPanel = sideVitals;
-                sideVitals.AuthoredX = 170;
-                sideVitals.AuthoredY = 0;
-                sideVitals.AuthoredWidth = 460;
-                sideVitals.AuthoredHeight = 26;
-                sideVitals.LeftEdge = 3;
-                sideVitals.TopEdge = 1;
-                sideVitals.RightEdge = 3;
-                sideVitals.BottomEdge = 0;
-                sideVitals.ZLevel = 10;
                 sideVitals.Draggable = true;
                 sideVitals.Visible = SideBySideVitals;
                 sideVitals.ApplyFloatyLockState(LockUi);

@@ -19,7 +19,6 @@ Known or suspected differences from the retail client that are not settled: they
 | 17 | **/fillcomps order** | Walks the desired components in its hash table's order, which decides what is left out when the money limit is reached. | Walks them in our table's order. | **Study**. |
 | 18 | **Keys in text dialogs** | A dialog with a text field is answered only by its buttons. | Enter and Escape answer it too. | **Fix**, unless kept as a convenience. |
 | 19 | **Page Up and Page Down in text fields** | Puts the caret at the top left of the new view. | Moves the caret by one view. | **Fix**. |
-| 20 | **Raising panels on a click** | Only an element with attribute 0x33 comes to the front. | Every panel does. | **Fix**. |
 | 21 | **Escape in the stack size and component number fields** | Not read yet. | Drops the typed number. | **Study**. |
 | 22 | **Tooltips without an owner's box** | `SmartBox` names an element for things in the world. | Uses 0x10000395 for all of them. | **Study** which element it is. |
 | 23 | **Tooltips while a dialog is open** | Not compared. | No tooltip shows anywhere while any dialog is open, also one that doesn't block clicks. | **Study**. |

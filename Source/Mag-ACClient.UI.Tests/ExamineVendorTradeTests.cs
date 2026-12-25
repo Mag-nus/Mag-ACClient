@@ -96,7 +96,7 @@ namespace Mag_ACClient.UI.Tests
             hud.ShowExaminePanel = true;
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
 
-            Assert.IsTrue(hud.FindElement(0x100005F2u).Visible);
+            Assert.IsTrue(hud.FindElement(0x100005F7u).Visible);
             Assert.IsTrue(hud.FindElement(0x1000012Eu).Visible);
             Assert.IsFalse(hud.FindElement(0x10000140u).Visible);
             Assert.IsFalse(hud.FindElement(0x10000153u).Visible);

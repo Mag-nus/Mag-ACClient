@@ -1198,7 +1198,8 @@ namespace Mag_ACClient.UI
                 kb.TopEdge = 3;
                 kb.RightEdge = 3;
                 kb.BottomEdge = 3;
-                kb.ZLevel = 1;
+                // a page over every HUD window
+                kb.ZLevel = -1;
                 kb.ClipChildren = true;
                 kb.Draggable = true;
                 BindKeyboardModalElements(kb);

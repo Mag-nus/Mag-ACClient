@@ -15,7 +15,7 @@ namespace Mag_ACClient.UI
 
         private const uint EnvPanelBaseRootId = 0x100005FCu;
 
-        private const uint PanelsRootId = 0x100005FEu;
+        private const uint PanelsRootId = 0x100005FFu;
         private const uint PanelsBodyId = 0x10000180u;
         private const uint PanelsInventorySlotId = 0x1000018Bu;
         private const uint PanelsMapSlotId = 0x1000018Cu;
@@ -238,16 +238,10 @@ namespace Mag_ACClient.UI
         private void MountPanelsDock()
         {
             // Panels dock 0x2100006E (retail 310x372, right-flush above the 100px toolbar).
-            var panels = UiElement.FromLayoutElement(LayoutPanels, PanelsRootId);
+            var panels = UiElement.FromLayoutChild(LayoutMainHud, PanelsRootId);
             if (panels != null)
             {
                 dockPanel = panels;
-                PlaceAsInMainHud(panels, 0x100005FFu);
-                panels.LeftEdge = 2;
-                panels.TopEdge = 2;
-                panels.RightEdge = 1;
-                panels.BottomEdge = 1;
-                panels.ZLevel = 11;
                 panels.ClipChildren = true;
                 panels.Draggable = true;
                 panels.Visible = ShowPanelsDock;
@@ -328,7 +322,6 @@ namespace Mag_ACClient.UI
             if (env != null)
             {
                 envPanel = env;
-                env.ZLevel = 8;
                 env.Draggable = true;
                 env.Visible = false;
                 env.ApplyFloatyLockState(LockUi);

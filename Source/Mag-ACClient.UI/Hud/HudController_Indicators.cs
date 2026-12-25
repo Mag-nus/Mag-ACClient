@@ -235,7 +235,6 @@ namespace Mag_ACClient.UI
             if (indi != null)
             {
                 indicatorsPanel = indi;
-                indi.ZLevel = 9;
                 indi.Draggable = true;
                 indi.ApplyFloatyLockState(LockUi);
 

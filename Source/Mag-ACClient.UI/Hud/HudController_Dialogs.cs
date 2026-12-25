@@ -178,14 +178,7 @@ namespace Mag_ACClient.UI
 
         private void MountScreenNotices()
         {
-            var box = UiElement.FromLayoutChild(0x2100000Fu, 0x10000046u);
-            screenNoticeList = box?.FindById(0x10000049u);
-            if (screenNoticeList == null)
-                return;
-
-            box.ZLevel = WorldViewZLevel;
-            PassMouseThrough(box);
-            root.AddChild(box);
+            screenNoticeList = worldViewEl?.FindById(ScreenNoticeBoxId)?.FindById(0x10000049u);
         }
 
         // retail: gmSpewBoxUI::Update, a line per notice from the layout's template, as high as its wrapped text

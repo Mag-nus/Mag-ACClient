@@ -79,7 +79,7 @@ namespace Mag_ACClient.UI.Tests
 
             // Default unselected state matches retail: CharFooterStateDefault ("Select an Attribute to Improve", right-aligned totals, dock 310x372, active toolbar button selected).
             Sync();
-            var dockEl = hud.FindElement(0x100005FEu);
+            var dockEl = hud.FindElement(0x100005FFu);
             Assert.IsNotNull(dockEl);
             Assert.AreEqual(372, dockEl.Bounds.Height);
             Assert.AreEqual(UiElement.StateSelected, hud.FindElement(0x10000199u)?.StateId);

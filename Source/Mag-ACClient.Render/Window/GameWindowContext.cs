@@ -52,6 +52,7 @@ namespace Mag_ACClient.Render
         public bool HasPendingWorldLoad => viewer.HasPendingWorldLoad;
         public IUiScreen ActiveScreen => viewer.ActiveScreen;
         public (int Width, int Height) ViewportSize => viewer.ViewportSize;
+        public UiRect WorldView => viewer.LastWorldView;
         public bool HasPendingScreenshot => viewer.HasPendingScreenshot;
         public long RenderFrameCount => viewer.RenderFrameCount;
 

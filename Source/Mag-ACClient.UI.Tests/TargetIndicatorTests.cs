@@ -41,7 +41,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(on.MinY < 360 && on.MaxY > 360);
 
             var drawList = new UiDrawList();
-            TargetIndicator.Emit(drawList, in on, 1280, 720);
+            TargetIndicator.Emit(drawList, in on, new UiRect(0, 0, 1280, 720));
             Assert.AreEqual(4, drawList.Quads.Count);
             Assert.AreEqual(TargetIndicator.CornerNwTextureId, drawList.Quads[0].TextureId);
 
@@ -56,7 +56,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(ay >= 340 && ay <= 360);
 
             drawList.Clear();
-            TargetIndicator.Emit(drawList, in off, 1280, 720);
+            TargetIndicator.Emit(drawList, in off, new UiRect(0, 0, 1280, 720));
             Assert.AreEqual(1, drawList.Quads.Count);
             Assert.AreEqual(TargetIndicator.ArrowETextureId, drawList.Quads[0].TextureId);
 

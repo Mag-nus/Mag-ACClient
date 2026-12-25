@@ -7,7 +7,7 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        private const uint ToolbarRootId = 0x10000602u;
+        private const uint ToolbarRootId = 0x10000603u;
         private const uint TargetNameId = 0x1000019Fu;
         private const uint TargetGlowId = 0x100001A0u;
         private const uint TargetHealthId = 0x100001A1u;
@@ -197,12 +197,6 @@ namespace Mag_ACClient.UI
             if (toolbar != null)
             {
                 toolbarPanel = toolbar;
-                PlaceAsInMainHud(toolbar, 0x10000603u);
-                toolbar.LeftEdge = 2;
-                toolbar.TopEdge = 2;
-                toolbar.RightEdge = 1;
-                toolbar.BottomEdge = 1;
-                toolbar.ZLevel = 10;
                 toolbar.ClipChildren = true;
                 toolbar.Draggable = true;
                 toolbar.ApplyFloatyLockState(LockUi);

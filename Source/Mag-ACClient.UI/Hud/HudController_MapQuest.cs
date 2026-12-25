@@ -458,8 +458,6 @@ namespace Mag_ACClient.UI
                 pageListDeleteBtnEl.SetState(UiElement.StateNormal);
         }
 
-        private const uint MapWindowRootId = 0x100001F2u;
-
         private const uint MapPageId = 0x100001F6u;
         private const uint HousePageId = 0x100001F7u;
         private const uint HouseTextListBoxId = 0x100001E6u;
@@ -587,29 +585,6 @@ namespace Mag_ACClient.UI
         public Action<int, int> MapPressed { get; set; }
 
         private double JournalClockSeconds => ServerClockSeconds > 0.0 ? ServerClockSeconds : hudElapsedSeconds;
-
-        private void MountStandaloneMap()
-        {
-            // Fallback standalone Map window 0x21000027 if PanelsBody did not provide 0x1000018C.
-            if (mapPanel == null)
-            {
-                var map = UiElement.FromLayoutElement(LayoutMapWindow, MapWindowRootId);
-                if (map != null)
-                {
-                    mapPanel = map;
-                    map.AuthoredX = 490;
-                    map.AuthoredY = 128;
-                    map.LeftEdge = 2;
-                    map.TopEdge = 2;
-                    map.RightEdge = 1;
-                    map.BottomEdge = 1;
-                    map.ZLevel = 7;
-                    map.Draggable = true;
-                    map.Visible = false;
-                    root.AddChild(map);
-                }
-            }
-        }
 
         private bool HandleQuestListMouseDown(int x, int y)
         {

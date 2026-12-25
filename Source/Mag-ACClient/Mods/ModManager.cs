@@ -564,7 +564,7 @@ namespace Mag_ACClient.Mods
             };
             viewerOptions.OnModUiBuild = (list, getTexSize, fontResolver, vw, vh) =>
             {
-                ModRuntimeBridge.EmitWorldOverlayBillboards(list, getTexSize, vw, vh);
+                ModRuntimeBridge.EmitWorldOverlayBillboards(list, getTexSize);
                 if (!UiHost.IsDormant)
                 {
                     UiHost.ClipboardGetter ??= () => ModRuntimeBridge.WindowContext?.GetClipboardText() ?? string.Empty;

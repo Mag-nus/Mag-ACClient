@@ -69,8 +69,8 @@ namespace Mag_ACClient.UI.Tests
             hud.Layout(1280, 720);
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
 
-            var toolbar = hud.FindElement(0x10000602u);
-            var dock = hud.FindElement(0x100005FEu);
+            var toolbar = hud.FindElement(0x10000603u);
+            var dock = hud.FindElement(0x100005FFu);
             Assert.IsNotNull(toolbar);
             Assert.IsNotNull(dock);
             Assert.IsTrue(toolbar.Draggable);
@@ -110,7 +110,7 @@ namespace Mag_ACClient.UI.Tests
 
             var hud = new HudController(loadRetailLayouts: true);
             hud.Layout(1280, 720);
-            var vitals = hud.FindElement(0x100005F9u);
+            var vitals = hud.FindElement(0x100005FAu);
             var x = vitals.Bounds.X + 80;
             var y = vitals.Bounds.Y + 29;
 
@@ -143,7 +143,7 @@ namespace Mag_ACClient.UI.Tests
             hud.Layout(1280, 720);
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
 
-            var dock = hud.FindElement(0x100005FEu);
+            var dock = hud.FindElement(0x100005FFu);
             var grid = hud.FindElement(0x100001C6u);
             var scroll = hud.FindElement(0x100001C7u);
             Assert.IsNotNull(dock);
@@ -215,7 +215,7 @@ namespace Mag_ACClient.UI.Tests
             var prefs = new ClientPreferencesStore();
             var hud1 = new HudController(loadRetailLayouts: true);
             hud1.Layout(1280, 720);
-            var defaultChat = hud1.FindElement(0x10000600u).Bounds;
+            var defaultChat = hud1.FindElement(0x10000601u).Bounds;
 
             hud1.ApplyScreenLayout("<CHAT> X:20 Y: 400 W: 540 H: 220");
             hud1.Layout(1280, 720);
@@ -226,7 +226,7 @@ namespace Mag_ACClient.UI.Tests
             newCharHud.Layout(1280, 720);
             newCharHud.ApplyPreferences(prefs);
             newCharHud.Layout(1280, 720);
-            var newCharChat = newCharHud.FindElement(0x10000600u);
+            var newCharChat = newCharHud.FindElement(0x10000601u);
             Assert.IsNotNull(newCharChat);
             Assert.AreEqual(defaultChat.X, newCharChat.Bounds.X);
             Assert.AreEqual(defaultChat.Y, newCharChat.Bounds.Y);
@@ -238,7 +238,7 @@ namespace Mag_ACClient.UI.Tests
             sameCharHud.Layout(1280, 720);
             sameCharHud.ApplyScreenLayout(savedLayout);
             sameCharHud.Layout(1280, 720);
-            var sameCharChat = sameCharHud.FindElement(0x10000600u);
+            var sameCharChat = sameCharHud.FindElement(0x10000601u);
             Assert.IsNotNull(sameCharChat);
             Assert.AreEqual(20, sameCharChat.Bounds.X);
             Assert.AreEqual(400, sameCharChat.Bounds.Y);
@@ -1060,7 +1060,7 @@ namespace Mag_ACClient.UI.Tests
             // Retail gmMainChatUI stays opaque (1.0f); Active/Inactive opacity modulates secondary floating chat panels.
             hud.Options.PendingChatInactiveOpacity = 0.25f;
             hud.Options.PendingChatActiveOpacity = 0.90f;
-            var chatPanel = hud.FindElement(0x10000600u);
+            var chatPanel = hud.FindElement(0x10000601u);
             var floatyPanel1 = hud.FindElement(0x10000505u);
             Assert.IsNotNull(chatPanel);
             Assert.IsNotNull(floatyPanel1);
@@ -1242,6 +1242,55 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void WorldViewFrame_SizesTheView_OnlyWhileUnlocked()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            void Drag(int fromX, int fromY, int toX, int toY)
+            {
+                hud.HandleMouseDown(fromX, fromY);
+                hud.HandleMouseMove(toX, toY);
+                hud.HandleMouseUp();
+                hud.Layout(1280, 720);
+            }
+
+            var bottomBorder = hud.FindElement(0x100006CFu);
+            Assert.IsNotNull(bottomBorder);
+            Assert.IsFalse(bottomBorder.Visible, "Retail hides the frame while the UI is locked.");
+            Assert.IsFalse(hud.ContainsPoint(400, 1), "The locked frame must not take the mouse.");
+
+            hud.SetLockUi(false);
+            hud.Layout(1280, 720);
+            Assert.IsTrue(bottomBorder.Visible);
+            Assert.IsTrue(hud.ContainsPoint(400, 1), "The unlocked frame takes the mouse.");
+            Assert.IsFalse(hud.ContainsPoint(640, 360), "The view element must not take the mouse.");
+
+            Drag(1, 360, 101, 360);
+            Assert.AreEqual(new UiRect(100, 0, 1180, 720), hud.WorldView);
+            Assert.IsTrue(hud.ContainsPoint(50, 360), "There is no world to click beside the view.");
+
+            Drag(400, 1, 400, 101);
+            Assert.AreEqual(new UiRect(100, 100, 1180, 620), hud.WorldView);
+            var saved = hud.FormatScreenLayout();
+            StringAssert.Contains(saved, "<SBOX> X:100 Y: 100 W: 1180 H: 620");
+
+            // retail's limits: 490x300 from the dat
+            Drag(1278, 360, 100, 360);
+            Assert.AreEqual(496, hud.WorldView.Width, "Width stays at 0.8 of the height.");
+            Drag(400, 101, 400, 700);
+            Assert.AreEqual(300, hud.WorldView.Height);
+
+            hud.ApplyScreenLayout(saved);
+            Assert.AreEqual(new UiRect(100, 100, 1180, 620), hud.WorldView);
+
+            hud.Layout(1024, 768);
+            Assert.AreEqual(new UiRect(0, 0, 1024, 768), hud.WorldView, "A new resolution puts the view back.");
+        }
+
+        [TestMethod]
         public void SideBySideVitals_AndSkipIntroPreference_MatchRetailAndUserDecisions()
         {
             if (!RetailDats.TryLoad())
@@ -1251,10 +1300,10 @@ namespace Mag_ACClient.UI.Tests
             hud.Layout(1280, 720);
             hud.Vitals = new HudVitals(75, 150, 40, 80, 90, 100);
 
-            var stacked = hud.FindElement(0x100005F9u);
-            var side = hud.FindElement(0x100006D4u);
+            var stacked = hud.FindElement(0x100005FAu);
+            var side = hud.FindElement(0x100006D5u);
             Assert.IsNotNull(stacked);
-            Assert.IsNotNull(side, "Side-by-side vitals layout 0x21000075 (0x100006D4) must be mounted.");
+            Assert.IsNotNull(side, "Side-by-side vitals window 0x100006D5 must be mounted.");
 
             hud.SideBySideVitals = false;
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
@@ -1486,7 +1535,7 @@ namespace Mag_ACClient.UI.Tests
             // 1. Main chat stays opaque (alpha 1.0) while secondary floating chat fades toward inactive opacity.
             hud.ToggleFloatingChatWindow(1);
             hud.Update(2.0);
-            var mainChat = hud.FindElement(0x10000600u);
+            var mainChat = hud.FindElement(0x10000601u);
             var floatyChat1 = hud.FindElement(0x10000505u);
             Assert.IsNotNull(mainChat);
             Assert.IsNotNull(floatyChat1);

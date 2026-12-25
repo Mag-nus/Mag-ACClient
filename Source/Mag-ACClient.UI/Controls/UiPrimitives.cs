@@ -27,6 +27,9 @@ namespace Mag_ACClient.UI
         string CopySelectedText(bool cut) => null;
         void PasteText(string text) { }
         bool ContainsPoint(int x, int y) => false;
+
+        // The part of the window the world is drawn in; empty for all of it.
+        UiRect WorldView => default;
     }
 
     /// <summary>

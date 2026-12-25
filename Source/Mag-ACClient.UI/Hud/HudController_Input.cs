@@ -12,6 +12,11 @@ namespace Mag_ACClient.UI
             if (Keyboard.IsOpen || dialogs.FindAt(x, y) != null)
                 return true;
 
+            // around a sized view there is no world to click
+            var view = WorldView;
+            if (view.Width > 0 && !view.Contains(x, y))
+                return true;
+
             var hit = root.HitTest(x, y);
             return hit != null && hit != root;
         }
@@ -91,8 +96,6 @@ namespace Mag_ACClient.UI
                 ActiveChatWindowIndex = Chat.InputWindow;
             if (hitField != focusedField)
                 BlurTextInputs();
-
-            windows.BringToFront(hit);
 
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);

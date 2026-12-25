@@ -660,12 +660,12 @@ namespace Mag_ACClient.Mods
             }
         }
 
-        public static void EmitWorldOverlayBillboards(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, int viewportW, int viewportH)
+        public static void EmitWorldOverlayBillboards(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize)
         {
             if (windowContext == null || (PendingBillboardTexts.Count == 0 && PendingBillboardIcons.Count == 0))
                 return;
 
-            var clip = new UiRect(0, 0, viewportW, viewportH);
+            var clip = windowContext.WorldView;
             for (var i = 0; i < PendingBillboardIcons.Count; i++)
             {
                 var req = PendingBillboardIcons[i];
