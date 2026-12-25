@@ -10,6 +10,8 @@ using ACE.Entity.Enum;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
+
+using Mag_ACClient.Core.Routes;
 using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -238,6 +240,106 @@ namespace Mag_ACClient.Core.Tests
                 await ReceiveAsync(server, GameActionType.TeleToLifestone);
                 client.Travel.Reset();
                 await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => recalling.WaitAsync(timeout));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_TravelsThroughTheWorld()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics, inPortalSpace);
+                await TestWorld.EnterAsync(server, client);
+
+                // Holtburg's portal to the Town Network, and the character 7 m from it.
+                var network = PortalList.Portals.Single(portal => portal.Name == "Portal to Town Network" && portal.Position.Landblock == TestWorld.Here >> 16);
+                var beside = network.Position.Frame.Origin + new Vector3(0, -7, 0);
+                var character = TestWorld.Describe(Character, "First", beside, ObjectDescriptionFlag.Player, instance: 100, cell: network.Position.Cell);
+                await server.SendAsync(RecordingSender.Write(character), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Motion.Position?.Frame.Origin.X > 2 && client.Motion.IsOnGround, "the character to stand");
+
+                var described = TestWorld.Describe(Portal, network.Name, network.Position.Frame.Origin, ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Portal, instance: 1,
+                    cell: network.Position.Cell);
+                described = described with
+                {
+                    Physics = described.Physics with { State = PhysicsState.Ethereal | PhysicsState.ReportCollisions, SetupId = 0x020001B3, MotionTableId = 0 },
+                    Weenie = described.Weenie with { Type = ItemType.Portal, Usable = Usable.Remote },
+                };
+                await server.SendAsync(RecordingSender.Write(described), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Portal), "the portal");
+
+                var log = new NamedLog();
+                var script = Start(client, log, @"
+                    command_delay(0)
+                    print(travel.to('Nowhere at all'))
+                    print(pcall(travel.to, 'Shoushi', { recalls = 1 }))
+                    print(#travel.places() > 40)
+                    local route = travel.route('shoushi')
+                    for _, step in ipairs(route) do print(step.kind, step.name, step.meters ~= nil) end
+                    print(route.seconds > 20, travel.route('Hotel Swank'))
+                    print(travel.route('Banished Assembly'))
+                    print(travel.to('town network', { timeout = 30, recalls = false }))
+                    print(string.format('%08X', character.position().cell), travel.to('Town Network'))
+                    print(travel.to('Hotel Swank'))
+                    print(travel.to('Hotel Swank', { recalls = false }))");
+
+                // ACE wants a moment between two portals, which is waited for.
+                Assert.AreEqual("80000070", await ReceiveAsync(server, GameActionType.Use));
+                await ErrorAsync(server, WeenieError.YouHaveBeenTeleportedTooRecently);
+                await UseDoneAsync(server);
+                await ReceiveAsync(server, GameActionType.Use);
+                await UseDoneAsync(server);
+                await TeleportAsync(server, There, new Vector3(70, -60, 0.005f), instance: 100);
+
+                // No way is known from here. The lifestone, wherever it is, may lead on. It doesn't, and then the client knows that.
+                await ReceiveAsync(server, GameActionType.TeleToLifestone);
+                await TeleportAsync(server, TestWorld.Here, TestWorld.OnTheLand, instance: 100);
+
+                await script.Completion.WaitAsync(TimeSpan.FromSeconds(40));
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = Printed(log);
+                CollectionAssert.AreEqual(new[]
+                {
+                    "false\tno place called 'Nowhere at all'",
+                    "false\tbad argument #2 to 'travel.to' (recalls as true or false expected, got table)",
+                    "true",
+                    "walk\tPortal to Town Network\ttrue",
+                    "portal\tPortal to Town Network\tfalse",
+                    "walk\tPortal to Shoushi\ttrue",
+                    "portal\tPortal to Shoushi\tfalse",
+                    "true\tnil\tNo way there is known",
+                    "nil\tThe only way there that is known has a portal that asks for a quest or another level",
+                    "true",
+                    "00070143\ttrue",
+                    "false\tNo way there is known",
+                    "false\tNo way there is known",
+                }, printed, string.Join("\n", printed));
+                Assert.AreEqual(TestWorld.Here >> 16, client.Travel.Lifestone?.Landblock);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task WhereTheLifestoneIs_IsLearned()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, teleportDelay: inPortalSpace);
+                await TestWorld.EnterAsync(server, client);
+                Assert.IsNull(client.Travel.Lifestone);
+
+                // By using it, and by dying.
+                await SayAsync(server, "You have attuned your spirit to this Lifestone. You will resurrect here after you die.", ChatMessageType.Magic);
+                await WorldScript.WaitForAsync(() => client.Travel.Lifestone != null, "the lifestone");
+                Assert.AreEqual(TestWorld.Here, client.Travel.Lifestone.Value.Cell);
+
+                await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.VictimNotification, writer => writer.WriteString16L("A Drudge kills you!")));
+                await TeleportAsync(server);
+                await WorldScript.WaitForAsync(() => client.Travel.Lifestone.Value.Cell == There, "the other lifestone");
 
                 await client.DisposeAsync();
             }

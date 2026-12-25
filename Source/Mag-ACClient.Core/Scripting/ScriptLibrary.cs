@@ -17,7 +17,9 @@ using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Movement;
+using Mag_ACClient.Core.Routes;
 
 namespace Mag_ACClient.Core.Scripting
 {
@@ -91,6 +93,7 @@ namespace Mag_ACClient.Core.Scripting
         // that begins to teleport is there 7 s later.
         private const double DefaultPortalTimeout = 90;
         private const double DefaultRecallTimeout = 45;
+        private const double DefaultJourneyTimeout = 3600;
 
         private static readonly Dictionary<string, RecallPlace> recallPlaces = new Dictionary<string, RecallPlace>(StringComparer.OrdinalIgnoreCase)
         {
@@ -315,6 +318,9 @@ namespace Mag_ACClient.Core.Scripting
             var travel = new LuaTable();
             travel["portal"] = new LuaFunction("travel.portal", TravelPortal);
             travel["recall"] = new LuaFunction("travel.recall", TravelRecall);
+            travel["to"] = new LuaFunction("travel.to", TravelTo);
+            travel["route"] = new LuaFunction("travel.route", TravelRoute);
+            travel["places"] = new LuaFunction("travel.places", TravelPlaces);
             globals["travel"] = travel;
 
             var trade = new LuaTable();
@@ -2711,6 +2717,106 @@ namespace Mag_ACClient.Core.Scripting
                 throw Bad(context, 0, "travel.recall", $"one of {string.Join(", ", recallPlaces.Keys)}");
 
             return await ReturnUseAsync(context, timeout, token => client.Travel.RecallAsync(place, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// travel.to(place, options) takes the character to a place anywhere in the world, through portals and by recalls, and waits until it is
+        /// there.
+        /// </summary>
+        private async ValueTask<int> TravelTo(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "travel.to", DefaultJourneyTimeout);
+            var options = GetRouteOptions(context, "travel.to");
+
+            if (!TryGetGoal(context, "travel.to", out var goal, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Navigator.GoAsync(goal, options, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// travel.route(place, options) returns the steps of the way that travel.to would take, or nil and why there is none.
+        /// </summary>
+        private async ValueTask<int> TravelRoute(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "travel.route", DefaultContainerTimeout);
+            var options = GetRouteOptions(context, "travel.route");
+
+            if (!TryGetGoal(context, "travel.route", out var goal, out var problem))
+                return context.Return(LuaValue.Nil, problem);
+
+            try
+            {
+                var (answer, route) = await WaitAtMostAsync(timeout, token => client.Navigator.PlanAsync(goal, options, token)).ConfigureAwait(false);
+
+                return route != null ? context.Return(ScriptValues.FromRoute(route)) : context.Return(LuaValue.Nil, answer.Message);
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        /// <summary>
+        /// travel.places() returns the names of the towns and other places that travel.to knows besides the portals'.
+        /// </summary>
+        private ValueTask<int> TravelPlaces(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var names = new LuaTable();
+
+            foreach (var name in RouteGoal.PlaceNames)
+                names[names.ArrayLength + 1] = name;
+
+            return Done(context.Return(names));
+        }
+
+        /// <summary>
+        /// Where a journey is to go: a town, what a portal of that name leads to, the map's coordinates or a position.
+        /// </summary>
+        private static bool TryGetGoal(LuaFunctionExecutionContext context, string function, out RouteGoal goal, out string problem)
+        {
+            goal = null;
+            problem = null;
+
+            var isText = context.HasArgument(0) && context.GetArgument(0).Type == LuaValueType.String;
+
+            if (isText && !WorldGeometry.TryParseMapCoordinates(context.GetArgument(0).Read<string>(), out _, out _))
+            {
+                var name = context.GetArgument(0).Read<string>();
+
+                if (!RouteGoal.TryFind(name, out goal))
+                    problem = $"no place called '{name}'";
+
+                return goal != null;
+            }
+
+            if (!TryGetPlace(context, 0, function, out var place, out var isHeightKnown))
+                throw Bad(context, 0, function, "the name of a place, coordinates such as '42.1N, 33.5E' or a position");
+
+            if (!place.IsInWorld)
+            {
+                problem = "that isn't on the map";
+                return false;
+            }
+
+            goal = RouteGoal.At(place, isHeightKnown);
+            return true;
+        }
+
+        private static RouteOptions GetRouteOptions(LuaFunctionExecutionContext context, string function)
+        {
+            var options = Options(context, 1, function);
+            var usual = new RouteOptions();
+            var usesRecalls = usual.UsesRecalls;
+            var usesQuestPortals = usual.UsesQuestPortals;
+
+            if (options != null && options["recalls"].Type != LuaValueType.Nil && !options["recalls"].TryRead(out usesRecalls))
+                throw Bad(context, 1, function, "recalls as true or false");
+
+            if (options != null && options["quest_portals"].Type != LuaValueType.Nil && !options["quest_portals"].TryRead(out usesQuestPortals))
+                throw Bad(context, 1, function, "quest_portals as true or false");
+
+            return new RouteOptions { Within = Within(context, options, function, usual.Within), UsesRecalls = usesRecalls, UsesQuestPortals = usesQuestPortals };
         }
 
         // ---------------------------------------------------------------- trading

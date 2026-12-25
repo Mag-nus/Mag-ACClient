@@ -641,7 +641,7 @@ if bolt then cast(bolt, monster) else print(why) end
 - **A place for `go_to`** is one of these:
   - what `character.position()` returned, to come back to it later: `local camp = character.position()`, and then `movement.go_to(camp)`;
   - the map's coordinates, as players write them or as numbers: `movement.go_to("42.1N, 33.6E")`, `movement.go_to({ north = 42.13, east = 33.62 })`. 0.1 is 24 m. They don't say how high the place is, so near on the map is there.
-- **To a place that is far off outdoors** the character goes in legs of 40 m, and looks for a way around things as it comes to them. The client has no map of roads, so it gets around a house or a pond, and not around a lake, a range of hills or a town's wall that is wider than a search covers (below). Then `go_to` returns `false, "something is in the way"`. Give it places to go by.
+- **To a place that is far off outdoors** the character goes in legs of 40 m, and looks for a way around things as it comes to them. It doesn't look at the map ahead, so it gets around a house or a pond, and not around a lake, a range of hills or a town's wall that is wider than a search covers (below). Then `go_to` returns `false, "something is in the way"`. Give it places to go by.
   - `timeout` is 600 s for a place if not given: over 2 km for a character that runs slowly.
   - Tried over the dat files' land, 144 trips of 1.9 km straight across country, from twelve places in twelve directions: 87 arrived, all of them from ten of the places. The others came to the sea, a range of hills or something else too wide. So for a trip that a script makes again and again, give it places to go by along a road, and try it once by hand.
   - It doesn't fight, rest or heal on the way. A timer (`every`) still runs meanwhile.
@@ -658,7 +658,7 @@ if bolt then cast(bolt, monster) else print(why) end
   - While a door opens, the server may turn the character to it or take it there. That doesn't end the way.
   - A door is used once. When the client can't use it then, because the character attacks or an item is being moved, it counts as one that didn't open.
   - A door that the character is sent to is walked up to and left as it is.
-  - No way goes over a jump, or through a portal: that is `travel.portal`'s.
+  - No way goes over a jump, or through a portal: that is `travel.portal`'s, and `travel.to`'s across the world. A portal that isn't the goal is kept clear of, because the server takes whoever touches one.
   - The ground is gone over in squares of a meter, as far as some 65 m to every side on open ground. When that finds no way it is done once more with the squares half a meter further on, because whether a walk from square to square goes through a doorway depends on where they lie. A search that finds nothing takes 6 s.
   - A character that is held up for 1.5 s on its way stands and looks again.
   - When `follow` finds no way, the character stands and looks again after 5 s, then 10 s, and so on up to a minute, for as long as the object stays where it is.
@@ -671,18 +671,47 @@ if bolt then cast(bolt, monster) else print(why) end
 
 | Function | Does |
 |---|---|
+| `travel.to(place, options)` | Takes the character anywhere in the world, on foot, through portals and by recalls, and waits until it is there |
+| `travel.route(place, options)` | The way `travel.to` would take from here, without going: a list of steps, and `seconds`. `nil` and why when there is none |
+| `travel.places()` | The names of the towns and other places it knows |
 | `travel.portal(object, options)` | Goes to a portal and through it, and waits until the character has arrived. By name, it is the nearest such portal |
 | `travel.recall(place, options)` | Recalls the character, and waits until it has arrived: `"lifestone"`, `"marketplace"`, `"house"`, `"mansion"`, `"hometown"` (the allegiance's), `"pk_arena"` or `"pkl_arena"` |
 
 ```lua
--- To the Town Network, on to Cragstone, and back to the lifestone.
+-- To a town, to a dungeon by its portal's name, and to a point on the map.
+print(travel.to("Shoushi"))
+print(travel.to("Facility Hub"))
+print(travel.to("42.1N, 33.6E", { recalls = false }))
+
+-- How would it go?
+for _, step in ipairs(travel.route("Bandit Castle")) do
+    print(step.kind, step.name, step.meters, step.position.coordinates)
+end
+```
+
+- **`place`** is a town's name, the name of a portal, which stands for where it leads (`"Facility Hub"` is where the `Portal to Facility Hub` goes), the map's coordinates, or a position. Case and spaces don't matter in a name, and `*` stands for anything.
+- `to` returns `true`, or `false` and why: `"no place called 'Atlantis'"`, `"No way there is known"`, `"The only way there that is known has a portal that asks for a quest or another level"`, `"The character died on the way"`, or what the last portal or walk came to when no other way is left.
+- `options` may have:
+  - `within`: how near is near enough, in meters. 5 if not given.
+  - `timeout`: an hour for `to` if not given.
+  - `recalls = false`: only on foot and through portals. Otherwise it recalls the character when that is quicker, to the marketplace, its house or its lifestone.
+  - `quest_portals = true`: tries portals that ask for a quest too. The client doesn't know which quests the character has done.
+- **A step** has `kind` (`"walk"`, `"portal"` or `"recall"`), `name`, `position`, where the character is after it, `seconds`, about how long it takes, and `meters` for a walk.
+- **It takes the quickest way, not the safest.** It doesn't fight or heal, and walks past whatever lives there. `travel.route` first, or `on("hurt", ...)`, is the script's part.
+- **Where the character's lifestone is** the client only knows once it has used it, recalled to it or died. When no other way is known, `to` recalls there and looks again.
+- **When something goes wrong it looks for another way:** a portal that refuses the character, isn't there or leads elsewhere is left out for the rest of the journey, as is one that can't be walked to.
+- **The portals are those of ACE's world database.** A server with a world of its own may have others. Portals that only stand at times, or that a player summons, aren't known.
+- It takes the dat files.
+
+```lua
+-- One portal at a time: to the Town Network, on to Cragstone, and back to the lifestone.
 local ok, why = travel.portal("Portal to Town Network")
 if ok then ok, why = travel.portal("Portal to Cragstone") end
 if not ok then print("didn't get there: " .. why) end
 travel.recall("lifestone")
 ```
 
-- Both return `true` once the character stands on the other side and can move, or `false` and why. `options` may have `timeout`: 90 s for a portal, which the way to it takes from as well, and 45 s for a recall.
+- `portal` and `recall` return `true` once the character stands on the other side and can move, or `false` and why. `options` may have `timeout`: 90 s for a portal, which the way to it takes from as well, and 45 s for a recall.
 - **A recall takes some 22 s:** 15 for the gesture and 7 in portal space. The character stops first, and peace mode comes with it.
   - Walking doesn't move the character during the gesture, as in the retail client, but a jump breaks it off. When the character is then more than a few meters away, the recall fails with `"YouHaveMovedTooFar"`.
   - Other reasons are `"YoureTooBusy"`, `"YouMustOwnHouseToUseCommand"`, `"YouAreNotInAllegiance"`, `"YouHaveBeenInPKBattleTooRecently"`, and on ACE `"ExitTrainingAcademyToUseCommand"` for a character that hasn't left the academy.
@@ -922,6 +951,10 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Trade`**, in Core, is the character's trade. The retail client keeps it twice, and so does this: what its window shows (`gmSecureTradeUI`), which a script sees, and what accepting sends back (`ClientTradeSystem`, `Trade`). When the two have a different number of items, a notice goes out in place of the trade, as from the retail client. `ItemUse` opens a trade, because using a player is what does it there.
 - **`Fellowship`**, in Core, is the fellowship the character is in (`ClientFellowshipSystem`), with what the buttons of the retail client's fellowship window do (`gmFellowshipUI`).
 - **`Allegiance`**, in Core, is the allegiance the character is in (`ClientAllegianceSystem`), with what the buttons of the retail client's allegiance panel do (`gmAllegianceUI`). As that panel does, it asks the server anew whenever the server says who the character's patron or monarch is. That is so in every client, with a script or without.
+- **`Navigator`**, in Core's `Routes/`, makes the journeys of `travel.to`, and works the way out again after every portal.
+  - `RouteMap` finds the quickest way over all the portals, taking each walk for a straight line at first. Then it looks at the ground of the walks on that way alone, and starts over when one is longer or can't be made. From Holtburg to each town that takes some milliseconds, and the first time 0.15 s. It is shared by all characters of a process, and holds 4 MB.
+  - `LandMap` finds the walks over land, in squares of 12 m: around ground that is too steep, by the physics' own triangles, and around landblocks that are all water. `Motion` gets around houses and trees on the way. `RoomMap` tells which places of a dungeon hang together.
+  - `portals.txt` has 4,529 portals and 62 places. `tools/portals.py` makes it from a release of ACE's world database (`ACEmulator/ACE-World-16PY-Patches`, AGPL-3.0). The retail client has no such list, and nothing of it is sent.
 - **`Travel`**, in Core, takes the character through portals and recalls it (`ClientCommunicationSystem::DoLifestone` and the others). It goes by the teleport: the server doesn't answer a recall, and mostly answers the use of a portal after the teleport has begun.
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory`**, in Core, also splits and merges stacks, and `StackRules` has when that is allowed (`ItemHolder::IsMergeAttemptLegal`). The server doesn't say which stack is the new one: the client takes the next of that kind and size that it is told of, as the retail client does (`ACCWeenieObject::DeclareValid`).
@@ -987,6 +1020,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Portals:** from 86 m away in 19 s, and from 26 m on the other side in 14 s.
   - **`hunt.lua`, with only its settings changed:** through two portals to a vendor, back by a recall, and back to the hunt after a death.
   - **Not tried there:** the house, mansion and hometown recalls that succeed, the arenas', and a portal that refuses the character.
+- **`travel.to` on FrostfACE,** on 2026-12-25, with two new characters:
+  - **Through the Town Network:** Holtburg to Shoushi in 42 s, on to the Facility Hub in 33 s, out of it to Cragstone in 76 s, and 270 m on to a point of the map.
+  - **Far off:** Arwic to Bandit Castle in 204 s, by two portals and 1 km on foot, and 710 m around steep ground to a portal in 149 s. The marketplace by a recall.
+  - **Through a row of ten portals** near Arwic: in the first run the character brushed a wrong one, and went on from where that led. Since then walks keep clear of them, and the same way came out right.
+  - **Killed by monsters** on four journeys, and told so. For the long ones the server was told not to let monsters attack.
+  - **Not tried there:** a recall to the house, a portal that refuses the character, and one that isn't where the list has it.
 - **Stacks, jewelry and salvage against an ACE server, 2026-12-24,** two new characters in Holtburg:
   - **Stacks:** split into the main pack and a sack, merged in part and whole, 7 of 250 dropped and picked up onto the stack again, and four of nine trade notes sold.
   - **Worn:** two rings, two bracelets and an amulet, a third or second of each refused; two shields, a torch, a sword and a bow in each other's place, and a shield refused with the bow.
@@ -1069,7 +1108,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Buying and selling, against the scripted server:** `ShopTests` has a script open a shop, buy, and sell two things at once, and compares what is sent byte for byte. It has the refusals, the server's answers in either order, a sale taken in part, a vendor's own currency, and the ways a shop closes.
 - **Buying and selling against retail captures:** 627 purchases and 234 sales in 488 captures are rebuilt byte for byte. All 749 whose price can be checked cost or paid what the client works out. The server refused 19, all or in part. The client wouldn't have asked for four, of things that the vendor doesn't buy, and the server took none of those things. `RetailShopTests` does the same for one capture, or for a folder.
 - **Trading and fellowships, against the scripted server:** `TradeTests` and `FellowshipTests` have a script do each thing above, and compare what is sent byte for byte. They have each refusal, the server's answers as retail servers sent them or as ACE does, and what ends a trade or a fellowship in the middle of a request.
-- **Traveling, against the scripted server:** `TravelTests` has each recall, a portal beside the character and one it walks to, the refusals, and the `teleport` event. `HuntingScriptTests` has `hunt.lua` go through a portal, recall, and come back from a death.
+- **Ways through the world:** `RouteTests` has one to every town, by level, quest and recall, and around steep ground. An island has none by land.
+- **Traveling, against the scripted server:** `TravelTests` has a journey with `travel.to`, each recall, a portal beside the character and one it walks to, the refusals, and the `teleport` event. `HuntingScriptTests` has `hunt.lua` go through a portal, recall, and come back from a death.
 - **Recalls against retail captures:** `RetailTravelTests` holds what the client takes for a recall's end against a capture, or a folder. In 812 captures, 400 recalls teleported and 14 were refused, as the client would have it. One, in one capture, had neither. The slowest teleport began 18 s after the request.
 - **Allegiances, against the scripted server:** `AllegianceTests` has a script swear, break with its patron and with vassals, and list the members. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.
 - **Allegiances against retail captures:** `RetailAllegianceTests` has the client swear and break where the capture's player did, and gives it what the server sent. In 3,287 captures, 52 offers and 8 breaks go out the same and come to the same end. After each of 112 changes of patron or monarch both clients ask for the allegiance anew. The test does it for two captures, or for a folder.

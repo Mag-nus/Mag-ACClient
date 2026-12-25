@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 using ACE.Entity;
@@ -21,12 +22,26 @@ namespace Mag_ACClient.Core.Movement
         private const float SightHeight = 0.75f;
         private const float LowestSight = 0.5f;
 
+        // How far a walk stays clear of a portal, and how far above or below one it is on another floor.
+        private const float PortalClearance = 0.4f;
+        private const float OtherFloor = 3f;
+
         protected PathProbe(PhysicsObj body)
         {
             Body = body;
         }
 
         protected PhysicsObj Body { get; }
+
+        /// <summary>
+        /// The portals to stay clear of. One takes whoever touches it, and nothing holds the body up there.
+        /// </summary>
+        public IReadOnlyList<PhysicsObj> Portals { get; init; } = Array.Empty<PhysicsObj>();
+
+        /// <summary>
+        /// What the walks lead to, which may be a portal itself.
+        /// </summary>
+        public uint TargetId { get; init; }
 
         /// <summary>
         /// How many meters of walks it has been asked to try, which is what the looking has cost so far.
@@ -41,6 +56,36 @@ namespace Mag_ACClient.Core.Movement
         /// <param name="reached">Where the body is after it, or how far it got. It may be the variable that holds the start.</param>
         /// <returns>Whether the body gets there.</returns>
         public abstract bool TryWalk(in Footing start, Vector2 offset, out Footing reached);
+
+        /// <summary>
+        /// Whether a piece of a walk leads into a portal. One that leads away from it doesn't: a character that has come through a portal may stand
+        /// beside the one that leads back.
+        /// </summary>
+        protected bool LeadsIntoAPortal(in WorldPosition from, in WorldPosition to)
+        {
+            foreach (var portal in Portals)
+            {
+                if (portal.Id == TargetId || portal.CurCell == null)
+                    continue;
+
+                var start = portal.Position.GetOffset(from);
+                var end = portal.Position.GetOffset(to);
+
+                if (Math.Abs(end.Z) > OtherFloor)
+                    continue;
+
+                var clear = Body.GetRadius() + portal.GetRadius() + PortalClearance;
+                var before = new Vector2(start.X, start.Y);
+                var piece = new Vector2(end.X, end.Y) - before;
+                var length = piece.LengthSquared();
+                var nearest = before + piece * (length > 0 ? Math.Clamp(-Vector2.Dot(before, piece) / length, 0, 1) : 0);
+
+                if (nearest.Length() < clear && nearest.Length() < before.Length() - PhysicsGlobals.Epsilon)
+                    return true;
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Whether nothing but creatures is between the body, if it stood at a place, and an object: no wall, no floor and no other thing.

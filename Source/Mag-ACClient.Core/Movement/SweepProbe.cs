@@ -59,7 +59,9 @@ namespace Mag_ACClient.Core.Movement
 
             for (var i = 0; i < pieces; i++)
             {
-                if (!TryPiece(ref reached, piece))
+                var before = reached.Position;
+
+                if (!TryPiece(ref reached, piece) || LeadsIntoAPortal(before, reached.Position))
                     return false;
             }
 

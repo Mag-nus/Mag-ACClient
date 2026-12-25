@@ -12,6 +12,8 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
 
+using Mag_ACClient.Core.Routes;
+
 namespace Mag_ACClient.Core.Scripting
 {
     /// <summary>
@@ -136,6 +138,30 @@ namespace Mag_ACClient.Core.Scripting
                 list[i + 1] = convert(items[i]);
 
             return list;
+        }
+
+        public static LuaTable FromRoute(Route route)
+        {
+            var steps = new LuaTable();
+
+            foreach (var step in route.Steps)
+            {
+                var table = new LuaTable();
+                table["kind"] = step.Kind.ToString().ToLowerInvariant();
+                table["position"] = FromPosition(step.Position);
+                table["seconds"] = Math.Round(step.Seconds);
+
+                if (step.Name != null)
+                    table["name"] = step.Kind == RouteStepKind.Recall ? step.Name.ToLowerInvariant() : step.Name;
+
+                if (step.Kind == RouteStepKind.Walk)
+                    table["meters"] = Math.Round(step.Meters);
+
+                steps[steps.ArrayLength + 1] = table;
+            }
+
+            steps["seconds"] = Math.Round(route.Seconds);
+            return steps;
         }
 
         public static LuaTable FromPosition(WorldPosition position)

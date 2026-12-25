@@ -41,6 +41,8 @@ namespace Mag_ACClient.Core.Movement
 
         public bool IsDoor => Has(ObjectDescriptionFlag.Door);
 
+        public bool IsPortal => Has(ObjectDescriptionFlag.Portal);
+
         /// <summary>
         /// Whether the server lets a player use it. A door that a lever opens is one it doesn't.
         /// </summary>

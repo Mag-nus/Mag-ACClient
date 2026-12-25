@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Physics.Common;
+
 using Mag_ACClient.Core.Movement;
 
 namespace Mag_ACClient.Core
@@ -37,6 +38,12 @@ namespace Mag_ACClient.Core
         /// Where the character is, or null before its object has arrived.
         /// </summary>
         public WorldPosition? Position => world?.Read(body => (WorldPosition?)body.Position);
+
+        /// <summary>
+        /// How fast the character runs, in meters a second, with what it carries now.
+        /// retail: CMotionInterp::get_max_speed
+        /// </summary>
+        public float RunSpeed => Math.Max(world?.Read(body => body.GetMotionInterp().GetMaxSpeed()) ?? 0, 1);
 
         /// <summary>
         /// Adds every object that has a place of its own in the world to a list, as the client's physics has it this moment.

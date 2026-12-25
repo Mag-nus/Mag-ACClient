@@ -15,6 +15,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -490,6 +491,38 @@ namespace Mag_ACClient.Core.Tests.Movement
             // The server is told what it is told of a player who holds the keys.
             Assert.IsTrue(queue.Sent.Skip(2).All(sent => sent is GameActionMoveToState || sent is GameActionAutonomousPosition));
             Assert.IsFalse(queue.Sent.OfType<GameActionMoveToState>().Last().State.HasMovement);
+        }
+
+        [TestMethod]
+        [DataRow(PathFinding.Walk)]
+        [DataRow(PathFinding.Sweep)]
+        public void APortalInTheWay_IsKeptClearOf(PathFinding finding)
+        {
+            // Nothing holds a body up at a portal: the server takes whoever touches it.
+            CreatePortal(Third, At(84, 14));
+
+            var going = motion.GoToPlaceAsync(At(84, 21), true, 1, TimeSpan.FromSeconds(30), finding);
+            var nearest = float.MaxValue;
+
+            for (var i = 0; i < 150 && !going.IsCompleted; i++)
+            {
+                clock.Advance(0.1);
+                nearest = Math.Min(nearest, DistanceTo(Third));
+            }
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(nearest > 1, $"It came within {nearest} m of the portal.");
+
+            // One that it is sent to is gone to.
+            going = motion.GoToAsync(Third, 0, TimeSpan.FromSeconds(30), finding);
+            WaitFor(() => going.IsCompleted, 20);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(DistanceTo(Third) < nearest, $"{DistanceTo(Third)} m");
+
+            // And from beside one it goes away.
+            going = motion.GoToPlaceAsync(At(84, 21), true, 1, TimeSpan.FromSeconds(30), finding);
+            WaitFor(() => going.IsCompleted, 20);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
         }
 
         [TestMethod]
@@ -1594,6 +1627,22 @@ namespace Mag_ACClient.Core.Tests.Movement
                     ObjectFlags = id == Character ? ObjectDescriptionFlag.Player : ObjectDescriptionFlag.None,
                     WielderId = holder != 0 ? holder : null,
                 },
+            });
+        }
+
+        private void CreatePortal(uint id, WorldPosition place)
+        {
+            Send(new GameMessageObjectCreate
+            {
+                ObjectId = id,
+                Physics = new PhysicsDescription
+                {
+                    State = PhysicsState.Ethereal | PhysicsState.ReportCollisions,
+                    SetupId = 0x020001B3,
+                    Position = place,
+                    Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1),
+                },
+                Weenie = new WeenieDescription { Name = "Portal", Type = ItemType.Portal, ObjectFlags = ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Portal },
             });
         }
 

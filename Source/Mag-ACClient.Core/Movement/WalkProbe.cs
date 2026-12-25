@@ -71,8 +71,9 @@ namespace Mag_ACClient.Core.Movement
                     var gone = from.To(reached.Position);
                     var aim = (offset - gone) / left;
                     var stride = Math.Min(IsAroundASpot(reached.Position) ? ShortStride : Stride, left);
+                    var before = reached.Position;
 
-                    if (!TryStride(ref reached, aim * stride, out var touched))
+                    if (!TryStride(ref reached, aim * stride, out var touched) || LeadsIntoAPortal(before, reached.Position))
                         return false;
 
                     var moved = from.To(reached.Position) - gone;

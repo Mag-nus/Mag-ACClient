@@ -13,6 +13,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 using ACE.Physics.Common;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core.Movement
@@ -54,6 +55,7 @@ namespace Mag_ACClient.Core.Movement
         private readonly Dictionary<uint, Landblock> landblocks = new Dictionary<uint, Landblock>();
         private readonly Dictionary<uint, WorldObject> objects = new Dictionary<uint, WorldObject>();
         private readonly Doors doors = new Doors();
+        private readonly List<PhysicsObj> portals = new List<PhysicsObj>();
         private readonly WaitingMessages waiting = new WaitingMessages();
 
         private PhysicsWorld world;
@@ -319,7 +321,7 @@ namespace Mag_ACClient.Core.Movement
                 if (BodyInWorld(objectId) == null)
                     return PursuitOutcome.NoObject;
 
-                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding) { Unlocks = unlocks }, ref begun);
+                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding) { Unlocks = unlocks, Portals = portals }, ref begun);
             }
 
             FlushUnlessClosed();
@@ -358,6 +360,7 @@ namespace Mag_ACClient.Core.Movement
                     Place = new Destination(place, isHeightKnown),
                     GoesInLegs = !isInDungeon,
                     Unlocks = unlocks,
+                    Portals = portals,
                 };
 
                 Begin(toPlace, ref begun);
@@ -674,6 +677,7 @@ namespace Mag_ACClient.Core.Movement
             hasFailed = false;
             objects.Clear();
             doors.Clear();
+            portals.Clear();
             landblocks.Clear();
             waiting.Clear();
         }
@@ -824,6 +828,9 @@ namespace Mag_ACClient.Core.Movement
 
             if (made.Weenie.IsDoor)
                 doors.Add(made.Body);
+
+            if (made.Weenie.IsPortal)
+                portals.Add(made.Body);
 
             if (created.ObjectId == characterId)
                 OnOwnObject(made.Body, created.Physics);
@@ -1140,6 +1147,7 @@ namespace Mag_ACClient.Core.Movement
         {
             objects.Remove(gone.Weenie.ObjectId);
             doors.Remove(gone.Body);
+            portals.Remove(gone.Body);
             gone.Body.DestroyObject();
         }
 

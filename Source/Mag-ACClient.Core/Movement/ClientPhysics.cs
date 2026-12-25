@@ -6,6 +6,8 @@ using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
 using ACE.Physics.Common;
 
+using Mag_ACClient.Core.Routes;
+
 namespace Mag_ACClient.Core.Movement
 {
     /// <summary>
@@ -33,6 +35,7 @@ namespace Mag_ACClient.Core.Movement
             Folder = folder;
             Data = data;
             Spells = new SpellCatalog(data.PortalDat);
+            Routes = new RouteMap(data);
         }
 
         /// <summary>
@@ -49,6 +52,11 @@ namespace Mag_ACClient.Core.Movement
         internal ContractTable Contracts => Data.PortalDat.ContractTable;
 
         internal SpellCatalog Spells { get; }
+
+        /// <summary>
+        /// The ways through the world. It reads what it needs when it is first asked for one.
+        /// </summary>
+        internal RouteMap Routes { get; }
 
         /// <summary>
         /// Whether the folder has the two dat files that <see cref="Load"/> opens.

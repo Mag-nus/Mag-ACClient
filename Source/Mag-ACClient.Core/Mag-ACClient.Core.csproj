@@ -16,6 +16,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Routes\portals.txt" LogicalName="Mag_ACClient.Core.Routes.portals.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="LuaCSharp" Version="0.5.8" />
   </ItemGroup>
 

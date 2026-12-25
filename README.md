@@ -72,6 +72,6 @@ The solution builds on both Windows and Linux. Texture decoding in `ACE.DatLoade
 
 ## Credits and license
 
-The libraries under `Source/ACE.*` come from [ACEmulator](https://github.com/ACEmulator/ACE), by the ACEmulator team and contributors.
+The libraries under `Source/ACE.*` come from [ACEmulator](https://github.com/ACEmulator/ACE), by the ACEmulator team and contributors. The list of portals in `Source/Mag-ACClient.Core/Routes` is taken from their [world database](https://github.com/ACEmulator/ACE-World-16PY-Patches).
 
 Mag-ACClient is licensed under the GNU Affero General Public License v3.0, the same license as ACE. See [LICENSE](LICENSE).

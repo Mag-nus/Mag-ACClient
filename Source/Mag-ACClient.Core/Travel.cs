@@ -7,6 +7,7 @@ using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 
@@ -33,6 +34,7 @@ namespace Mag_ACClient.Core
             public readonly TaskCompletionSource<bool> Arrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             public bool IsRecall;
+            public RecallPlace Place;
 
             /// <summary>
             /// The server's last word against it, or null.
@@ -49,6 +51,9 @@ namespace Mag_ACClient.Core
         // What ACE says to a character that is bound to no lifestone, which has no error of its own there.
         private const string NotAttuned = "Your spirit has not been attuned to a sanctuary location.";
 
+        // The lifestone's own words, which are the same in retail and ACE.
+        private const string Attuned = "You have attuned your spirit to this Lifestone.";
+
         private readonly ClientSession session;
         private readonly ObjectTable objects;
         private readonly ItemUse itemUse;
@@ -57,6 +62,8 @@ namespace Mag_ACClient.Core
         private readonly Lock gate = new Lock();
 
         private Journey current;
+        private bool hasDied;
+        private WorldPosition? lifestone;
 
         internal Travel(ClientSession session, ObjectTable objects, ItemUse itemUse, Motion motion, TimeProvider timeProvider)
         {
@@ -77,6 +84,19 @@ namespace Mag_ACClient.Core
         public event Action Arrived;
 
         /// <summary>
+        /// Where a recall to the lifestone takes the character, or null when that isn't known.
+        /// The server doesn't tell: it is known once the character has used one, or was taken to it.
+        /// </summary>
+        public WorldPosition? Lifestone
+        {
+            get
+            {
+                lock (gate)
+                    return lifestone;
+            }
+        }
+
+        /// <summary>
         /// Recalls the character, and waits until it has arrived.
         /// It has to stay where it is until the teleport, so it is stopped first.
         /// retail: ClientCommunicationSystem::DoLifestone, DoMarketplace, DoHouseRecall, DoMansionRecall and the others
@@ -86,6 +106,8 @@ namespace Mag_ACClient.Core
         {
             if (!TryBegin(isRecall: true, out var journey, out var problem))
                 return UseResult.Declined(problem);
+
+            journey.Place = place;
 
             try
             {
@@ -149,7 +171,14 @@ namespace Mag_ACClient.Core
             Journey journey;
 
             lock (gate)
+            {
                 journey = current;
+
+                if (message.TryReadEvent(out GameEventVictimNotification _))
+                    hasDied = true;
+                else if (message.TryRead(out GameMessageServerMessage said) && said.Text.StartsWith(Attuned, StringComparison.Ordinal))
+                    lifestone = GetPosition();
+            }
 
             if (journey == null || journey.Begun.Task.IsCompleted)
                 return;
@@ -176,6 +205,8 @@ namespace Mag_ACClient.Core
             {
                 abandoned = current;
                 current = null;
+                hasDied = false;
+                lifestone = null;
             }
 
             abandoned?.Begun.TrySetCanceled();
@@ -309,6 +340,14 @@ namespace Mag_ACClient.Core
 
         private void OnTeleportCompleted()
         {
+            lock (gate)
+            {
+                if (hasDied || current != null && current.IsRecall && current.Place == RecallPlace.Lifestone && current.Begun.Task.IsCompleted)
+                    lifestone = GetPosition();
+
+                hasDied = false;
+            }
+
             Arrived?.Invoke();
 
             lock (gate)
@@ -316,6 +355,11 @@ namespace Mag_ACClient.Core
                 if (current != null && current.Begun.Task.IsCompleted)
                     current.Arrived.TrySetResult(true);
             }
+        }
+
+        private WorldPosition? GetPosition()
+        {
+            return motion.Position ?? objects.Player?.Position;
         }
 
         private bool IsNear(KnownObject portal)

@@ -53,6 +53,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - Retail's behavior and what the clients do with the libraries: `docs/ACE.Networking.md`, `docs/ACE.Physics.md`. Plans: `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
 - `docs/Scripting.md` lists every function and event a Lua script has. Change it with `Source/Mag-ACClient.Core/Scripting/ScriptLibrary.cs`.
 - Scripts go in a folder of `scripts/` by what they are for: `macros/` for Mag-Tools' macros, `hunting/` for fighting and looting, `testing/` for trying a server or a build. Name a script for what it does, and start it with what it does, what it is for and how to run it. `MacroScriptTests` runs the macros, and `loadtest.lua`, which loads one; `HuntingScriptTests` runs `hunting/hunt.lua`, and `ScriptTeamTests` `testing/team.lua`.
+- `Source/Mag-ACClient.Core/Routes/portals.txt` is made by `tools/portals.py` from a release of ACE's world database. Don't edit it by hand.
 - `../aclogview/aclogview/PacketHeaders.cs` has the layout of every optional packet header.
 
 ## Build

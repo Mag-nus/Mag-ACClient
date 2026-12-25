@@ -12,8 +12,10 @@ using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Routes;
 
 namespace Mag_ACClient.Core
 {
@@ -95,6 +97,8 @@ namespace Mag_ACClient.Core
             Contracts = new Contracts(Session, options.Physics?.Contracts, this.timeProvider);
             Quests = new QuestLog(Chat, this.timeProvider);
             Housing = new Housing(Session, Objects, Inventory, ItemUse, Trade, this.timeProvider);
+
+            Navigator = new Navigator(Session, Objects, Character, Motion, Travel, Housing, options.Physics?.Routes, this.timeProvider);
 
             if (world != null)
             {
@@ -195,6 +199,11 @@ namespace Mag_ACClient.Core
         /// Takes the character through portals and recalls it.
         /// </summary>
         public Travel Travel { get; }
+
+        /// <summary>
+        /// The ways through the whole world, on foot, through portals and by recalls.
+        /// </summary>
+        public Navigator Navigator { get; }
 
         /// <summary>
         /// Unlocks doors and chests with the character's keys and lockpicks.
@@ -388,6 +397,7 @@ namespace Mag_ACClient.Core
             Fellowship.Process(message);
             Allegiance.Process(message);
             Travel.Process(message);
+            Navigator.Process(message);
             Locks.Process(message);
             Corpses.Process(message);
             Books.Process(message);
