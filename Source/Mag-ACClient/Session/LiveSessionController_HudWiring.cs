@@ -181,50 +181,52 @@ namespace Mag_ACClient
                 CreateFellowshipRequested = (name, shareXp) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.CreateFellowship(name, shareXp);
+                        WatchSocialTask(client.Fellowship.CreateAsync(name, shutdownCts.Token));
                 },
                 QuitFellowshipRequested = disband =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.QuitFellowship(disband);
+                        WatchSocialTask(disband ? client.Fellowship.DisbandAsync(shutdownCts.Token) : client.Fellowship.QuitAsync(shutdownCts.Token));
                 },
                 DismissFellowRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.DismissFellow(id);
+                        WatchSocialTask(client.Fellowship.DismissAsync(id, shutdownCts.Token));
                 },
                 RecruitFellowRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.RecruitFellow(id);
+                        WatchSocialTask(client.Fellowship.RecruitAsync(id, shutdownCts.Token));
                 },
                 AssignFellowshipLeaderRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.AssignFellowshipLeader(id);
+                        WatchSocialTask(client.Fellowship.SetLeaderAsync(id, shutdownCts.Token));
                 },
                 SetFellowshipOpenRequested = open =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                     {
-                        client.SetFellowshipOpen(open);
-                        client.Social.SetFellowshipOpen(open);
+                        WatchSocialTask(client.Fellowship.SetOpenAsync(open, shutdownCts.Token));
+                        client.Fellowship.ShowOpen(open);
                     }
                 },
                 FellowshipPanelVisibilityChanged = open =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.SetFellowshipPanelOpen(open);
+                        WatchSocialTask(client.Fellowship.WatchAsync(open, shutdownCts.Token));
                 },
                 SwearAllegianceRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.SwearAllegiance(id);
+                        WatchSocialTask(client.Allegiance.SwearAsync(id, shutdownCts.Token));
                 },
                 BreakAllegianceRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.BreakAllegiance(id);
+                        WatchSocialTask(client.Allegiance.Patron?.CharacterId == id
+                            ? client.Allegiance.BreakFromPatronAsync(shutdownCts.Token)
+                            : client.Allegiance.BreakFromVassalAsync(id, shutdownCts.Token));
                 },
                 AllegiancePanelVisibilityChanged = open =>
                 {
@@ -911,10 +913,10 @@ namespace Mag_ACClient
                 lastEnchantSyncTime = now;
             }
 
-            var socialVer = client.Social.Version;
-            if (socialVer != lastSocialVersion || charVer != lastSocialCharacterVersion || selectedTargetId != lastSocialTargetId)
+            var socialState = (client.Social.Version, client.Fellowship.Current, client.Allegiance.Current, client.Allegiance.Updates);
+            if (!socialState.Equals(lastSocialState) || charVer != lastSocialCharacterVersion || selectedTargetId != lastSocialTargetId)
             {
-                lastSocialVersion = socialVer;
+                lastSocialState = socialState;
                 lastSocialCharacterVersion = charVer;
                 lastSocialTargetId = selectedTargetId;
                 SyncSocialState();

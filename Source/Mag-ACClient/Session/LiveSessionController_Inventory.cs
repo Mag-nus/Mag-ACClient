@@ -536,6 +536,13 @@ namespace Mag_ACClient
                 pendingFailures.Enqueue((uint)res.Error);
         });
 
+        // What the server says of a fellowship or an allegiance is shown as it arrives, so only what wasn't asked is told here.
+        private void WatchSocialTask(Task<UseResult> task) => Watch(task, res =>
+        {
+            if (!res.Sent)
+                EnqueueFeedback(res.Message);
+        });
+
         // Dropping an item on another player opens the trade when there is none, and offers it once the server has.
         private async Task<UseResult> OpenTradeAndOfferAsync(uint playerId, uint itemId)
         {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -85,6 +86,26 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// The members in the order the retail client's window lists them: that of its table, the newest first in each bucket.
+        /// </summary>
+        public Fellow[] GetFellowsInOrder()
+        {
+            return Current is GameEventFellowshipFullUpdate now ? now.Fellows.Reverse().OrderBy(fellow => fellow.CharacterId % TableSize).ToArray() : Array.Empty<Fellow>();
+        }
+
+        /// <summary>
+        /// Shows the fellowship as open or closed before the server says so. retail: gmFellowshipUI::ListenToElementMessage
+        /// </summary>
+        public void ShowOpen(bool isOpen)
+        {
+            lock (gate)
+            {
+                if (current is GameEventFellowshipFullUpdate now)
+                    current = now with { IsOpen = isOpen };
+            }
+        }
+
+        /// <summary>
         /// Whether the server has been asked to keep telling the members' health, stamina and mana.
         /// </summary>
         public bool IsWatching
@@ -97,12 +118,12 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Begins a fellowship with the character as its leader. Whether experience is shared goes by the character's option FellowshipShareXP.
+        /// Begins a fellowship with the character as its leader. Whether experience is shared goes by <paramref name="shareXp"/>, or else by the character's option FellowshipShareXP.
         /// retail: gmFellowshipUI::CreateFellowship
         /// </summary>
         /// <param name="name">What to call it. It is put in the form of a character's name, as the retail client does.</param>
         /// <param name="cancellationToken">Gives up waiting for the server.</param>
-        public async Task<UseResult> CreateAsync(string name, CancellationToken cancellationToken = default)
+        public async Task<UseResult> CreateAsync(string name, CancellationToken cancellationToken = default, bool? shareXp = null)
         {
             if (Current is GameEventFellowshipFullUpdate now)
                 return UseResult.Declined($"You are already a member of the {now.Name} Fellowship");
@@ -112,7 +133,7 @@ namespace Mag_ACClient.Core
             if (formatted.Length == 0)
                 return UseResult.Declined("A fellowship needs a name");
 
-            return await AskAsync(new GameActionFellowshipCreate(formatted, character.HasOption(CharacterOptions1.FellowshipShareXP)),
+            return await AskAsync(new GameActionFellowshipCreate(formatted, shareXp ?? character.HasOption(CharacterOptions1.FellowshipShareXP)),
                 new Request { IsDone = fellowship => fellowship != null, NeedsFellowship = false }, cancellationToken).ConfigureAwait(false);
         }
 
@@ -379,7 +400,7 @@ namespace Mag_ACClient.Core
                 else
                     fellows[index] = fellow;
 
-                current = now = before with { Fellows = fellows };
+                current = now = WithFellows(before, fellows);
             }
 
             if (isNew)
@@ -410,7 +431,7 @@ namespace Mag_ACClient.Core
                 {
                     var fellows = new List<Fellow>(now.Fellows);
                     fellows.RemoveAll(fellow => fellow.CharacterId == playerId);
-                    current = now with { Fellows = fellows };
+                    current = WithFellows(now, fellows);
                 }
             }
 
@@ -552,6 +573,21 @@ namespace Mag_ACClient.Core
                 return whenSelf;
 
             return IndexOf(Current?.Fellows, playerId) < 0 ? "That person is not in the fellowship." : null;
+        }
+
+        // The server says whether experience is split evenly only in a full update.
+        private static GameEventFellowshipFullUpdate WithFellows(in GameEventFellowshipFullUpdate fellowship, List<Fellow> fellows)
+        {
+            var isEven = false;
+
+            if (fellowship.ShareExperience && fellows.Count > 0)
+            {
+                var leader = IndexOf(fellows, fellowship.LeaderId);
+                var leaderLevel = fellows[Math.Max(leader, 0)].Level;
+                isEven = fellows.TrueForAll(fellow => fellow.Level >= 50) || fellows.TrueForAll(fellow => fellow.Level + 5 >= leaderLevel && leaderLevel + 5 >= fellow.Level);
+            }
+
+            return fellowship with { Fellows = fellows, EvenShare = isEven };
         }
 
         private static int IndexOf(IReadOnlyList<Fellow> fellows, uint playerId)

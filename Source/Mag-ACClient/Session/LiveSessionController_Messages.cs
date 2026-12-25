@@ -399,7 +399,7 @@ namespace Mag_ACClient
                                 break;
                             case GameEventType.AllegianceLoginNotification:
                                 if (msg.TryReadEvent(out GameEventAllegianceLoginNotification allegLogin)
-                                    && client.Social.TryGetAllegianceMemberName(allegLogin.PlayerId, out var memberName))
+                                    && client.Allegiance.Members.FirstOrDefault(member => member.CharacterId == allegLogin.PlayerId).Name is { Length: > 0 } memberName)
                                 {
                                     var statusLine = allegLogin.IsLoggedIn ? $"{memberName} is logged in." : $"{memberName} has logged out.";
                                     hud?.AddChatMessage(statusLine, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);

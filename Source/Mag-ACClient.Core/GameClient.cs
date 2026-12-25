@@ -176,7 +176,7 @@ namespace Mag_ACClient.Core
         public Trade Trade { get; }
 
         /// <summary>
-        /// The character's fellowship, allegiance, friends, and squelch state.
+        /// The character's friends and squelch state.
         /// </summary>
         public SocialState Social { get; }
 
@@ -225,7 +225,7 @@ namespace Mag_ACClient.Core
             // What the server sends from here on is about a new world session.
             Objects.Reset(characterId);
             Character.Reset(characterId);
-            Social.Reset(characterId);
+            Social.Reset();
             Chat.Reset();
             ForgetRequests();
             characterOptionsChangedAt = null;
@@ -437,63 +437,6 @@ namespace Mag_ACClient.Core
                 return;
 
             Session.SendAction(new GameActionTitleSet(titleId));
-        }
-
-        public void CreateFellowship(string name, bool shareXp)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-                return;
-
-            Session.SendAction(new GameActionFellowshipCreate(name.Trim(), shareXp));
-        }
-
-        public void QuitFellowship(bool disband = false) =>
-            Session.SendAction(new GameActionFellowshipQuit(disband));
-
-        public void DismissFellow(uint playerId)
-        {
-            if (playerId == 0)
-                return;
-
-            Session.SendAction(new GameActionFellowshipDismiss(playerId));
-        }
-
-        public void RecruitFellow(uint playerId)
-        {
-            if (playerId == 0)
-                return;
-
-            Session.SendAction(new GameActionFellowshipRecruit(playerId));
-        }
-
-        public void AssignFellowshipLeader(uint playerId)
-        {
-            if (playerId == 0)
-                return;
-
-            Session.SendAction(new GameActionFellowshipAssignNewLeader(playerId));
-        }
-
-        public void SetFellowshipOpen(bool open) =>
-            Session.SendAction(new GameActionFellowshipChangeOpenness(open));
-
-        public void SetFellowshipPanelOpen(bool open) =>
-            Session.SendAction(new GameActionFellowshipUpdateRequest(open));
-
-        public void SwearAllegiance(uint targetId)
-        {
-            if (targetId == 0)
-                return;
-
-            Session.SendAction(new GameActionSwearAllegiance(targetId));
-        }
-
-        public void BreakAllegiance(uint targetId)
-        {
-            if (targetId == 0)
-                return;
-
-            Session.SendAction(new GameActionBreakAllegiance(targetId));
         }
 
         public void SetAllegiancePanelOpen(bool open) =>
@@ -866,7 +809,7 @@ namespace Mag_ACClient.Core
             // What the client knew of the world was about that world session.
             Objects.Reset(0);
             Character.Reset(0);
-            Social.Reset(0);
+            Social.Reset();
             Chat.Reset();
             ForgetRequests();
 

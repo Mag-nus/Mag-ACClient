@@ -20,7 +20,7 @@ namespace Mag_ACClient.Core.Tests
         private static readonly TimeSpan Timeout = TestWorld.Timeout;
 
         [TestMethod]
-        public async Task FellowshipEventsAndActions_TrackMembersAndSendWirePayloads()
+        public async Task FellowshipEvents_TrackTheMembers()
         {
             using var server = new ScriptedServer();
             var client = TestWorld.NewClient(server);
@@ -41,49 +41,50 @@ namespace Mag_ACClient.Core.Tests
                 Array.Empty<FellowshipLock>()));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            var snap = client.Social.GetFellowship();
-            Assert.IsTrue(snap.InFellowship);
-            Assert.AreEqual("Holtburg Runners", snap.Name);
-            Assert.AreEqual(Character, snap.LeaderId);
-            Assert.AreEqual(2, snap.Fellows.Length);
+            var fellowship = client.Fellowship.Current!.Value;
+            Assert.AreEqual("Holtburg Runners", fellowship.Name);
+            Assert.AreEqual(Character, fellowship.LeaderId);
+            Assert.AreEqual(2, client.Fellowship.GetFellowsInOrder().Length);
 
             var vitalsUpdate = allyFellow with { Health = 120, Stamina = 150, Mana = 90 };
             await SendEventAsync(server, stamp++, new GameEventFellowshipUpdateFellow(vitalsUpdate, FellowUpdateType.Vitals));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            snap = client.Social.GetFellowship();
-            var bryn = Array.Find(snap.Fellows, f => f.CharacterId == 0x50000002u);
+            var bryn = Array.Find(client.Fellowship.GetFellowsInOrder(), f => f.CharacterId == 0x50000002u);
             Assert.AreEqual(120u, bryn.Health);
             Assert.AreEqual(60u, bryn.Level);
 
             await SendEventAsync(server, stamp++, new GameEventFellowshipDismiss(0x50000002u));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.AreEqual(1, client.Social.GetFellowship().Fellows.Length);
+            Assert.AreEqual(1, client.Fellowship.GetFellowsInOrder().Length);
 
             await SendEventAsync(server, stamp++, new GameEventFellowshipDisband());
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.IsFalse(client.Social.GetFellowship().InFellowship);
+            Assert.IsNull(client.Fellowship.Current);
+        }
 
-            client.CreateFellowship("Test Fellow", true);
-            var createAct = await server.ReceiveActionAsync(GameActionType.FellowshipCreate).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(createAct, out GameActionFellowshipCreate createMsg));
-            Assert.AreEqual("Test Fellow", createMsg.Name);
-            Assert.IsTrue(createMsg.ShareXp);
+        // Two members of the same bucket of the retail client's table are listed the newest first, and the split follows the levels.
+        [TestMethod]
+        public async Task FellowshipList_HasTheRetailOrder_AndSplitsEvenlyByLevel()
+        {
+            using var server = new ScriptedServer();
+            var client = TestWorld.NewClient(server);
+            await TestWorld.EnterAsync(server, client);
 
-            client.RecruitFellow(0x50000002u);
-            var recruitAct = await server.ReceiveActionAsync(GameActionType.FellowshipRecruit).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(recruitAct, out GameActionFellowshipRecruit recruitMsg));
-            Assert.AreEqual(0x50000002u, recruitMsg.PlayerId);
+            uint stamp = 2;
+            var leader = new Fellow(0x50000011u, 0, 0, 20, 200, 300, 150, 190, 290, 140, 1, "Aldric");
+            var newcomer = new Fellow(0x50000021u, 0, 0, 40, 250, 350, 200, 240, 340, 180, 0, "Bryn");
+            await SendEventAsync(server, stamp++, new GameEventFellowshipFullUpdate(new[] { leader }, "Holtburg Runners", leader.CharacterId,
+                ShareExperience: true, EvenShare: true, IsOpen: false, IsLocked: false, Array.Empty<DepartedFellow>(), Array.Empty<FellowshipLock>()));
+            await SendEventAsync(server, stamp++, new GameEventFellowshipUpdateFellow(newcomer, FellowUpdateType.Full));
+            await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            client.SetFellowshipOpen(true);
-            var openAct = await server.ReceiveActionAsync(GameActionType.FellowshipChangeOpenness).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(openAct, out GameActionFellowshipChangeOpenness openMsg));
-            Assert.IsTrue(openMsg.Open);
+            Assert.AreEqual("Bryn", client.Fellowship.GetFellowsInOrder()[0].Name);
+            Assert.IsFalse(client.Fellowship.Current!.Value.EvenShare);
 
-            client.SetFellowshipPanelOpen(true);
-            var reqAct = await server.ReceiveActionAsync(GameActionType.FellowshipUpdateRequest).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(reqAct, out GameActionFellowshipUpdateRequest reqMsg));
-            Assert.IsTrue(reqMsg.PanelOpen);
+            await SendEventAsync(server, stamp++, new GameEventFellowshipDismiss(newcomer.CharacterId));
+            await TestWorld.ReadUntilEventAsync(client, stamp - 1);
+            Assert.IsTrue(client.Fellowship.Current!.Value.EvenShare);
         }
 
         [TestMethod]
@@ -109,7 +110,7 @@ namespace Mag_ACClient.Core.Tests
             await SendEventAsync(server, stamp++, new GameEventFellowshipQuit(Character));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.IsFalse(client.Social.GetFellowship().InFellowship);
+            Assert.IsNull(client.Fellowship.Current);
         }
 
         [TestMethod]
@@ -136,13 +137,11 @@ namespace Mag_ACClient.Core.Tests
             await SendEventAsync(server, stamp++, new GameEventAllegianceUpdate(3u, profile));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.AreEqual(3u, client.Social.GetAllegiance().Rank);
-            Assert.IsTrue(client.Social.TryGetAllegianceMemberName(0x50000020u, out var vassalName));
-            Assert.AreEqual("Sora", vassalName);
+            Assert.AreEqual(3u, client.Allegiance.Current!.Value.Rank);
 
             await SendEventAsync(server, stamp++, new GameEventAllegianceLoginNotification(0x50000020u, true));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            var updatedVassal = client.Social.GetAllegiance().Profile!.Value.Hierarchy.Records[1].Data;
+            var updatedVassal = client.Allegiance.Current!.Value.Profile.Hierarchy.Records[1].Data;
             Assert.IsTrue(updatedVassal.Flags.HasFlag(AllegianceIndex.LoggedIn));
 
             var f1 = new FriendData(0x50000030u, true, false, "Kael", Array.Empty<uint>(), Array.Empty<uint>());

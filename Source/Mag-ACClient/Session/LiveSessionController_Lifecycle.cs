@@ -114,7 +114,7 @@ namespace Mag_ACClient
             lastCharacterVersion = -1;
             lastVitalsCharVersion = -1;
             lastSyncedObjectCount = -1;
-            lastSocialVersion = -1;
+            lastSocialState = default;
             lastSocialCharacterVersion = -1;
             lastSocialTargetId = 0;
             lastContractCharacterVersion = -1;

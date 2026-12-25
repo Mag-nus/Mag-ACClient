@@ -48,6 +48,7 @@ namespace Mag_ACClient.Core
 
         private GameEventAllegianceUpdate? current;
         private bool isPanelOpen;
+        private int updates;
 
         internal Allegiance(ClientSession session, ObjectTable objects, CharacterState character)
         {
@@ -65,6 +66,18 @@ namespace Mag_ACClient.Core
             {
                 lock (gate)
                     return current;
+            }
+        }
+
+        /// <summary>
+        /// Counts the server's updates of the allegiance.
+        /// </summary>
+        public int Updates
+        {
+            get
+            {
+                lock (gate)
+                    return updates;
             }
         }
 
@@ -220,6 +233,8 @@ namespace Mag_ACClient.Core
         {
             if (message.TryReadEvent(out GameEventAllegianceUpdate update))
                 OnUpdate(update);
+            else if (message.TryReadEvent(out GameEventAllegianceLoginNotification login))
+                OnLogin(login.PlayerId, login.IsLoggedIn);
             else if (message.TryReadEvent(out GameEventWeenieError error))
                 OnError(error.Error);
             else if (message.TryReadEvent(out GameEventWeenieErrorWithString errorWithText))
@@ -254,12 +269,41 @@ namespace Mag_ACClient.Core
         private void OnUpdate(in GameEventAllegianceUpdate update)
         {
             lock (gate)
+            {
                 current = update.Profile.Hierarchy.Monarch == null ? null : update;
+                updates++;
+            }
 
             foreach (var request in GetPending())
             {
                 if (request.IsDone())
                     request.Answer.TrySetResult(UseResult.Done);
+            }
+        }
+
+        private void OnLogin(uint playerId, bool isLoggedIn)
+        {
+            AllegianceData WithLogin(AllegianceData data) =>
+                data with { Flags = isLoggedIn ? data.Flags | AllegianceIndex.LoggedIn : data.Flags & ~AllegianceIndex.LoggedIn };
+
+            lock (gate)
+            {
+                if (current is not GameEventAllegianceUpdate now)
+                    return;
+
+                var hierarchy = now.Profile.Hierarchy;
+                var monarch = hierarchy.Monarch;
+                if (monarch?.CharacterId == playerId)
+                    monarch = WithLogin(monarch.Value);
+
+                var records = new List<AllegianceRecord>(hierarchy.Records);
+                for (var i = 0; i < records.Count; i++)
+                {
+                    if (records[i].Data.CharacterId == playerId)
+                        records[i] = records[i] with { Data = WithLogin(records[i].Data) };
+                }
+
+                current = now with { Profile = now.Profile with { Hierarchy = hierarchy with { Monarch = monarch, Records = records } } };
             }
         }
 

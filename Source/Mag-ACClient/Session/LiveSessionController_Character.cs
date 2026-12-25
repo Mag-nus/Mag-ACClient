@@ -410,27 +410,29 @@ namespace Mag_ACClient
             s.ShareFellowshipLootOption = opt1.HasFlag(CharacterOptions1.FellowshipShareLoot);
             s.AppearOffline = opt2.HasFlag(CharacterOptions2.AppearOffline);
 
-            var fellowSnap = client.Social.GetFellowship();
-            s.InFellowship = fellowSnap.InFellowship;
-            s.FellowshipName = fellowSnap.Name;
+            var fellowship = client.Fellowship.Current;
+            var fellowSnap = fellowship.GetValueOrDefault();
+            var fellows = client.Fellowship.GetFellowsInOrder();
+            s.InFellowship = fellowship != null;
+            s.FellowshipName = fellowSnap.Name ?? string.Empty;
             s.FellowshipLeaderId = fellowSnap.LeaderId;
             s.FellowshipShareXp = fellowSnap.ShareExperience;
             s.FellowshipEvenShare = fellowSnap.EvenShare;
             s.FellowshipIsOpen = fellowSnap.IsOpen;
             s.FellowshipIsLocked = fellowSnap.IsLocked;
             s.Fellows.Clear();
-            if (fellowSnap.InFellowship && fellowSnap.Fellows.Length > 0)
+            if (fellows.Length > 0)
             {
                 var xpList = DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(ACE.DatLoader.FileTypes.XpTable.FILE_ID)
                     ? DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.XpTable>(ACE.DatLoader.FileTypes.XpTable.FILE_ID)?.CharacterLevelXPList
                     : null;
-                var evenPct = HudSocialState.ComputeEvenSplitXpPercent(fellowSnap.Fellows.Length);
+                var evenPct = HudSocialState.ComputeEvenSplitXpPercent(fellows.Length);
                 double totalLevelDelta = 0;
                 if (fellowSnap.ShareExperience && !fellowSnap.EvenShare && xpList != null && xpList.Count > 1)
-                    foreach (var f in fellowSnap.Fellows)
+                    foreach (var f in fellows)
                         totalLevelDelta += LevelXpDelta(xpList, (int)f.Level);
 
-                foreach (var f in fellowSnap.Fellows)
+                foreach (var f in fellows)
                 {
                     var pct = 0;
                     if (fellowSnap.ShareExperience)
@@ -444,18 +446,19 @@ namespace Mag_ACClient
                 }
             }
 
-            var allegSnap = client.Social.GetAllegiance();
+            var allegiance = client.Allegiance.Current;
+            var updates = client.Allegiance.Updates;
             // retail: gmAllegianceUI rebuilds the vassal list on an update with nothing selected
-            if (allegSnap.Updates != shownAllegianceUpdates)
+            if (updates != shownAllegianceUpdates)
             {
-                shownAllegianceUpdates = allegSnap.Updates;
+                shownAllegianceUpdates = updates;
                 s.SelectedVassalId = 0;
             }
             s.Vassals.Clear();
             s.Monarch = null;
             s.Patron = null;
             s.WorldTargetInAllegiance = false;
-            if (allegSnap.Profile is AllegianceProfile profile && profile.Hierarchy.Monarch is AllegianceData monarchData)
+            if (allegiance?.Profile is AllegianceProfile profile && profile.Hierarchy.Monarch is AllegianceData monarchData)
             {
                 s.HasAllegiance = true;
                 s.AllegianceName = profile.Hierarchy.AllegianceName ?? string.Empty;
@@ -502,7 +505,7 @@ namespace Mag_ACClient
 
                 // retail: AllegianceHierarchy puts each new vassal first
                 s.Vassals.Reverse();
-                var rawRank = foundSelf ? selfData.Rank : (ushort)allegSnap.Rank;
+                var rawRank = foundSelf ? selfData.Rank : (ushort)allegiance.Value.Rank;
                 // retail: gmAllegianceUI shows the buffed line whenever the property differs from the real rank and isn't -1
                 var rankProperty = ch.GetInt(PropertyInt.AllegianceRank) ?? rawRank;
                 var buffedRank = rankProperty == -1 ? rawRank : (ushort)rankProperty;

@@ -459,7 +459,7 @@ namespace Mag_ACClient
                 return;
 
             // retail: ClientFellowshipSystem::SelectNextFellow and SelectPreviousFellow, through all of the table, me included
-            var fellows = client.Social.GetFellowship().Fellows;
+            var fellows = client.Fellowship.GetFellowsInOrder();
             if (fellows.Length == 0)
                 return;
 
@@ -473,7 +473,7 @@ namespace Mag_ACClient
 
         private bool IsFellow(uint id)
         {
-            foreach (var fellow in client.Social.GetFellowship().Fellows)
+            foreach (var fellow in client.Fellowship.GetFellowsInOrder())
                 if (fellow.CharacterId == id)
                     return true;
             return false;

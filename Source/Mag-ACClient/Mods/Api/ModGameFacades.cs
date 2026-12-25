@@ -123,12 +123,12 @@ namespace Mag_ACClient.Mods
             };
         }
 
-        internal static ModFellowshipInfo ToFellowshipInfo(FellowshipSnapshot snap)
+        internal static ModFellowshipInfo ToFellowshipInfo(Fellowship fellowship)
         {
-            var members = snap.Fellows == null || snap.Fellows.Length == 0
-                ? (IReadOnlyList<ModFellowMemberSnapshot>)Array.Empty<ModFellowMemberSnapshot>()
-                : BuildFellowMembers(snap.Fellows);
-            return new ModFellowshipInfo(snap.InFellowship, snap.Name ?? string.Empty, snap.LeaderId, snap.ShareExperience, snap.EvenShare, snap.IsOpen, snap.IsLocked, members);
+            var current = fellowship?.Current;
+            var now = current.GetValueOrDefault();
+            var members = BuildFellowMembers(fellowship?.GetFellowsInOrder() ?? Array.Empty<Fellow>());
+            return new ModFellowshipInfo(current != null, now.Name ?? string.Empty, now.LeaderId, now.ShareExperience, now.EvenShare, now.IsOpen, now.IsLocked, members);
         }
 
         private static List<ModFellowMemberSnapshot> BuildFellowMembers(Fellow[] fellows)
@@ -411,11 +411,7 @@ namespace Mag_ACClient.Mods
             public IReadOnlyList<uint> GetKnownSpells() => State?.GetSpells() ?? Array.Empty<uint>();
             public IReadOnlyList<uint> GetSpellBar(int barIndex) => State?.GetSpellBar(barIndex) ?? Array.Empty<uint>();
 
-            public ModFellowshipInfo GetFellowship()
-            {
-                var fell = ModRuntimeBridge.GameClient?.Social.GetFellowship();
-                return fell.HasValue ? ToFellowshipInfo(fell.Value) : new ModFellowshipInfo(false, string.Empty, 0, false, false, false, false, Array.Empty<ModFellowMemberSnapshot>());
-            }
+            public ModFellowshipInfo GetFellowship() => ToFellowshipInfo(ModRuntimeBridge.GameClient?.Fellowship);
 
             public IReadOnlyList<ModFellowMemberSnapshot> GetFellowshipMembers() => GetFellowship().Members;
 
@@ -436,29 +432,16 @@ namespace Mag_ACClient.Mods
 
             public ModAllegianceSnapshot GetAllegiance()
             {
-                var social = ModRuntimeBridge.GameClient?.Social;
-                if (social == null)
+                var allegiance = ModRuntimeBridge.GameClient?.Allegiance;
+                if (allegiance == null)
                     return default;
 
-                var a = social.GetAllegiance();
-                var monarch = a.Profile?.Hierarchy.Monarch;
+                var current = allegiance.Current;
+                var monarch = current?.Profile.Hierarchy.Monarch;
                 var monarchId = monarch?.CharacterId ?? 0u;
                 var monarchName = monarch?.Name ?? string.Empty;
-                var patronId = 0u;
-                var patronName = string.Empty;
-                var pid = ModRuntimeBridge.GameClient?.Objects.PlayerId ?? 0u;
-                var records = a.Profile?.Hierarchy.Records;
-                if (records != null && pid != 0)
-                {
-                    for (var i = 0; i < records.Count; i++)
-                        if (records[i].Data.CharacterId == pid && records[i].TreeParentId != 0)
-                        {
-                            patronId = records[i].TreeParentId;
-                            social.TryGetAllegianceMemberName(patronId, out patronName);
-                            break;
-                        }
-                }
-                return new ModAllegianceSnapshot(a.Rank, monarchId, monarchName, patronId, patronName ?? string.Empty);
+                var patron = allegiance.Patron;
+                return new ModAllegianceSnapshot(current?.Rank ?? 0, monarchId, monarchName, patron?.CharacterId ?? 0u, patron?.Name ?? string.Empty);
             }
 
             public int? GetIntProperty(int propertyId) => State?.GetInt((PropertyInt)propertyId);
@@ -1301,12 +1284,16 @@ namespace Mag_ACClient.Mods
             public void TrainSkill(int skillId, int credits) => ModRuntimeBridge.GameClient?.TrainSkill((Skill)skillId, credits);
             public void SetInscription(uint objectId, string text) => ModRuntimeBridge.GameClient?.SetInscription(objectId, text);
             public void SetDesiredComponentLevel(uint componentClassId, uint amount) => ModRuntimeBridge.GameClient?.SetDesiredComponentLevel(componentClassId, amount);
-            public void CreateFellowship(string name, bool shareXp = true) => ModRuntimeBridge.GameClient?.CreateFellowship(name, shareXp);
-            public void RecruitFellow(uint playerId) => ModRuntimeBridge.GameClient?.RecruitFellow(playerId);
-            public void DismissFellow(uint playerId) => ModRuntimeBridge.GameClient?.DismissFellow(playerId);
-            public void QuitFellowship(bool disband = false) => ModRuntimeBridge.GameClient?.QuitFellowship(disband);
-            public void SetFellowshipOpen(bool open) => ModRuntimeBridge.GameClient?.SetFellowshipOpen(open);
-            public void AssignFellowshipLeader(uint playerId) => ModRuntimeBridge.GameClient?.AssignFellowshipLeader(playerId);
+            public void CreateFellowship(string name, bool shareXp = true) { _ = ModRuntimeBridge.GameClient?.Fellowship.CreateAsync(name, shareXp: shareXp); }
+            public void RecruitFellow(uint playerId) { _ = ModRuntimeBridge.GameClient?.Fellowship.RecruitAsync(playerId); }
+            public void DismissFellow(uint playerId) { _ = ModRuntimeBridge.GameClient?.Fellowship.DismissAsync(playerId); }
+            public void QuitFellowship(bool disband = false)
+            {
+                var fellowship = ModRuntimeBridge.GameClient?.Fellowship;
+                _ = disband ? fellowship?.DisbandAsync() : fellowship?.QuitAsync();
+            }
+            public void SetFellowshipOpen(bool open) { _ = ModRuntimeBridge.GameClient?.Fellowship.SetOpenAsync(open); }
+            public void AssignFellowshipLeader(uint playerId) { _ = ModRuntimeBridge.GameClient?.Fellowship.SetLeaderAsync(playerId); }
             public void SetCharacterOption(int optionId, bool value) => ModRuntimeBridge.GameClient?.SetCharacterOption((CharacterOption)optionId, value);
             public void Logoff() => ModRuntimeBridge.RequestLogoff();
             public void EnterWorld(uint characterId) => ModRuntimeBridge.RequestEnterWorld(characterId);

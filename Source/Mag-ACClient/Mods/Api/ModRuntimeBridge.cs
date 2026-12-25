@@ -104,7 +104,7 @@ namespace Mag_ACClient.Mods
         private static uint lastManaCur;
         private static long lastTotalXp = -1;
         private static long lastUnassignedXp = -1;
-        private static long lastSocialVersion = -1;
+        private static GameEventFellowshipFullUpdate? lastFellowship;
         private static Action<string> commandInvoker;
         private static Action<uint> selectObjectAction;
         private static Action<bool> setAutorunAction;
@@ -219,7 +219,7 @@ namespace Mag_ACClient.Mods
                 lastSelectedId = 0;
                 lastTotalXp = -1;
                 lastUnassignedXp = -1;
-                lastSocialVersion = -1;
+                lastFellowship = null;
                 lastVendorId = 0;
                 lock (SyncLock)
                 {
@@ -230,7 +230,7 @@ namespace Mag_ACClient.Mods
             else
             {
                 client.Session.OutboundActionObserver = NotifyOutboundAction;
-                lastSocialVersion = client.Social.Version;
+                lastFellowship = client.Fellowship.Current;
             }
         }
 
@@ -388,11 +388,12 @@ namespace Mag_ACClient.Mods
 
                 if (HasHooks(FellowshipChangedHooks))
                 {
-                    var sv = gameClient.Social.Version;
-                    if (sv != lastSocialVersion)
+                    // Every change of the fellowship makes another value of it.
+                    var fellowship = gameClient.Fellowship.Current;
+                    if (!Equals(fellowship, lastFellowship))
                     {
-                        lastSocialVersion = sv;
-                        DispatchArg(FellowshipChangedHooks, "FellowshipChanged", ModGameFacades.ToFellowshipInfo(gameClient.Social.GetFellowship()));
+                        lastFellowship = fellowship;
+                        DispatchArg(FellowshipChangedHooks, "FellowshipChanged", ModGameFacades.ToFellowshipInfo(gameClient.Fellowship));
                     }
                 }
             }
