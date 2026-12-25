@@ -67,6 +67,7 @@ namespace Mag_ACClient.Core
             Chat = new Chat(Session, Character, this.timeProvider);
             Trade = new Trade(Session, Objects, world, this.timeProvider);
             Fellowship = new Fellowship(Session, Objects, Character);
+            Allegiance = new Allegiance(Session, Objects, Character);
             Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
             Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world);
             Salvaging = new Salvaging(Session, Objects, Character, Trade, this.timeProvider);
@@ -173,6 +174,11 @@ namespace Mag_ACClient.Core
         /// The fellowship the character is in.
         /// </summary>
         public Fellowship Fellowship { get; }
+
+        /// <summary>
+        /// The allegiance the character is in.
+        /// </summary>
+        public Allegiance Allegiance { get; }
 
         /// <summary>
         /// Takes the character through portals and recalls it.
@@ -326,6 +332,7 @@ namespace Mag_ACClient.Core
             ItemUse.Process(message);
             Trade.Process(message);
             Fellowship.Process(message);
+            Allegiance.Process(message);
             Travel.Process(message);
             TakeAppraisal(message);
 
@@ -403,6 +410,7 @@ namespace Mag_ACClient.Core
             ItemUse.Reset();
             Trade.Reset();
             Fellowship.Reset();
+            Allegiance.Reset();
             Travel.Reset();
 
             lock (appraisalGate)

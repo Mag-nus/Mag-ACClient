@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, and fellowships. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, and allegiances. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -537,6 +537,35 @@ end)
 - By name, `recruit` takes the nearest such player, and `dismiss` and `set_leader` a member wherever they are.
 - The name gets the form of a character's name, as in the retail client: no digits, and a capital first. A fellowship has nine members at most.
 
+**Allegiances**
+
+| Function | Does |
+|---|---|
+| `allegiance.swear(player)` | Offers a player nearby the character's allegiance, and waits until they take it or say no. The server walks the character over to them |
+| `allegiance.break_patron()` | Breaks with the character's patron. Its own vassals stay with it |
+| `allegiance.break_vassal(vassal)` | Sends one of the character's own vassals away |
+| `allegiance.refresh()` | Asks the server for the allegiance as it is now, as opening the retail client's panel does |
+| `allegiance.current()` | The allegiance, or `nil`: `name`, `size` (all its members), `locked`, `monarch`, `monarch_id`, and of the character `patron` and `patron_id` (`nil` for a monarch), `rank`, `vassals` (how many it has) and `followers` (those and all below them) |
+| `allegiance.members()` | Those the server tells of, which are the monarch, the patron, the character and its own vassals: `id`, `name`, `level`, `rank`, `online`, `monarch`, `patron` and `vassal` (each true or false), `loyalty`, `leadership`, `passed_up` (the experience its patron has had from it), and `distance` when they are near enough to be seen |
+
+```lua
+-- Takes on whoever asks, and says who is on.
+on("confirmation", function(question)
+    if question.kind == "SwearAllegiance" then return true end
+end)
+
+allegiance.refresh()
+for _, member in ipairs(allegiance.members()) do
+    if member.vassal and member.online then print(member.name .. " is on, level " .. tostring(member.level)) end
+end
+```
+
+- **They act at once.** The retail client asks its player "are you sure?" before it swears or breaks, and a script isn't asked.
+- The ones that ask the server return `true`, or `false` and why: the server's line (`"Bob is busy."`, `"Bob has declined your offer of allegiance."`), its error, why nothing was sent, or `"timed out"`. They take `options` last, with `timeout`: 60 s for `swear`, because of the way there and the 30 s that the other player has to answer, and 10 s for the others.
+- **Somebody who wants to swear to the character** is a `confirmation` event of the kind `SwearAllegiance`. Whether the character is asked at all is up to its option: `/config IgnoreAllegianceRequests off`.
+- **By name,** `swear` takes the nearest such player. `break_vassal` takes a vassal wherever they are, in the world or not, and does nothing when the name fits more than one.
+- **How fresh it is:** on ACE, `online`, `level` and `passed_up` are as they were at the last change of who is in the allegiance, or at the last `refresh`. A retail server kept them up to date.
+
 **Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it.
 
 ## Scripts in the repo
@@ -590,6 +619,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
 - **`Trade`**, in Core, is the character's trade. The retail client keeps it twice, and so does this: what its window shows (`gmSecureTradeUI`), which a script sees, and what accepting sends back (`ClientTradeSystem`, `Trade`). When the two have a different number of items, a notice goes out in place of the trade, as from the retail client. `ItemUse` opens a trade, because using a player is what does it there.
 - **`Fellowship`**, in Core, is the fellowship the character is in (`ClientFellowshipSystem`), with what the buttons of the retail client's fellowship window do (`gmFellowshipUI`).
+- **`Allegiance`**, in Core, is the allegiance the character is in (`ClientAllegianceSystem`), with what the buttons of the retail client's allegiance panel do (`gmAllegianceUI`). As that panel does, it asks the server anew whenever the server says who the character's patron or monarch is. That is so in every client, with a script or without.
 - **`Travel`**, in Core, takes the character through portals and recalls it (`ClientCommunicationSystem::DoLifestone` and the others). It goes by the teleport: the server doesn't answer a recall, and mostly answers the use of a portal after the teleport has begun.
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory`**, in Core, also splits and merges stacks, and `StackRules` has when that is allowed (`ItemHolder::IsMergeAttemptLegal`). The server doesn't say which stack is the new one: the client takes the next of that kind and size that it is told of, as the retail client does (`ACCWeenieObject::DeclareValid`).
@@ -654,6 +684,11 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Raised and trained:** four attributes, the three vitals and four skills by up to 23 points, and two skills trained, each request answered within about 0.1 s. The sample above raised 259 points in 26 s, and stopped when the next one cost too much.
   - **Refused, all by the client:** more points than there are, more experience and more credits than the character had, and training a trained skill and one that is retired. So the server's own refusals haven't been seen there.
   - **Values:** all 47 attributes, vitals and skills were as the server's own list has them: before and after, with 61 enchantments, after a death, with both, and with the enchantments gone.
+- **Allegiances against an ACE server, 2026-12-24,** two characters in Holtburg:
+  - **Sworn** from 8 m away in 4.3 s, with the walk, and beside each other within 0.1 s. Broken by the vassal, by the patron, and with a patron who had logged out, each within 0.1 s.
+  - **Refused:** declined, ignored by the option, busy with another offer, and not answered, which ACE says after 30 s. By the client: a door, a second patron, and the character's own vassal.
+  - **A patron who logged out** was still `online` until `refresh`.
+  - **Not tried there:** more than two members, a full patron, a locked allegiance and a ban.
 - **Not run against a server:** a locked chest, a corpse the character may not loot, a tinker, and three of the macros.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
@@ -672,6 +707,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Trading and fellowships, against the scripted server:** `TradeTests` and `FellowshipTests` have a script do each thing above, and compare what is sent byte for byte. They have each refusal, the server's answers as retail servers sent them or as ACE does, and what ends a trade or a fellowship in the middle of a request.
 - **Traveling, against the scripted server:** `TravelTests` has each recall, a portal beside the character and one it walks to, the refusals, and the `teleport` event. `HuntingScriptTests` has `hunt.lua` go through a portal, recall, and come back from a death.
 - **Recalls against retail captures:** `RetailTravelTests` holds what the client takes for a recall's end against a capture, or a folder. In 812 captures, 400 recalls teleported and 14 were refused, as the client would have it. One, in one capture, had neither. The slowest teleport began 18 s after the request.
+- **Allegiances, against the scripted server:** `AllegianceTests` has a script swear, break with its patron and with vassals, and list the members. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.
+- **Allegiances against retail captures:** `RetailAllegianceTests` has the client swear and break where the capture's player did, and gives it what the server sent. In 3,287 captures, 52 offers and 8 breaks go out the same and come to the same end. After each of 112 changes of patron or monarch both clients ask for the allegiance anew. The test does it for two captures, or for a folder.
 - **Fellowships against retail captures:** `RetailFellowshipTests` replays the fellowships of a capture, or of a folder. Over 588 captures, 69 of them with a fellowship: 270 full updates and 22,942 of a member read, 23 names that the client would send as they are, and 239 invitations that it would have sent. In the three captures where a leader with others quit, the client passes the leadership to the same member as retail. Six times a full update was the first word of a member who came or went, so the events go by those too. All 12,828 other players described there are ones whose use opens a trade.
 - **Against 197 retail captures:**
   - **The maximum vitals:** 5,485 times a vital came to rest exactly on the client's number. It went over it 146 times: 127 within 10 s of an enchantment changing, and 19 in one capture, by 3 points, unexplained.
@@ -694,6 +731,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - Listing what is in a pack that is sold: its player may drop a full one on the shop.
 - A way planned over the whole map, with the portals on it: a script says which portals to take. Unlocking a door.
 - Locking a fellowship, which the retail client's window has no button for.
+- What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.
 - The spells that a wand or another item casts when it is used.
 - The time the retail client's power bar takes before a melee attack, and its stop. Ours goes out at once.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).

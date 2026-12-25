@@ -6,6 +6,7 @@ using Lua;
 using ACE.DatLoader.Entity;
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
 
@@ -385,6 +386,58 @@ namespace Mag_ACClient.Core.Scripting
 
             if (objects.TryGet(id, out var known) && known.Name != null)
                 table[name] = known.Name;
+        }
+
+        /// <summary>
+        /// The character's allegiance as a script sees it.
+        /// </summary>
+        /// <param name="patron">The character's patron, or null when it is the monarch.</param>
+        /// <param name="vassals">How many have sworn to the character itself.</param>
+        public static LuaTable FromAllegiance(in GameEventAllegianceUpdate allegiance, AllegianceData? patron, int vassals)
+        {
+            var hierarchy = allegiance.Profile.Hierarchy;
+            var monarch = hierarchy.Monarch.GetValueOrDefault();
+
+            var table = new LuaTable();
+            table["name"] = hierarchy.AllegianceName ?? string.Empty;
+            table["size"] = allegiance.Profile.TotalMembers;
+            table["locked"] = hierarchy.IsLocked;
+            table["monarch"] = monarch.Name ?? string.Empty;
+            table["monarch_id"] = monarch.CharacterId;
+            table["rank"] = allegiance.Rank;
+            table["vassals"] = vassals;
+            table["followers"] = allegiance.Profile.TotalVassals;
+
+            if (patron is AllegianceData sworn)
+            {
+                table["patron"] = sworn.Name ?? string.Empty;
+                table["patron_id"] = sworn.CharacterId;
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// A member of the character's allegiance as a script sees it.
+        /// </summary>
+        public static LuaTable FromAllegianceMember(in AllegianceData member, float? distance)
+        {
+            var table = new LuaTable();
+            table["id"] = member.CharacterId;
+            table["name"] = member.Name ?? string.Empty;
+            table["rank"] = member.Rank;
+            table["online"] = (member.Flags & AllegianceIndex.LoggedIn) != 0;
+            table["loyalty"] = member.Loyalty;
+            table["leadership"] = member.Leadership;
+            table["passed_up"] = member.CpTithed;
+
+            if (member.Level is uint level)
+                table["level"] = level;
+
+            if (distance is float meters)
+                table["distance"] = meters;
+
+            return table;
         }
 
         /// <summary>

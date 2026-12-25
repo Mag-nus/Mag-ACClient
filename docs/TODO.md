@@ -130,6 +130,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: put on jewelry and shields (`Inventory.EquipAsync`).
 - [x] Items: salvage (`GameClient.Salvaging`).
 - [x] Character: raise attributes, vitals and skills, train skills (`GameClient.Advancement`), and skills with the enchantments on them (`SkillRules`).
+- [x] Allegiances: swear, break with the patron or a vassal, and list the members (`GameClient.Allegiance`).
 - [x] Combat: melee and missile attacks (`GameClient.Combat`).
 - [ ] Combat: before a melee attack, stop the character and wait until it is ready and the power bar has filled, as the retail client does and as our missile attacks do.
 - [x] Spellcasting (`GameClient.Spellcasting`).

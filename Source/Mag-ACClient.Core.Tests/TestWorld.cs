@@ -8,6 +8,7 @@ using ACE.Entity.Enum;
 using ACE.Networking.Client;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Movement;
@@ -74,6 +75,17 @@ namespace Mag_ACClient.Core.Tests
             await server.SendAsync(TestMessages.PlayerDescription(Character));
             await server.ReceiveActionAsync(GameActionType.LoginComplete);
             await entering.WaitAsync(Timeout);
+        }
+
+        /// <summary>
+        /// Reads what the client sends of its own accord on entering the world, some of which it only queues.
+        /// </summary>
+        public static async Task SettleAsync(ScriptedServer server, GameClient client)
+        {
+            // The request that marks the end goes by itself: among what goes out together it could be the first.
+            client.Session.FlushQueued();
+            client.Session.SendAction(new GameActionAllegianceInfoRequest("the end of it"));
+            await server.ReceiveActionAsync(GameActionType.AllegianceInfoRequest).WaitAsync(Timeout);
         }
 
         /// <summary>

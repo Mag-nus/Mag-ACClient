@@ -54,6 +54,9 @@ namespace Mag_ACClient.Core.Scripting
         // Whoever is invited to a fellowship has 30 s to answer on ACE, and the server says so when they haven't.
         private const double DefaultRecruitTimeout = 45;
 
+        // The same for whoever is offered allegiance, after the way over to them.
+        private const double DefaultSwearTimeout = 60;
+
         // How near the character comes to an object it goes to, how near it keeps to one it follows, and how long the way to one may take,
         // unless the script says.
         private const double DefaultGoToDistance = 2;
@@ -247,6 +250,15 @@ namespace Mag_ACClient.Core.Scripting
             fellowship["quit"] = new LuaFunction("fellowship.quit", (context, _) => FellowshipRequest(context, "fellowship.quit", client.Fellowship.QuitAsync));
             fellowship["disband"] = new LuaFunction("fellowship.disband", (context, _) => FellowshipRequest(context, "fellowship.disband", client.Fellowship.DisbandAsync));
             globals["fellowship"] = fellowship;
+
+            var allegiance = new LuaTable();
+            allegiance["current"] = new LuaFunction("allegiance.current", AllegianceCurrent);
+            allegiance["members"] = new LuaFunction("allegiance.members", AllegianceMembers);
+            allegiance["refresh"] = new LuaFunction("allegiance.refresh", (context, _) => AllegianceRequest(context, "allegiance.refresh", client.Allegiance.RefreshAsync));
+            allegiance["swear"] = new LuaFunction("allegiance.swear", AllegianceSwear);
+            allegiance["break_patron"] = new LuaFunction("allegiance.break_patron", (context, _) => AllegianceRequest(context, "allegiance.break_patron", client.Allegiance.BreakFromPatronAsync));
+            allegiance["break_vassal"] = new LuaFunction("allegiance.break_vassal", AllegianceBreakVassal);
+            globals["allegiance"] = allegiance;
         }
 
         // ---------------------------------------------------------------- the script itself
@@ -2062,6 +2074,95 @@ namespace Mag_ACClient.Core.Scripting
             var now = client.Fellowship.Current;
             leaderId = now?.LeaderId ?? 0;
             return now == null ? new List<Fellow>() : new List<Fellow>(now.Value.Fellows);
+        }
+
+        // ---------------------------------------------------------------- the allegiance
+
+        /// <summary>
+        /// allegiance.current() is the allegiance the character is in: its name, its size, its monarch, and the character's patron and rank.
+        /// It is nil when it is in none.
+        /// </summary>
+        private ValueTask<int> AllegianceCurrent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(client.Allegiance.Current is GameEventAllegianceUpdate now
+                ? context.Return(ScriptValues.FromAllegiance(now, client.Allegiance.Patron, client.Allegiance.Vassals.Count)) : context.Return(LuaValue.Nil));
+        }
+
+        /// <summary>
+        /// allegiance.members() lists those the server tells of: the monarch, the patron and the character, and then its vassals in order of name.
+        /// The list is empty when it is in no allegiance.
+        /// </summary>
+        private ValueTask<int> AllegianceMembers(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var monarchId = client.Allegiance.Current?.Profile.Hierarchy.Monarch?.CharacterId;
+            var patronId = client.Allegiance.Patron?.CharacterId;
+            var vassals = client.Allegiance.Vassals;
+
+            bool IsVassal(AllegianceData member)
+            {
+                return vassals.Any(vassal => vassal.CharacterId == member.CharacterId);
+            }
+
+            var members = client.Allegiance.Members.Where(member => !IsVassal(member)).ToList();
+            members.AddRange(vassals.OrderBy(vassal => vassal.Name, StringComparer.OrdinalIgnoreCase));
+
+            return Done(context.Return(ScriptValues.FromObjects(members, member =>
+            {
+                var table = ScriptValues.FromAllegianceMember(member, client.Objects.TryGet(member.CharacterId, out var known) ? DistanceTo(known) : null);
+                table["monarch"] = member.CharacterId == monarchId;
+                table["patron"] = member.CharacterId == patronId;
+                table["vassal"] = IsVassal(member);
+                return table;
+            })));
+        }
+
+        /// <summary>
+        /// allegiance.swear(player, options) offers a player the character's allegiance, and waits until they have taken it or said no.
+        /// By name, it is the nearest such player.
+        /// </summary>
+        private async ValueTask<int> AllegianceSwear(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "allegiance.swear", DefaultSwearTimeout);
+
+            if (!TryGetItem(context, 0, "allegiance.swear", () => NearbyOf(ObjectClass.Player), "no player nearby", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Allegiance.SwearAsync(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// allegiance.break_vassal(vassal, options) sends a vassal away, who may be anywhere, in the world or not.
+        /// </summary>
+        private async ValueTask<int> AllegianceBreakVassal(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "allegiance.break_vassal", DefaultUseTimeout);
+            uint id;
+
+            if (context.HasArgument(0) && context.GetArgument(0).Type == LuaValueType.String)
+            {
+                // Sending the wrong one away can't be undone without them, so a name has to fit just one.
+                var name = context.GetArgument(0).Read<string>();
+                var fitting = client.Allegiance.Vassals.Where(vassal => ObjectSearch.FitsPattern(vassal.Name, name)).ToList();
+
+                if (fitting.Count != 1)
+                    return context.Return(false, fitting.Count == 0 ? $"no vassal is called '{name}'" : $"{fitting.Count} vassals are called '{name}'");
+
+                id = fitting[0].CharacterId;
+            }
+            else
+            {
+                id = ObjectId(context, 0, "allegiance.break_vassal");
+            }
+
+            return await ReturnUseAsync(context, timeout, token => client.Allegiance.BreakFromVassalAsync(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// allegiance.refresh(options), allegiance.break_patron(options).
+        /// </summary>
+        private ValueTask<int> AllegianceRequest(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<UseResult>> request)
+        {
+            return ReturnUseAsync(context, Timeout(context, 0, function, DefaultUseTimeout), request);
         }
 
         // ---------------------------------------------------------------- reading what the script passed

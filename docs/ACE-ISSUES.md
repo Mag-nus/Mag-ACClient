@@ -169,6 +169,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** for a skill the player isn't told, and a client that waits for the answer waits for nothing; ours gives up after 10 s.
 - **Fix and ease:** easy: send the experience and the stat in each of the refusals. For an attribute and a skill that is an inference from the vital.
 
+## 31. An open allegiance panel isn't kept up to date
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and live (2026-12-24).
+- **ACE:** `GameActionAllegianceUpdateRequest` reads whether the panel is open and doesn't use it. Each request, the panel's closing too, is answered with one `GameEventAllegianceUpdate` and one `GameEventAllegianceAllegianceUpdateDone`. Apart from that ACE sends an update only when somebody swears or breaks (`Allegiance.UpdateProperties`, `AllegianceManager.HandleNoAllegiance`).
+- **Retail:** the client says when the panel opens and when it closes (`gmAllegianceUI::OnVisibilityChanged`, acclient.c:204393), and on entering the world that it is open. While it was open the server went on by itself. In 812 captures there are 123,716 `Done` events, 100,740 of them 4 to 6 s after the last, and 4,899 updates more than 3 s after a request, mostly for experience passed up, members who came or went, and levels. A closing wasn't answered: after 423 of them, 12 events came within a second.
+- **Impact:** with the panel open, a player doesn't see a vassal log in, gain a level or pass up experience until the next opening.
+- **Fix and ease:** moderate: keep what the client said last, and every 5 s look whether what it was sent has changed. Leave the closing unanswered. What looking costs for an allegiance of thousands isn't checked.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

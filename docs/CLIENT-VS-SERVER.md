@@ -38,6 +38,7 @@ ACE's rewritten libraries have one type for each packet, message and physics obj
 | Casting | `Spellcasting`, `SpellRules`, `SpellCatalog` | `Player_Magic.cs`, `Player_Spells.cs`, `SpellFormula` | Both work out a spell's components from the same dat table. The client checks only that it has one of each, and the kind of target, before it asks. ACE checks the rest and uses the components up. |
 | Trading | `Trade` | `Player_Trade.cs` | The client keeps the whole trade as the retail client does, because accepting sends it back, and closes it when the two are too far apart. ACE goes by its own `ItemsInTradeWindow`. |
 | The fellowship | `Fellowship`, over the library's `GameEventFellowshipFullUpdate` and `Fellow` | `Entity/Fellowship.cs`, `Player_Fellowship.cs` | ACE decides who is in it and shares out the experience. The client keeps what it was told, and asks for nothing that the retail client's window has no button for at that moment. |
+| The allegiance | `Allegiance`, over the library's `GameEventAllegianceUpdate` and `AllegianceData` | `WorldObjects/Allegiance.cs`, `AllegianceNode`, `Player_Allegiance.cs` | ACE holds the whole tree. The client knows the monarch, the patron, itself and its vassals, as it was told, and asks for nothing that the retail client's panel has no button for at that moment. |
 
 ## Different on purpose
 

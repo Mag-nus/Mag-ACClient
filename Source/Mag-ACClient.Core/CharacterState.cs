@@ -68,6 +68,13 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Raised when the server has set or removed one of the character's instance IDs, even to what it was, and even before its description.
+        /// It is raised on the thread that takes the server's messages, with no lock of this class held.
+        /// retail: QualityChangeHandler
+        /// </summary>
+        internal event Action<PropertyInstanceId> InstanceIdChanged;
+
+        /// <summary>
         /// The description the server sent on entering the world, as it was then, or null if it hasn't come.
         /// What it lists besides the values kept here, such as spells, enchantments and settings, is only there.
         /// </summary>
@@ -638,11 +645,26 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void Apply(PropertyUpdate update)
         {
+            if (!TryApply(update))
+                return;
+
+            if (update.Kind == PropertyUpdateKind.InstanceId)
+                InstanceIdChanged?.Invoke((PropertyInstanceId)update.Property);
+        }
+
+        /// <summary>
+        /// False when the update is about something else, or is older than the last one.
+        /// </summary>
+        private bool TryApply(PropertyUpdate update)
+        {
             lock (gate)
             {
-                // The retail client applies an update only to an object it has, and the character's values come with its description.
-                if (description == null || (!update.IsPrivate && update.ObjectId != characterId))
-                    return;
+                if (!update.IsPrivate && update.ObjectId != characterId)
+                    return false;
+
+                // The character's values come with its description.
+                if (description == null)
+                    return true;
 
                 // The kinds that change parts of one thing share its sequence.
                 var group = update.Kind switch
@@ -656,7 +678,7 @@ namespace Mag_ACClient.Core
                 if (sequences.TryGetValue((group, update.Property), out var last) && PropertyUpdate.IsStale(last, update.Sequence))
                 {
                     Interlocked.Increment(ref staleUpdates);
-                    return;
+                    return false;
                 }
 
                 sequences[(group, update.Property)] = update.Sequence;
@@ -668,6 +690,7 @@ namespace Mag_ACClient.Core
             }
 
             Interlocked.Increment(ref version);
+            return true;
         }
 
         private void Set(PropertyUpdate update)
