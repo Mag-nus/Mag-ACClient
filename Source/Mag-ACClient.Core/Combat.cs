@@ -38,6 +38,7 @@ namespace Mag_ACClient.Core
 
         private const string OutOfAmmunition = "You are out of ammunition!";
         private const string NoTarget = "You must select a valid combat target before attacking";
+        private const string OutOfReach = "The target is out of reach";
 
         private readonly ClientSession session;
         private readonly ObjectTable objects;
@@ -85,6 +86,14 @@ namespace Mag_ACClient.Core
 
             public bool IsMissile;
 
+            // The creature the character doesn't go to, or 0 if it does.
+            public uint HeldAgainst;
+
+            // The server would have had to move the character.
+            public bool IsOutOfReach;
+
+            public bool IsCancelled;
+
             // An attack is sent once the bar has filled.
             public bool IsSent;
 
@@ -107,7 +116,7 @@ namespace Mag_ACClient.Core
                 if (Reason != WeenieError.None && (error == WeenieError.None || error == WeenieError.ActionCancelled))
                     error = Reason;
 
-                Request.TrySetResult(new AttackResult(AttackOutcome.Done, error, Hits + Evaded, Hits, Misses, null));
+                Request.TrySetResult(new AttackResult(AttackOutcome.Done, error, Hits + Evaded, Hits, Misses, IsOutOfReach ? OutOfReach : null));
             }
         }
 
@@ -201,6 +210,15 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether a creature is too far off to be struck from where the character stands.
+        /// It is false when that isn't known, as without the dat files.
+        /// </summary>
+        public bool IsOutOfReach(uint targetId)
+        {
+            return world?.GetGapTo(targetId) > CombatRules.MeleeReach;
+        }
+
+        /// <summary>
         /// Selects a creature, as the retail client's player does by clicking on one: the server is asked for its health, and goes on sending it
         /// as it changes. Selecting nothing, with 0, tells the server to stop.
         /// retail: gmToolbarUI::HandleSelectionChanged
@@ -286,13 +304,21 @@ namespace Mag_ACClient.Core
         /// How far the power bar is let fill, from 0 to 1, which is the accuracy of a missile attack. A full bar takes a second.
         /// The retail client's is set to half until its player moves it.
         /// </param>
-        public Task<AttackResult> AttackAsync(uint targetId, AttackHeight height = AttackHeight.Medium, float power = 0.5f)
+        /// <param name="chases">
+        /// Whether the character goes to its target in melee: the server runs it to one out of reach, and each blow draws it up to the target.
+        /// Otherwise it stays where it is and only turns, which is this client's own: the retail client's character always goes.
+        /// </param>
+        public Task<AttackResult> AttackAsync(uint targetId, AttackHeight height = AttackHeight.Medium, float power = 0.5f, bool chases = false)
         {
             if (!(power >= 0 && power <= 1))
                 throw new ArgumentOutOfRangeException(nameof(power));
 
             if (WhyNotAttack(targetId, out var attackMode) is AttackResult refusal)
                 return Task.FromResult(refusal);
+
+            var heldAgainst = chases || attackMode == CombatMode.Missile ? 0 : targetId;
+            if (heldAgainst != 0 && IsOutOfReach(targetId))
+                return Task.FromResult(AttackResult.Declined(OutOfReach));
 
             world?.MaybeStopCompletely();
 
@@ -304,8 +330,10 @@ namespace Mag_ACClient.Core
                 if (pending != null)
                     return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, 0, null));
 
-                attack = pending = new Attack { IsMissile = attackMode == CombatMode.Missile };
+                attack = pending = new Attack { IsMissile = attackMode == CombatMode.Missile, HeldAgainst = heldAgainst };
             }
+
+            world?.HoldAgainst(heldAgainst);
 
             _ = SendWhenChargedAsync(attack, targetId, height, power);
             return attack.Request.Task;
@@ -326,6 +354,9 @@ namespace Mag_ACClient.Core
                     return;
 
                 repeating = false;
+
+                if (pending != null)
+                    pending.IsCancelled = true;
 
                 if (pending != null && !pending.IsSent)
                 {
@@ -390,6 +421,7 @@ namespace Mag_ACClient.Core
 
             if (message.Opcode == (uint)GameMessageOpcode.MovementEvent || message.Opcode == (uint)GameMessageOpcode.ServerMessage)
             {
+                HoldGround(message);
                 FollowMissile(message);
                 return;
             }
@@ -504,6 +536,12 @@ namespace Mag_ACClient.Core
                 if (!CombatRules.IsAttackable(objects, targetId))
                 {
                     Drop(attack, NoTarget);
+                    return;
+                }
+
+                if (attack.HeldAgainst != 0 && IsOutOfReach(targetId))
+                {
+                    Drop(attack, OutOfReach);
                     return;
                 }
 
@@ -647,6 +685,40 @@ namespace Mag_ACClient.Core
             }
 
             attack.Request.TrySetResult(AttackResult.Declined(problem));
+        }
+
+        /// <summary>
+        /// Stops a character that is to stay where it is when the server sets it off to its target, and calls the attack off.
+        /// The server does that with a target that has moved off, or that it finds to be out of sight.
+        /// </summary>
+        private void HoldGround(ArrivedMessage message)
+        {
+            Attack attack;
+
+            lock (gate)
+            {
+                attack = pending;
+
+                if (attack == null || attack.HeldAgainst == 0 || !attack.IsSent)
+                    return;
+            }
+
+            if (!message.TryRead(out GameMessageMovementEvent moved) || moved.ObjectId != objects.PlayerId
+                || moved.Movement.Type != MovementType.MoveToObject || moved.Movement.TargetId != attack.HeldAgainst)
+                return;
+
+            lock (gate)
+                attack.IsOutOfReach = true;
+
+            // Taking the character back from the server cancels the attack too, as it does when a player moves off.
+            world?.StopCompletely();
+
+            bool isCancelled;
+            lock (gate)
+                isCancelled = attack.IsCancelled;
+
+            if (!isCancelled)
+                CancelAttack();
         }
 
         /// <summary>

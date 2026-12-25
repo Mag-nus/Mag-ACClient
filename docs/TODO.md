@@ -62,6 +62,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Run `quest.list` against an ACE server that has `quest_info_enabled` on.
 - [x] Scripts: a way planned over the whole map, with portals and recalls (`travel.to`). Run against an ACE server (2026-12-25).
 - [ ] Scripts: recall spells and items on such a way.
+- [x] Scripts: attacks that hold the character's ground, with chasing as an option, and peace mode when idle.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
 - [ ] Run the macros against an ACE server: a tinker, `LogOutOnDeath.lua`, an item low on mana. `AutoTradeAccept.lua` ran there on 2026-12-24.

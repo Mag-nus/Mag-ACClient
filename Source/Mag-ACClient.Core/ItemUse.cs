@@ -74,6 +74,18 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether the server has yet to say that a spell is over.
+        /// </summary>
+        public bool IsCastPending
+        {
+            get
+            {
+                lock (gate)
+                    return pending.Exists(request => request.IsCast);
+            }
+        }
+
+        /// <summary>
         /// Uses something that needs no target, and waits for the server's answer. Using a player opens a trade with them.
         /// The retail client's player is asked first before using an altar that changes who may attack the character, or a rare item that is used
         /// up. Here whoever calls has decided.

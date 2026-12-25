@@ -1,9 +1,10 @@
 -- Hunts where the character stands: fights the monsters that come near, takes what is worth having from what it kills, heals
 -- itself, and keeps its spells up. It can also go to a vendor to sell what it took and restock, and come back.
 --
--- It is a sample to start from. Put your own names in the settings below. It fights with a melee weapon, which it walks up to a monster
--- for, or from where it stands with a bow or another missile weapon, or with spells. It heals with a healing kit or a spell.
--- It doesn't rest: take the character to a place it can hold before you start it.
+-- It is a sample to start from. Put your own names in the settings below. It fights with a melee weapon, with a bow or another missile
+-- weapon, or with spells. It stays where it stands and lets the monsters come to it, unless CHASE is true. It heals with a healing kit
+-- or a spell, and puts its weapon away when there is nothing to fight, because it recovers faster then.
+-- Take the character to a place it can hold before you start it.
 --
 -- Run it with:
 --   Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --dats <folder> --script scripts/hunting/hunt.lua
@@ -25,6 +26,10 @@
 
 local MONSTERS = { "*" }                -- what to fight
 local RANGE = 15                        -- meters: monsters further off than this are left alone
+local CHASE = false                     -- true: go after monsters that are out of reach. false: stay here, and with a melee weapon fight only
+                                        -- what comes within reach. It doesn't answer one that shoots at it from further off
+local PEACE_AFTER = 5                   -- seconds without a fight before it goes into peace mode, where health and stamina come back faster.
+                                        -- nil to keep the weapon drawn
 local WEAPON = nil                      -- the weapon to fight with, such as "*Sword*" or "Yumi". nil for the one in the hand at the start
 local AMMUNITION = nil                  -- what a bow shoots, such as "*Arrow", put on when there is none. nil for what is on at the start
 
@@ -71,7 +76,8 @@ local WAY_FROM_LIFESTONE = nil          -- with LOG_OUT_ON_DEATH = false, the wa
 ---------------------------------------------------------------- small helpers
 
 local DRAW_TIME = 2                     -- seconds the character needs to draw a weapon
-local REACH = 3                         -- meters: nearer than this it strikes without walking first
+local REACH = 3                         -- meters: near enough to a corpse to open it, and to a monster that it doesn't walk up to it first
+local STRIKES_WITHIN = 4                -- meters: what the server lets it strike at from where it stands
 local CORPSE_WAIT = 8                   -- seconds after a kill that the corpse has to appear
 local TRIP_AGAIN = 600                  -- seconds from one trip to the next, so that one that came to nothing isn't made over and over
 
@@ -142,9 +148,11 @@ end
 
 ---------------------------------------------------------------- healing
 
+local on_a_way = false                  -- it is going somewhere, with its weapon put away
+
 local function heal()
-    -- With spells it is part of the fight, because the character casts one at a time.
-    if HEAL_SPELL and combat.mode() == "magic" then return end
+    -- One that fights with spells heals itself with one between them, because it casts one at a time. On a way it takes the kit.
+    if HEAL_SPELL and (combat.mode() == "magic" or #ATTACK_SPELLS > 0 and not on_a_way) then return end
 
     local most = character.max_health()
     if not most then
@@ -193,18 +201,31 @@ local function cast_best(name, target)
     return false, problem
 end
 
--- Sees to the character's own health, stamina and mana, with one spell at most.
-local function tend()
+-- The spell that the character needs for its own health, stamina or mana now, or nil.
+local function needed_spell()
     local function is_low(what, most, part) return most ~= nil and what < most * part end
     local tired = is_low(character.stamina(), character.max_stamina(), MANA_BELOW)
 
     if HEAL_SPELL and is_low(character.health(), character.max_health(), HEAL_BELOW) then
-        cast_best(HEAL_SPELL)
+        return HEAL_SPELL
     elseif STAMINA_SPELL and tired then
-        cast_best(STAMINA_SPELL)
+        return STAMINA_SPELL
     elseif MANA_SPELL and not tired and is_low(character.mana(), character.max_mana(), MANA_BELOW) then
-        cast_best(MANA_SPELL)                   -- it takes a share of the stamina: with little left it costs more than it gives
+        return MANA_SPELL                       -- it takes a share of the stamina: with little left it costs more than it gives
     end
+    return nil
+end
+
+-- Sees to the character's own health, stamina and mana, with one spell at most.
+local function tend()
+    local spell = needed_spell()
+    if spell then cast_best(spell) end
+end
+
+-- The same between fights, when it may have put its wand away.
+local function tend_at_rest()
+    if not needed_spell() then return end
+    if combat.mode() == "magic" or #ATTACK_SPELLS > 0 and hold(WAND) and be_in("magic") then tend() end
 end
 
 -- Puts the weapon back in the hand. A character that fights with its bare hands only puts the wand away.
@@ -260,8 +281,14 @@ end
 
 local leave_until = {}                  -- monsters to leave alone, by ID, each until a time by now()
 
+-- How far off the character fights from where it is, or goes to fight.
+local function fighting_range()
+    if CHASE or #ATTACK_SPELLS > 0 or in_slot("MissileWeapon") then return RANGE end
+    return math.min(RANGE, STRIKES_WITHIN)
+end
+
 local function pick_monster()
-    for _, monster in ipairs(world.objects({ kind = "monster", within = RANGE })) do    -- nearest first
+    for _, monster in ipairs(world.objects({ kind = "monster", within = fighting_range() })) do     -- nearest first
         if fits(monster.name, MONSTERS) and now() >= (leave_until[monster.id] or 0) then return monster end
     end
     return nil
@@ -304,6 +331,10 @@ local function fight_with_spells(monster)
 
     local spell = attack_spell()
     if spell and monster.distance > magic.range(spell) then
+        if not CHASE then
+            leave_until[monster.id] = now() + 2
+            return
+        end
         movement.go_to(monster, { within = magic.range(spell) - 2, timeout = 20 })
     end
 
@@ -356,7 +387,7 @@ local function fight(monster)
         return
     end
 
-    if not shoots and monster.distance > REACH then
+    if CHASE and not shoots and monster.distance > REACH then
         local ok, why = movement.go_to(monster, { within = 2, timeout = 20 })
         if not ok then
             log.debug("can't get to the " .. monster.name .. ": " .. why)
@@ -373,7 +404,7 @@ local function fight(monster)
     -- This waits until the attack is over, which for a character that repeats its attacks is when the monster is dead.
     -- The timer below heals the character meanwhile.
     -- The timeout is how long it may go on with no blow: a few shots are enough to know that a wall is in the way.
-    local struck, why, _, misses = combat.attack(monster, { timeout = shoots and 8 or 20 })
+    local struck, why, _, misses = combat.attack(monster, { timeout = shoots and 8 or 20, chase = CHASE })
 
     if combat.health() == 0 then
         leave_until[monster.id] = now() + 60    -- dead. Its body still lies there
@@ -391,6 +422,7 @@ end
 local kills = {}                        -- kills whose corpse hasn't been looked into: the server's line, and until when to look
 local looked_into = {}                  -- corpses already opened, or refused, by ID
 local to_do = {}                        -- what to do with the things taken, "sell" or "salvage", by ID
+local strayed = false                   -- whether it may have left its place for a corpse
 
 loot.rules(LOOT)
 
@@ -401,7 +433,7 @@ end)
 
 -- The nearest corpse of what a kill was about. The server's line for a kill has the monster's name in it.
 local function find_corpse(kill)
-    for _, corpse in ipairs(world.objects({ kind = "corpse", within = RANGE })) do
+    for _, corpse in ipairs(world.objects({ kind = "corpse", within = fighting_range() + 1 })) do
         local whose = string.match(corpse.name, "^Corpse of (.+)$")
         if whose and not looked_into[corpse.id] and string.find(kill.text, whose, 1, true) then return corpse end
     end
@@ -419,6 +451,7 @@ end
 
 local function search(corpse)
     looked_into[corpse.id] = true
+    strayed = true
 
     if corpse.distance > REACH then movement.go_to(corpse, { within = 1.5, timeout = 20 }) end
 
@@ -497,7 +530,7 @@ local function go(step)
 end
 
 -- Goes a way, step by step. Returns how many of its steps it got through.
-local function go_along(way)
+local function go_steps(way)
     for i, step in ipairs(way) do
         local ok, why
 
@@ -516,6 +549,13 @@ local function go_along(way)
         end
     end
     return #way
+end
+
+local function go_along(way)
+    on_a_way = true
+    local reached = go_steps(way)
+    on_a_way = false
+    return reached
 end
 
 -- A way with one more step at its end.
@@ -704,12 +744,13 @@ if not AMMUNITION then
 end
 
 every(1, heal)
+if PEACE_AFTER then combat.peace_when_idle(PEACE_AFTER) end
 
 while true do
     if died then come_back_from_death() end
 
     keep_spells()
-    if combat.mode() == "magic" then tend() end
+    tend_at_rest()
     loot_kills()
 
     local monster = pick_monster()
@@ -719,6 +760,9 @@ while true do
         salvage()
     elseif wants_a_trip() then
         make_a_trip()
+    elseif strayed and not CHASE then
+        strayed = false
+        movement.go_to(camp, { within = 1 })    -- back to its place from the corpses
     else
         sleep(1)
     end

@@ -9,6 +9,12 @@ namespace Mag_ACClient.Core
     /// </summary>
     internal static class CombatRules
     {
+        /// <summary>
+        /// How near a creature has to be for the server to have the character strike where it stands, in meters between the two.
+        /// For one further off ACE's server first moves the character there. ACE: Player.StickyDistance
+        /// </summary>
+        public const float MeleeReach = 4;
+
         private const ObjectDescriptionFlag AnyPlayerKiller = ObjectDescriptionFlag.PlayerKiller | ObjectDescriptionFlag.PkLiteStatus;
 
         /// <summary>

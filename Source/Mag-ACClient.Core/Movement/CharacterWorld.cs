@@ -69,6 +69,7 @@ namespace Mag_ACClient.Core.Movement
         private bool runsByItself;
         private double? jumpAt;
         private Pursuit pursuit;
+        private uint heldAgainst;
         private double lastSweep;
         private bool hasFailed;
 
@@ -263,6 +264,17 @@ namespace Mag_ACClient.Core.Movement
 
             FlushUnlessClosed();
             return done;
+        }
+
+        /// <summary>
+        /// Names the creature that the character doesn't go to, or 0 for none.
+        /// Its blows don't draw it there, and it only turns to face it. When the server sets it off there it doesn't begin to go:
+        /// a character that runs takes more than a meter to stop.
+        /// </summary>
+        public void HoldAgainst(uint objectId)
+        {
+            lock (gate)
+                heldAgainst = objectId;
         }
 
         /// <summary>
@@ -671,6 +683,7 @@ namespace Mag_ACClient.Core.Movement
             abilities = null;
             commands = null;
             player = null;
+            heldAgainst = 0;
             characterId = 0;
             jumpAt = null;
             lastPlace = default;
@@ -1084,9 +1097,23 @@ namespace Mag_ACClient.Core.Movement
             if (!mover.Body.AcceptMovement(movementSequence, serverControlSequence, isAutonomous))
                 return;
 
-            MotionConversion.Apply(mover.Body, movement);
+            var isPlayer = ReferenceEquals(mover.Body, player);
+            var isHolding = isPlayer && heldAgainst != 0;
 
-            if (ReferenceEquals(mover.Body, player))
+            if (isHolding && movement.Type == MovementType.MoveToObject && movement.TargetId == heldAgainst)
+            {
+                commands.LoseControlToServer();
+                return;
+            }
+
+            var holds = isHolding && movement.StickyObjectId == heldAgainst;
+
+            MotionConversion.Apply(mover.Body, movement, sticks: !holds);
+
+            if (holds && BodyInWorld(heldAgainst) is PhysicsObj target)
+                player.SetHeading(player.Position.Heading(target.Position), sendEvent: true);
+
+            if (isPlayer)
                 commands.LoseControlToServer();
         }
 

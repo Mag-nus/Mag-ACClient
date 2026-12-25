@@ -82,6 +82,7 @@ namespace Mag_ACClient.Core
             Container = new GroundContainer(Session, Objects, Inventory, world, this.timeProvider);
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, Trade, this.timeProvider);
             Container.Use = ItemUse.UseAsync;
+            IdlePeace = new IdlePeace(Combat, ItemUse, this.timeProvider);
             Shop = new Shop(Objects, Character, Inventory, ItemUse, world, this.timeProvider);
 
             // retail: ClientUISystem::SetGroundObject
@@ -164,6 +165,11 @@ namespace Mag_ACClient.Core
         /// The character's combat mode and its attacks.
         /// </summary>
         public Combat Combat { get; }
+
+        /// <summary>
+        /// Puts the character at peace when nothing goes on, if it is asked to.
+        /// </summary>
+        public IdlePeace IdlePeace { get; }
 
         /// <summary>
         /// Moves the character about.
@@ -389,6 +395,7 @@ namespace Mag_ACClient.Core
             Salvaging.Process(message);
             Advancement.Process(message);
             Combat.Process(message);
+            IdlePeace.Process(message);
 
             // Before the answer to a cast: whoever waits for it finds what the spell did.
             Spellcasting.Process(message);
@@ -481,6 +488,7 @@ namespace Mag_ACClient.Core
             Container.Reset();
             Shop.Reset();
             Combat.Reset();
+            IdlePeace.Reset();
             ItemUse.Reset();
             Spellcasting.Reset();
             Trade.Reset();

@@ -727,16 +727,35 @@ travel.recall("lifestone")
 |---|---|
 | `combat.mode()` | The character's combat mode: `peace`, `melee`, `missile` or `magic` |
 | `combat.mode(name)` | Changes it. Returns `true`, or `false` and what the retail client says, such as "You can't enter missile mode while wielding the Mace" |
-| `combat.attack(creature, options)` | Attacks, in melee or missile mode, and waits until the attack is over. Returns whether a blow was struck, the server's last word, how many blows the server reported on, landed or evaded, and how many missiles hit something else, such as a wall |
+| `combat.attack(creature, options)` | Attacks from where the character stands, in melee or missile mode, and waits until the attack is over. Returns whether a blow was struck, the server's last word, how many blows the server reported on, landed or evaded, and how many missiles hit something else, such as a wall |
 | `combat.health()` | How much of its health the creature last attacked has left, from 0 to 1, or `nil` if the server hasn't said |
 | `combat.kills()` | How many times the server has told the character it killed something, since it entered the world. The `kill` event says when |
 | `combat.cancel()` | Tells the server to stop the attack |
+| `combat.peace_when_idle(seconds)` | Goes into peace mode whenever the character has neither fought nor been attacked for that long. The next `combat.attack`, `cast` or `cast_wand` draws the weapon again first. `false` ends it |
 
-- `options` may have `height` (`"high"`, `"medium"`, `"low"`; medium if not given), `power` (0 to 1; 0.5 if not given; `accuracy` is the same thing by its name in missile mode) and `timeout` (20 if not given): the seconds an attack may go on with no blow reported. A fight in which blows keep coming is left to go on.
+- `options` may have `height` (`"high"`, `"medium"`, `"low"`; medium if not given), `power` (0 to 1; 0.5 if not given; `accuracy` is the same thing by its name in missile mode) and `timeout` (20 if not given): the seconds an attack may go on with no blow reported. A fight in which blows keep coming is left to go on. `chase = true` has the character go after the creature (below).
 - **One attack is usually one creature.** A character set to repeat its attacks (`character.option("AutoRepeatAttack")`), as a new one is, is kept attacking by the server until the creature is dead or out of reach: 1 to 31 blows in the runs below. ACE ends every attack with the error `ActionCancelled`, so that word alone doesn't mean it failed.
 - **A dead creature** has `combat.health()` at 0 when the attack ends. Its body stays a while and still looks like a creature, and an attack on it ends at once with no blow.
 - **`combat.kills()` can be more than the attacks made:** a weapon that sweeps kills creatures beside its target.
-- **Reach.** Within 4 m the server strikes without the character having to walk (ACE's `StickyDistance`). For a creature further off, the server has the character run to it. With the dat files it does, which hasn't been tried against a server. Without them the server waits: at the timeout the script tells it to stop and gets `false, "timed out"`.
+- **The character stays where it is.** It turns to the creature and strikes at what is within reach, which is 4 m on an ACE server (its `StickyDistance`). It doesn't go after one that is further off, or out of sight: that is `false, "The target is out of reach"`. When a creature walks out of reach during a fight, the attack is over. Against one that shoots from further off, a character with a melee weapon has to chase or leave.
+  - The retail client's character is drawn up to its target with each blow, and runs to one out of reach. With this it does neither, which is the client's own doing. The server isn't told of it: it only hears that the character stands where it stood.
+  - Drawing a weapon or putting it away can still move it a little, as in the retail client: 40 cm with a sword, there and back.
+- **With `chase = true`** it goes to the creature, around walls and through doors as `movement.go_to` does, and again each time the creature moves off, until one of the two is dead. Its blows draw it up to the creature. It takes the dat files.
+
+```lua
+combat.mode("melee")
+combat.peace_when_idle(5)       -- put the weapon away 5 seconds after a fight
+
+while true do
+    local monster = world.nearest("monster")
+    if monster and monster.distance < 4 then combat.attack(monster) end
+    sleep(0.5)
+end
+```
+
+- **Peace mode is for resting.** On an ACE server health and stamina come back twice as fast in it as in any combat mode, as long as the character doesn't run. Mana comes back at the same rate in both.
+  - Idle is: no attack or spell going on, and for that many seconds none that ended, no blow or spell that hit, missed or was resisted, and no change of mode.
+  - It is for the character and not for one script, and lasts until it leaves the world. `combat.mode("peace")` is left as it is: only a weapon that was put away for idling is drawn again by itself. That takes 2 s.
 - A character not set to repeat strikes one blow, and the attack is over when the server says so.
 - **In melee the character stops and the attack goes out `power` seconds later,** the time the retail client's power bar takes to get there. With a weapon in each hand the bar takes 0.8 of that. A `power` of 0 goes out at once. `combat.cancel()` or another combat mode before then means that nothing is sent.
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s. In missile mode there is no need to wait.
@@ -911,7 +930,7 @@ end
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
 - `loadtest.lua` loads `AutoRecharge.lua` with `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
-**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon, from where it stands with a missile weapon, or as a mage with spells, takes what its rules for loot say from what it kills, uses a healing kit or a spell when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death, and gets its things from its corpse. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
+**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. The character stays where it stands, unless `CHASE` is true, and goes into peace mode between fights. It fights the monsters that come near, with a melee weapon, from where it stands with a missile weapon, or as a mage with spells, takes what its rules for loot say from what it kills, uses a healing kit or a spell when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for that and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death, and gets its things from its corpse. It salvages what it took for that once there is enough of it. What to fight, take, cast, sell, salvage and buy is at the top of the file. It needs the dat files.
 
 **`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, `stay-in-world.lua` keeps a character in the world for a load test, and `team.lua` shows several characters working together: each counts its runs, takes a spot that no other has, and talks to the others.
 
@@ -930,7 +949,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt use[p] item [on target]`, `usei`, `usel`, `use closestnpc` ... | `use(object)`, `use(object, target)`; `world.nearest("npc")` picks the target | Done |
 | `/mt give[p] item to target` | `give(item, target)`, with `*` in a name for a partial match | Done |
 | `/mt cast[p] spell [on target]` | `cast(spell, target)`, with `*` in a name for a partial match | Done |
-| `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done: in melee for a creature within 4 m, and with missiles |
+| `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done: in melee and with missiles, and with `chase = true` for a creature out of reach |
 | `/mt vendor ...` | `vendor.open`, `vendor.buy`, `vendor.sell` and `vendor.close` | Done |
 | `/mt fellow ...`, `/mt trade ...` | `fellowship.create`, `recruit`, `dismiss`, `quit` and `disband`, `trade.open`, `trade.add`, `trade.accept` and so on | Done |
 | `/mt face`, `/mt jump`, `/mt movement` | `movement.turn_to(degrees)`, `movement.jump(power)`, `movement.start(direction)` and `movement.stop`. `movement.face`, `go_to` and `follow` are this client's own | Done. Tried against a server: `start`, `stop` by a cast, and `go_to` |
@@ -955,6 +974,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - `RouteMap` finds the quickest way over all the portals, taking each walk for a straight line at first. Then it looks at the ground of the walks on that way alone, and starts over when one is longer or can't be made. From Holtburg to each town that takes some milliseconds, and the first time 0.15 s. It is shared by all characters of a process, and holds 4 MB.
   - `LandMap` finds the walks over land, in squares of 12 m: around ground that is too steep, by the physics' own triangles, and around landblocks that are all water. `Motion` gets around houses and trees on the way. `RoomMap` tells which places of a dungeon hang together.
   - `portals.txt` has 4,529 portals and 62 places. `tools/portals.py` makes it from a release of ACE's world database (`ACEmulator/ACE-World-16PY-Patches`, AGPL-3.0). The retail client has no such list, and nothing of it is sent.
+- **`IdlePeace`**, in Core, looks twice a second whether the character is idle. **`Combat`** has `CharacterWorld` hold the character's ground: the server's word that it is to stick to its target, or go to it, is left out.
 - **`Travel`**, in Core, takes the character through portals and recalls it (`ClientCommunicationSystem::DoLifestone` and the others). It goes by the teleport: the server doesn't answer a recall, and mostly answers the use of a portal after the teleport has begun.
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory`**, in Core, also splits and merges stacks, and `StackRules` has when that is allowed (`ItemHolder::IsMergeAttemptLegal`). The server doesn't say which stack is the new one: the client takes the next of that kind and size that it is told of, as the retail client does (`ACCWeenieObject::DeclareValid`).
@@ -1026,6 +1046,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Through a row of ten portals** near Arwic: in the first run the character brushed a wrong one, and went on from where that led. Since then walks keep clear of them, and the same way came out right.
   - **Killed by monsters** on four journeys, and told so. For the long ones the server was told not to let monsters attack.
   - **Not tried there:** a recall to the house, a portal that refuses the character, and one that isn't where the list has it.
+- **Holding ground, chasing and resting on FrostfACE, 2026-12-25,** two new characters in Holtburg, against drudges:
+  - **Holding:** it struck from 5 m off for 45 s without moving, and killed or outlasted up to four at a time from one spot, turning to each. One 12 m off was refused at once. For one 2.8 m off behind a house's wall the server set the character off, with and without charging: it stayed, and the attack ended within 0.2 s.
+  - **Chasing:** from 5 and 12 m off it went up to the drudge and fought there.
+  - **Peace when idle:** 3 to 5 s after the last blow, and the weapon out again for the next attack. In 26 s stamina went up by 9 in melee mode and by 15 in peace mode.
+  - **`hunt.lua`,** as it is and with `CHASE = true`. A drudge that threw things from 5 m killed the character that held its ground.
+  - **Not tried there:** going after a creature that runs away in the middle of a fight, with a bow or as a mage, and a player killer, whose place ACE works out for itself.
 - **Stacks, jewelry and salvage against an ACE server, 2026-12-24,** two new characters in Holtburg:
   - **Stacks:** split into the main pack and a sack, merged in part and whole, 7 of 250 dropped and picked up onto the stack again, and four of nine trade notes sold.
   - **Worn:** two rings, two bracelets and an amulet, a third or second of each refused; two shields, a torch, a sword and a bow in each other's place, and a shield refused with the bow.
@@ -1109,6 +1135,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Buying and selling against retail captures:** 627 purchases and 234 sales in 488 captures are rebuilt byte for byte. All 749 whose price can be checked cost or paid what the client works out. The server refused 19, all or in part. The client wouldn't have asked for four, of things that the vendor doesn't buy, and the server took none of those things. `RetailShopTests` does the same for one capture, or for a folder.
 - **Trading and fellowships, against the scripted server:** `TradeTests` and `FellowshipTests` have a script do each thing above, and compare what is sent byte for byte. They have each refusal, the server's answers as retail servers sent them or as ACE does, and what ends a trade or a fellowship in the middle of a request.
 - **Ways through the world:** `RouteTests` has one to every town, by level, quest and recall, and around steep ground. An island has none by land.
+- **Holding ground, chasing and resting, against the scripted server:** `HoldAndChaseTests` has a target out of reach, the server setting the character off, a creature that moves off in the middle of a fight, and the weapon put away and drawn again. `HuntingScriptTests` has `hunt.lua` stay and chase.
 - **Traveling, against the scripted server:** `TravelTests` has a journey with `travel.to`, each recall, a portal beside the character and one it walks to, the refusals, and the `teleport` event. `HuntingScriptTests` has `hunt.lua` go through a portal, recall, and come back from a death.
 - **Recalls against retail captures:** `RetailTravelTests` holds what the client takes for a recall's end against a capture, or a folder. In 812 captures, 400 recalls teleported and 14 were refused, as the client would have it. One, in one capture, had neither. The slowest teleport began 18 s after the request.
 - **Allegiances, against the scripted server:** `AllegianceTests` has a script swear, break with its patron and with vassals, and list the members. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.

@@ -295,6 +295,7 @@ namespace Mag_ACClient.Core.Scripting
             var combat = new LuaTable();
             combat["mode"] = new LuaFunction("combat.mode", CombatModeFunction);
             combat["attack"] = new LuaFunction("combat.attack", CombatAttack);
+            combat["peace_when_idle"] = new LuaFunction("combat.peace_when_idle", CombatPeaceWhenIdle);
             combat["cancel"] = new LuaFunction("combat.cancel", CombatCancel);
             combat["health"] = new LuaFunction("combat.health", CombatHealth);
             combat["kills"] = new LuaFunction("combat.kills", (context, _) => Done(context.Return(client.Combat.Kills)));
@@ -1178,6 +1179,9 @@ namespace Mag_ACClient.Core.Scripting
                 && !TryGetItem(context, 1, "cast", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
                 return context.Return(false, problem);
 
+            if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
+                return context.Return(false, refusal);
+
             await SelectCreatureAsync(targetId).ConfigureAwait(false);
             return await ReturnCastAsync(context, timeout, token => client.Spellcasting.CastAsync(spellId, targetId, token)).ConfigureAwait(false);
         }
@@ -1195,6 +1199,9 @@ namespace Mag_ACClient.Core.Scripting
             if (context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil
                 && !TryGetItem(context, 0, "cast_wand", ThingsToUse, "nothing carried or nearby", out targetId, out var problem))
                 return context.Return(false, problem);
+
+            if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
+                return context.Return(false, refusal);
 
             await SelectCreatureAsync(targetId).ConfigureAwait(false);
             return await ReturnCastAsync(context, timeout, token => client.Spellcasting.CastHeldAsync(targetId, token)).ConfigureAwait(false);
@@ -2488,6 +2495,8 @@ namespace Mag_ACClient.Core.Scripting
                     throw Bad(context, 0, "combat.mode", "'peace', 'melee', 'missile' or 'magic'");
             }
 
+            client.IdlePeace.Forget();
+
             if (client.Combat.Mode == wanted)
                 return context.Return(true);
 
@@ -2498,9 +2507,38 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// combat.peace_when_idle(seconds) has the character go into peace mode when it hasn't fought for that long, and
+        /// combat.peace_when_idle(false) ends that. The next attack or spell takes the weapon up again.
+        /// </summary>
+        private ValueTask<int> CombatPeaceWhenIdle(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (context.HasArgument(0) && context.GetArgument(0).TryRead<bool>(out var isOn) && !isOn)
+            {
+                client.IdlePeace.After = null;
+                return Done(context.Return(true));
+            }
+
+            if (!context.HasArgument(0) || !context.GetArgument(0).TryRead<double>(out var seconds) || !(seconds >= 1 && seconds <= 86400))
+                throw Bad(context, 0, "combat.peace_when_idle", "a number of seconds, 1 or more, or false");
+
+            client.IdlePeace.After = TimeSpan.FromSeconds(seconds);
+            return Done(context.Return(true));
+        }
+
+        /// <summary>
+        /// Draws the weapon again that was put away because nothing went on. Returns null, or why that can't be.
+        /// </summary>
+        private async ValueTask<string> TakeUpWeaponAsync()
+        {
+            return await script.WaitOutOfTurnAsync(client.IdlePeace.TakeUpAsync).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// combat.attack(target, options) attacks a creature, in melee or missile mode, and waits until the attack is over.
         /// It returns whether a blow was struck, the server's last word, how many blows the server reported on, landed or evaded, and how many
         /// missiles hit something else.
+        /// In melee the character stays where it is, unless the options have it chase: then it goes to the creature first, and again when that moves
+        /// off.
         /// The timeout is how long the attack may go on with no blow reported: a fight that is going on is left to go on.
         /// </summary>
         private async ValueTask<int> CombatAttack(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -2510,6 +2548,7 @@ namespace Mag_ACClient.Core.Scripting
             var height = AttackHeight.Medium;
             var power = 0.5;
             var timeout = DefaultAttackTimeout;
+            var chases = false;
 
             if (options != null)
             {
@@ -2528,7 +2567,13 @@ namespace Mag_ACClient.Core.Scripting
 
                 if (options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
                     throw Bad(context, 1, "combat.attack", "timeout as a number of seconds");
+
+                if (options["chase"].Type != LuaValueType.Nil && !options["chase"].TryRead(out chases))
+                    throw Bad(context, 1, "combat.attack", "chase as true or false");
             }
+
+            if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
+                return context.Return([false, refusal, 0, 0]);
 
             // As a player selects a creature before attacking it: the server then says how its health goes.
             if (client.Combat.SelectedId != id)
@@ -2537,9 +2582,42 @@ namespace Mag_ACClient.Core.Scripting
                 client.Combat.Select(id);
             }
 
-            await script.PaceAsync().ConfigureAwait(false);
+            var blows = 0;
+            var misses = 0;
 
-            var attack = client.Combat.AttackAsync(id, height, (float)power);
+            while (true)
+            {
+                if (chases && client.Combat.Mode == CombatMode.Melee && client.Combat.IsOutOfReach(id))
+                {
+                    var outcome = await script.WaitOutOfTurnAsync(token =>
+                        client.Motion.GoToAsync(id, (float)DefaultGoToDistance, TimeSpan.FromSeconds(timeout), cancellationToken: token)).ConfigureAwait(false);
+
+                    if (outcome != PursuitOutcome.Done)
+                        return context.Return([blows > 0, PursuitWording.Describe(outcome), blows, misses]);
+                }
+
+                await script.PaceAsync().ConfigureAwait(false);
+
+                var (result, why) = await AttackOnceAsync(id, height, (float)power, chases, timeout).ConfigureAwait(false);
+                blows += result.Blows;
+                misses += result.Misses;
+
+                // The server ends the attack on a creature that has moved off, and then the character goes after it.
+                var goesOn = chases && result.Blows > 0 && why == null && client.Combat.RepeatsAttacks && client.Combat.SelectedHealth != 0
+                    && client.Combat.IsOutOfReach(id);
+
+                if (!goesOn)
+                    return context.Return([blows > 0, why ?? result.Message ?? result.Error.ToString(), blows, misses]);
+            }
+        }
+
+        /// <summary>
+        /// Attacks, and waits until the attack is over, or has gone on for the timeout with no blow. Returns what came of it, and why it was stopped
+        /// if it was.
+        /// </summary>
+        private async ValueTask<(AttackResult Result, string Why)> AttackOnceAsync(uint id, AttackHeight height, float power, bool chases, double timeout)
+        {
+            var attack = client.Combat.AttackAsync(id, height, power, chases);
             var blows = 0;
 
             try
@@ -2550,17 +2628,7 @@ namespace Mag_ACClient.Core.Scripting
                     {
                         var result = await script.WaitOutOfTurnAsync(token => attack.WaitAsync(TimeSpan.FromSeconds(timeout), timeProvider, token)).ConfigureAwait(false);
 
-                        switch (result.Outcome)
-                        {
-                            case AttackOutcome.Busy:
-                                return context.Return([false, "busy: the last attack isn't over yet", 0, 0]);
-
-                            case AttackOutcome.Declined:
-                                return context.Return([false, result.Message, 0, 0]);
-
-                            default:
-                                return context.Return([result.Blows > 0, result.Error.ToString(), result.Blows, result.Misses]);
-                        }
+                        return (result, result.Outcome == AttackOutcome.Busy ? "busy: the last attack isn't over yet" : null);
                     }
                     catch (TimeoutException)
                     {
@@ -2572,8 +2640,7 @@ namespace Mag_ACClient.Core.Scripting
                             continue;
                         }
 
-                        var stopped = await StopAttackAsync(attack).ConfigureAwait(false);
-                        return context.Return([stopped.Blows > 0, "timed out", stopped.Blows, stopped.Misses]);
+                        return (await StopAttackAsync(attack).ConfigureAwait(false), "timed out");
                     }
                 }
             }

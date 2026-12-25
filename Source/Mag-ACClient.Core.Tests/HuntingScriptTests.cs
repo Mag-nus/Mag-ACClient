@@ -167,6 +167,56 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task Hunt_StaysWhereItIs_UnlessItChases_AndRestsInPeaceMode(bool chases)
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await EnterAsync(server, client);
+                await SetHealthAsync(server, client, 90);
+                await server.SendAsync(TestMessages.ItemWielded(Character, stamp++, Sword, EquipMask.MeleeWeapon));
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Drudge, "Drudge", TestWorld.OnTheLand + Vector3.UnitX * 10, ObjectDescriptionFlag.Attackable, instance: 1)),
+                    GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Drudge) && client.Objects.TryGet(Sword, out var sword) && sword.WielderId == Character, "the drudge");
+
+                var log = new NamedLog();
+                var script = Start(client, log, File.ReadAllText(RepoScripts.Find("hunting/hunt.lua"))
+                    .Replace("local MONSTERS = { \"*\" }", "local MONSTERS = { 'Drudge' }")
+                    .Replace("local CHASE = false", chases ? "local CHASE = true" : "local CHASE = false")
+                    .Replace("local PEACE_AFTER = 5", "local PEACE_AFTER = 1")
+                    .Replace("local DRAW_TIME = 2", "local DRAW_TIME = 0.1"));
+
+                var attack = server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack);
+
+                if (!chases)
+                {
+                    await Task.Delay(1500);
+                    Assert.IsFalse(attack.IsCompleted);
+                    Assert.AreEqual(CombatMode.NonCombat, client.Combat.Mode);
+
+                    await server.SendAsync(TestMessages.PositionUpdate(Drudge, TestWorld.Here, TestWorld.OnTheLand + Vector3.UnitX * 3, instance: 1, position: 2, teleport: 2), GameMessageGroup.SmartboxQueue);
+                }
+
+                Assert.AreEqual("51000070", TestWorld.Arguments(await attack.WaitAsync(timeout)).Substring(0, 8));
+                Assert.AreEqual(chases, client.Motion.Position.Value.Frame.Origin.X > TestWorld.OnTheLand.X + 5);
+
+                await SendEventAsync(server, GameEventType.UpdateHealth, writer =>
+                {
+                    writer.Write(Drudge);
+                    writer.Write(0f);
+                });
+                await SendEventAsync(server, GameEventType.AttackDone, writer => writer.Write((uint)WeenieError.ActionCancelled));
+                Assert.AreEqual("01000000", await ReceiveAsync(server, GameActionType.ChangeCombatMode));
+
+                Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task Hunt_ShootsFromWhereItStands_AndPutsOnMoreArrows()
         {
             using (var server = new ScriptedServer())

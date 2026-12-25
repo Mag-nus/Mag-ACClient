@@ -293,6 +293,38 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ABlow_DrawsTheCharacterToItsTarget_UnlessItHoldsItsGround(bool holds)
+        {
+            // Three meters to the east, while the character faces north.
+            Create(Other, start with { Frame = new WorldFrame(new Vector3(87, 7.1f, 94.005f), Quaternion.Identity) });
+
+            // Raising its fists alone moves it by some centimeters.
+            Send(new GameMessageMovementEvent(Character, 1, MovementSequence: 2, ServerControlSequence: 1, IsAutonomous: false, new MovementData
+            {
+                CurrentStyle = MotionStance.HandCombat,
+                State = new InterpretedMotionState { CurrentStyle = MotionStance.HandCombat },
+            }));
+            clock.Advance(3);
+
+            var before = motion.Position.Value;
+            world.HoldAgainst(holds ? Other : 0);
+
+            Send(new GameMessageMovementEvent(Character, 1, MovementSequence: 3, ServerControlSequence: 2, IsAutonomous: false, new MovementData
+            {
+                CurrentStyle = MotionStance.HandCombat,
+                State = new InterpretedMotionState { CurrentStyle = MotionStance.HandCombat },
+                StickyObjectId = Other,
+            }));
+            clock.Advance(2);
+
+            var moved = motion.Position.Value.Distance(before);
+            Assert.IsTrue(holds ? moved < 0.01f : moved > 1, $"{moved} m");
+            Assert.AreEqual(90, motion.Position.Value.Frame.GetHeading(), 3);
+        }
+
+        [TestMethod]
         public void TheCharacter_RunsIntoASolidObject()
         {
             Create(Other, start with { Frame = new WorldFrame(new Vector3(84, 12, 94.005f), Quaternion.Identity) });
