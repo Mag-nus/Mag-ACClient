@@ -1012,14 +1012,14 @@ namespace Mag_ACClient
                         Visible: true,
                         Viewport: hud.BarberViewportRect,
                         SetupId: barberSetupId,
-                        BackgroundSetupId: 0,
+                        BackgroundSetupId: DatManager.PortalDat?.CharGen.HeritageGroups.GetValueOrDefault(barberHeritage)?.EnvironmentSetupID ?? 0,
                         AppearanceVersion: hud.Barber.AppearanceVersion,
                         Appearance: barberAppearance,
                         HeadingDegrees: hud.Barber.HeadingDegrees,
-                        CameraPosition: CharGenController.GetPreviewCameraPosition(barberHeritage, faceZoom: true),
+                        // retail: gmBarberUI::InitializePage
+                        CameraPosition: hud.Barber.IsGearKnight || hud.Barber.IsOlthoi ? new Vector3(0f, -0.8f, 1.5f) : new Vector3(0f, -0.65f, 1.7f),
                         IsOlthoi: hud.Barber.IsOlthoi,
-                        InlineElementId: HudController.BarberViewportElementId,
-                        MotionTableId: player.Physics.MotionTableId ?? 0));
+                        InlineElementId: HudController.BarberViewportElementId));
                 }
                 else
                     ctx.SetInlineCharacterPreview(HudController.BarberViewportElementId, default);

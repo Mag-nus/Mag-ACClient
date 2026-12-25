@@ -219,13 +219,13 @@ namespace Mag_ACClient.UI.Tests
 
             var applyBtn = hud.FindElement(0x100005A6u);
             Assert.IsNotNull(applyBtn, "Retail BarberApplyButton (0x100005A6) should be bound.");
-            var barberRoot = hud.FindElement(0x10000599u);
+            var barberRoot = hud.FindElement(0x10000598u);
             var kbRoot = hud.FindElement(0x1000001Fu);
             var combRoot = hud.FindElement(0x100006B5u);
-            Assert.IsNotNull(barberRoot, "Barber modal root (0x10000599) should be mounted.");
+            Assert.IsNotNull(barberRoot, "Barber modal root (0x10000598) should be mounted.");
             Assert.IsNotNull(kbRoot, "Keyboard modal root (0x1000001F) should be mounted.");
             Assert.IsNotNull(combRoot, "Combat bar root (0x100006B5) should be mounted.");
-            Assert.IsLessThan(combRoot.ZLevel, barberRoot.ZLevel, "Barber modal ZLevel must render above combat bar (lower ZLevel = on top).");
+            Assert.IsGreaterThan(combRoot.ZLevel, barberRoot.ZLevel, "Retail draws the barber page under the floating windows (higher ZLevel = underneath).");
             Assert.IsLessThan(combRoot.ZLevel, kbRoot.ZLevel, "Keyboard modal ZLevel must render above combat bar (lower ZLevel = on top).");
             applyBtn.Clicked?.Invoke(applyBtn);
             Assert.IsTrue(applied.HasValue);

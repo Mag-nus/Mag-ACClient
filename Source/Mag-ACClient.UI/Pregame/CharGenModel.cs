@@ -1306,15 +1306,7 @@ namespace Mag_ACClient.UI
             if (chosenHair != null)
                 MergeObjDesc(chosenHair.ObjDesc, subPalettes, textureSwaps, partSwaps);
 
-            // Retail update order: Headgear (hidden in Face zoom), Trousers, Shirt, Footwear (Olthoi and Gear Knights wear no starter garments).
-            if (!IsOlthoi && !IsGearKnight)
-            {
-                if (!hideHeadgear)
-                    ApplyGarment(sx.HeadgearList, HeadgearStyle, headgearPaletteTemplateIds, HeadgearColor, HeadgearShade, setupId, subPalettes, textureSwaps, partSwaps);
-                ApplyGarment(sx.PantsList, TrousersStyle, trousersPaletteTemplateIds, TrousersColor, TrousersShade, setupId, subPalettes, textureSwaps, partSwaps);
-                ApplyGarment(sx.ShirtList, ShirtStyle, shirtPaletteTemplateIds, ShirtColor, ShirtShade, setupId, subPalettes, textureSwaps, partSwaps);
-                ApplyGarment(sx.FootwearList, FootwearStyle, footwearPaletteTemplateIds, FootwearColor, FootwearShade, setupId, subPalettes, textureSwaps, partSwaps);
-            }
+            ApplyGarments(setupId, hideHeadgear, subPalettes, textureSwaps, partSwaps);
 
             if (EyesStrip >= 0 && EyesStrip < sx.EyeStripList.Count)
             {
@@ -1348,6 +1340,20 @@ namespace Mag_ACClient.UI
                 PartSwaps = partSwaps
             };
             return (setupId, hg.EnvironmentSetupID, spec);
+        }
+
+        // Retail update order: Headgear (hidden in Face zoom), Trousers, Shirt, Footwear (Olthoi and Gear Knights wear no starter garments).
+        internal void ApplyGarments(uint setupId, bool hideHeadgear, List<SubPaletteSpec> subPalettes, List<TextureSwapSpec> textureSwaps, List<PartSwapSpec> partSwaps)
+        {
+            var sx = CurrentSex;
+            if (sx == null || IsOlthoi || IsGearKnight)
+                return;
+
+            if (!hideHeadgear)
+                ApplyGarment(sx.HeadgearList, HeadgearStyle, headgearPaletteTemplateIds, HeadgearColor, HeadgearShade, setupId, subPalettes, textureSwaps, partSwaps);
+            ApplyGarment(sx.PantsList, TrousersStyle, trousersPaletteTemplateIds, TrousersColor, TrousersShade, setupId, subPalettes, textureSwaps, partSwaps);
+            ApplyGarment(sx.ShirtList, ShirtStyle, shirtPaletteTemplateIds, ShirtColor, ShirtShade, setupId, subPalettes, textureSwaps, partSwaps);
+            ApplyGarment(sx.FootwearList, FootwearStyle, footwearPaletteTemplateIds, FootwearColor, FootwearShade, setupId, subPalettes, textureSwaps, partSwaps);
         }
 
         private void ApplyGarment(

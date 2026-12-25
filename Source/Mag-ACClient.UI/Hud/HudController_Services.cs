@@ -730,7 +730,7 @@ namespace Mag_ACClient.UI
         private const uint SlumlordMaintListId = 0x1000009Cu;
         private const uint SlumlordMaintScrollId = 0x1000009Du;
         private const uint SlumlordCloseBtnId = 0x1000009Eu;
-        private const uint BarberRootId = 0x10000599u;
+        private const uint BarberRootId = 0x10000598u;
         private const uint BarberColorWheelId = 0x1000059Cu;
         private const uint BarberHairSpinId = 0x1000059Eu;
         private const uint BarberEyesSpinId = 0x1000059Fu;
@@ -873,18 +873,15 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            var barber = UiElement.FromLayoutElement(LayoutBarber, BarberRootId);
+            // The gameplay layout places the barber page.
+            var barber = UiElement.FromLayoutChild(0x2100000Fu, BarberRootId);
             if (barber != null)
             {
                 barberModalPanel = barber;
                 barber.Visible = false;
-                barber.LeftEdge = 3;
-                barber.TopEdge = 3;
-                barber.RightEdge = 3;
-                barber.BottomEdge = 3;
-                barber.ZLevel = 1;
+                // retail: under every other window, so above their highest level here
+                barber.ZLevel = 12;
                 barber.ClipChildren = true;
-                barber.Draggable = true;
                 BindBarberModalElements(barber);
                 root.AddChild(barber);
             }

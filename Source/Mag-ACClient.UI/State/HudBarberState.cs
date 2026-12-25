@@ -69,6 +69,7 @@ namespace Mag_ACClient.UI
 
         private HudBarberFinishData initial;
         private SexCG sexData;
+        private CharGenModel outfit;
         private Func<uint, PaletteSet> loadPaletteSet;
 
         public bool IsOpen { get; private set; }
@@ -225,6 +226,16 @@ namespace Mag_ACClient.UI
                         sexData = kv.Value;
                         break;
                     }
+            }
+
+            // retail: gmBarberUI::InitializePage randomizes the character first, so the preview wears a random starter outfit
+            outfit = null;
+            var skills = DatManager.PortalDat?.SkillTable;
+            if (cg != null && skills != null)
+            {
+                outfit = new CharGenModel(cg, skills);
+                if (outfit.SetHeritage(heritageGroup) && outfit.SetGender(gender))
+                    outfit.RandomizeClothing(Random.Shared);
             }
 
             Option1 = InferInitialOption1(startData, heritageGroup);
@@ -423,6 +434,7 @@ namespace Mag_ACClient.UI
             var isBald = chosenHair?.Bald ?? false;
             if (chosenHair != null)
                 CharGenModel.MergeObjDesc(chosenHair.ObjDesc, subPalettes, textureSwaps, partSwaps);
+            outfit?.ApplyGarments(finish.SetupId, hideHeadgear: true, subPalettes, textureSwaps, partSwaps);
 
             if (EyesIndex >= 0 && EyesIndex < sexData.EyeStripList.Count)
                 CharGenModel.MergeObjDesc(isBald ? sexData.EyeStripList[EyesIndex].ObjDescBald : sexData.EyeStripList[EyesIndex].ObjDesc, subPalettes, textureSwaps, partSwaps);

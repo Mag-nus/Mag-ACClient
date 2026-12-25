@@ -230,11 +230,8 @@ namespace Mag_ACClient.UI
             if (!visible)
                 return;
 
-            var clamped = Math.Clamp(fraction, 0f, 1f);
-            bar.FillFraction = clamped;
-            var fill = bar.FindById(2u);
-            if (fill != null)
-                fill.FillFraction = clamped;
+            // Only the meter gets the fraction: it clips the fill child itself.
+            bar.FillFraction = Math.Clamp(fraction, 0f, 1f);
         }
 
         private static void HideChild(UiElement parent, uint id)

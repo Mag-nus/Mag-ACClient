@@ -408,7 +408,7 @@ namespace Mag_ACClient.UI
                 UiElement.SetItemSlotContent(
                     mainSlot,
                     mainPackIcon,
-                    selected: !viewingSidePack,
+                    selected: MainPackId != 0 && selectedItemObjectId == MainPackId,
                     openContainer: !viewingSidePack,
                     capacityFraction: MainPackItemsCapacity > 0 ? Math.Clamp(inventoryItems.Count / (float)MainPackItemsCapacity, 0f, 1f) : null,
                     dragAcceptState: dragAccept,
@@ -435,7 +435,7 @@ namespace Mag_ACClient.UI
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(pack.Icon),
-                            selected: pack.Selected || isOpen,
+                            selected: pack.Selected,
                             openContainer: isOpen,
                             capacityFraction: pack.CapacityFraction,
                             ghosted: pack.ObjectId == draggedId || IsItemStagedInVendorOrTrade(pack.ObjectId),
@@ -624,18 +624,19 @@ namespace Mag_ACClient.UI
                 var topSlot = groundTopEl.Children[0];
                 var rootItem = GroundContainer.RootContainer;
                 var isRootOpen = GroundContainer.ActiveContainerId == GroundContainer.RootContainerId;
+                var isRootSelected = rootItem != null && rootItem.ObjectId == selectedItemObjectId;
                 var dragAccept = ReferenceEquals(topSlot, dragHoverEl) ? UiElement.DragAcceptStateIntoContainer : 0u;
                 if (rootItem != null)
                     UiElement.SetItemSlotContent(
                         topSlot,
                         ResolveIcon(rootItem.Icon),
-                        selected: isRootOpen,
+                        selected: isRootSelected,
                         openContainer: isRootOpen,
                         capacityFraction: rootItem.CapacityFraction,
                         dragAcceptState: dragAccept,
                         tooltip: rootItem.Name);
                 else
-                    UiElement.SetItemSlotContent(topSlot, 0, selected: isRootOpen, openContainer: isRootOpen, dragAcceptState: dragAccept, tooltip: "Container");
+                    UiElement.SetItemSlotContent(topSlot, 0, openContainer: isRootOpen, dragAcceptState: dragAccept, tooltip: "Container");
             }
 
             if (groundSubPacksEl != null && groundSubPacksEl.Children.Count > 0)
@@ -651,7 +652,7 @@ namespace Mag_ACClient.UI
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(sub.Icon),
-                            selected: sub.Selected || isOpen,
+                            selected: sub.Selected,
                             openContainer: isOpen,
                             capacityFraction: sub.CapacityFraction,
                             ghosted: sub.ObjectId == draggedId,

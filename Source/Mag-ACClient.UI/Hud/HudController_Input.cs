@@ -43,7 +43,8 @@ namespace Mag_ACClient.UI
             if (Keyboard.IsOpen)
                 return HandleKeyboardModalMouseDown(x, y);
 
-            if (Barber.IsOpen)
+            // The barber screen is not modal: other windows, also where they cover it, take their own presses.
+            if (Barber.IsOpen && root.HitTest(x, y) is { } top && UiAutomation.IsDescendantOrSelf(top, barberModalPanel))
                 return HandleBarberMouseDown(x, y);
 
             if (activeDropdown != null)

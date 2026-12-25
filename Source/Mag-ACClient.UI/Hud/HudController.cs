@@ -37,7 +37,6 @@ namespace Mag_ACClient.UI
         public const uint LayoutSalvage = 0x2100000Cu;
         public const uint LayoutSlumlord = 0x2100000Eu;
         public const uint LayoutHouse = 0x21000025u;
-        public const uint LayoutBarber = 0x21000068u;
         public const uint LayoutMiniGame = 0x2100001Fu;
         public const uint DefaultFontId = 0x40000001u;
 
