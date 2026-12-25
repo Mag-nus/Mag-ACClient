@@ -97,6 +97,8 @@ namespace Mag_ACClient
                 Console.WriteLine($"Connecting to {options.Host}:{options.Port} as '{options.Account}' (version={options.ClientVersion}, dats=P:{dats.Portal}/C:{dats.Cell}/L:{dats.Language})...");
 
             client = new GameClient(clientOptions);
+            if (options.LiveBridge != null)
+                KeepTraffic();
             // Retail CmdInterp.c:1450,1460 emits AutoRun ON/OFF on channel 0x1A (top-center transient notice).
             // The motion events also come from the receiving thread, so their notices are queued for the UI thread.
             client.Motion.AutoRunChanged += on =>

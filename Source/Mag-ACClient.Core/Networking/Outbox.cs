@@ -45,6 +45,9 @@ namespace Mag_ACClient.Core.Networking
         // Optional observer invoked when a GameAction (0xF7B1) is queued. Null when no mod subscribes.
         public Action<uint, ReadOnlySpan<byte>> OutboundActionObserver { get; set; }
 
+        // Optional observer of every message put here to go out. Null when nothing listens.
+        public Action<bool, ReadOnlySpan<byte>> TrafficObserver { get; set; }
+
         // Whether what waits is to go out, and whether a thread is sending.
         private bool isDue;
         private bool isSending;
@@ -74,6 +77,8 @@ namespace Mag_ACClient.Core.Networking
                 waiting.Bytes.Write(message);
                 waiting.Messages.Add((queue, message.Length));
             }
+
+            TrafficObserver?.Invoke(true, message);
 
             // told once the message is in line, so an action the observer adds goes out after it
             var observer = OutboundActionObserver;

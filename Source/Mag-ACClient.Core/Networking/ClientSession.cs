@@ -454,6 +454,15 @@ namespace Mag_ACClient.Core.Networking
         }
 
         /// <summary>
+        /// Optional observer of the messages: true with each one that is queued to go out, false with each one that is handled.
+        /// </summary>
+        public Action<bool, ReadOnlySpan<byte>> TrafficObserver
+        {
+            get => outbox.TrafficObserver;
+            set => outbox.TrafficObserver = value;
+        }
+
+        /// <summary>
         /// Sends a game action, numbered as the next one in this world session.
         /// retail: Proto_UI::SendToWeenie
         /// </summary>
@@ -565,6 +574,8 @@ namespace Mag_ACClient.Core.Networking
 
         private void Take(ArrivedMessage message)
         {
+            outbox.TrafficObserver?.Invoke(false, message.Data);
+
             if (!carried.Process(message))
                 SessionLog.CarriedListNotRead(logger);
 

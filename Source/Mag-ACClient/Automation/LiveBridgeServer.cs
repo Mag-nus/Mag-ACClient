@@ -13,9 +13,6 @@ using System.Threading;
 
 using Silk.NET.Input;
 
-using ACE.Entity;
-
-using Mag_ACClient.Core;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
 
@@ -25,7 +22,7 @@ namespace Mag_ACClient
     /// Loopback newline-delimited JSON RPC bridge (<c>--live-bridge &lt;port&gt;</c>) allowing external scripts to inspect UI trees,
     /// camera/sky/lighting state, capture client-area screenshots, and dispatch input identically to the retail comparison harness.
     /// </summary>
-    public sealed class LiveBridgeServer : IDisposable
+    public sealed partial class LiveBridgeServer : IDisposable
     {
         private sealed class PendingCommand
         {
@@ -166,7 +163,8 @@ namespace Mag_ACClient
 
                     var cmd = new PendingCommand { RawLine = line };
                     pending.Enqueue(cmd);
-                    if (!cmd.Done.Wait(15000))
+                    // Longer than the longest a command may take.
+                    if (!cmd.Done.Wait(75000))
                         writer.WriteLine(ErrorJson("command timed out"));
                     else
                         writer.WriteLine((cmd.Response ?? ErrorJson("empty response")).Replace("\r", string.Empty).Replace("\n", " "));
@@ -184,6 +182,7 @@ namespace Mag_ACClient
                 using var doc = JsonDocument.Parse(cmd.RawLine);
                 var root = doc.RootElement;
                 var name = root.TryGetProperty("cmd", out var cmdProp) ? (cmdProp.GetString() ?? string.Empty).ToLowerInvariant() : string.Empty;
+                MarkChat(name, ctx);
                 switch (name)
                 {
                     case "ping":
@@ -435,29 +434,6 @@ namespace Mag_ACClient
                         return true;
                     }
 
-                    case "turn":
-                    {
-                        // Positive is clockwise, to the right.
-                        var degrees = GetFloat(root, "degrees", 0);
-                        var sign = MathF.Sign(degrees);
-                        return Drive(cmd, ctx, sign < 0 ? "A" : "D", Math.Abs(degrees),
-                            (from, to) => sign * Math.IEEERemainder(WorldGeometry.GetHeading(to) - WorldGeometry.GetHeading(from), 360), coastSeconds: 0.03);
-                    }
-
-                    case "move":
-                    {
-                        // Negative goes backwards. The character slides on after its key is let go, so that is done early.
-                        var metres = GetFloat(root, "metres", 0);
-                        return Drive(cmd, ctx, metres < 0 ? "S" : "W", Math.Abs(metres), (from, to) => from.Distance(to), coastSeconds: 0.15);
-                    }
-
-                    case "nearby":
-                    {
-                        var nearby = getLive?.Invoke()?.DescribeNearby(ctx, GetFloat(root, "radius", 30), GetString(root, "filter"), GetFloat(root, "lift", 0.5f));
-                        cmd.Response = nearby == null ? ErrorJson("not in the world") : JsonSerializer.Serialize(new { ok = true, objects = nearby });
-                        return false;
-                    }
-
                     case "close":
                     {
                         ctx.Close();
@@ -466,8 +442,7 @@ namespace Mag_ACClient
                     }
 
                     default:
-                        cmd.Response = ErrorJson($"unknown command: {name}");
-                        return false;
+                        return ExecuteWorldCommand(name, root, cmd, ctx);
                 }
             }
             catch (Exception ex)
@@ -475,65 +450,6 @@ namespace Mag_ACClient
                 cmd.Response = ErrorJson(ex.Message);
                 return false;
             }
-        }
-
-        /// <summary>
-        /// Holds a movement key until the character has gone as far as asked, stops getting on, or has taken too long,
-        /// and answers once the character has come to rest.
-        /// </summary>
-        private bool Drive(PendingCommand cmd, GameWindowContext ctx, string key, double goal, Func<WorldPosition, WorldPosition, double> progress,
-            double coastSeconds = 0)
-        {
-            if (getLive?.Invoke()?.BodyPlace is not WorldPosition last)
-            {
-                cmd.Response = ErrorJson("not in the world");
-                return false;
-            }
-
-            string stopped = null;
-            var done = 0.0;
-            var furthest = 0.0;
-            var start = ctx.ElapsedSeconds;
-            // Under the time a client is kept waiting for its answer.
-            var deadline = ctx.ElapsedSeconds + 12;
-            var stalled = ctx.ElapsedSeconds + 1;
-            ctx.SetAutomationKey(key, true);
-
-            cmd.Poll = window =>
-            {
-                var live = getLive();
-                var place = window.InPortalSpace ? null : live?.BodyPlace;
-                if (place is WorldPosition at)
-                {
-                    done += progress(last, at);
-                    last = at;
-                }
-
-                if (done > furthest + 0.05)
-                {
-                    furthest = done;
-                    stalled = window.ElapsedSeconds + (stopped == null ? 1 : 0.25);
-                }
-
-                if (stopped == null)
-                {
-                    var coast = done / (window.ElapsedSeconds - start) * coastSeconds;
-                    stopped = done + coast >= goal ? "done" : place == null ? "left" : window.ElapsedSeconds >= stalled ? "blocked"
-                        : window.ElapsedSeconds >= deadline ? "timeout" : null;
-                    if (stopped != null)
-                    {
-                        window.SetAutomationKey(key, false);
-                        stalled = window.ElapsedSeconds + 0.25;
-                    }
-                    return null;
-                }
-
-                if (place != null && window.ElapsedSeconds < stalled && window.ElapsedSeconds < deadline + 1)
-                    return null;
-
-                return new { ok = true, stopped, done = Math.Round(done, 2), game = live?.DescribeGame() };
-            };
-            return true;
         }
 
         private static void DispatchClick(GameWindowContext ctx, int x, int y, bool right, bool dbl)
