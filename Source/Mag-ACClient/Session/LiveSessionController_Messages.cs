@@ -347,37 +347,7 @@ namespace Mag_ACClient
                                 houseTransactionPending = true;
                                 break;
                             case GameEventType.ViewContents:
-                                // A pack new to the character can be listed before it is created, so an unknown container is not one to open.
-                                // retail: ClientUISystem::OnViewContents opens only the container it asked for.
-                                if (msg.TryReadEvent(out GameEventViewContents viewed) && !IsObjectOwnedByPlayer(viewed.ContainerId)
-                                    && (groundContainerPacks.Contains(viewed.ContainerId) || client.Objects.TryGet(viewed.ContainerId, out _)))
-                                {
-                                    // The packs' lists follow the container's, before the packs themselves are created.
-                                    if (openGroundContainerId == 0 || !groundContainerPacks.Contains(viewed.ContainerId))
-                                    {
-                                        openGroundContainerId = viewed.ContainerId;
-                                        activeGroundContainerId = viewed.ContainerId;
-                                        groundContainerPacks.Clear();
-                                        foreach (var entry in viewed.Contents)
-                                            if (entry.Type != ContainerType.NonContainer)
-                                                groundContainerPacks.Add(entry.ObjectId);
-                                        ModRuntimeBridge.SetOpenGroundContainer(openGroundContainerId);
-                                        ModRuntimeBridge.NotifyContainerOpened(viewed.ContainerId);
-                                        openedCorpses.Add(viewed.ContainerId);
-                                    }
-                                    inventorySyncDirty = true;
-                                }
-                                break;
-                            case GameEventType.CloseGroundContainer:
-                                if (msg.TryReadEvent(out GameEventCloseGroundContainer closed)
-                                    && (closed.ContainerId == openGroundContainerId || closed.ContainerId == 0))
-                                {
-                                    var closedId = closed.ContainerId != 0 ? closed.ContainerId : openGroundContainerId;
-                                    ClearSelectionInContainer(closedId, activeGroundContainerId);
-                                    ForgetGroundContainer();
-                                    ModRuntimeBridge.NotifyContainerClosed(closedId);
-                                    hud?.CloseGroundContainer(notify: false);
-                                }
+                                inventorySyncDirty = true;
                                 break;
                             case GameEventType.InventoryPutObjInContainer:
                             case GameEventType.WieldObject:
@@ -619,13 +589,6 @@ namespace Mag_ACClient
         {
             if (hud == null)
                 return;
-
-            if (openGroundContainerId != 0)
-            {
-                ClearSelectionInContainer(openGroundContainerId, activeGroundContainerId);
-                ForgetGroundContainer();
-                hud.CloseGroundContainer(notify: false);
-            }
 
             var v = hud.Vendor;
             var changedVendor = v.VendorId != ev.VendorId;

@@ -96,7 +96,7 @@ namespace Mag_ACClient
             lastSelectionRangeCheck = 0.0;
             openGroundContainerId = 0;
             activeGroundContainerId = 0;
-            groundContainerPacks.Clear();
+            seenGroundContainerId = 0;
             lastTradeVersion = -1;
             pendingVendorSellVendorId = 0;
             pendingVendorSellItemId = 0;

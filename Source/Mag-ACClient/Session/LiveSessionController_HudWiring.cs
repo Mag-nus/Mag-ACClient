@@ -115,9 +115,11 @@ namespace Mag_ACClient
                     ForgetGroundContainer();
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                     {
-                        // retail: gmExternalContainerUI::CloseCurrentContainer uses the container again
-                        if (client.Objects.TryGet(containerId, out var container))
-                            ExecuteWorldUse(containerId, container);
+                        if (client.Container.OpenId == containerId && client.Objects.TryGet(containerId, out var container))
+                        {
+                            WatchUseTask(client.Container.CloseAsync(shutdownCts.Token));
+                            EnqueueFeedback($"Using the {container.Name}", isError: false, notice: true, chat: false);
+                        }
                         ClearSelectionInContainer(containerId, prevActive);
                     }
                 },
@@ -840,12 +842,7 @@ namespace Mag_ACClient
             while (pendingFailures.TryDequeue(out var code))
                 ShowFailure(code);
 
-            // One that is out of reach is Core's to close; this is one that has gone.
-            if (openGroundContainerId != 0 && !client.Objects.TryGet(openGroundContainerId, out _))
-            {
-                ForgetGroundContainer();
-                hud.CloseGroundContainer(notify: true);
-            }
+            SyncGroundContainer();
 
             if (hud.Vendor.IsOpen)
             {

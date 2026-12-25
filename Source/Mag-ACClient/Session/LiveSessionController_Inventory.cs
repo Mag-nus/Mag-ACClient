@@ -568,6 +568,37 @@ namespace Mag_ACClient
             return false;
         }
 
+        // Core opens and closes the container; the panel and the mods follow it.
+        private void SyncGroundContainer()
+        {
+            var openId = client.Container.OpenId;
+            if (openId == seenGroundContainerId)
+                return;
+
+            seenGroundContainerId = openId;
+
+            // Not one the player has closed the panel of already.
+            if (openGroundContainerId != 0)
+            {
+                var closedId = openGroundContainerId;
+                ClearSelectionInContainer(closedId, activeGroundContainerId);
+                ForgetGroundContainer();
+                ModRuntimeBridge.NotifyContainerClosed(closedId);
+                hud.CloseGroundContainer(notify: false);
+            }
+
+            if (openId != 0)
+            {
+                openGroundContainerId = openId;
+                activeGroundContainerId = openId;
+                ModRuntimeBridge.SetOpenGroundContainer(openId);
+                ModRuntimeBridge.NotifyContainerOpened(openId);
+                openedCorpses.Add(openId);
+            }
+
+            inventorySyncDirty = true;
+        }
+
         // Forgets the open ground container, and tells the mods. The panel is the caller's to close.
         private void ForgetGroundContainer()
         {

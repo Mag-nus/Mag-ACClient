@@ -88,7 +88,8 @@ namespace Mag_ACClient
         private uint lastQueriedManaTargetId;
         private uint openGroundContainerId;
         private uint activeGroundContainerId;
-        private readonly HashSet<uint> groundContainerPacks = new HashSet<uint>();
+        // The container Core had open when the panel last looked.
+        private uint seenGroundContainerId;
         private long lastTradeVersion = -1;
         private enum PendingSplitTarget
         {
@@ -251,12 +252,13 @@ namespace Mag_ACClient
                 },
                 closeContainer: containerId =>
                 {
-                    if (containerId != 0 && containerId == openGroundContainerId)
-                    {
-                        ForgetGroundContainer();
-                        hud?.CloseGroundContainer(notify: true);
-                    }
-                    else if (containerId != 0 && containerId == client?.Container.OpenId)
+                    if (containerId == 0 || containerId != client?.Container.OpenId)
+                        return;
+
+                    // Closing the panel closes the container.
+                    if (containerId == openGroundContainerId && hud != null)
+                        hud.CloseGroundContainer(notify: true);
+                    else
                         WatchUseTask(client.Container.CloseAsync(shutdownCts.Token));
                 });
             preferences = ClientPreferencesStore.LoadOrDefault(options.PreferencesPath);
