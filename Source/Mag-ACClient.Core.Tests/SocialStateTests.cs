@@ -87,6 +87,32 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public async Task QuittingTheFellowship_LeavesTheCharacterInNone()
+        {
+            using var server = new ScriptedServer();
+            var client = TestWorld.NewClient(server);
+            await TestWorld.EnterAsync(server, client);
+
+            uint stamp = 2;
+            var selfFellow = new Fellow(Character, 100, 0, 50, 200, 300, 150, 190, 290, 140, 1, "Aldric");
+            var allyFellow = new Fellow(0x50000002u, 200, 0, 60, 250, 350, 200, 240, 340, 180, 0, "Bryn");
+            await SendEventAsync(server, stamp++, new GameEventFellowshipFullUpdate(
+                new[] { selfFellow, allyFellow },
+                "Holtburg Runners",
+                Character,
+                ShareExperience: true,
+                EvenShare: true,
+                IsOpen: false,
+                IsLocked: false,
+                Array.Empty<DepartedFellow>(),
+                Array.Empty<FellowshipLock>()));
+            await SendEventAsync(server, stamp++, new GameEventFellowshipQuit(Character));
+            await TestWorld.ReadUntilEventAsync(client, stamp - 1);
+
+            Assert.IsFalse(client.Social.GetFellowship().InFellowship);
+        }
+
+        [TestMethod]
         public async Task AllegianceFriendsAndSquelch_TrackStateAndSendActions()
         {
             using var server = new ScriptedServer();

@@ -866,6 +866,7 @@ namespace Mag_ACClient.Core
             // What the client knew of the world was about that world session.
             Objects.Reset(0);
             Character.Reset(0);
+            Social.Reset(0);
             Chat.Reset();
             ForgetRequests();
 
@@ -1015,7 +1016,6 @@ namespace Mag_ACClient.Core
             Combat.Reset();
             ItemUse.Reset();
             Trade.Reset();
-            Social.Reset(0);
             Fellowship.Reset();
             Allegiance.Reset();
             Travel.Reset();
