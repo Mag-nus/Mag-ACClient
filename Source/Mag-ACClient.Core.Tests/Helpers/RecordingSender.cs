@@ -30,6 +30,17 @@ namespace Mag_ACClient.Core.Tests.Helpers
         }
 
         /// <summary>
+        /// A character's event as its definition writes it, with its header.
+        /// </summary>
+        public static byte[] WriteEvent<T>(uint characterId, uint stamp, in T gameEvent) where T : IGameEvent<T>
+        {
+            var sender = new RecordingSender();
+            sender.SendEvent(characterId, stamp, gameEvent);
+
+            return sender.Sent[0].Data;
+        }
+
+        /// <summary>
         /// A game action as its definition writes it, with its header.
         /// </summary>
         public static byte[] WriteAction<T>(uint sequence, in T action) where T : IGameAction<T>

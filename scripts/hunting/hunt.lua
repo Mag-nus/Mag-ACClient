@@ -1,0 +1,569 @@
+-- Hunts where the character stands: fights the monsters that come near, takes what is worth having from what it kills, heals
+-- itself, and keeps its spells up. It can also go to a vendor to sell what it took and restock, and come back.
+--
+-- It is a sample to start from. Put your own names in the settings below. It fights with a melee weapon, which it walks up to a monster
+-- for, or with a bow or another missile weapon, which it shoots from where it stands. It heals with a healing kit.
+-- It doesn't rest: take the character to a place it can hold before you start it.
+--
+-- Run it with:
+--   Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --dats <folder> --script scripts/hunting/hunt.lua
+--
+-- It needs the dat files (--dats): without them the client doesn't know the spells or the most health the character can have, and
+-- can't walk.
+--
+-- A trip to a vendor starts from where the character then stands. It goes on foot, through portals and by recalls, as the settings say.
+-- It heals itself on the way and doesn't fight. It sells only what this run of the script took from corpses for its worth: nothing named in TAKE, and
+-- nothing the character had before.
+--
+-- docs/Scripting.md lists every function used here.
+
+---------------------------------------------------------------- settings
+
+-- Names are written as the game shows them, in any case. A * stands for anything: "*Olthoi*" is every name with Olthoi in it.
+
+local MONSTERS = { "*" }                -- what to fight
+local RANGE = 15                        -- meters: monsters further off than this are left alone
+local WEAPON = nil                      -- the weapon to fight with, such as "*Sword*" or "Yumi". nil for the one in the hand at the start
+local AMMUNITION = nil                  -- what a bow shoots, such as "*Arrow", put on when there is none. nil for what is on at the start
+
+local HEAL_BELOW = 0.6                  -- heal when less than this part of the health is left
+local HEAL_WITH = "*Healing Kit*"
+
+local SPELLS = {}                       -- spells to keep on the character, such as { "Strength Self I", "Armor Self I" }
+local CAST_AGAIN_AT = 120               -- seconds: a spell with less time left than this is cast again
+local WAND = "*Wand*"                   -- what to hold while casting
+
+local TAKE = { "Pyreal", "*Trade Note*", "*Mana Stone*", "*Key" }   -- what to take from a corpse, whatever it is worth
+local TAKE_WORTH = 2000                 -- take anything worth at least this much too; nil for only the names above
+
+local VENDOR = nil                      -- who to sell to and buy from, such as "Shopkeeper*". nil for no trips
+local WAY_TO_VENDOR = {}                -- places to go by, in order, the last one near the vendor: { "42.1N, 33.6E", "42.4N, 33.9E" }
+                                        -- It gets around a house by itself, but not around a lake or a range of hills
+                                        -- { portal = "Holtburg*" } goes through a portal, and { recall = "lifestone" } recalls
+local WAY_BACK = nil                    -- the way back from there. nil for the same places the other way round, which a way with a portal
+                                        -- or a recall in it doesn't allow: then this is needed
+local SELL_AT = 20                      -- go when there are this many things to sell
+local BUY = {}                          -- what to buy, up to how many: { { name = "Healing Kit", keep = 5 } }
+                                        -- Having none left of one of them starts a trip too
+
+local LOG_OUT_ON_DEATH = true
+local WAY_FROM_LIFESTONE = nil          -- with LOG_OUT_ON_DEATH = false, the way back to the hunt after a death, written like WAY_TO_VENDOR
+                                        -- { } when the lifestone is near enough to walk straight back. nil to stay at the lifestone
+
+---------------------------------------------------------------- small helpers
+
+local DRAW_TIME = 2                     -- seconds the character needs to draw a weapon
+local REACH = 3                         -- meters: nearer than this it strikes without walking first
+local CORPSE_WAIT = 8                   -- seconds after a kill that the corpse has to appear
+local TRIP_AGAIN = 600                  -- seconds from one trip to the next, so that one that came to nothing isn't made over and over
+
+-- Whether a name fits one of the names in a list.
+local function fits(name, list)
+    for _, entry in ipairs(list) do
+        -- Characters such as . and - mean something in a Lua pattern. A % in front makes each one stand for itself.
+        local plain = string.gsub(entry:lower(), "[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0")
+        local pattern = string.gsub(plain, "%*", ".*")
+        if string.match(name:lower(), "^" .. pattern .. "$") then return true end
+    end
+    return false
+end
+
+-- Logs a problem the first time it comes up, and not every second after that.
+local said = {}
+local function warn_once(text)
+    if not said[text] then
+        said[text] = true
+        log.warn(text)
+    end
+end
+
+-- What the character wears or holds in one of these slots, or nil.
+local function in_slot(...)
+    for _, item in ipairs(inventory.equipped()) do
+        for _, slot in ipairs({ ... }) do
+            if item.slot == slot then return item end
+        end
+    end
+    return nil
+end
+
+-- What the character has in its hand, or nil.
+local function in_hand()
+    return in_slot("MeleeWeapon", "TwoHanded", "MissileWeapon", "Held")
+end
+
+-- Puts something in the character's hand, by name, if it isn't there yet.
+local function hold(name)
+    local held = in_hand()
+    if held and fits(held.name, { name }) then return true end
+
+    local item = inventory.find(name)
+    if not item then
+        warn_once("the character has no " .. name)
+        return false
+    end
+
+    local ok, why = inventory.equip(item)
+    if not ok then warn_once("can't hold the " .. item.name .. ": " .. why) end
+    return ok
+end
+
+-- Goes into a combat mode, and gives the character time to draw.
+local function be_in(mode)
+    if combat.mode() == mode then return true end
+
+    local ok, why = combat.mode(mode)
+    if not ok then
+        warn_once(why)
+        return false
+    end
+
+    sleep(DRAW_TIME)
+    return true
+end
+
+---------------------------------------------------------------- healing
+
+local function heal()
+    local most = character.max_health()
+    if not most then
+        warn_once("the most health the character can have isn't known: --dats is missing")
+        return
+    end
+
+    local health = character.health()
+    if health == 0 or health >= most * HEAL_BELOW then return end
+
+    local ok, why = use(HEAL_WITH, character.id())
+    if ok then
+        print("healing, at " .. health .. " of " .. most)
+    else
+        warn_once("couldn't heal: " .. why)
+    end
+end
+
+---------------------------------------------------------------- spells
+
+-- Puts the weapon back in the hand. A character that fights with its bare hands only puts the wand away.
+local function take_up_weapon()
+    if WEAPON then
+        hold(WEAPON)
+    else
+        local held = in_hand()
+        if held then inventory.dequip(held) end
+    end
+end
+
+-- Casts the spells that are about to run out, or that the character doesn't have on it.
+local function keep_spells()
+    local missing = {}
+
+    for _, spell in ipairs(SPELLS) do
+        local left, why = character.time_left(spell)
+
+        if not left then
+            warn_once(why)
+        elseif left < CAST_AGAIN_AT then
+            table.insert(missing, spell)
+        end
+    end
+
+    if #missing == 0 then return end
+
+    -- A combat mode goes with what is in the hand, so that is changed in peace mode.
+    combat.mode("peace")
+    if hold(WAND) and be_in("magic") then
+        for _, spell in ipairs(missing) do
+            -- A spell can fizzle, so each is tried up to three times.
+            for try = 1, 3 do
+                local ok, why = cast(spell)
+                if ok then
+                    print("cast " .. spell)
+                    break
+                end
+
+                log.debug(spell .. ": " .. why)
+                if try == 3 then warn_once("couldn't cast " .. spell .. ": " .. why) end
+            end
+        end
+    end
+
+    combat.mode("peace")
+    take_up_weapon()
+end
+
+---------------------------------------------------------------- fighting
+
+local leave_until = {}                  -- monsters to leave alone, by ID, each until a time by now()
+
+local function pick_monster()
+    for _, monster in ipairs(world.objects({ kind = "monster", within = RANGE })) do    -- nearest first
+        if fits(monster.name, MONSTERS) and now() >= (leave_until[monster.id] or 0) then return monster end
+    end
+    return nil
+end
+
+-- Puts on more ammunition when there is none on. Returns whether the character has something to shoot.
+local function load_weapon()
+    -- A thrown weapon is its own ammunition, and then there is no name for any.
+    if not AMMUNITION or in_slot("MissileAmmo") then return true end
+
+    local item = inventory.find(AMMUNITION)
+    if not item then
+        warn_once("the character is out of " .. AMMUNITION)
+        return false
+    end
+
+    local ok, why = inventory.equip(item)
+    if not ok then warn_once("can't put on the " .. item.name .. ": " .. why) end
+    return ok
+end
+
+local function fight(monster)
+    local weapon = in_hand()
+    local shoots = weapon ~= nil and weapon.slot == "MissileWeapon"
+
+    if shoots and not load_weapon() then
+        leave_until[monster.id] = now() + 30
+        return
+    end
+
+    if not shoots and monster.distance > REACH then
+        local ok, why = movement.go_to(monster, { within = 2, timeout = 20 })
+        if not ok then
+            log.debug("can't get to the " .. monster.name .. ": " .. why)
+            leave_until[monster.id] = now() + 30
+            return
+        end
+    end
+
+    if not be_in(shoots and "missile" or "melee") then
+        sleep(DRAW_TIME)
+        return
+    end
+
+    -- This waits until the attack is over, which for a character that repeats its attacks is when the monster is dead.
+    -- The timer below heals the character meanwhile.
+    -- The timeout is how long it may go on with no blow: a few shots are enough to know that a wall is in the way.
+    local struck, why, _, misses = combat.attack(monster, { timeout = shoots and 8 or 20 })
+
+    if combat.health() == 0 then
+        leave_until[monster.id] = now() + 60    -- dead. Its body still lies there
+    elseif why == "YouAreOutOfAmmunition" then
+        return                                  -- more is put on before the next shot
+    elseif not struck and misses > 0 then
+        leave_until[monster.id] = now() + 60    -- something is in the way of every shot
+    elseif not struck then
+        leave_until[monster.id] = now() + 3
+    end
+end
+
+---------------------------------------------------------------- looting
+
+local kills = {}                        -- kills whose corpse hasn't been looked into: the server's line, and until when to look
+local looked_into = {}                  -- corpses already opened, or refused, by ID
+local to_sell = {}                      -- what was taken only for its worth, by ID
+
+on("kill", function(kill)
+    print(kill.text)
+    table.insert(kills, { text = kill.text, give_up_at = now() + CORPSE_WAIT })
+end)
+
+-- The nearest corpse of what a kill was about. The server's line for a kill has the monster's name in it.
+local function find_corpse(kill)
+    for _, corpse in ipairs(world.objects({ kind = "corpse", within = RANGE })) do
+        local whose = string.match(corpse.name, "^Corpse of (.+)$")
+        if whose and not looked_into[corpse.id] and string.find(kill.text, whose, 1, true) then return corpse end
+    end
+    return nil
+end
+
+local function is_worth_taking(item)
+    return fits(item.name, TAKE) or (TAKE_WORTH ~= nil and item.value >= TAKE_WORTH)
+end
+
+local function loot(corpse)
+    looked_into[corpse.id] = true
+
+    if corpse.distance > REACH then movement.go_to(corpse, { within = 1.5, timeout = 20 }) end
+
+    local ok, why = container.open(corpse)
+    if not ok then
+        print("left the " .. corpse.name .. ": " .. why)
+        return
+    end
+
+    for _, item in ipairs(container.items()) do
+        if is_worth_taking(item) then
+            ok, why = container.take(item)
+            if ok then
+                print("took " .. (item.stack > 1 and item.stack .. " " or "") .. item.name)
+                if not fits(item.name, TAKE) then to_sell[item.id] = true end
+            else
+                print("couldn't take the " .. item.name .. ": " .. why)
+            end
+        end
+    end
+
+    container.close()
+end
+
+-- Looks into the corpse of each kill, once it is there.
+local function loot_kills()
+    while #kills > 0 do
+        local corpse = find_corpse(kills[1])
+
+        if corpse then
+            table.remove(kills, 1)
+            loot(corpse)
+        elseif now() > kills[1].give_up_at then
+            table.remove(kills, 1)
+        else
+            sleep(0.5)
+        end
+    end
+end
+
+---------------------------------------------------------------- going places
+
+local camp = character.position()       -- where the hunt began
+local died = false                      -- since the character last came back
+local revived = false                   -- and it stands at its lifestone again
+
+-- Whether a step of a way takes the character through portal space, from where it can't walk back.
+local function is_jump(step)
+    return type(step) == "table" and (step.portal ~= nil or step.recall ~= nil)
+end
+
+-- Goes one step of a way.
+local function go(step)
+    if is_jump(step) then
+        if step.portal then return travel.portal(step.portal) end
+        return travel.recall(step.recall)
+    end
+    return movement.go_to(step, { within = 3 })
+end
+
+-- Goes a way, step by step. Returns how many of its steps it got through.
+local function go_along(way)
+    for i, step in ipairs(way) do
+        local ok, why
+
+        -- When the character heals itself the server may take it over for a moment, which ends the walk. So it sets off again.
+        -- A server also lets some seconds pass between two portals.
+        for try = 1, 5 do
+            if died then return i - 1 end
+            ok, why = go(step)
+            if ok then break end
+            sleep(2)
+        end
+
+        if not ok then
+            log.warn("stopped on the way at " .. tostring(character.position().coordinates) .. ": " .. why)
+            return i - 1
+        end
+    end
+    return #way
+end
+
+-- A way with one more step at its end.
+local function with_last(way, step)
+    local whole = {}
+    for _, one in ipairs(way) do table.insert(whole, one) end
+    table.insert(whole, step)
+    return whole
+end
+
+---------------------------------------------------------------- selling and restocking
+
+local next_trip_at = 0                  -- by now()
+
+-- What there is to sell. Something taken may since have been used, dropped, or put on a stack.
+local function things_to_sell()
+    local things = {}
+    for _, item in ipairs(inventory.items()) do
+        if to_sell[item.id] then table.insert(things, item) end
+    end
+    return things
+end
+
+-- How many of something the character has, in its packs or on it. What doesn't stack has a stack of 0, and is one.
+local function count(name)
+    local total = 0
+    for _, items in ipairs({ inventory.items(), inventory.equipped() }) do
+        for _, item in ipairs(items) do
+            if fits(item.name, { name }) then total = total + math.max(1, item.stack) end
+        end
+    end
+    return total
+end
+
+local function wants_a_trip()
+    if not VENDOR or now() < next_trip_at then return false end
+    if #things_to_sell() >= SELL_AT then return true end
+
+    for _, want in ipairs(BUY) do
+        if count(want.name) == 0 then return true end
+    end
+    return false
+end
+
+local function sell()
+    local things = {}
+    local worth = 0
+
+    for _, item in ipairs(things_to_sell()) do
+        local price, why = vendor.price(item)
+        if price then
+            table.insert(things, item)
+            worth = worth + price
+        else
+            print("kept the " .. item.name .. ": " .. why)
+            to_sell[item.id] = nil
+        end
+    end
+
+    if #things == 0 then return end
+
+    local ok, why = vendor.sell(things)
+    if ok then
+        print("sold " .. #things .. (#things == 1 and " thing" or " things") .. " for " .. worth)
+    else
+        log.warn("not everything was sold: " .. why)
+    end
+    sleep(1)    -- the server tells of the money a moment later
+end
+
+local function restock()
+    for _, want in ipairs(BUY) do
+        local missing = want.keep - count(want.name)
+        local shop = vendor.current()
+        local wanted = nil
+
+        for _, item in ipairs(vendor.items()) do
+            if not wanted and fits(item.name, { want.name }) then wanted = item end
+        end
+
+        if missing > 0 and shop and not wanted then
+            warn_once("the " .. shop.name .. " doesn't sell " .. want.name)
+        elseif missing > 0 and shop then
+            -- As many as there is money for. An amount is there when the vendor has only so many.
+            local amount = math.min(missing, math.floor(shop.money / wanted.cost), wanted.amount or missing)
+            local ok, why = false, "not enough money"
+
+            if amount > 0 then ok, why = vendor.buy(wanted, { amount = amount }) end
+
+            if ok then
+                print("bought " .. amount .. " " .. wanted.name)
+                sleep(1)
+            else
+                log.warn("couldn't buy " .. wanted.name .. ": " .. why)
+            end
+        end
+    end
+end
+
+local function trade()
+    local who = world.find(VENDOR, { kind = "vendor" })
+    if not who then
+        log.warn("there is no " .. VENDOR .. " here")
+        return
+    end
+
+    -- As near as the server asks for to use it. Some stand behind a counter, where nobody gets nearer than two meters.
+    movement.go_to(who, { within = who.use_radius })
+
+    local ok, why = vendor.open(who)
+    if not ok then
+        log.warn("the " .. who.name .. " doesn't trade: " .. why)
+        return
+    end
+
+    sell()
+    restock()
+    vendor.close()
+end
+
+local function make_a_trip()
+    local began = character.position()
+
+    print("going to a vendor")
+    combat.mode("peace")
+
+    local reached = go_along(WAY_TO_VENDOR)
+    if reached == #WAY_TO_VENDOR and not died then trade() end
+
+    local way_back = WAY_BACK
+    if not way_back then
+        -- Back by the same places, the last one first.
+        way_back = {}
+        for i = reached, 1, -1 do table.insert(way_back, WAY_TO_VENDOR[i]) end
+    end
+
+    way_back = with_last(way_back, began)
+    if go_along(way_back) == #way_back then print("back from the vendor") end
+    next_trip_at = now() + TRIP_AGAIN
+end
+
+---------------------------------------------------------------- after a death
+
+local function come_back_from_death()
+    -- The server takes the character to its lifestone some seconds after it died.
+    local give_up_at = now() + 60
+    while not revived and now() < give_up_at do sleep(0.5) end
+
+    died = false
+    kills = {}                          -- those corpses are far away now
+
+    if not WAY_FROM_LIFESTONE then return end
+
+    print("going back to the hunt")
+    local way = with_last(WAY_FROM_LIFESTONE, camp)
+    if go_along(way) == #way then print("back at the hunt") end
+end
+
+---------------------------------------------------------------- the hunt
+
+on("death", function(death)
+    log.warn("died: " .. death.text)
+    if LOG_OUT_ON_DEATH then logout() end
+    died, revived = true, false
+end)
+
+on("teleport", function() revived = died end)
+
+for _, step in ipairs(WAY_TO_VENDOR) do
+    if is_jump(step) and not WAY_BACK then
+        error("WAY_TO_VENDOR has a portal or a recall in it, so WAY_BACK has to say how to come back")
+    end
+end
+
+if WEAPON then
+    hold(WEAPON)
+else
+    local held = in_hand()
+    if held and held.slot ~= "Held" then WEAPON = held.name end
+end
+
+if not AMMUNITION then
+    local worn = in_slot("MissileAmmo")
+    if worn then AMMUNITION = worn.name end
+end
+
+every(1, heal)
+
+while true do
+    if died then come_back_from_death() end
+
+    keep_spells()
+    loot_kills()
+
+    local monster = pick_monster()
+    if monster then
+        fight(monster)
+    elseif wants_a_trip() then
+        make_a_trip()
+    else
+        sleep(1)
+    end
+end

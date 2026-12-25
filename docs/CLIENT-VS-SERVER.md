@@ -18,7 +18,7 @@ ACE's rewritten libraries have one type for each packet, message and physics obj
 | Item moves | `Networking/ItemMove`, one shape for three events | `GameEventItemServerSaysContainId`, `GameEventWieldItem`, `GameEventItemServerSaysMoveItem` | The client reads each with the library and keeps one shape. |
 | The client's own place without the dat files | `Movement/StandingCharacter`, `OwnPositionRules` | `ACE.Physics` in the client role, which `Movement/CharacterWorld` uses | Only for a client without the dat files: its character stands where the server puts it. |
 | Going to an object | `Movement/Pursuit` | `MoveToManager` in `ACE.Physics`, which carries out the moves the server asks for | The manager moves the object and says nothing, because the server already knows. `Pursuit` goes where the client itself wants to: it presses the keys a player would, so the server is told as it is of a player who runs there. |
-| The skills that movement takes | `Movement/CharacterAbilities` | `CreatureSkill`, `EnchantmentManager` in ACE.Server | The client works out what the retail client does, from what it was told. ACE works from the stored character. |
+| Values with enchantments on them | `EnchantmentRules`, which `MaximumVitals` and `SkillRules` use | `CreatureVital`, `CreatureSkill`, `EnchantmentManager` in ACE.Server | The client works out what the retail client does, from what it was told. ACE works from the stored character. |
 | Log output | `Logging` in `Mag-ACClient-cli` | `SerilogSetup` in ACE.Server | Both put Serilog behind `LogManager` and read `serilog.json`. ACE insists on the file and makes one from its example; the client ships one, and falls back to the console without it. The client's lines have each logger's name, and `-log-level` comes before the file's level. |
 
 ### State
@@ -30,8 +30,15 @@ ACE's rewritten libraries have one type for each packet, message and physics obj
 | Options' names | `CharacterOptionNames` | `translateOptions` in `PlayerCommands` | The same names. The client's are the flags' own, but for `HearPKDeaths`; ACE's map them to its `CharacterOption` names. |
 | Commands | `Chat.Submit`, `ChatCommandTable` | `GameActionTalk`, `CommandManager` | Different sets. The client's are the retail client's own words. What it doesn't know reaches ACE as speech that starts with `@`. |
 | Using things | `ItemUse` | `Player_Use.cs` | The client makes the retail client's checks before it asks, and ACE makes some of them again. |
-| Combat | `Combat` | `Player_Melee.cs`, `Player_Combat.cs` | ACE decides whether a blow lands and repeats the attack; the client only tracks its mode and whether an attack is out. |
-| Trading | `Trade` | `Player_Trade.cs` | The client keeps the whole trade as the retail client does, because accepting sends it back. ACE goes by its own `ItemsInTradeWindow`. |
+| The open corpse or chest | `GroundContainer`, `PackRules` | `Container`, `Corpse`, `Player_Inventory.cs` | ACE keeps who views a container and decides who may loot. The client keeps the one it has open, closes it when the character walks away, and chooses the pack or stack an item goes to. |
+| A vendor's shop | `Shop`, `ShopRules` | `Vendor`, `Player_Commerce.cs` | ACE holds the stock and has the last word on a sale. The client keeps what it was shown, works out the prices as the retail client does, and asks for nothing that the retail client wouldn't. The two round a price differently for several of one thing ([ACE-ISSUES.md](ACE-ISSUES.md), 26). |
+| Raising and training | `Advancement`, `Stat` | `Player_Attributes.cs`, `Player_Vitals.cs`, `Player_Skills.cs` | The client works out what the points cost and asks for no more than the character can pay. ACE checks the sum and works the ranks out from it. |
+| Stacks and salvage | `StackRules`, `Salvaging` | `Player_Inventory.cs`, `Player_Crafting.cs` | ACE decides what is moved and what is made. The client checks what the retail client checks first, and names the items the server left out, which ACE doesn't report. |
+| Combat | `Combat`, `CombatRules` | `Player_Melee.cs`, `Player_Missile.cs`, `Player_Combat.cs` | ACE decides whether a blow lands and repeats the attack; the client only tracks its mode and whether an attack is out, and when the character is ready to shoot. |
+| Casting | `Spellcasting`, `SpellRules`, `SpellCatalog` | `Player_Magic.cs`, `Player_Spells.cs`, `SpellFormula` | Both work out a spell's components from the same dat table. The client checks only that it has one of each, and the kind of target, before it asks. ACE checks the rest and uses the components up. |
+| Trading | `Trade` | `Player_Trade.cs` | The client keeps the whole trade as the retail client does, because accepting sends it back, and closes it when the two are too far apart. ACE goes by its own `ItemsInTradeWindow`. |
+| The fellowship | `Fellowship`, over the library's `GameEventFellowshipFullUpdate` and `Fellow` | `Entity/Fellowship.cs`, `Player_Fellowship.cs` | ACE decides who is in it and shares out the experience. The client keeps what it was told, and asks for nothing that the retail client's window has no button for at that moment. |
+| The allegiance | `Allegiance`, over the library's `GameEventAllegianceUpdate` and `AllegianceData` | `WorldObjects/Allegiance.cs`, `AllegianceNode`, `Player_Allegiance.cs` | ACE holds the whole tree. The client knows the monarch, the patron, itself and its vassals, as it was told, and asks for nothing that the retail client's panel has no button for at that moment. |
 
 ## Different on purpose
 
@@ -44,4 +51,4 @@ These shouldn't be unified without a reason beyond tidiness.
 ## Candidates for unifying
 
 1. **The other 15 property removals** as definitions in `ACE.Networking`. Only a client needs them, and only for retail captures.
-2. **`Combat`, `ItemUse` and `Inventory`'s retail rules** are read from the retail client, and ACE.Server has its own. Nothing was looked at beyond the table above.
+2. **`Combat`, `ItemUse`, `Spellcasting` and `Inventory`'s retail rules** are read from the retail client, and ACE.Server has its own. Nothing was looked at beyond the table above.

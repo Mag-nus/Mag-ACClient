@@ -90,7 +90,6 @@ namespace Mag_ACClient
         private uint activeGroundContainerId;
         private readonly HashSet<uint> groundContainerPacks = new HashSet<uint>();
         private long lastTradeVersion = -1;
-        private long lastTradeAcceptanceClearedVersion;
         private enum PendingSplitTarget
         {
             VendorSell,
@@ -106,8 +105,6 @@ namespace Mag_ACClient
             HashSet<uint> ExistingIds,
             double CreatedTime);
 
-        private uint pendingTradeAddItemId;
-        private uint pendingTradePartnerId;
         private uint pendingVendorSellVendorId;
         private uint pendingVendorSellItemId;
         private readonly List<PendingSplitStaging> pendingSplitStagings = new List<PendingSplitStaging>();
@@ -139,7 +136,6 @@ namespace Mag_ACClient
         private long lastHouseProfileVersion;
         private bool houseTransactionPending;
         private long lastBarberVersion;
-        private long lastAllegianceRefreshVersion;
         private int shownAllegianceUpdates;
         private int lastEncumbranceTier = -1;
         private bool wasInFellowship;
@@ -259,8 +255,8 @@ namespace Mag_ACClient
                         ForgetGroundContainer();
                         hud?.CloseGroundContainer(notify: true);
                     }
-                    else if (containerId != 0)
-                        client?.Inventory.CloseGroundContainer(containerId);
+                    else if (containerId != 0 && containerId == client?.Container.OpenId)
+                        WatchUseTask(client.Container.CloseAsync(shutdownCts.Token));
                 });
             preferences = ClientPreferencesStore.LoadOrDefault(options.PreferencesPath);
             ctx.ApplyPreferences(preferences);

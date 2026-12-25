@@ -22,7 +22,7 @@ namespace Mag_ACClient.Core
         public ObjectTracking ObjectTracking { get; init; } = ObjectTracking.All;
 
         /// <summary>
-        /// The dat files that moving the character takes, or null for a character that stands where the server puts it.
+        /// The dat files that moving the character and casting take, or null for a character that stands where the server puts it and casts nothing.
         /// Clients share one.
         /// </summary>
         public ClientPhysics Physics { get; init; }

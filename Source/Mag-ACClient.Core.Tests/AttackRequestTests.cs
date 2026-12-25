@@ -43,7 +43,7 @@ namespace Mag_ACClient.Core.Tests
             await WorldScript.WaitForAsync(() => client.Objects.Contains(Monster), "the creature");
 
             // A second one with the test's own clock, for the client's own goes by the real time.
-            combat = new Combat(client.Session, client.Objects, client.Character, clock) { Motion = client.Motion, AttackTarget = () => selected };
+            combat = new Combat(client.Session, client.Objects, client.Character, null, clock) { Motion = client.Motion, AttackTarget = () => selected };
             combat.Refused += refusals.Add;
         }
 

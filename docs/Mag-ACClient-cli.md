@@ -85,7 +85,7 @@ Not taken from acclient: `outport` and `prefs` (the system picks each session's 
 | `--character` | `-c` | yes | Character to enter the world as, by name. |
 | `--character-index` | `-i` | yes | Character to enter the world as, by its place in the retail client's list, from 0. That list is by name (character codes, so capitals first), with characters waiting to be deleted last, whatever order the server sends. The log lists the characters by place at each login. A load test needn't know names. |
 | `--script` | | yes | The Lua script each session runs, unless its line in the accounts file names another. A file that isn't there is an error at the start (exit code 2). |
-| `--dats` | | yes | The folder of `client_portal.dat` and `client_cell_1.dat`, which moving the character takes. If not given, the program's own folder, or `Dats` inside it. The log says which. `none` does without. One copy serves every session. |
+| `--dats` | | yes | The folder of `client_portal.dat` and `client_cell_1.dat`, which moving the character and casting take. If not given, the program's own folder, or `Dats` inside it. The log says which. `none` does without. One copy serves every session. |
 | `--accounts` | | yes | A file of accounts, for many sessions. |
 | `--clients` | | yes | How many of that file's accounts to use. |
 | `--launch-delay` | | yes | Seconds between starting one session and the next. 2 by default. |
@@ -215,7 +215,8 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 | `CharacterList` | Which character | The one `--character`, `--character-index` or the accounts file names; without one, the session ends with an error | `CharacterEnterWorldRequest` |
 | `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes or no | No, and the log says so | `ConfirmationResponse` |
 | `CharacterError`, `PopupString` | None; it is logged | — | — |
-| Trade, vendor, books | Later | — | — |
+| Trade | For scripts: [Scripting.md](Scripting.md#functions) | Left alone | — |
+| Books | Later | — | — |
 
 ## Scripting
 
@@ -284,9 +285,9 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 
 1. **Done.** Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
 2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with a hundred sessions against an ACE server.
-3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#mag-tools-commands): use, give, cast, missile attacks, trade.
-4. Movement, for scripts. **Done**, but not tried against a server.
-5. Remaining slash commands, then trade and vendors.
+3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#how-it-is-built), under "Not done".
+4. Movement, for scripts. **Done.** Of it `go_to` has been tried against a server, through doors and over 1 km.
+5. Remaining slash commands. Vendors, trades, fellowships, allegiances, portals, recalls, stacks, salvage, raising and training are done, for scripts.
 
 **Checked in milestones 1 and 2:**
 

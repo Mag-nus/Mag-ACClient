@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.Numerics;
+using System.Text.RegularExpressions;
 
 using ACE.Entity;
 
@@ -13,11 +15,16 @@ namespace Mag_ACClient.Core
     public static class WorldGeometry
     {
         private const float LandblockLength = 192f;
+        private const float CellLength = 24f;
 
         // One unit of the map's coordinates is 240 meters, and the map's middle is 101.95 units from its edge.
         // The numbers are those of ACE.Entity's Position, which reads coordinates back into a place.
         private const double MetersPerMapUnit = 240.0;
         private const double MapCenter = 101.95;
+
+        // The map's coordinates as players write them: "42.1N, 33.5E", with or without the comma.
+        private static readonly Regex writtenCoordinates =
+            new Regex(@"^\s*(\d+(?:\.\d+)?)\s*([NS])\s*,?\s*(\d+(?:\.\d+)?)\s*([EW])\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly string[] compassPoints =
         {
@@ -79,6 +86,50 @@ namespace Mag_ACClient.Core
 
             east = ((position.Cell >> 24) * LandblockLength + position.Frame.Origin.X) / MetersPerMapUnit - MapCenter;
             north = (((position.Cell >> 16) & 0xFF) * LandblockLength + position.Frame.Origin.Y) / MetersPerMapUnit - MapCenter;
+            return true;
+        }
+
+        /// <summary>
+        /// The place that the map's coordinates name, which don't say how high it is. False when they aren't on the map.
+        /// </summary>
+        public static bool TryGetPlace(double north, double east, out WorldPosition place)
+        {
+            place = default;
+
+            var x = (east + MapCenter) * MetersPerMapUnit;
+            var y = (north + MapCenter) * MetersPerMapUnit;
+
+            // The outermost landblocks have no land.
+            const double edge = 255 * (double)LandblockLength;
+
+            if (!(x >= 0 && x < edge && y >= 0 && y < edge))
+                return false;
+
+            var blockX = (uint)(x / LandblockLength);
+            var blockY = (uint)(y / LandblockLength);
+            var inBlock = new Vector3((float)(x - blockX * (double)LandblockLength), (float)(y - blockY * (double)LandblockLength), 0);
+
+            // The land of a landblock is 8 by 8 cells, numbered from 1 northward and then eastward.
+            var cell = 1 + (uint)(inBlock.X / CellLength) * 8 + (uint)(inBlock.Y / CellLength);
+
+            place = new WorldPosition(blockX << 24 | blockY << 16 | cell, inBlock, Quaternion.Identity);
+            return true;
+        }
+
+        /// <summary>
+        /// Reads coordinates as players write them, such as "42.1N, 33.5E".
+        /// </summary>
+        public static bool TryParseMapCoordinates(string text, out double north, out double east)
+        {
+            north = 0;
+            east = 0;
+
+            var read = writtenCoordinates.Match(text ?? string.Empty);
+            if (!read.Success)
+                return false;
+
+            north = double.Parse(read.Groups[1].ValueSpan, CultureInfo.InvariantCulture) * (read.Groups[2].Value is "S" or "s" ? -1 : 1);
+            east = double.Parse(read.Groups[3].ValueSpan, CultureInfo.InvariantCulture) * (read.Groups[4].Value is "W" or "w" ? -1 : 1);
             return true;
         }
 

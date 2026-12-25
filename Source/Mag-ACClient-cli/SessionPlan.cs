@@ -29,7 +29,7 @@ namespace Mag_ACClient.Cli
         public TimeSpan LaunchDelay { get; private set; }
 
         /// <summary>
-        /// The dat files that moving the characters takes, or null to have them stand where the server puts them.
+        /// The dat files that moving the characters and casting take, or null to have them stand where the server puts them.
         /// </summary>
         public ClientPhysics Physics { get; set; }
 

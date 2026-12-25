@@ -271,7 +271,7 @@ namespace Mag_ACClient.Core.Tests.Helpers
         public static byte[] ItemCreate(uint objectId, string name, uint containerId, uint wielderId = 0, EquipMask location = EquipMask.None,
             ushort stackSize = 0, ushort maxStackSize = 0, uint value = 0, ushort instance = 1, EquipMask validLocations = EquipMask.None,
             CombatUse combatUse = CombatUse.None, CoverageMask priority = 0, ItemType type = ItemType.Misc, Usable usable = Usable.Undef,
-            ItemType targetType = ItemType.None, uint classId = 1)
+            ItemType targetType = ItemType.None, uint classId = 1, AmmoType ammoType = AmmoType.None)
         {
             return Build(GameMessageOpcode.ObjectCreate, writer =>
             {
@@ -295,6 +295,9 @@ namespace Mag_ACClient.Core.Tests.Helpers
                 if (combatUse != CombatUse.None)
                     flags |= WeenieHeaderFlag.CombatUse;
 
+                if (ammoType != AmmoType.None)
+                    flags |= WeenieHeaderFlag.AmmoType;
+
                 if (usable != Usable.Undef)
                     flags |= WeenieHeaderFlag.Usable;
 
@@ -313,6 +316,9 @@ namespace Mag_ACClient.Core.Tests.Helpers
                 writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
                 writer.Write((uint)type);
                 writer.Write(0u);
+
+                if (ammoType != AmmoType.None)
+                    writer.Write((ushort)ammoType);
 
                 writer.Write(value);
 
@@ -558,21 +564,24 @@ namespace Mag_ACClient.Core.Tests.Helpers
         /// <summary>
         /// An enchantment as it is laid out in a message: 60 bytes.
         /// </summary>
-        public static void WriteEnchantment(BinaryWriter writer, ushort spellId, ushort layer, EnchantmentTypeFlags type, double duration = 1800, float value = 10)
+        /// <param name="start">When it began, in seconds from now.</param>
+        /// <param name="key">Which of the values of its kind it changes.</param>
+        public static void WriteEnchantment(BinaryWriter writer, ushort spellId, ushort layer, EnchantmentTypeFlags type, double duration = 1800, float value = 10,
+            double start = 0, uint power = 100, ushort category = 1, uint key = 1)
         {
             writer.Write(spellId);
             writer.Write(layer);
-            writer.Write((ushort)1);
+            writer.Write(category);
             writer.Write((ushort)0);
-            writer.Write(100u);
-            writer.Write(0.0);
+            writer.Write(power);
+            writer.Write(start);
             writer.Write(duration);
             writer.Write(0x50000001u);
             writer.Write(0f);
             writer.Write(0f);
             writer.Write(0.0);
             writer.Write((uint)type);
-            writer.Write(1u);
+            writer.Write(key);
             writer.Write(value);
         }
 

@@ -57,7 +57,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - How to call a library, and where it differs from retail: its own `README.md`, in `Source/ACE.DatLoader`, `Source/ACE.Networking` and `Source/ACE.Physics`. Read it before changing how the clients use that library. Where its example and retail differ, retail decides.
 - Retail's behavior and what the clients do with the libraries: `docs/ACE.Networking.md`, `docs/ACE.Physics.md`. Plans: `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
 - `docs/Scripting.md` lists every function and event a Lua script has. Change it with `Source/Mag-ACClient.Core/Scripting/ScriptLibrary.cs`.
-- Scripts go in a folder of `scripts/` by what they are for: `macros/` for Mag-Tools' macros, `testing/` for trying a server or a build. Name a script for what it does, and start it with what it does, what it is for and how to run it. `MacroScriptTests` runs the macros, and `loadtest.lua`, which loads one.
+- Scripts go in a folder of `scripts/` by what they are for: `macros/` for Mag-Tools' macros, `hunting/` for fighting and looting, `testing/` for trying a server or a build. Name a script for what it does, and start it with what it does, what it is for and how to run it. `MacroScriptTests` runs the macros, and `loadtest.lua`, which loads one; `HuntingScriptTests` runs `hunting/hunt.lua`.
 - `../aclogview/aclogview/PacketHeaders.cs` has the layout of every optional packet header.
 
 ## Build
@@ -72,7 +72,7 @@ To see the terminal client against a real server, set `MAG_ACCLIENT_LIVE_SERVER=
 
 The graphical client's tests run its screens with no window and read what they write. `ScreenPictureTests` also draws each with OpenGL, off-screen, and is inconclusive without a display. Set `MAG_ACCLIENT_PICTURES=<folder>` to keep a PNG of each, and look at them after changing a screen. `LiveTests` there makes a character on a real server and deletes that same one: it takes the two variables above, and `MAG_ACCLIENT_LIVE_ACCOUNT_LINE=<n>` to pick the account. Run it only when the user has said to connect.
 
-To run the message readers, the object table, the trades or the character's movement over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader, the table, the trade or anything in `Movement/`. All of them take about 30 minutes for 120 captures. Run it from a copy of the test project's `bin` folder, beside a link to `resources`, if you want to build meanwhile.
+To run the message readers, the object table, the trades, the fellowships, the allegiances, the recalls, the items, the raises or the character's movement over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader, the table, the trade, the fellowship, `Allegiance`, `Travel`, `StackRules`, `Salvaging`, `Advancement`, `SkillRules` or anything in `Movement/`. All of them take about 30 minutes for 120 captures. Run it from a copy of the test project's `bin` folder, beside a link to `resources`, if you want to build meanwhile.
 
 `Mag-ACClient-cli.Tests` and `Mag-ACClient-tui.Tests` reference `Mag-ACClient.Core.Tests` for its helpers. Keep a helper that more than one of them uses in a file of its own in its `Helpers` folder.
 

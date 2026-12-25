@@ -56,6 +56,9 @@ namespace Mag_ACClient.Core
         // When each object that is out of view was first found to be.
         private readonly Dictionary<uint, double> outOfViewSince = new Dictionary<uint, double>();
 
+        // The containers in the world that the character has closed, whose contents it sees no more.
+        private readonly HashSet<uint> closed = new HashSet<uint>();
+
         private uint playerId;
 
         // Where the client's own movement has the character, or null when the client goes by the server's word.
@@ -283,6 +286,7 @@ namespace Mag_ACClient.Core
                 containerOrders.Clear();
                 waiting.Clear();
                 outOfViewSince.Clear();
+                closed.Clear();
                 playerId = characterId;
                 ownPlace = null;
             }
@@ -302,6 +306,16 @@ namespace Mag_ACClient.Core
                 if (objects.TryGetValue(playerId, out var player) && player.Position != place)
                     objects[playerId] = player.At(place);
             }
+        }
+
+        /// <summary>
+        /// The character sees no more what a container in the world holds. It is forgotten in a while, unless the container is opened again.
+        /// retail: ACCWeenieObject::AddContentsToDestructionQueue
+        /// </summary>
+        internal void CloseContents(uint containerId)
+        {
+            lock (gate)
+                closed.Add(containerId);
         }
 
         /// <summary>
@@ -362,7 +376,7 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Forgets the objects the character has left behind: those that have been out of view for as long as the retail client keeps such an
-        /// object, and what they carried.
+        /// object, and what they carried. What was in a container that the character has closed is out of view too.
         /// Without it a character that is teleported about keeps every object it ever saw.
         /// The server forgets on the same schedule that the client knows of an object, and describes it again when it is back in view.
         /// retail: CObjectMaint::AddObjectToBeDestroyed. What counts as out of view here is this client's own rule; see OutOfViewDistance.
@@ -377,11 +391,16 @@ namespace Mag_ACClient.Core
                     return 0;
 
                 List<uint> gone = null;
+                var stillHolding = new HashSet<uint>();
 
                 foreach (var known in objects.Values)
                 {
+                    var isInClosed = known.ContainerId != 0 && closed.Contains(known.ContainerId);
+                    if (isInClosed)
+                        stillHolding.Add(known.ContainerId);
+
                     // What is carried or held goes with its holder, below.
-                    var isOutOfView = known.Id != playerId && known.Position.IsInWorld && known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0 &&
+                    var isOutOfView = isInClosed || known.Id != playerId && known.Position.IsInWorld && known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0 &&
                         (known.Position.Cell >> 16) != (player.Position.Cell >> 16) && WorldGeometry.GetDistance(player.Position, known.Position) > OutOfViewDistance;
 
                     if (!isOutOfView)
@@ -398,6 +417,8 @@ namespace Mag_ACClient.Core
                         gone.Add(known.Id);
                     }
                 }
+
+                closed.IntersectWith(stillHolding);
 
                 if (gone == null)
                     return 0;
@@ -453,15 +474,27 @@ namespace Mag_ACClient.Core
             // A game event's first number is the character it is for, and the item comes later.
             if (opcode == GameMessageOpcode.GameEvent)
             {
-                if (tracking == ObjectTracking.All)
+                if (tracking != ObjectTracking.All)
+                    return;
+
+                if (ItemMove.TryRead(message, out var move))
+                    OnItemMoved(move);
+                else if (message.EventType() == GameEventType.PlayerDescription && message.TryReadEvent(out GameEventPlayerDescription described))
+                    SetContainerOrder(playerId, described.Inventory);
+                else if (message.TryReadEvent(out GameEventViewContents view))
                 {
-                    if (ItemMove.TryRead(message, out var move))
-                        OnItemMoved(move);
-                    else if (message.EventType() == GameEventType.PlayerDescription && message.TryReadEvent(out GameEventPlayerDescription described))
-                        SetContainerOrder(playerId, described.Inventory);
-                    else if (message.EventType() == GameEventType.ViewContents && message.TryReadEvent(out GameEventViewContents viewed))
-                        SetContainerOrder(viewed.ContainerId, viewed.Contents);
+                    OnContentsListed(view);
+                    SetContainerOrder(view.ContainerId, view.Contents);
                 }
+
+                return;
+            }
+
+            if (opcode == GameMessageOpcode.PublicUpdatePropertyBool && message.TryRead(out GameMessagePublicUpdatePropertyBool change)
+                && change.Property == PropertyBool.Locked)
+            {
+                if (tracking == ObjectTracking.All)
+                    OnLockChanged(change);
 
                 return;
             }
@@ -830,6 +863,54 @@ namespace Mag_ACClient.Core
         {
             containerOrders.Remove(objectId);
             RemoveItemFromAllContainers(objectId);
+        }
+
+        /// <summary>
+        /// The server lists what a container holds. For one in the world that is all there is in it now: what others have taken out of it while it
+        /// was closed is no longer there.
+        /// retail: ACCObjectMaint::ViewObjectContents
+        /// </summary>
+        private void OnContentsListed(in GameEventViewContents view)
+        {
+            closed.Remove(view.ContainerId);
+
+            if (!objects.TryGetValue(view.ContainerId, out var container) || IsHeldByPlayer(container))
+                return;
+
+            var listed = new HashSet<uint>();
+            foreach (var entry in view.Contents)
+                listed.Add(entry.ObjectId);
+
+            List<uint> gone = null;
+
+            foreach (var known in objects.Values)
+            {
+                if (known.ContainerId == view.ContainerId && !listed.Contains(known.Id))
+                {
+                    gone ??= new List<uint>();
+                    gone.Add(known.Id);
+                }
+            }
+
+            foreach (var objectId in gone ?? [])
+            {
+                objects.Remove(objectId);
+                outOfViewSince.Remove(objectId);
+            }
+        }
+
+        /// <summary>
+        /// retail: ACCWeenieObject::OnStatUpdated, for a property that is a yes or no
+        /// </summary>
+        private void OnLockChanged(in GameMessagePublicUpdatePropertyBool update)
+        {
+            if (!objects.TryGetValue(update.ObjectId, out var existing))
+                return;
+
+            if (existing.LockSequence.HasValue && PropertyUpdate.IsStale(existing.LockSequence.Value, update.Sequence))
+                return;
+
+            objects[update.ObjectId] = existing.WithLock(update.Value, update.Sequence);
         }
 
         /// <summary>

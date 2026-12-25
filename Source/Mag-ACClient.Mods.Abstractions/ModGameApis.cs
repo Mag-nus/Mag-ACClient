@@ -70,6 +70,7 @@ namespace Mag_ACClient.Mods
     public readonly record struct ModVitalSnapshot(uint Current, uint Max, uint Base);
     public readonly record struct ModAttributeSnapshot(int AttributeId, uint Base, uint Effective);
     public readonly record struct ModSkillSnapshot(int SkillId, int TrainingLevel, uint Base, uint Effective);
+    /// <param name="StartTimeSeconds">When the spell started, on the client's clock.</param>
     public readonly record struct ModEnchantmentSnapshot(
         uint SpellId,
         ushort Layer,
@@ -545,7 +546,7 @@ namespace Mag_ACClient.Mods
         void RemoveSpellBarEntry(uint spellId, uint barIndex);
         void VendorBuy(uint vendorId, IReadOnlyList<(uint ObjectId, uint Amount)> items, uint alternateCurrencyId = 0);
         void VendorSell(uint vendorId, IReadOnlyList<(uint ObjectId, uint Amount)> items);
-        void TradeAddItem(uint objectId, uint slot = 0);
+        void TradeAddItem(uint objectId);
         void TradeAccept();
         void TradeDecline();
         void TradeReset();

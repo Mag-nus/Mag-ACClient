@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
@@ -15,9 +14,6 @@ namespace Mag_ACClient.Core.Movement
     /// </summary>
     internal sealed class CharacterAbilities
     {
-        // The attribute and the burden of a character that hasn't been described yet.
-        private const int DefaultStrength = 10;
-
         private readonly CharacterState character;
         private readonly SkillTable skills;
 
@@ -85,97 +81,16 @@ namespace Mag_ACClient.Core.Movement
 
             version = current;
 
-            var enchantments = character.GetTimedEnchantments();
-            var capacity = EncumbranceSystem.EncumbranceCapacity(GetAttribute(PropertyAttribute.Strength, enchantments),
+            var enchantments = character.GetEnchantments();
+            var capacity = EncumbranceSystem.EncumbranceCapacity(EnchantmentRules.GetAttribute(character, PropertyAttribute.Strength, enchantments),
                 character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
 
             load = EncumbranceSystem.GetBurden(capacity, character.GetInt(PropertyInt.EncumbranceVal) ?? 0);
 
             // retail: a character with no stamina left runs and jumps as one without the skills.
             var isExhausted = character.Stamina is VitalState stamina && stamina.Current == 0;
-            runSkill = isExhausted ? 0 : GetSkill(Skill.Run, enchantments);
-            jumpSkill = isExhausted ? 0 : GetSkill(Skill.Jump, enchantments);
-        }
-
-        /// <summary>
-        /// retail: CACQualities::InqAttribute
-        /// </summary>
-        private int GetAttribute(PropertyAttribute attribute, (Enchantment Enchantment, double ReceivedAt)[] enchantments)
-        {
-            var value = character.GetAttribute(attribute) is AttributeState state ? (int)(state.Initial + state.Ranks) : DefaultStrength;
-            var least = value < 10 ? 1 : 10;
-
-            return Math.Max(least, Enchant(value, enchantments, EnchantmentTypeFlags.Attribute, (uint)attribute));
-        }
-
-        /// <summary>
-        /// retail: CACQualities::InqSkill
-        /// </summary>
-        private int GetSkill(Skill skill, (Enchantment Enchantment, double ReceivedAt)[] enchantments)
-        {
-            var state = character.GetSkill(skill);
-            var advancement = state?.Advancement ?? SkillAdvancementClass.Untrained;
-
-            var value = 0;
-
-            // What the attributes give, for a skill the character may use at all.
-            if (skills.SkillBaseHash.TryGetValue((uint)skill, out var skillBase) && (uint)advancement >= skillBase.MinLevel)
-            {
-                var formula = skillBase.Formula;
-
-                if (formula.Z != 0)
-                {
-                    var first = formula.X != 0 ? GetAttribute((PropertyAttribute)formula.Attr1, enchantments) : 0;
-                    var second = formula.Y != 0 ? GetAttribute((PropertyAttribute)formula.Attr2, enchantments) : 0;
-
-                    value = (int)Math.Floor((double)(formula.W + formula.X * first + formula.Y * second) / formula.Z + 0.5);
-                }
-            }
-
-            value += (int)(state?.Initial ?? 0) + (state?.Ranks ?? 0);
-            value += Math.Max(0, character.GetInt(PropertyInt.LumAugAllSkills) ?? 0);
-
-            // Retail EoR 11.6096 CACQualities::InqSkill / InqRunRate / InqJumpVelocity: Enlightenment (0x186) adds to every Trained+ skill before EnchantSkill.
-            if (advancement >= SkillAdvancementClass.Trained)
-                value += Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
-
-            value = Enchant(value, enchantments, EnchantmentTypeFlags.Skill, (uint)skill);
-
-            if ((character.GetInt(PropertyInt.AugmentationJackOfAllTrades) ?? 0) > 0)
-                value += 5;
-
-            if (advancement == SkillAdvancementClass.Specialized)
-                value += 2 * Math.Max(0, character.GetInt(PropertyInt.LumAugSkilledSpec) ?? 0);
-
-            return value;
-        }
-
-        /// <summary>
-        /// A value with the enchantments on it: vitae, then what scales it, then what adds to it.
-        /// retail: CEnchantmentRegistry::EnchantSkill, CEnchantmentRegistry::EnchantAttribute
-        /// </summary>
-        private static int Enchant(int value, (Enchantment Enchantment, double ReceivedAt)[] enchantments, EnchantmentTypeFlags kind, uint key)
-        {
-            var result = (float)value;
-
-            if (kind == EnchantmentTypeFlags.Skill)
-            {
-                foreach (var (enchantment, _) in enchantments)
-                {
-                    if ((enchantment.StatModType & EnchantmentTypeFlags.Vitae) != 0)
-                        result *= enchantment.StatModValue;
-                }
-            }
-
-            foreach (var enchantment in CharacterState.DuelEnchantments(enchantments, kind, key))
-            {
-                if ((enchantment.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
-                    result *= enchantment.StatModValue;
-                else
-                    result += enchantment.StatModValue;
-            }
-
-            return result <= 0.5f ? 0 : (int)Math.Floor(result + 0.5f);
+            runSkill = isExhausted ? 0 : SkillRules.GetSkill(character, skills, Skill.Run, enchantments);
+            jumpSkill = isExhausted ? 0 : SkillRules.GetSkill(character, skills, Skill.Jump, enchantments);
         }
     }
 }

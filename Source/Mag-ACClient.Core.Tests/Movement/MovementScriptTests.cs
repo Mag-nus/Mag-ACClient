@@ -26,8 +26,10 @@ namespace Mag_ACClient.Core.Tests.Movement
         private const uint Crier = 0x80000040;
         private const uint Herald = 0x80000041;
         private const uint Guard = 0x80000042;
+        private const uint WestDoor = 0x7A9B401E;
+        private const uint EastDoor = 0x7A9B401F;
 
-        private static readonly Vector3 start = new Vector3(84, 7.1f, 94.005f);
+        private static readonly Vector3 start = TestWorld.OnTheLand;
 
         private string directory;
 
@@ -50,7 +52,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             {
                 var client = TestWorld.NewClient(server, DatFiles.Physics);
                 await TestWorld.EnterAsync(server, client);
-                await StandOnTheLandAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
 
                 var (script, log) = Start(client, @"
                     command_delay(0)
@@ -91,10 +93,10 @@ namespace Mag_ACClient.Core.Tests.Movement
             {
                 var client = TestWorld.NewClient(server, DatFiles.Physics);
                 await TestWorld.EnterAsync(server, client);
-                await StandOnTheLandAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
 
                 // Somebody 12 m to the east.
-                await server.SendAsync(RecordingSender.Write(Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
                     GameMessageGroup.SmartboxQueue);
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Crier), "the other to arrive");
 
@@ -138,20 +140,63 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public async Task AScript_TakesTheCharacterToAPlace()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
+
+                // A position as the client gives it, the map's coordinates as numbers, and as players write them. 0.04 of the map's is 9.6 m.
+                var (script, log) = Start(client, @"
+                    command_delay(0)
+                    local began = character.position()
+                    print(movement.go_to({ north = began.north, east = began.east + 0.04 }, { within = 1 }))
+                    print(character.position().x - began.x > 8, math.abs(character.position().y - began.y) < 1.1)
+                    print(movement.go_to(began, { within = 1 }))
+                    print(math.abs(character.position().x - began.x) <= 1)
+                    print(movement.go_to('42.1N, 33.6E', { within = 13 }))
+                    print(movement.go_to({ cell = 0x01E50123, x = 30, y = -40, z = 0 }))
+                    print(movement.go_to('102.1N, 0.0E'))
+                    print(movement.go_to('0.0N, 0.0E', { timeout = 0.5 }))
+                    print(pcall(movement.go_to, 'Holtburg'))
+                    print(pcall(movement.go_to, { north = 42 }))");
+
+                await script.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = log.Entries.Skip(1).Select(entry => entry.Replace("[script] Information: ", string.Empty)).ToList();
+                Assert.AreEqual("true", printed[0]);
+                Assert.AreEqual("true\ttrue", printed[1]);
+                Assert.AreEqual("true", printed[2]);
+                Assert.AreEqual("true", printed[3]);
+                Assert.AreEqual("true", printed[4]);
+                Assert.AreEqual("false\tthe place can't be walked to from here", printed[5]);
+                Assert.AreEqual("false\tthe place can't be walked to from here", printed[6]);
+                Assert.AreEqual("false\ttimed out", printed[7]);
+                StringAssert.Contains(printed[8], "an object, a position, or coordinates such as '42.1N, 33.5E' expected");
+                StringAssert.Contains(printed[9], "an object, or an object's ID expected");
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task AScript_ChoosesHowAWayIsLookedFor()
         {
             using (var server = new ScriptedServer())
             {
                 var client = TestWorld.NewClient(server, DatFiles.Physics);
                 await TestWorld.EnterAsync(server, client);
-                await StandOnTheLandAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
 
                 // Somebody 12 m to the east, somebody 2 m to the west, and somebody between the two who is in the way.
-                await server.SendAsync(RecordingSender.Write(Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
                     GameMessageGroup.SmartboxQueue);
-                await server.SendAsync(RecordingSender.Write(Describe(Herald, "Herald", start + new Vector3(-2, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Herald, "Herald", start + new Vector3(-2, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
                     GameMessageGroup.SmartboxQueue);
-                await server.SendAsync(RecordingSender.Write(Describe(Guard, "Guard", start + new Vector3(5, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Guard, "Guard", start + new Vector3(5, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
                     GameMessageGroup.SmartboxQueue);
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Crier) && client.Objects.Contains(Herald) && client.Objects.Contains(Guard),
                     "the others to arrive");
@@ -190,6 +235,56 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public async Task AScript_GoesThroughADoor_ThatTheServerOpens()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
+
+                // The house 27 m to the north with its two doors closed, as a retail server has them, and somebody in its room.
+                await server.SendAsync(RecordingSender.Write(DescribeDoor(WestDoor, new Vector3(75.7347f, 33.7347f, 94.082f),
+                    new Quaternion(0, 0, -0.38268292f, 0.92387974f))), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(RecordingSender.Write(DescribeDoor(EastDoor, new Vector3(81.6744f, 33.6286f, 94.082f),
+                    new Quaternion(0, 0, 0.38268408f, 0.92387927f))), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Crier, "Town Crier", new Vector3(78.7f, 37, 94.005f), ObjectDescriptionFlag.None, instance: 1,
+                    cell: 0xA9B4016A)), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(WestDoor) && client.Objects.Contains(EastDoor) && client.Objects.Contains(Crier),
+                    "the doors and the other to arrive");
+
+                var (script, log) = Start(client, @"
+                    command_delay(0)
+                    print(movement.go_to(world.find('Town Crier'), { within = 1.5, timeout = 40 }))
+                    print(character.position().indoors)");
+
+                // The character stands before a door and uses it, as the retail client does for its player.
+                var use = await server.ReceiveActionAsync(GameActionType.Use).WaitAsync(TimeSpan.FromSeconds(40));
+                var door = BitConverter.ToUInt32(use.Data, 12);
+                Assert.IsTrue(door == WestDoor || door == EastDoor, $"{door:X8}");
+
+                // A retail server opens the door with a motion, and then answers the use.
+                await server.SendAsync(RecordingSender.Write(new GameMessageMovementEvent(door, 1, MovementSequence: 2, ServerControlSequence: 1, IsAutonomous: false,
+                    new MovementData
+                    {
+                        CurrentStyle = MotionStance.NonCombat,
+                        State = new InterpretedMotionState { CurrentStyle = MotionStance.NonCombat, ForwardCommand = MotionCommand.On },
+                    })), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.CharacterEvent(TestWorld.Character, 2, GameEventType.UseDone, writer => writer.Write(0u)));
+
+                await script.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = log.Entries.Skip(1).Select(entry => entry.Replace("[script] Information: ", string.Empty)).ToList();
+                Assert.AreEqual("true", printed[0]);
+                Assert.AreEqual("true", printed[1]);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task WithoutTheDatFiles_AScriptIsToldWhy()
         {
             using (var server = new ScriptedServer())
@@ -211,29 +306,29 @@ namespace Mag_ACClient.Core.Tests.Movement
         /// <summary>
         /// The server describes the character again, with a body this time, on the land of the dat files.
         /// </summary>
-        private static async Task StandOnTheLandAsync(ScriptedServer server, GameClient client)
-        {
-            await server.SendAsync(RecordingSender.Write(Describe(TestWorld.Character, "First", start, ObjectDescriptionFlag.Player, instance: 100)),
-                GameMessageGroup.SmartboxQueue);
-            await WorldScript.WaitForAsync(() => client.Motion.Position?.Frame.Origin.Y > 7 && client.Motion.IsOnGround, "the character to stand");
-        }
-
-        private static GameMessageObjectCreate Describe(uint id, string name, Vector3 place, ObjectDescriptionFlag flags, ushort instance)
+        private static GameMessageObjectCreate DescribeDoor(uint id, Vector3 place, Quaternion facing)
         {
             return new GameMessageObjectCreate
             {
                 ObjectId = id,
                 Physics = new PhysicsDescription
                 {
-                    State = PhysicsState.ReportCollisions | PhysicsState.Gravity | PhysicsState.EdgeSlide,
-                    SetupId = 0x02000001,
-                    MotionTableId = 0x09000001,
-                    Position = new WorldPosition(TestWorld.Here, place, Quaternion.Identity),
+                    State = PhysicsState.ReportCollisions | PhysicsState.HasPhysicsBSP,
+                    SetupId = 0x020019FF,
+                    MotionTableId = 0x09000202,
+                    Position = new WorldPosition(0xA9B4001A, place, facing),
                     Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
                     IsMovementAutonomous = false,
-                    Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, instance),
+                    Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1),
                 },
-                Weenie = new WeenieDescription { Name = name, Type = ItemType.Creature, ObjectFlags = flags },
+                Weenie = new WeenieDescription
+                {
+                    Name = "Door",
+                    Type = ItemType.Misc,
+                    ObjectFlags = ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Attackable | ObjectDescriptionFlag.Door,
+                    Usable = Usable.Remote,
+                    UseRadius = 2,
+                },
             };
         }
 

@@ -60,7 +60,8 @@ namespace Mag_ACClient.Core
             this.handler = handler;
 
             Objects = new ObjectTable(options.ObjectTracking);
-            Character = new CharacterState();
+            Character = new CharacterState(this.timeProvider);
+            MaximumVitals = new MaximumVitals(Character, options.Physics?.Data.PortalDat.SecondaryAttributeTable);
             Social = new SocialState();
 
             CharacterWorld world = null;
@@ -68,16 +69,33 @@ namespace Mag_ACClient.Core
                 options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider, options.ManualPhysicsTick));
 
             Chat = new Chat(Session, Character, this.timeProvider);
-            Trade = new Trade(Session);
-            Combat = new Combat(Session, Objects, Character, this.timeProvider);
-            Inventory = new Inventory(Session, Objects, Trade, Combat);
+            Trade = new Trade(Session, Objects, world, this.timeProvider);
+            Fellowship = new Fellowship(Session, Objects, Character);
+            Allegiance = new Allegiance(Session, Objects, Character);
+            Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
+            Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world);
+            Salvaging = new Salvaging(Session, Objects, Character, Trade, this.timeProvider);
+            Advancement = new Advancement(Session, Character, options.Physics?.Experience, options.Physics?.Skills);
             Motion = new Motion(world);
             Combat.Motion = Motion;
 
             if (world != null)
                 world.Combat = Combat;
 
-            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
+            Container = new GroundContainer(Session, Objects, world, this.timeProvider);
+            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, Trade, this.timeProvider);
+            Container.Use = ItemUse.UseAsync;
+            Shop = new Shop(Objects, Character, Inventory, ItemUse, world, this.timeProvider);
+
+            // retail: ClientUISystem::SetGroundObject
+            Container.Changed = () => Shop.Close();
+            Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells);
+
+            Travel = new Travel(Session, Objects, ItemUse, Motion, this.timeProvider);
+
+            if (world != null)
+                world.Use = objectId => _ = UseUnansweredAsync(objectId);
+
             ending = EndWithSessionAsync();
         }
 
@@ -98,6 +116,11 @@ namespace Mag_ACClient.Core
         public CharacterState Character { get; }
 
         /// <summary>
+        /// The most health, stamina and mana the character can have now.
+        /// </summary>
+        public MaximumVitals MaximumVitals { get; }
+
+        /// <summary>
         /// What the character says, and the chat rooms it can say it in.
         /// </summary>
         public Chat Chat { get; }
@@ -106,6 +129,26 @@ namespace Mag_ACClient.Core
         /// Moves the character's items.
         /// </summary>
         public Inventory Inventory { get; }
+
+        /// <summary>
+        /// Breaks the character's items down into salvage.
+        /// </summary>
+        public Salvaging Salvaging { get; }
+
+        /// <summary>
+        /// Spends the character's experience and skill credits.
+        /// </summary>
+        public Advancement Advancement { get; }
+
+        /// <summary>
+        /// The container in the world that the character has open.
+        /// </summary>
+        public GroundContainer Container { get; }
+
+        /// <summary>
+        /// The vendor's shop that the character has open.
+        /// </summary>
+        public Shop Shop { get; }
 
         /// <summary>
         /// The character's combat mode and its attacks.
@@ -123,6 +166,11 @@ namespace Mag_ACClient.Core
         public ItemUse ItemUse { get; }
 
         /// <summary>
+        /// Casts the character's spells.
+        /// </summary>
+        public Spellcasting Spellcasting { get; }
+
+        /// <summary>
         /// The character's trade with another player.
         /// </summary>
         public Trade Trade { get; }
@@ -131,6 +179,21 @@ namespace Mag_ACClient.Core
         /// The character's fellowship, allegiance, friends, and squelch state.
         /// </summary>
         public SocialState Social { get; }
+
+        /// <summary>
+        /// The fellowship the character is in.
+        /// </summary>
+        public Fellowship Fellowship { get; }
+
+        /// <summary>
+        /// The allegiance the character is in.
+        /// </summary>
+        public Allegiance Allegiance { get; }
+
+        /// <summary>
+        /// Takes the character through portals and recalls it.
+        /// </summary>
+        public Travel Travel { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -797,6 +860,9 @@ namespace Mag_ACClient.Core
             Session.Logger.LogInformation("Back at character selection, {Count} characters: {Characters}", characters.Characters.Count,
                 CharacterChoice.DescribePlaces(characters.Characters));
 
+            Container.LeaveWorld();
+            Shop.Close();
+
             // What the client knew of the world was about that world session.
             Objects.Reset(0);
             Character.Reset(0);
@@ -835,7 +901,7 @@ namespace Mag_ACClient.Core
         /// The seconds left of a cooldown that items share, 0 if it isn't running.
         /// </summary>
         public double SharedCooldownLeft(uint cooldownId) =>
-            Character.CooldownLeft(0x8000 + cooldownId, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
+            Character.CooldownLeft(0x8000 + cooldownId);
 
         /// <summary>
         /// Which of ten steps of its cooldown an item is in, counting down from 10, or 0 for one that isn't cooling down.
@@ -860,17 +926,46 @@ namespace Mag_ACClient.Core
             Objects.Process(message, nowSeconds);
             Character.Process(message, nowSeconds);
             Chat.Process(message);
+            Container.Process(message);
+            Shop.Process(message);
+
+            // After the shop: whoever waits for a purchase finds the shop as it is after it.
             Inventory.Process(message);
+            Salvaging.Process(message);
+            Advancement.Process(message);
             Combat.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
             Social.Process(message);
+            Fellowship.Process(message);
+            Allegiance.Process(message);
+            Travel.Process(message);
             TakeAppraisal(message);
 
             if (handler != null)
                 handler(message);
             else
                 messages.Writer.TryWrite(message.Keep());
+        }
+
+        /// <summary>
+        /// Uses something in the world for the character's own way, such as a door that is in it. Nobody waits for the server's answer,
+        /// which still has to be taken in its turn (<see cref="ItemUse"/>).
+        /// </summary>
+        private async Task UseUnansweredAsync(uint objectId)
+        {
+            try
+            {
+                await ItemUse.UseAsync(objectId).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // The character left the world before the server answered.
+            }
+            catch (InvalidOperationException)
+            {
+                // The connection has closed.
+            }
         }
 
         private async Task EndWithSessionAsync()
@@ -913,10 +1008,17 @@ namespace Mag_ACClient.Core
         private void ForgetRequests()
         {
             Inventory.Reset();
+            Salvaging.Reset();
+            Advancement.Reset();
+            Container.Reset();
+            Shop.Reset();
             Combat.Reset();
             ItemUse.Reset();
             Trade.Reset();
             Social.Reset(0);
+            Fellowship.Reset();
+            Allegiance.Reset();
+            Travel.Reset();
 
             lock (appraisalGate)
             {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Threading.Tasks;
 
@@ -20,7 +21,7 @@ namespace Mag_ACClient.Core.Tests
         private static readonly TimeSpan Timeout = TestWorld.Timeout;
 
         [TestMethod]
-        public async Task Combat_ToggleMode_FireMissileAsync_AndSetCharacterOption_MatchRetail()
+        public async Task Combat_ToggleMode_MissileAttack_AndSetCharacterOption_MatchRetail()
         {
             using var server = new ScriptedServer();
             var client = TestWorld.NewClient(server);
@@ -40,8 +41,10 @@ namespace Mag_ACClient.Core.Tests
             var enterMode = await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(Timeout);
             Assert.AreEqual((uint)CombatMode.Missile, BitConverter.ToUInt32(enterMode.Data, 12));
 
-            // FireMissileAsync sends TargetedMissileAttack (0x000A) and tracks CommenceAttack + AttackDone.
-            var shot = client.Combat.FireMissileAsync(Monster, AttackHeight.High, 0.75f);
+            // A missile attack waits for the character to stand ready, sends TargetedMissileAttack (0x000A) and tracks CommenceAttack + AttackDone.
+            await server.SendAsync(TestMessages.Motion(Character, 9, 5, 6, stance: 0x3F, forwardCommand: 0x03), GameMessageGroup.SmartboxQueue);
+            await WaitForAsync(() => client.Objects.Player.Motion?.CurrentStyle == MotionStance.BowCombat);
+            var shot = client.Combat.AttackAsync(Monster, AttackHeight.High, 0.75f);
             var missileAct = await server.ReceiveActionAsync(GameActionType.TargetedMissileAttack).WaitAsync(Timeout);
             Assert.AreEqual(Monster, BitConverter.ToUInt32(missileAct.Data, 12));
             Assert.AreEqual((uint)AttackHeight.High, BitConverter.ToUInt32(missileAct.Data, 16));
@@ -114,38 +117,35 @@ namespace Mag_ACClient.Core.Tests
         [TestMethod]
         public void CharacterState_EnchantmentDueling_MatchesRetailSharedCategoryRebasedStartTimeAndFlags()
         {
-            static Enchantment MakeEnch(ushort id, SpellCategory cat, uint power, EnchantmentTypeFlags flags, uint key, float val) =>
-                new Enchantment(id, 0, cat, power, 300.0, 0.0, 0, 0f, 0f, 0.0, flags, key, val, null);
+            static Enchantment MakeEnch(ushort id, SpellCategory cat, uint power, EnchantmentTypeFlags flags, uint key, float val, double startTime = 0) =>
+                new Enchantment(id, 0, cat, power, startTime, 300.0, 0, 0f, 0f, 0.0, flags, key, val, null);
+            static List<Enchantment> Duel(EnchantmentTypeFlags kind, uint key, params Enchantment[] enchantments) =>
+                EnchantmentRules.Strongest(enchantments, one => EnchantmentRules.Affects(one, kind, key));
 
             // Shared category dueling: Multiplicative and Additive in the same SpellCategory duel each other (not separate maps).
             var multLow = MakeEnch(100, SpellCategory.StrengthRaising, 100, EnchantmentTypeFlags.Attribute | EnchantmentTypeFlags.Multiplicative, (uint)ACE.Entity.Enum.Properties.PropertyAttribute.Strength, 1.5f);
             var addHigh = MakeEnch(101, SpellCategory.StrengthRaising, 200, EnchantmentTypeFlags.Attribute | EnchantmentTypeFlags.Additive, (uint)ACE.Entity.Enum.Properties.PropertyAttribute.Strength, 25f);
             var cooldown = MakeEnch(102, SpellCategory.StrengthRaising, 999, EnchantmentTypeFlags.Attribute | EnchantmentTypeFlags.Additive | EnchantmentTypeFlags.Cooldown, (uint)ACE.Entity.Enum.Properties.PropertyAttribute.Strength, 99f);
 
-            var winners = CharacterState.DuelEnchantments(
-                new[] { (multLow, 10.0), (addHigh, 10.0), (cooldown, 10.0) },
-                EnchantmentTypeFlags.Attribute,
-                (uint)ACE.Entity.Enum.Properties.PropertyAttribute.Strength);
+            var strength = (uint)ACE.Entity.Enum.Properties.PropertyAttribute.Strength;
+            var winners = Duel(EnchantmentTypeFlags.Attribute, strength, multLow, addHigh, cooldown);
             Assert.AreEqual(1, winners.Count);
             Assert.AreEqual((ushort)101, winners[0].SpellId, "Higher-power Additive must beat lower-power Multiplicative in same category, and Cooldown must be excluded.");
 
-            // Equal power tie-break: newer rebased StartTime (ReceivedAt + StartTime) wins even when raw StartTime is 0 on both.
-            var older = MakeEnch(200, SpellCategory.RunRaising, 150, EnchantmentTypeFlags.Skill | EnchantmentTypeFlags.Additive, (uint)Skill.Run, 15f);
-            var newer = MakeEnch(201, SpellCategory.RunRaising, 150, EnchantmentTypeFlags.Skill | EnchantmentTypeFlags.Additive, (uint)Skill.Run, 35f);
-            var tieWinners = CharacterState.DuelEnchantments(
-                new[] { (newer, 50.0), (older, 10.0) },
-                EnchantmentTypeFlags.Skill,
-                (uint)Skill.Run);
+            // Equal power: the later one on the client's clock wins.
+            var older = MakeEnch(200, SpellCategory.RunRaising, 150, EnchantmentTypeFlags.Skill | EnchantmentTypeFlags.Additive, (uint)Skill.Run, 15f, 10);
+            var newer = MakeEnch(201, SpellCategory.RunRaising, 150, EnchantmentTypeFlags.Skill | EnchantmentTypeFlags.Additive, (uint)Skill.Run, 35f, 50);
+            var tieWinners = Duel(EnchantmentTypeFlags.Skill, (uint)Skill.Run, newer, older);
             Assert.AreEqual(1, tieWinners.Count);
             Assert.AreEqual((ushort)201, tieWinners[0].SpellId);
 
             // AttackSkills (0x10000) & DefenseSkills (0x20000) blanket flags apply to retail skill sets.
             var atkAura = MakeEnch(300, (SpellCategory)100, 100, EnchantmentTypeFlags.Skill | EnchantmentTypeFlags.Additive | EnchantmentTypeFlags.AttackSkills, 0u, 10f);
             var defAura = MakeEnch(301, SpellCategory.MeleeDefenseRaising, 100, EnchantmentTypeFlags.Skill | EnchantmentTypeFlags.Additive | EnchantmentTypeFlags.DefenseSkills, 0u, 12f);
-            Assert.AreEqual(1, CharacterState.DuelEnchantments(new[] { (atkAura, 1.0) }, EnchantmentTypeFlags.Skill, (uint)Skill.HeavyWeapons).Count);
-            Assert.AreEqual(0, CharacterState.DuelEnchantments(new[] { (atkAura, 1.0) }, EnchantmentTypeFlags.Skill, (uint)Skill.MeleeDefense).Count);
-            Assert.AreEqual(1, CharacterState.DuelEnchantments(new[] { (defAura, 1.0) }, EnchantmentTypeFlags.Skill, (uint)Skill.MeleeDefense).Count);
-            Assert.AreEqual(0, CharacterState.DuelEnchantments(new[] { (defAura, 1.0) }, EnchantmentTypeFlags.Skill, (uint)Skill.HeavyWeapons).Count);
+            Assert.AreEqual(1, Duel(EnchantmentTypeFlags.Skill, (uint)Skill.HeavyWeapons, atkAura).Count);
+            Assert.AreEqual(0, Duel(EnchantmentTypeFlags.Skill, (uint)Skill.MeleeDefense, atkAura).Count);
+            Assert.AreEqual(1, Duel(EnchantmentTypeFlags.Skill, (uint)Skill.MeleeDefense, defAura).Count);
+            Assert.AreEqual(0, Duel(EnchantmentTypeFlags.Skill, (uint)Skill.HeavyWeapons, defAura).Count);
         }
 
         private static async Task WaitForAsync(Func<bool> predicate)

@@ -46,6 +46,9 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class Motion
     {
+        // A frame of a character that runs takes it some 0.3 m.
+        private const float NearestToPlace = 0.5f;
+
         private readonly CharacterWorld world;
 
         internal Motion(CharacterWorld world)
@@ -222,6 +225,35 @@ namespace Mag_ACClient.Core
                 return PursuitOutcome.NoCharacter;
 
             var outcome = world.Pursue(objectId, within, follows: false, timeout.TotalSeconds, finding, out var pursuit);
+            if (outcome != PursuitOutcome.Done)
+                return outcome;
+
+            using (cancellationToken.Register(() => world.EndPursuit(pursuit, PursuitOutcome.Stopped)))
+                return await pursuit.Completion.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Takes the character to a place with the keys a player would hold, around what is in between.
+        /// The client has no map to plan by: it heads for the place, and finds its way around things as it comes to them.
+        /// It gets around a house or a pond, and not around a lake or a range of hills: go by places in between.
+        /// </summary>
+        /// <param name="isHeightKnown">Whether the place says how high it is, which the map's coordinates don't.</param>
+        /// <param name="within">How near it is to come, in meters. Nearer than half a meter is as good as there.</param>
+        /// <param name="timeout">How long it may take.</param>
+        /// <param name="finding">How it looks for a way around what is in between.</param>
+        /// <param name="cancellationToken">Stops the character, and the task then ends with <see cref="PursuitOutcome.Stopped"/>.</param>
+        public async Task<PursuitOutcome> GoToPlaceAsync(WorldPosition place, bool isHeightKnown, float within, TimeSpan timeout,
+            PathFinding finding = PathFinding.Walk, CancellationToken cancellationToken = default)
+        {
+            CheckIsDistance(within);
+
+            if (timeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout));
+
+            if (world == null)
+                return PursuitOutcome.NoCharacter;
+
+            var outcome = world.Pursue(place, isHeightKnown, Math.Max(within, NearestToPlace), timeout.TotalSeconds, finding, out var pursuit);
             if (outcome != PursuitOutcome.Done)
                 return outcome;
 

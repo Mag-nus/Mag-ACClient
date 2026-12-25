@@ -8,50 +8,111 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
+using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
     /// <summary>
-    /// The character's combat mode and its melee attacks.
+    /// The character's combat mode, and its melee and missile attacks.
     /// The client changes its own mode at once and tells the server, without waiting to be told it may.
     /// One attack is out at a time: the server reports each blow as it lands or is evaded, and says when the attack is over.
     /// A character set to repeat its attacks is kept attacking by the server, which reports each blow, and the attack is over when the server
     /// reports an error or the client cancels.
-    /// Missile and magic attacks aren't here yet.
+    /// Spells are cast by <see cref="Spellcasting"/>.
     /// retail: ClientCombatSystem
     /// </summary>
     public sealed partial class Combat
     {
         private static readonly TaskCreationOptions async = TaskCreationOptions.RunContinuationsAsynchronously;
 
-        // The places a weapon is held: melee, missile, held and two-handed. retail: CInvSlotModule's weaponReadySlot
-        private const EquipMask WeaponSlot = (EquipMask)0x3500000;
+        // The power bar's time to fill. retail: ClientCombatSystem::GetPowerBarLevel
+        private static readonly TimeSpan barFillTime = TimeSpan.FromSeconds(1);
+
+        // The retail client looks at each frame whether its character is ready to shoot.
+        private static readonly TimeSpan readinessPoll = TimeSpan.FromMilliseconds(25);
+
+        // A draw or a reload takes a second or two. The retail client waits as long as its player holds the key.
+        private static readonly TimeSpan mostUntilReady = TimeSpan.FromSeconds(10);
+
+        // In the retail captures 99% of missiles were reported within 1.9 seconds of their launch.
+        private static readonly TimeSpan mostInFlight = TimeSpan.FromSeconds(3);
+
+        private const string OutOfAmmunition = "You are out of ammunition!";
+        private const string NoTarget = "You must select a valid combat target before attacking";
 
         private readonly ClientSession session;
         private readonly ObjectTable objects;
         private readonly CharacterState character;
+        private readonly CharacterWorld world;
         private readonly TimeProvider timeProvider;
+
+        // The world calls this class with its own lock held, so the world is never called with this one held.
         private readonly Lock gate = new Lock();
 
         private CombatMode mode = CombatMode.NonCombat;
-        private TaskCompletionSource<AttackResult> pending;
+        private Attack pending;
         private bool awaitingDone;
         private bool repeating;
-        private int hits;
-        private int evaded;
         private uint selectedId;
         private float? selectedHealth;
         private int kills;
         private long commenceCount;
         private long doneCount;
 
-        internal Combat(ClientSession session, ObjectTable objects, CharacterState character, TimeProvider timeProvider)
+        /// <param name="world">The world the character moves in, or null without the dat files.</param>
+        internal Combat(ClientSession session, ObjectTable objects, CharacterState character, CharacterWorld world, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
             this.character = character;
+            this.world = world;
             this.timeProvider = timeProvider;
+        }
+
+        /// <summary>
+        /// What the server reports of a blow or a missile.
+        /// </summary>
+        private enum Report
+        {
+            Landed,
+            Evaded,
+            HitSomethingElse,
+        }
+
+        /// <summary>
+        /// An attack somebody waits for. All but the request is read and written with the lock held.
+        /// </summary>
+        private sealed class Attack
+        {
+            public readonly TaskCompletionSource<AttackResult> Request = new TaskCompletionSource<AttackResult>(async);
+
+            public bool IsMissile;
+
+            // A missile attack is sent once the character is ready and the bar has filled.
+            public bool IsSent;
+
+            // What the server ended it with, while a missile is still on its way.
+            public WeenieError? DoneWith;
+
+            // Why the server is about to end it.
+            public WeenieError Reason;
+
+            public int Shots;
+            public int Hits;
+            public int Evaded;
+            public int Misses;
+
+            public bool HasMissileInFlight => IsMissile && Shots > Hits + Evaded + Misses;
+
+            public void Finish()
+            {
+                var error = DoneWith ?? WeenieError.None;
+                if (Reason != WeenieError.None && (error == WeenieError.None || error == WeenieError.ActionCancelled))
+                    error = Reason;
+
+                Request.TrySetResult(new AttackResult(AttackOutcome.Done, error, Hits + Evaded, Hits, Misses, null));
+            }
         }
 
         /// <summary>
@@ -79,36 +140,12 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Retail ClientCombatSystem::ObjectIsAttackable (0x56B340): requires Creature type; allows FreePkStatus on
-        /// either party; players require mutual PK or PKLite; non-players require Attackable and no owner whose pet they are.
+        /// Whether a character with these flags may attack something other than itself.
         /// </summary>
-        public static bool IsObjectAttackable(KnownObject target, uint playerId, ObjectDescriptionFlag playerFlags)
-        {
-            if (target == null || target.Id == 0 || target.Id == playerId)
-                return false;
+        public static bool IsObjectAttackable(KnownObject target, uint playerId, ObjectDescriptionFlag playerFlags) =>
+            target != null && target.Id != 0 && target.Id != playerId && CombatRules.IsAttackable(target, playerFlags);
 
-            if ((target.Weenie.Type & ItemType.Creature) == 0)
-                return false;
-
-            var targetFlags = target.Weenie.ObjectFlags;
-            if ((playerFlags & ObjectDescriptionFlag.FreePkStatus) != 0 || (targetFlags & ObjectDescriptionFlag.FreePkStatus) != 0)
-                return true;
-
-            if ((targetFlags & ObjectDescriptionFlag.Player) != 0)
-                return ((playerFlags & ObjectDescriptionFlag.PlayerKiller) != 0 && (targetFlags & ObjectDescriptionFlag.PlayerKiller) != 0)
-                    || ((playerFlags & ObjectDescriptionFlag.PkLiteStatus) != 0 && (targetFlags & ObjectDescriptionFlag.PkLiteStatus) != 0);
-
-            return (target.Weenie.PetOwnerId ?? 0) == 0 && (targetFlags & ObjectDescriptionFlag.Attackable) != 0;
-        }
-
-        public bool IsAttackable(uint targetId)
-        {
-            if (!objects.TryGet(targetId, out var target))
-                return false;
-
-            var playerFlags = objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
-            return IsObjectAttackable(target, objects.PlayerId, playerFlags);
-        }
+        public bool IsAttackable(uint targetId) => CombatRules.IsAttackable(objects, targetId);
 
         /// <summary>
         /// Whether the character's options have it repeat its attacks, which decides when an attack is over.
@@ -154,7 +191,7 @@ namespace Mag_ACClient.Core
             get
             {
                 lock (gate)
-                    return hits + evaded;
+                    return pending == null ? 0 : pending.Hits + pending.Evaded;
             }
         }
 
@@ -311,89 +348,73 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Attacks a creature with what the character wields, in melee mode.
+        /// Attacks a creature with what the character wields, in melee or missile mode.
         /// The task is done when the attack is over: for a character that repeats its attacks, when the server ends it with an error or it is
-        /// cancelled; for one that doesn't, after the one blow.
-        /// retail: ClientCombatSystem::ExecuteAttack
+        /// cancelled; for one that doesn't, after the one blow or shot.
+        /// Before it shoots the character stops, and the attack is sent once it stands ready and the power bar has filled.
+        /// A melee attack is sent at once, which the retail client does only for a blow that follows another.
+        /// retail: ClientCombatSystem::StartAttackRequest, ClientCombatSystem::ExecuteAttack
         /// </summary>
-        /// <param name="power">How far the power bar is let fill, from 0 to 1. The retail client's is set to half until its player moves it.</param>
+        /// <param name="power">
+        /// How far the power bar is let fill, from 0 to 1, which is the accuracy of a missile attack.
+        /// The retail client's is set to half until its player moves it.
+        /// </param>
         public Task<AttackResult> AttackAsync(uint targetId, AttackHeight height = AttackHeight.Medium, float power = 0.5f)
         {
             if (!(power >= 0 && power <= 1))
                 throw new ArgumentOutOfRangeException(nameof(power));
 
-            TaskCompletionSource<AttackResult> request;
             var repeats = RepeatsAttacks;
+
+            if (WhyNotAttack(targetId, out var attackMode) is AttackResult refusal)
+                return Task.FromResult(refusal);
+
+            if (attackMode == CombatMode.Missile)
+                world?.MaybeStopCompletely();
+
+            Attack attack;
 
             lock (gate)
             {
-                // retail: the attack keys do nothing outside melee and missile mode.
-                if (mode != CombatMode.Melee)
-                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "The character isn't in melee mode."));
-
-                // retail: ClientCombatSystem::ObjectIsAttackable
-                if (!IsAttackable(targetId))
-                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "You must select a valid combat target before attacking"));
-
                 // retail: an attack asked for while one is out waits for the answer. Here the caller is told, and asks again if it still wants to.
                 if (IsBusy)
-                    return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, null));
+                    return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, 0, null));
 
-                request = pending = new TaskCompletionSource<AttackResult>(async);
-                awaitingDone = true;
-                repeating = repeats;
-                hits = 0;
-                evaded = 0;
+                attack = pending = new Attack { IsMissile = attackMode == CombatMode.Missile };
+
+                if (!attack.IsMissile)
+                {
+                    attack.IsSent = true;
+                    awaitingDone = true;
+                    repeating = repeats;
+                }
             }
 
-            session.SendAction(new GameActionTargetedMeleeAttack(targetId, height, power));
-            return request.Task;
-        }
+            if (attack.IsMissile)
+                _ = ShootAsync(attack, targetId, height, power);
+            else
+                session.SendAction(new GameActionTargetedMeleeAttack(targetId, height, power));
 
-        /// <summary>
-        /// Fires a targeted missile attack with full busy/auto-repeat tracking matching melee attacks.
-        /// retail: ClientCombatSystem::ExecuteAttack -> GameActionTargetedMissileAttack (0x000A)
-        /// </summary>
-        public Task<AttackResult> FireMissileAsync(uint targetId, AttackHeight height = AttackHeight.Medium, float accuracyLevel = 0.5f)
-        {
-            if (!(accuracyLevel >= 0 && accuracyLevel <= 1))
-                throw new ArgumentOutOfRangeException(nameof(accuracyLevel));
-
-            TaskCompletionSource<AttackResult> request;
-            var repeats = RepeatsAttacks;
-
-            lock (gate)
-            {
-                if (mode != CombatMode.Missile)
-                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "The character isn't in missile mode."));
-
-                if (!IsAttackable(targetId))
-                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "You must select a valid combat target before attacking"));
-
-                if (IsBusy)
-                    return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, null));
-
-                request = pending = new TaskCompletionSource<AttackResult>(async);
-                awaitingDone = true;
-                repeating = repeats;
-                hits = 0;
-                evaded = 0;
-            }
-
-            session.SendAction(new GameActionTargetedMissileAttack(targetId, height, accuracyLevel));
-            return request.Task;
+            return attack.Request.Task;
         }
 
         /// <summary>
         /// Tells the server to stop the character's attack, as the retail client does when its player moves off or presses Escape.
-        /// The attack that is out is over when the server next says so.
+        /// The attack that is out is over when the server next says so, and one that hasn't been sent yet is over at once.
         /// retail: ClientCombatSystem::AbortAutomaticAttack
         /// </summary>
         public void CancelAttack()
         {
+            Attack unsent = null;
+
             lock (gate)
             {
-                if (!awaitingDone && !requestInProgress && !attackCommenced && !repeating)
+                if (pending != null && !pending.IsSent)
+                {
+                    unsent = pending;
+                    pending = null;
+                }
+                else if (!awaitingDone && !requestInProgress && !attackCommenced && !repeating)
                     return;
 
                 repeating = false;
@@ -403,6 +424,7 @@ namespace Mag_ACClient.Core
             }
 
             session.SendAction(new GameActionCancelAttack());
+            unsent?.Request.TrySetResult(AttackResult.Declined("The attack was cancelled before it was sent."));
         }
 
         /// <summary>
@@ -410,15 +432,11 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void AbandonAttack()
         {
-            TaskCompletionSource<AttackResult> request;
-            int landed;
-            int missed;
+            Attack given;
 
             lock (gate)
             {
-                request = pending;
-                landed = hits;
-                missed = evaded;
+                given = pending;
                 pending = null;
                 awaitingDone = false;
                 attackCommenced = false;
@@ -426,7 +444,7 @@ namespace Mag_ACClient.Core
                 ForgetAttackRequest();
             }
 
-            request?.TrySetResult(new AttackResult(AttackOutcome.Done, WeenieError.None, landed + missed, landed, null));
+            given?.Finish();
         }
 
         /// <summary>
@@ -451,30 +469,48 @@ namespace Mag_ACClient.Core
                 return;
             }
 
+            if (message.Opcode == (uint)GameMessageOpcode.MovementEvent || message.Opcode == (uint)GameMessageOpcode.ServerMessage)
+            {
+                FollowMissile(message);
+                return;
+            }
+
             switch (message.EventType())
             {
-                // Each blow of the character's is reported as one of these two. They are counted, and not read: the text is for the player.
+                // Each blow of the character's is reported as one of these three. They are counted, and not read: the text is for the player.
+                // A blow that kills is reported only as the kill.
                 // The server's word that a blow begins isn't a count of blows: ACE sends it only for the blows after the first.
                 // retail: ClientCombatSystem::HandleAttackerNotificationEvent, HandleEvasionAttackerNotificationEvent
                 case GameEventType.AttackerNotification:
-                    lock (gate)
-                    {
-                        if (pending != null)
-                            hits++;
-                    }
-
+                    OnReport(Report.Landed);
                     break;
 
                 case GameEventType.KillerNotification:
                     Interlocked.Increment(ref kills);
+                    OnReport(Report.Landed);
                     break;
 
                 case GameEventType.EvasionAttackerNotification:
-                    lock (gate)
-                    {
-                        if (pending != null)
-                            evaded++;
-                    }
+                    OnReport(Report.Evaded);
+                    break;
+
+                case GameEventType.WeenieError:
+                    if (!message.TryReadEvent(out GameEventWeenieError told))
+                        break;
+
+                    if (told.Error is WeenieError.YouAreOutOfAmmunition or WeenieError.MissileOutOfRange)
+                        OnReason(told.Error);
+                    // retail: ClientCommunicationSystem::HandleFailureEvent
+                    else if (told.Error is WeenieError.MotionFailure or WeenieError.ActionCancelled or WeenieError.YouAreTooTiredToDoThat
+                        or WeenieError.NoMtableData or WeenieError.YouAreTooFatiguedToAttack && IsRepeatAttackInProgress)
+                        CancelAttack();
+
+                    break;
+
+                // ACE says it with this instead of the error.
+                case GameEventType.CommunicationTransientString:
+                    if (message.TryReadEvent(out GameEventCommunicationTransientString said) && said.Text == OutOfAmmunition)
+                        OnReason(WeenieError.YouAreOutOfAmmunition);
 
                     break;
 
@@ -490,14 +526,6 @@ namespace Mag_ACClient.Core
                 case GameEventType.AttackDone:
                     if (message.TryReadEvent(out GameEventAttackDone done))
                         OnAttackDone(done.Error);
-
-                    break;
-
-                // retail: ClientCommunicationSystem::HandleFailureEvent
-                case GameEventType.WeenieError:
-                    if (message.TryReadEvent(out GameEventWeenieError failure) && failure.Error is WeenieError.MotionFailure or WeenieError.ActionCancelled
-                        or WeenieError.YouAreTooTiredToDoThat or WeenieError.NoMtableData or WeenieError.YouAreTooFatiguedToAttack && IsRepeatAttackInProgress)
-                        CancelAttack();
 
                     break;
 
@@ -539,15 +567,245 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Why the retail client wouldn't begin an attack, or null.
+        /// </summary>
+        private AttackResult? WhyNotAttack(uint targetId, out CombatMode attackMode)
+        {
+            lock (gate)
+            {
+                attackMode = mode;
+
+                // retail: the attack keys do nothing outside melee and missile mode.
+                if (mode != CombatMode.Melee && mode != CombatMode.Missile)
+                    return AttackResult.Declined("The character isn't in melee or missile mode.");
+
+                if (!CombatRules.IsAttackable(objects, targetId))
+                    return AttackResult.Declined(NoTarget);
+
+                // Without ammunition the retail client's character is never ready to shoot, and nothing is sent.
+                if (mode == CombatMode.Missile && CombatRules.IsOutOfAmmunition(objects))
+                    return AttackResult.Declined(OutOfAmmunition);
+
+                return IsBusy ? new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, 0, null) : null;
+            }
+        }
+
+        /// <summary>
+        /// Waits until the character is ready to shoot and the power bar has filled, and sends the attack.
+        /// </summary>
+        private async Task ShootAsync(Attack attack, uint targetId, AttackHeight height, float accuracy)
+        {
+            try
+            {
+                var began = timeProvider.GetTimestamp();
+                long? readySince = null;
+
+                while (true)
+                {
+                    if (IsReadyToShoot())
+                    {
+                        readySince ??= timeProvider.GetTimestamp();
+
+                        if (timeProvider.GetElapsedTime(readySince.Value) >= barFillTime * accuracy)
+                            break;
+                    }
+                    else if (readySince != null)
+                    {
+                        // The bar starts over. retail: ClientCombatSystem::UseTime
+                        readySince = null;
+
+                        if (RepeatsAttacks && IsWaitingToBeSent(attack))
+                            session.SendAction(new GameActionCancelAttack());
+                    }
+
+                    if (WhyNotShoot(attack, timeProvider.GetElapsedTime(began)) is string problem)
+                    {
+                        Drop(attack, problem);
+                        return;
+                    }
+
+                    await Task.Delay(readinessPoll, timeProvider).ConfigureAwait(false);
+                }
+
+                // The target may have died meanwhile, and then the retail client has none to attack.
+                if (!CombatRules.IsAttackable(objects, targetId))
+                {
+                    Drop(attack, NoTarget);
+                    return;
+                }
+
+                var repeats = RepeatsAttacks;
+
+                lock (gate)
+                {
+                    if (pending != attack)
+                        return;
+
+                    attack.IsSent = true;
+                    attack.Reason = WeenieError.None;
+                    awaitingDone = true;
+                    repeating = repeats;
+                }
+
+                session.SendAction(new GameActionTargetedMissileAttack(targetId, height, accuracy));
+            }
+            catch (Exception exception)
+            {
+                // Nobody waits for this method: whoever waits for the attack is told.
+                lock (gate)
+                {
+                    if (pending == attack)
+                    {
+                        pending = null;
+                        awaitingDone = false;
+                        repeating = false;
+                    }
+                }
+
+                attack.Request.TrySetException(exception);
+            }
+        }
+
+        private bool IsReadyToShoot()
+        {
+            if (world != null)
+            {
+                return world.Read(body => body.InqInterpretedMotionState() is { } state
+                    && CombatRules.IsReadyToShoot((MotionStance)state.CurrentStyle, (MotionCommand)state.ForwardCommand));
+            }
+
+            // Without the dat files there is only what the server last said.
+            return objects.Player?.Motion is { } motion
+                && CombatRules.IsReadyToShoot(motion.CurrentStyle, motion.State.ForwardCommand ?? MotionCommand.Ready);
+        }
+
+        private bool IsWaitingToBeSent(Attack attack)
+        {
+            lock (gate)
+                return pending == attack && !attack.IsSent;
+        }
+
+        /// <summary>
+        /// Why an attack isn't waited with any longer, or null.
+        /// </summary>
+        private string WhyNotShoot(Attack attack, TimeSpan waited)
+        {
+            lock (gate)
+            {
+                // It was cancelled, and whoever waits for it has been told.
+                if (pending != attack)
+                    return "The attack was cancelled before it was sent.";
+
+                if (attack.Reason == WeenieError.YouAreOutOfAmmunition)
+                    return OutOfAmmunition;
+
+                if (mode != CombatMode.Missile)
+                    return "The character isn't in missile mode.";
+
+                return waited >= mostUntilReady ? "The character didn't get ready to shoot." : null;
+            }
+        }
+
+        /// <summary>
+        /// Ends an attack that hasn't been sent.
+        /// </summary>
+        private void Drop(Attack attack, string problem)
+        {
+            lock (gate)
+            {
+                if (pending == attack)
+                    pending = null;
+            }
+
+            attack.Request.TrySetResult(AttackResult.Declined(problem));
+        }
+
+        /// <summary>
+        /// Counts the character's shots, and those of its missiles that hit something in the way.
+        /// </summary>
+        private void FollowMissile(ArrivedMessage message)
+        {
+            lock (gate)
+            {
+                if (pending == null || !pending.IsMissile || !pending.IsSent)
+                    return;
+            }
+
+            if (message.Opcode == (uint)GameMessageOpcode.ServerMessage)
+            {
+                if (message.TryRead(out GameMessageServerMessage line) && line.Text == "Your missile attack hit the environment.")
+                    OnReport(Report.HitSomethingElse);
+
+                return;
+            }
+
+            // The character aims anew for each shot.
+            if (!message.TryRead(out GameMessageMovementEvent moved) || moved.ObjectId != objects.PlayerId
+                || !(moved.Movement.State.ForwardCommand is >= MotionCommand.AimLevel and <= MotionCommand.AimLow90))
+                return;
+
+            lock (gate)
+            {
+                if (pending != null)
+                {
+                    pending.Shots++;
+                    pending.Reason = WeenieError.None;
+                }
+            }
+        }
+
+        private void OnReason(WeenieError reason)
+        {
+            lock (gate)
+            {
+                if (pending != null && pending.IsMissile)
+                    pending.Reason = reason;
+            }
+        }
+
+        private void OnReport(Report report)
+        {
+            Attack over = null;
+
+            lock (gate)
+            {
+                if (pending == null || !pending.IsSent)
+                    return;
+
+                switch (report)
+                {
+                    case Report.Landed:
+                        pending.Hits++;
+                        break;
+
+                    case Report.Evaded:
+                        pending.Evaded++;
+                        break;
+
+                    case Report.HitSomethingElse:
+                        pending.Misses++;
+                        break;
+                }
+
+                if (pending.DoneWith != null && !pending.HasMissileInFlight)
+                {
+                    over = pending;
+                    pending = null;
+                }
+            }
+
+            over?.Finish();
+        }
+
+        /// <summary>
         /// retail: ClientCombatSystem::HandleAttackDoneEvent
         /// </summary>
         private void OnAttackDone(WeenieError error)
         {
             Interlocked.Increment(ref doneCount);
-            TaskCompletionSource<AttackResult> request;
+            Attack over = null;
+            Attack inFlight = null;
             bool cancel;
-            int landed;
-            int missed;
             var repeats = RepeatsAttacks;
             bool isRequested;
 
@@ -558,24 +816,27 @@ namespace Mag_ACClient.Core
                 isRequested = pending == null;
 
                 // An error ends a repeating attack, and the retail client then tells the server to stop.
-                cancel = error != WeenieError.None && repeating;
+                // So does the server taking the character out of combat, as it does when the ammunition is gone.
+                cancel = repeating && (error != WeenieError.None || mode != CombatMode.Melee && mode != CombatMode.Missile);
 
                 // A character whose option was turned off during the attack isn't kept attacking, and nothing is sent for that.
                 if (cancel || !repeats)
                     repeating = false;
 
                 // Without an error a repeating attack goes on: the server begins the next blow by itself.
-                landed = hits;
-                missed = evaded;
+                if (!repeating && pending != null && pending.IsSent && pending.DoneWith == null)
+                {
+                    pending.DoneWith = error;
 
-                if (repeating || pending == null)
-                {
-                    request = null;
-                }
-                else
-                {
-                    request = pending;
-                    pending = null;
+                    if (pending.HasMissileInFlight)
+                    {
+                        inFlight = pending;
+                    }
+                    else
+                    {
+                        over = pending;
+                        pending = null;
+                    }
                 }
             }
 
@@ -583,18 +844,28 @@ namespace Mag_ACClient.Core
                 session.SendAction(new GameActionCancelAttack());
 
             ContinueAttackRequest(isRequested);
-            request?.TrySetResult(new AttackResult(AttackOutcome.Done, error, landed + missed, landed, null));
+            over?.Finish();
+
+            if (inFlight != null)
+                _ = FinishAfterFlightAsync(inFlight);
         }
 
         /// <summary>
-        /// Sends a CastTargetedSpell (0x004A) or CastUntargetedSpell (0x0048) game action.
+        /// Ends an attack whose last missile the server never reports on.
         /// </summary>
-        public void CastSpell(uint spellId, uint targetId = 0)
+        private async Task FinishAfterFlightAsync(Attack attack)
         {
-            if (targetId != 0)
-                session.SendAction(new GameActionCastTargetedSpell(targetId, spellId));
-            else
-                session.SendAction(new GameActionCastUntargetedSpell(spellId));
+            await Task.Delay(mostInFlight, timeProvider).ConfigureAwait(false);
+
+            lock (gate)
+            {
+                if (pending != attack)
+                    return;
+
+                pending = null;
+            }
+
+            attack.Finish();
         }
 
         /// <summary>
@@ -627,7 +898,7 @@ namespace Mag_ACClient.Core
             {
                 worn |= item.WieldLocation;
 
-                if ((item.WieldLocation & WeaponSlot) != 0)
+                if ((item.WieldLocation & WieldRules.WeaponSlot) != 0)
                     weapon = item.Name;
             }
 
@@ -640,7 +911,7 @@ namespace Mag_ACClient.Core
                     return (worn & EquipMask.Held) != 0;
 
                 case CombatMode.Melee:
-                    return (worn & (EquipMask.MeleeWeapon | EquipMask.TwoHanded)) != 0 || (worn & WeaponSlot) == 0;
+                    return (worn & (EquipMask.MeleeWeapon | EquipMask.TwoHanded)) != 0 || (worn & WieldRules.WeaponSlot) == 0;
 
                 default:
                     return true;

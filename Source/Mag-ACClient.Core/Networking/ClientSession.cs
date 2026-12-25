@@ -146,7 +146,7 @@ namespace Mag_ACClient.Core.Networking
         /// <summary>
         /// The account's name as the server spells it, which the messages at character selection have to repeat exactly.
         /// </summary>
-        private string AccountName => Characters.GetValueOrDefault().AccountName;
+        internal string AccountName => Characters.GetValueOrDefault().AccountName;
 
         /// <summary>
         /// Completes when the session is over: the connection has closed, no more messages come, and whatever was waiting for the server has been told.
@@ -190,6 +190,16 @@ namespace Mag_ACClient.Core.Networking
             manualLoginComplete?.TrySetResult(true);
             manualTeleportComplete?.TrySetResult(true);
         }
+
+        /// <summary>
+        /// Raised when the server begins to teleport the character, while the message that says so is handled.
+        /// </summary>
+        internal event Action TeleportStarted;
+
+        /// <summary>
+        /// Raised when the client has reported that the character has arrived from a teleport.
+        /// </summary>
+        internal event Action TeleportCompleted;
 
         /// <summary>
         /// Connects, answers the server's dat check, and returns the account's characters.
@@ -702,6 +712,7 @@ namespace Mag_ACClient.Core.Networking
 
             var arrived = teleportArrived = new TaskCompletionSource<bool>(Async);
             _ = CompleteTeleportAsync(worldSession, arrived.Task);
+            TeleportStarted?.Invoke();
         }
 
         /// <summary>
@@ -712,6 +723,7 @@ namespace Mag_ACClient.Core.Networking
         private async Task CompleteTeleportAsync(int session, Task arrived)
         {
             var began = timeProvider.GetTimestamp();
+            var hasArrived = false;
 
             try
             {
@@ -734,6 +746,7 @@ namespace Mag_ACClient.Core.Networking
 
                 SendAction(new GameActionLoginComplete());
                 SessionLog.TeleportCompleted(logger, timeProvider.GetElapsedTime(began).TotalSeconds);
+                hasArrived = true;
             }
             catch (OperationCanceledException)
             {
@@ -751,6 +764,9 @@ namespace Mag_ACClient.Core.Networking
                     readyForTeleportComplete = false;
                 }
             }
+
+            if (hasArrived)
+                TeleportCompleted?.Invoke();
         }
 
         /// <summary>

@@ -132,20 +132,17 @@ namespace Mag_ACClient
                 return;
             }
 
-            var nowElapsed = client.ElapsedSeconds;
-            var timed = client.Character.GetEnchantmentsInEffect();
-            var active = new List<HudEnchantmentEntry>(timed.Length);
-            foreach (var (ench, receivedAt) in timed)
+            var inEffect = client.Character.GetEnchantmentsInEffect();
+            var active = new List<HudEnchantmentEntry>(inEffect.Length);
+            foreach (var ench in inEffect)
             {
-                // Retail EffectsPanel omits vitae and cooldowns (spellId >= 0x8000 or Cooldown flag).
-                if ((ench.StatModType & (EnchantmentTypeFlags.Vitae | EnchantmentTypeFlags.Cooldown)) != 0 || ench.SpellId >= 0x8000)
+                // Retail EffectsPanel omits cooldowns by their spell ids too.
+                if (ench.SpellId >= 0x8000)
                     continue;
                 if (!spellTable.Spells.TryGetValue(ench.SpellId, out var sb))
                     continue;
 
-                double? remaining = ench.Duration < 0.0
-                    ? null
-                    : (receivedAt + ench.StartTime + ench.Duration) - nowElapsed;
+                var remaining = client.Character.GetTimeLeft(ench);
                 // retail: the time is left blank once it has run out.
                 if (remaining <= 0.0)
                     remaining = null;

@@ -30,13 +30,28 @@ namespace Mag_ACClient.Core
     /// <summary>
     /// Uses things, as the retail client does when its player double-clicks them: an item the character carries, or something in the world such
     /// as a door, and one thing on another, such as a mana stone on the character.<para />
-    /// The server answers every use, and nothing in an answer says which use it is for. They are taken in the order the uses were sent.
-    /// The server ends a spell cast with the same answer, so casting, when this client does it, has to wait its turn here too.
+    /// The server answers every use, and nothing in an answer says which use it is for. They are taken in the order the uses were sent, but for
+    /// one that says the character is too busy: that is about the last use sent, and what the character is busy with is answered later.
+    /// The server ends a spell cast, a purchase and a sale with the same answer, so <see cref="Spellcasting"/> and <see cref="Shop"/> send theirs
+    /// through here.
     /// retail: ItemHolder::UseObject, ItemHolder::TargetAcquired, ClientUISystem::Handle_Item__UseDone
     /// </summary>
     public sealed class ItemUse
     {
-        private static readonly TaskCreationOptions async = TaskCreationOptions.RunContinuationsAsynchronously;
+        /// <summary>
+        /// A use or a cast that the server hasn't answered.
+        /// </summary>
+        private sealed class Request
+        {
+            public readonly TaskCompletionSource<UseResult> Answer = new TaskCompletionSource<UseResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public bool IsCast;
+
+            /// <summary>
+            /// The last error the server reported while this was waiting for its answer.
+            /// </summary>
+            public WeenieError Error;
+        }
 
         // retail: ItemHolder::UseObject does nothing within 0.2 s of the last use. Here a use waits until then.
         private static readonly TimeSpan leastBetweenUses = TimeSpan.FromSeconds(0.2);
@@ -50,27 +65,31 @@ namespace Mag_ACClient.Core
         private readonly ObjectTable objects;
         private readonly Inventory inventory;
         private readonly Combat combat;
+        private readonly GroundContainer container;
+        private readonly Trade trade;
         private readonly TimeProvider timeProvider;
         private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
 
-        // The uses the server hasn't answered, oldest first. The retail client keeps only how many: ClientUISystem::m_cBusy
-        private readonly List<TaskCompletionSource<UseResult>> pending = new List<TaskCompletionSource<UseResult>>();
+        // What the server hasn't answered, oldest first. The retail client keeps only how many: ClientUISystem::m_cBusy
+        private readonly List<Request> pending = new List<Request>();
 
         private TimeSpan? lastUse;
 
-        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, TimeProvider timeProvider)
+        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, GroundContainer container, Trade trade, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
             this.inventory = inventory;
             this.combat = combat;
+            this.container = container;
+            this.trade = trade;
             this.timeProvider = timeProvider;
             startTimestamp = timeProvider.GetTimestamp();
         }
 
         /// <summary>
-        /// Uses something that needs no target, and waits for the server's answer.
+        /// Uses something that needs no target, and waits for the server's answer. Using a player opens a trade with them.
         /// The retail client's player is asked first before using an altar that changes who may attack the character, or a rare item that is used
         /// up. Here whoever calls has decided.
         /// retail: ItemHolder::UseObject
@@ -87,13 +106,19 @@ namespace Mag_ACClient.Core
             if (problem != null)
                 return UseResult.Declined(problem);
 
+            if (DetermineUseResult(item) == 5)
+                return await TradeWithAsync(objectId, cancellationToken).ConfigureAwait(false);
+
             if ((UsableOf(item) & Usable.TargetMask) != 0)
                 return UseResult.Declined($"Choose a target for the {item.Name}");
 
             if ((UsableOf(item) & Usable.No) != 0)
                 return UseResult.Declined($"The {item.Name} cannot be used");
 
-            return await SendAsync(new GameActionUse(objectId), cancellationToken).ConfigureAwait(false);
+            // retail: CPlayerSystem::UsingItem, which comes after the use has gone out.
+            Action sent = item.IsContainer && !IsOwnedByPlayer(item) ? () => container.OnUsed(item) : null;
+
+            return await SendAsync(new GameActionUse(objectId), new Request(), cancellationToken, sent).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -127,7 +152,28 @@ namespace Mag_ACClient.Core
 
             // The retail client won't drain a retained item with a mana stone that is empty. Whether a stone is empty is in how it glows, which
             // this client doesn't follow once the stone is created, so that is left to the server.
-            return await SendAsync(new GameActionUseWithTarget(objectId, targetId), cancellationToken).ConfigureAwait(false);
+            return await SendAsync(new GameActionUseWithTarget(objectId, targetId), new Request(), cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Opens a trade with another player, as the retail client does when its player uses them, and waits until it is open.
+        /// </summary>
+        /// <param name="cancellationToken">Gives up waiting for the server.</param>
+        public async Task<UseResult> OpenTradeAsync(uint playerId, CancellationToken cancellationToken = default)
+        {
+            await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
+
+            if (!objects.TryGet(playerId, out var player))
+                return UseResult.Declined("The client doesn't know of that object.");
+
+            if (playerId == session.CharacterId || (player.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) == 0)
+                return UseResult.Declined($"{player.Name} isn't another player");
+
+            var problem = WhyNotUsedNow(player);
+            if (problem != null)
+                return UseResult.Declined(problem);
+
+            return await TradeWithAsync(playerId, cancellationToken).ConfigureAwait(false);
         }
 
         public bool IsBusy
@@ -149,7 +195,7 @@ namespace Mag_ACClient.Core
             if (spellId == 0)
                 return UseResult.Declined("No spell selected.");
 
-            return await SendAsync(new GameActionCastUntargetedSpell(spellId), cancellationToken).ConfigureAwait(false);
+            return await CastAsync(new GameActionCastUntargetedSpell(spellId), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -163,7 +209,7 @@ namespace Mag_ACClient.Core
             if (targetId == 0)
                 return UseResult.Declined("You must select a suitable target before casting this spell");
 
-            return await SendAsync(new GameActionCastTargetedSpell(targetId, spellId), cancellationToken).ConfigureAwait(false);
+            return await CastAsync(new GameActionCastTargetedSpell(targetId, spellId), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -249,7 +295,7 @@ namespace Mag_ACClient.Core
         internal void ExpectDone()
         {
             lock (gate)
-                pending.Add(new TaskCompletionSource<UseResult>(async));
+                pending.Add(new Request());
         }
 
         /// <summary>
@@ -257,21 +303,62 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void Process(ArrivedMessage message)
         {
-            if (!message.TryReadEvent(out GameEventUseDone done))
-                return;
+            if (message.TryReadEvent(out GameEventWeenieError reported))
+                Note(reported.Error);
+            else if (message.TryReadEvent(out GameEventUseDone done))
+                Answer(done.Error);
+        }
 
-            TaskCompletionSource<UseResult> answered;
+        /// <summary>
+        /// Sends a spell cast, and waits for the server's answer.
+        /// </summary>
+        internal Task<UseResult> CastAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
+        {
+            return SendAsync(action, new Request { IsCast = true }, cancellationToken);
+        }
+
+        /// <summary>
+        /// Sends a purchase or a sale, and waits for the server's answer.
+        /// retail: gmVendorUI::SendShopEvent, which counts it with the uses (ClientUISystem::IncrementBusyCount)
+        /// </summary>
+        internal Task<UseResult> SendShopRequestAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
+        {
+            return SendAsync(action, new Request(), cancellationToken);
+        }
+
+        /// <summary>
+        /// Keeps an error the server reports for the request it is about.
+        /// </summary>
+        private void Note(WeenieError error)
+        {
+            lock (gate)
+            {
+                if (pending.Count > 0)
+                    pending[error == WeenieError.YoureTooBusy ? pending.Count - 1 : 0].Error = error;
+            }
+        }
+
+        private void Answer(WeenieError error)
+        {
+            Request answered;
 
             lock (gate)
             {
                 if (pending.Count == 0)
                     return;
 
-                answered = pending[0];
-                pending.RemoveAt(0);
+                var last = pending[^1];
+                answered = error == WeenieError.YoureTooBusy || last.Error == WeenieError.YoureTooBusy ? last : pending[0];
+                pending.Remove(answered);
             }
 
-            answered.TrySetResult(new UseResult(true, done.Error, null));
+            // In the retail captures the answer to a cast never has an error in it: what went wrong was reported just before.
+            // ACE puts most of a cast's errors in the answer.
+            var reported = answered.IsCast && error == WeenieError.None && answered.Error != WeenieError.None;
+            if (reported)
+                error = answered.Error;
+
+            answered.Answer.TrySetResult(new UseResult(true, error, null) { Reported = reported });
         }
 
         /// <summary>
@@ -279,7 +366,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void Reset()
         {
-            TaskCompletionSource<UseResult>[] abandoned;
+            Request[] abandoned;
 
             lock (gate)
             {
@@ -288,7 +375,18 @@ namespace Mag_ACClient.Core
             }
 
             foreach (var request in abandoned)
-                request.TrySetCanceled();
+                request.Answer.TrySetCanceled();
+        }
+
+        /// <summary>
+        /// retail: CPlayerSystem::UsingItem, ClientTradeSystem::AttemptToOpenTradeNegotiations
+        /// </summary>
+        private async Task<UseResult> TradeWithAsync(uint playerId, CancellationToken cancellationToken)
+        {
+            if (combat.Mode != CombatMode.NonCombat)
+                return UseResult.Declined("You need to be in peace mode to trade.");
+
+            return await trade.OpenAsync(playerId, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -334,11 +432,14 @@ namespace Mag_ACClient.Core
                     return $"The retail client puts the {item.Name} on when it is used: equip it instead.";
 
                 case 6:
-                    return $"The retail client opens its salvaging panel when the {item.Name} is used: salvage from there instead.";
+                    return $"The retail client opens its salvaging panel when the {item.Name} is used: salvage the items with it instead.";
 
                 case 7:
                     return $"The retail client begins a game when the {item.Name} is used, which this client can't play.";
             }
+
+            if (IsTraded(item))
+                return $"You cannot use the {item.Name} because you are trading it";
 
             if (item.WieldLocation == EquipMask.None && LeastLimited(UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
                 return $"You must wield the {item.Name} to use it";
@@ -348,9 +449,8 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// What the retail client does when its player uses a thing: 0 nothing, 1 uses it, 2 puts it in the pack, 3 wields it, 4 wears it,
-        /// 6 opens the salvaging panel, 7 begins a game, 8 wields it in the left hand.
-        /// What isn't here: a container on the ground that is open, whose items the retail client takes; a pack of spell components, which it
-        /// tells from other packs by the dat files; and 5, trading with another player, which is 0 here.
+        /// 5 trades with another player, 6 opens the salvaging panel, 7 begins a game, 8 wields it in the left hand.
+        /// What isn't here is a pack of spell components, which it tells from other packs by the dat files.
         /// For 8 the retail client also uses the thing, if it can be used. Here it is only put on, like 3.
         /// retail: ItemHolder::DetermineUseResult
         /// </summary>
@@ -358,11 +458,11 @@ namespace Mag_ACClient.Core
         {
             var playerId = session.CharacterId;
             var weenie = item.Weenie;
-            var isPack = (weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || (weenie.ItemsCapacity ?? 0) != 0 || (weenie.ContainersCapacity ?? 0) != 0;
             var valid = weenie.ValidLocations ?? EquipMask.None;
 
-            // Something loose in the world, or on the character.
-            if (item.ContainerId == 0 && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 && (item.WielderId == 0 || item.WielderId == playerId) && !isPack)
+            // Something loose in the world, in the container that is open, or on the character.
+            var isWithinReach = item.ContainerId == 0 && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 || container.IsGround(item.ContainerId);
+            if (isWithinReach && (item.WielderId == 0 || item.WielderId == playerId) && !item.IsContainer)
                 return 2;
 
             if (IsOwnedByPlayer(item))
@@ -383,7 +483,10 @@ namespace Mag_ACClient.Core
                 return 7;
             }
 
-            return (UsableOf(item) & Usable.No) == 0 ? 1 : 0;
+            if ((UsableOf(item) & Usable.No) == 0)
+                return 1;
+
+            return (weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 && item.Id != playerId ? 5 : 0;
         }
 
         private static bool GoesWhereNothingIs(EquipMask valid, EquipMask location, EquipMask places)
@@ -411,6 +514,9 @@ namespace Mag_ACClient.Core
                         return $"You must wield the {item.Name} to use it";
                 }
             }
+
+            if (IsTraded(target))
+                return $"You can't use the {item.Name} on an item you are trading";
 
             // The character is its own, so these are about something else.
             if (!IsOwnedByPlayer(target))
@@ -464,6 +570,14 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether the character offers a thing in its trade.
+        /// </summary>
+        private bool IsTraded(KnownObject thing)
+        {
+            return Array.IndexOf(trade.GetOwnItems(), thing.Id) >= 0;
+        }
+
+        /// <summary>
         /// Whether a thing is the character, or on it: in its pack or a side pack, or worn.
         /// retail: ACCWeenieObject::IsOwnedByPlayer
         /// </summary>
@@ -477,17 +591,17 @@ namespace Mag_ACClient.Core
             return thing.ContainerId != 0 && objects.TryGet(thing.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
-        private async Task<UseResult> SendAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
+        /// <param name="sent">What to do as soon as it has gone out, or null.</param>
+        private async Task<UseResult> SendAsync<T>(T action, Request request, CancellationToken cancellationToken, Action sent = null) where T : IGameAction<T>
         {
-            var request = new TaskCompletionSource<UseResult>(async);
-
             lock (gate)
                 pending.Add(request);
 
             try
             {
                 session.SendAction(action);
-                return await request.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                sent?.Invoke();
+                return await request.Answer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
             catch
             {

@@ -160,12 +160,21 @@ namespace Mag_ACClient.Core
             return name.ToString();
         }
 
+        /// <summary>
+        /// Whether the object can hold others: a pack, a chest, a corpse, and a player too.
+        /// retail: ACCWeenieObject::IsContainer
+        /// </summary>
+        public bool IsContainer => (Weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || (Weenie.ItemsCapacity ?? 0) != 0 ||
+            (Weenie.ContainersCapacity ?? 0) != 0;
+
         // The last sequence applied to each of the values that have one, or null before the first.
         internal byte? ContainerSequence { get; private set; }
 
         internal byte? WielderSequence { get; private set; }
 
         internal byte? StackSequence { get; private set; }
+
+        internal byte? LockSequence { get; private set; }
 
         internal ushort StateSequence { get; private set; }
 
@@ -209,6 +218,21 @@ namespace Mag_ACClient.Core
                 WieldLocation = created.Weenie.CurrentLocation ?? EquipMask.None,
                 StackSize = created.Weenie.StackSize ?? 0,
                 Value = created.Weenie.Value ?? 0,
+            };
+        }
+
+        /// <summary>
+        /// Something in a vendor's shop, which is told of in the vendor's list and has no place in the world.
+        /// </summary>
+        internal static KnownObject InShop(uint id, in WeenieDescription weenie, uint vendorId)
+        {
+            return new KnownObject
+            {
+                Id = id,
+                Weenie = weenie,
+                ContainerId = vendorId,
+                StackSize = weenie.StackSize ?? 0,
+                Value = weenie.Value ?? 0,
             };
         }
 
@@ -342,7 +366,6 @@ namespace Mag_ACClient.Core
                     var (flag, isSet) = (PropertyBool)update.Property switch
                     {
                         PropertyBool.Stuck => (ObjectDescriptionFlag.Stuck, value != 0),
-                        PropertyBool.Locked => (ObjectDescriptionFlag.Openable, value == 0),
                         PropertyBool.Inscribable => (ObjectDescriptionFlag.Inscribable, value != 0),
                         PropertyBool.UiHidden => (ObjectDescriptionFlag.UiHidden, value != 0),
                         PropertyBool.IgnoreHouseBarriers => (ObjectDescriptionFlag.ImmuneCellRestrictions, value != 0),
@@ -472,6 +495,7 @@ namespace Mag_ACClient.Core
             again.ContainerSequence = null;
             again.WielderSequence = null;
             again.StackSequence = null;
+            again.LockSequence = null;
 
             // retail: SmartBox::UpdateVisualDesc
             if (ObjectSequences.IsNewer(AppearanceSequence, sequences.Appearance))
@@ -591,6 +615,20 @@ namespace Mag_ACClient.Core
             held.WielderId = wielderId;
             held.WielderSequence = sequence;
             return held;
+        }
+
+        /// <summary>
+        /// The same object, locked or not.
+        /// retail: ACCWeenieObject::SetOpenable
+        /// </summary>
+        internal KnownObject WithLock(bool isLocked, byte sequence)
+        {
+            var flags = Weenie.ObjectFlags & ~ObjectDescriptionFlag.Openable;
+
+            var changed = (KnownObject)MemberwiseClone();
+            changed.Weenie = Weenie with { ObjectFlags = isLocked ? flags : flags | ObjectDescriptionFlag.Openable };
+            changed.LockSequence = sequence;
+            return changed;
         }
 
         /// <summary>

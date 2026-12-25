@@ -100,28 +100,105 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Here:** `CharacterWorld` keeps retail's order in both.
 - **Fix and ease:** trivial: swap the two calls in the example, and call `UseTime` in every frame.
 
-## 23. A movement that may charge still walks
+## 23. A door's physics state is broadcast when it opens and closes
+
+- **Status:** Confirmed by reading ACE's `server-migration` at `27d10d248` on 2026-12-23, and in captures. Not run. Low priority.
+- **ACE:** `Door.Open` broadcasts the door's motion and then its physics state (`EnqueueBroadcastPhysicsState`), now with `Ethereal`. `Door.FinalizeClose` broadcasts the state again.
+- **Retail:** the server sent the motion alone, `On` to open and `Off` to close. In capture B the doors got 9 motions and no `SetState`, in capture C 17 and none, while other objects got 30 and 21 `SetState` messages. In 300 captures of that folder doors got 1,631 `On` and 5,741 `Off`, and no `SetState`. The motion's animation carries the hook that makes the door ethereal (`AnimationHookType.Ethereal`), and the client carries it out: here a door was ethereal 0.1 s after `On` arrived.
+- **Impact:** none known. Two messages for each opening and closing where retail sent one.
+- **Here:** nothing to fix. `Doors` goes by the body's state, which is ethereal after either.
+- **Fix and ease:** not worked out. What relies on the broadcast in ACE wasn't checked.
+
+## 24. A failed cast has its reason in the answer
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `08cb94bf6`, and in captures. Not run. Low priority.
+- **ACE:** `Player_Magic.cs` puts the reason a cast failed in `GameEventUseDone` in 18 places, such as `SendUseDoneEvent(WeenieError.YouDontHaveEnoughManaToCast)`. A fizzle goes out as a `GameEventWeenieError`, and when the caster moved too far, in the `UseDone` as well.
+- **Retail:** the server sent the reason as a `WeenieError` event, and then `UseDone` with 0: in 13,042 of the 13,050 casts answered in 60 captures of `02-05-2017`. The other 8 carried `YoureTooBusy`, and may be answers to something else.
+- **Impact:** a retail player sees the same line either way, since the client shows an error in `UseDone` as it shows a `WeenieError` (`ClientUISystem::Handle_Item__UseDone`). For the caster who moved, it is shown twice.
+- **Here:** nothing to fix. `ItemUse` takes the reason from either.
+- **Fix and ease:** easy to write: `SendWeenieError`, then `SendUseDoneEvent()`. Whether anything in ACE relies on the other form wasn't checked.
+
+## 25. Giving a house deed without a house gets no answer
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `08cb94bf6`. Not run. Low priority.
+- **ACE:** `Player.GiveObjectToNPC` hands an attuned deed that is given to an NPC who takes everything to `HandleActionAbandonHouse`, and returns. That removes the deed, which is an answer, unless the player owns no house or isn't the character who bought it. It then sends only a `WeenieError`.
+- **Retail:** the client has one item request out at a time, and it ends with the item's move or removal, a new stack size or `InventoryServerSaveFailed` (as the 2,237 gives in 40 captures did). A `WeenieError` doesn't end it.
+- **Impact:** the client goes on waiting, and refuses to move, use or give anything else ("You can only move or use one item at a time", `ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest`, acclient.c:437850). No time limit was found: nothing reads `prevRequestTime`.
+- **Here:** nothing to fix. A script's `give` times out, and later item requests are declined as busy.
+- **Fix and ease:** easy: send `GameEventInventoryServerSaveFailed` for the deed when the house wasn't abandoned.
+
+## 26. Several of an unstackable thing cost more than the retail client says
+
+- **Status:** Candidate. ACE's side is confirmed, by reading its `origin/master` at `08cb94bf6` and by buying from a running server on 2026-12-24. What a retail server charged isn't known: in 368 captures no purchase tells the two apart.
+- **ACE:** `Vendor.BuyItems_ValidateTransaction` makes an object of each one bought and adds up `GetSellCost(item)`, which rounds every object's price up.
+- **Retail:** the client works out one price for all of them, `ceil(rate * value * number - 0.1)` (`VendorProfile::VendorSellPrice`, acclient.c:503757; `ShopSystem::SellPrice`, acclient.c:711157), shows its player that, and asks for the purchase when the character has as much.
+- **Impact:** up to a pyreal more for each one bought: three books worth 15 at a rate of 1.35 were 61 to the client, and the server took 63. A character with the exact money is refused, and ACE sends no text with that.
+- **Fix:** price each line of the purchase as a whole, by the item's value and the line's amount.
+- **Ease:** easy. `totalPrice` is also what `FinalizeBuyTransaction` takes from the character. Its other uses aren't checked.
+
+## 27. Being out of ammunition is said with another message
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, and in retail captures. Low priority.
+- **ACE:** sends `GameEventCommunicationTransientString` with "You are out of ammunition!", after the last shot (`Player_Missile.cs:255`) and on going into missile mode with none (`Player_Combat.cs:854`).
+- **Retail:** servers sent `WeenieError.YouAreOutOfAmmunition` (`0x3F8`), as in `02-06-2017/tunziSC_-_pkt_2017-1-25_1485402901_/pkt_2017-1-25_1485402901_log.pcap`. The client has the same words for it, and shows them as it shows the other message (acclient.c:415962, 422905).
+- **Impact:** none for a player. A program that reads the messages has to compare the text.
+- **Here:** `Combat` takes either.
+- **Fix and ease:** trivial: send `GameEventWeenieError` with it in both places.
+
+## 28. A new fellowship is followed by an event retail didn't send
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and by reading the client.
+- **ACE:** `Player.FellowshipCreate` (`Player_Fellowship.cs:32`) sends `GameEventFellowshipFellowUpdateDone` (`0x1C9`) after the full update.
+- **Retail:** in 808 captures there are 72 fellowships created and 681 full updates, and not one `0x1C9`.
+- **Impact:** none found. The retail client hands the event to a function that does nothing with it (`CM_Fellowship::DispatchUI_FellowUpdateDone`, acclient.c:702950).
+- **Fix and ease:** trivial: don't send it. Nothing else in ACE.Server uses the event.
+
+## 29. What can't be salvaged is left out without a word
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, and by captures. Not tried live, because our client declines such items first.
+- **ACE:** `Player.HandleSalvaging` (`Player_Crafting.cs:144`) skips an item that it can't find, that has no material or workmanship, or that is retained. `GameEventSalvageOperationsResult` writes an empty list where the items left out go. When none of the items is taken, no event is sent at all. When the results come from several skills, there is one event for each.
+- **Retail:** in 812 captures, each of 956 salvagings was answered with exactly one event. 140 of those list what was left out, such as items that the request before had used up. The retail client names them: "The following were not suitable for salvaging: ..." (`GenerateNonSuitablesString`, acclient.c:402501).
+- **Impact:** the player isn't told that an item was left. A client that waits for the answer waits for nothing; ours gives up after 10 s.
+- **Fix and ease:** easy: collect the IDs that are skipped, write them in the event, and send one even when nothing was made. Whether retail put several skills in one event isn't checked.
+
+## 30. A refused raise isn't answered with the stat
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, and by captures. Not tried live, because our client doesn't ask for what would be refused.
+- **ACE:** `HandleActionRaiseSkill` (`Player_Skills.cs:23`) returns without a word. `HandleActionRaiseAttribute` (`Player_Attributes.cs:15`) sends the line "Your attempt to raise Strength has failed." when the points can't be bought, and nothing when the experience isn't there. `HandleActionRaiseVital` (`Player_Vitals.cs:22`) does it the other way round.
+- **Retail:** in 812 captures, 20 raises were refused, all of a vital by ten points with the experience for only one: the retail client lights that button when there is enough for one (`gmAttributeUI::DisplaySelectionFooter_Vital`, acclient.c:214830). The server answered each with the unspent experience and the vital, both as they were, and no text. No capture has a refused attribute or skill, and none has ACE's line.
+- **Impact:** for a skill the player isn't told, and a client that waits for the answer waits for nothing; ours gives up after 10 s.
+- **Fix and ease:** easy: send the experience and the stat in each of the refusals. For an attribute and a skill that is an inference from the vital.
+
+## 31. An open allegiance panel isn't kept up to date
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and live (2026-12-24).
+- **ACE:** `GameActionAllegianceUpdateRequest` reads whether the panel is open and doesn't use it. Each request, the panel's closing too, is answered with one `GameEventAllegianceUpdate` and one `GameEventAllegianceAllegianceUpdateDone`. Apart from that ACE sends an update only when somebody swears or breaks (`Allegiance.UpdateProperties`, `AllegianceManager.HandleNoAllegiance`).
+- **Retail:** the client says when the panel opens and when it closes (`gmAllegianceUI::OnVisibilityChanged`, acclient.c:204393), and on entering the world that it is open. While it was open the server went on by itself. In 812 captures there are 123,716 `Done` events, 100,740 of them 4 to 6 s after the last, and 4,899 updates more than 3 s after a request, mostly for experience passed up, members who came or went, and levels. A closing wasn't answered: after 423 of them, 12 events came within a second.
+- **Impact:** with the panel open, a player doesn't see a vassal log in, gain a level or pass up experience until the next opening.
+- **Fix and ease:** moderate: keep what the client said last, and every 5 s look whether what it was sent has changed. Leave the closing unanswered. What looking costs for an allegiance of thousands isn't checked.
+
+## 32. A movement that may charge still walks
 
 - **Status:** Confirmed by reading both. Fixed here.
 - **ACE:** `MovementParameters.GetCommand` holds the run key only when `CanRun` is set, whatever `CanCharge` says.
 - **Retail:** `MovementParameters::get_command` (CMovementDefs.c) runs whenever `can_charge` (0x10) is set, and otherwise by the run and walk flags and the distance.
 - **Impact:** a creature or player sent with `CanCharge` and without `CanRun` is walked at any distance, lags behind the server and is pulled along by interpolation.
 
-## 24. The longest physics step is half of retail's
+## 33. The longest physics step is half of retail's
 
 - **Status:** Candidate. Values read in both; the effect isn't checked, nothing changed.
 - **ACE:** `PhysicsGlobals.MaxQuantum` is 0.1 s.
 - **Retail:** `MAX_QUANTUM` is 1.0 / 5.0, 0.2 s (CPhysicsObj.c).
 - **Impact:** unknown. A late frame is split into more steps than retail would take, which may change where a fall, jump or collision ends. Check who else reads the value before changing it.
 
-## 25. The default walk/run threshold is 1 m, retail's is 15 m
+## 34. The default walk/run threshold is 1 m, retail's is 15 m
 
 - **Status:** Candidate. Values read in both; the effect isn't checked, nothing changed.
 - **ACE:** `MovementParameters.DefaultWalkRunThreshold` is 1.0.
 - **Retail:** the `MovementParameters` constructor sets `walk_run_threshhold` to 15.0 (0x41700000, CMovementManager.c).
 - **Impact:** matters only where the server's movement message doesn't set the threshold: a mover that may walk or run would then run from much closer than retail does.
 
-## 26. An action by way of the default substate counts the wrong animations
+## 35. An action by way of the default substate counts the wrong animations
 
 - **Status:** Confirmed by reading both. Nothing changed.
 - **ACE:** `MotionTable.GetObjectSequence` adds the count of the way to the default substate twice, and its comment says that retail does.

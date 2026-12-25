@@ -319,7 +319,7 @@ namespace Mag_ACClient
                                             hud.Barber.Close();
                                     }
                                     if (client.Trade.IsOpen)
-                                        client.Trade.Close();
+                                        WatchUseTask(client.Trade.CloseAsync(shutdownCts.Token));
                                 }
                                 break;
                             case GameEventType.AttackDone:
@@ -354,8 +354,6 @@ namespace Mag_ACClient
                                     // The packs' lists follow the container's, before the packs themselves are created.
                                     if (openGroundContainerId == 0 || !groundContainerPacks.Contains(viewed.ContainerId))
                                     {
-                                        if (openGroundContainerId != 0 && openGroundContainerId != viewed.ContainerId)
-                                            client.Inventory.CloseGroundContainer(openGroundContainerId);
                                         openGroundContainerId = viewed.ContainerId;
                                         activeGroundContainerId = viewed.ContainerId;
                                         groundContainerPacks.Clear();
@@ -374,6 +372,7 @@ namespace Mag_ACClient
                                     && (closed.ContainerId == openGroundContainerId || closed.ContainerId == 0))
                                 {
                                     var closedId = closed.ContainerId != 0 ? closed.ContainerId : openGroundContainerId;
+                                    ClearSelectionInContainer(closedId, activeGroundContainerId);
                                     ForgetGroundContainer();
                                     ModRuntimeBridge.NotifyContainerClosed(closedId);
                                     hud?.CloseGroundContainer(notify: false);
@@ -622,8 +621,6 @@ namespace Mag_ACClient
 
             if (openGroundContainerId != 0)
             {
-                // retail: ClientUISystem::SetGroundObject, which a vendor replaces, sends no Use
-                client.Inventory.CloseGroundContainer(openGroundContainerId);
                 ClearSelectionInContainer(openGroundContainerId, activeGroundContainerId);
                 ForgetGroundContainer();
                 hud.CloseGroundContainer(notify: false);

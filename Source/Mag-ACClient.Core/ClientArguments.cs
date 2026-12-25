@@ -153,7 +153,7 @@ namespace Mag_ACClient.Core
         public string Script { get; private set; }
 
         /// <summary>
-        /// The folder of the dat files that moving the character takes, "none" to do without them, or null for the usual place.
+        /// The folder of the dat files that moving the character and casting take, "none" to do without them, or null for the usual place.
         /// </summary>
         public string DatsFolder { get; private set; }
 

@@ -44,6 +44,13 @@ namespace Mag_ACClient.Core.Movement
 
         public override bool CanBypassMoveRestrictions => Has(ObjectDescriptionFlag.Admin) && Has(ObjectDescriptionFlag.ImmuneCellRestrictions);
 
+        public bool IsDoor => Has(ObjectDescriptionFlag.Door);
+
+        /// <summary>
+        /// Whether the server lets a player use it. A door that a lever opens is one it doesn't.
+        /// </summary>
+        public bool CanBeUsed => ((description.Usable ?? Usable.Undef) & Usable.No) == 0;
+
         /// <summary>
         /// The server has described the object again.
         /// </summary>

@@ -24,7 +24,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 
 ## Next
 
-1. Try movement against an ACE server: walking, jumping, portals, and fights that the character has to walk to.
+1. Try movement against an ACE server: fights that the character has to walk to.
 2. Headless client `Mag-ACClient-cli`, for load tests and scripted characters. Plan: [Mag-ACClient-cli.md](Mag-ACClient-cli.md).
 3. Terminal client `Mag-ACClient-tui`, for one character. Plan: [Mag-ACClient-tui.md](Mag-ACClient-tui.md).
 
@@ -60,11 +60,24 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: facing an object, going to one and following one, straight at it (`movement.face`, `go_to`, `follow`).
 - [x] Scripts: a way around what is between the character and an object (`path` of `go_to` and `follow`).
 - [x] Scripts: ways indoors, up ramps and over other floors; near an object with a wall between isn't there.
-- [ ] Scripts: going to a place that isn't an object; ways through doors and portals.
+- [x] Scripts: a way goes through a closed door, which the character opens.
+- [x] Scripts: going to a place, by a position or the map's coordinates.
+- [x] Scripts: portals and recalls (`travel.portal`, `travel.recall`), a `teleport` event, and `hunt.lua` trips by them and back from a death. Run against an ACE server (2026-12-24).
+- [ ] Scripts: a way planned over the whole map, with portals; unlocking a door.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
-- [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.
-- [ ] Scripts: `give`, then casting, missile attacks, fellowship, the rest of trading (opening a trade, offering, declining) and vendors, each from the retail client.
+- [ ] Run the macros against an ACE server: a tinker, `LogOutOnDeath.lua`, an item low on mana. `AutoTradeAccept.lua` ran there on 2026-12-24.
+- [x] Scripts: `give` and `cast`.
+- [x] Run `give` and `cast` against an ACE server (2026-12-24).
+- [ ] Run against an ACE server: `give` of part of a stack that is taken and to a player, `follow`.
+- [x] Scripts: corpses and chests, the `kill` event, the most each vital can be, enchantments and their time left, and `scripts/hunting/hunt.lua`.
+- [x] Run against an ACE server: looting a corpse and a chest, `character.time_left`, and `scripts/hunting/hunt.lua` (2026-12-24).
+- [ ] Run against an ACE server: a locked chest, and a corpse the character may not loot.
+- [x] Scripts: vendors (`vendor.open`, `buy`, `sell`), several handlers for an event, and a trip to sell and restock in `scripts/hunting/hunt.lua`.
+- [x] Run against an ACE server: a vendor, a long `go_to` to a place, and `hunt.lua`'s trip.
+- [x] Scripts: missile attacks, and putting on ammunition.
+- [x] Run against an ACE server: missile attacks, and `hunt.lua` with a bow (2026-12-24).
+- [x] Scripts: fellowships, and the rest of trading (opening a trade, offering, declining, closing), each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
@@ -91,7 +104,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Run chat rooms, channels, item requests and appraisal against ACE. Say, emote, tell, the character's state and the position report ran on 2026-11-30.
 - [x] Answer a teleport as retail does: movement state, position report, and login complete when the portal animation would end.
 - [x] Leave the world for character selection and enter again; create and delete characters.
-- [ ] Run a teleport, and a character create and delete, against ACE. Leaving the world and entering again ran on 2026-11-30.
+- [x] Run a teleport, and a character create and delete, against ACE.
 - [ ] Milestone: enter the world and print the objects around the player. `GameClient.Objects` has them; the app doesn't print them yet.
 
 ## World state
@@ -103,7 +116,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Object model: velocity and other property changes.
 - [x] Player state: properties, attributes, skills and vitals, kept up to date (`CharacterState`).
 - [x] Player state: spells and enchantments, kept up to date.
-- [ ] Player state: the most each vital can be, and values with enchantments applied (both need the dats). The run and jump skills have them (`CharacterAbilities`).
+- [x] Player state: the most each vital can be (`MaximumVitals`, with the dats), and how long an enchantment has left.
+- [ ] Player state: attributes and skills with enchantments applied. The run and jump skills have them (`CharacterAbilities`).
 - [x] Position and movement updates, when there are dat files (`CharacterWorld`).
 - [x] Chat: read and write every chat message (`ChatMessage`, `Chat`).
 - [x] Chat: the retail client's command words, and the commands that send something (`Chat.Submit`).
@@ -116,11 +130,21 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: put in a pack, pick up, wield and drop, one request at a time (`GameClient.Inventory`).
 - [x] Appraise an object (`GameClient.AppraiseAsync`).
 - [x] Items: use, alone or on a target (`GameClient.ItemUse`).
-- [ ] Use: taking from a container on the ground once it is open, the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading and vendors.
-- [ ] Items: refuse a move while an attack is beginning, as the retail client does and as `ItemUse` does ("You cannot move or use an item while attacking").
-- [ ] Items: give, split and merge stacks.
-- [x] Combat: melee attacks (`GameClient.Combat`).
-- [ ] Missile attacks and spellcasting.
+- [x] Containers: open a corpse or a chest, take from it and close it (`GameClient.Container`).
+- [ ] Containers: hooks and a house's storage, and unlocking a chest.
+- [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
+- [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster).
+- [x] Item moves: the retail client's refusals for something offered in a trade, in mid air, and while an attack is beginning.
+- [x] Items: give, the whole stack or part of it (`Inventory.GiveAsync`).
+- [x] Items: split stacks, merge two, drop and sell part of one (`Inventory.SplitAsync`, `MergeAsync`, `DropAsync`, `Shop.SellPartAsync`).
+- [x] Items: put on jewelry and shields (`Inventory.EquipAsync`).
+- [x] Items: salvage (`GameClient.Salvaging`).
+- [x] Character: raise attributes, vitals and skills, train skills (`GameClient.Advancement`), and skills with the enchantments on them (`SkillRules`).
+- [x] Allegiances: swear, break with the patron or a vassal, and list the members (`GameClient.Allegiance`).
+- [x] Combat: melee and missile attacks (`GameClient.Combat`).
+- [ ] Combat: before a melee attack, stop the character and wait until it is ready and the power bar has filled, as the retail client does and as our missile attacks do.
+- [x] Spellcasting (`GameClient.Spellcasting`).
+- [ ] The spells a wand casts when it is used.
 
 ## Rendering and UI
 

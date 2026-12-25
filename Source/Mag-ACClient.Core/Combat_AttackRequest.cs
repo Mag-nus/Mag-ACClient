@@ -12,8 +12,6 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed partial class Combat
     {
-        private const string NoTargetText = "You must select a valid combat target before attacking";
-
         private PowerBarMode powerBarMode;
         private float powerBarLevel;
         private bool buildInProgress;
@@ -301,7 +299,7 @@ namespace Mag_ACClient.Core
 
             if (!starts)
             {
-                Refused?.Invoke(NoTargetText);
+                Refused?.Invoke(NoTarget);
                 return;
             }
 
@@ -399,7 +397,7 @@ namespace Mag_ACClient.Core
             }
 
             if (target == 0)
-                Refused?.Invoke(NoTargetText);
+                Refused?.Invoke(NoTarget);
             else if (sends && sentMode == CombatMode.Melee)
                 session.SendAction(new GameActionTargetedMeleeAttack(target, height, power));
             else if (sends)

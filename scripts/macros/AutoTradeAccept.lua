@@ -52,6 +52,10 @@ on("trade", function(event)
         return
     end
 
+    -- This character may have accepted first. Then there is nothing left to do.
+    local open = trade.current()
+    if open and open.accepted then return end
+
     local ok, why = trade.accept()
 
     if ok then

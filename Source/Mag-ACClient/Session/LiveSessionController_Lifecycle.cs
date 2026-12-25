@@ -98,9 +98,6 @@ namespace Mag_ACClient
             activeGroundContainerId = 0;
             groundContainerPacks.Clear();
             lastTradeVersion = -1;
-            lastTradeAcceptanceClearedVersion = client?.Trade.AcceptanceClearedVersion ?? 0;
-            pendingTradeAddItemId = 0;
-            pendingTradePartnerId = 0;
             pendingVendorSellVendorId = 0;
             pendingVendorSellItemId = 0;
             pendingSplitStagings.Clear();
@@ -125,7 +122,6 @@ namespace Mag_ACClient
             lastHouseProfileVersion = client?.Character.HouseProfileVersion ?? 0;
             houseTransactionPending = false;
             lastBarberVersion = client?.Character.BarberVersion ?? 0;
-            lastAllegianceRefreshVersion = client?.Character.AllegianceRefreshVersion ?? 0;
             lastEncumbranceTier = -1;
             wasInFellowship = false;
             knownFellowNames.Clear();

@@ -387,17 +387,17 @@ namespace Mag_ACClient
                     if (wantAccept)
                         client.Trade.Accept();
                     else
-                        client.Trade.Decline();
+                        WatchUseTask(client.Trade.DeclineAsync(shutdownCts.Token));
                 },
                 TradeResetRequested = () =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.Trade.ResetTrade();
+                        WatchUseTask(client.Trade.ClearAsync(shutdownCts.Token));
                 },
                 TradeCloseRequested = () =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.Trade.Close();
+                        WatchUseTask(client.Trade.CloseAsync(shutdownCts.Token));
                 },
                 ItemDroppedOnTrade = payload =>
                 {
@@ -414,19 +414,9 @@ namespace Mag_ACClient
                         RequestSplitAndStage(known, payload.SplitAmount, PendingSplitTarget.SecureTrade);
                         return;
                     }
-                    if (ObjectTable.IsContainerObject(known))
-                    {
-                        var children = client.Objects.GetContainerItems(known.Id);
-                        if (children.Count > 0)
-                        {
-                            EnqueueFeedback($"Trading contents of {known.Name}", isError: false);
-                            foreach (var child in children)
-                                if (!ObjectTable.IsContainerObject(child))
-                                    client.Trade.AddItem(child.Id, 0);
-                            return;
-                        }
-                    }
-                    client.Trade.AddItem(payload.Item.ObjectId, 0);
+                    if (ObjectTable.IsContainerObject(known) && client.Objects.GetContainerItems(known.Id).Count > 0)
+                        EnqueueFeedback($"Trading contents of {known.Name}", isError: false);
+                    WatchUseTask(client.Trade.OfferAsync(known.Id, shutdownCts.Token));
                 }
             };
             controller.ItemDroppedOnSalvage = OnItemDroppedOnSalvage;
@@ -801,12 +791,6 @@ namespace Mag_ACClient
             var serverLocked = client.Character.HasOption(CharacterOptions2.LockUI);
             if (hud.LockUi != serverLocked)
                 hud.SetLockUi(serverLocked, notify: false);
-            var allegRefreshVer = client.Character.AllegianceRefreshVersion;
-            if (allegRefreshVer != lastAllegianceRefreshVersion)
-            {
-                lastAllegianceRefreshVersion = allegRefreshVer;
-                client.SetAllegiancePanelOpen(true);
-            }
             var netStats = client.Session.Connection.GetStatistics();
             // retail: CLinkStatusAverages, packets asked for or sent again against all of them, over the last 40 samples two seconds apart
             var totalNetPkts = netStats.DatagramsSent + netStats.DatagramsReceived;
@@ -856,14 +840,11 @@ namespace Mag_ACClient
             while (pendingFailures.TryDequeue(out var code))
                 ShowFailure(code);
 
-            if (openGroundContainerId != 0)
+            // One that is out of reach is Core's to close; this is one that has gone.
+            if (openGroundContainerId != 0 && !client.Objects.TryGet(openGroundContainerId, out _))
             {
-                if (!client.Objects.TryGet(openGroundContainerId, out var gc)
-                    || IsOutOfUseRange(playerOrigin, gc))
-                {
-                    ForgetGroundContainer();
-                    hud.CloseGroundContainer(notify: true);
-                }
+                ForgetGroundContainer();
+                hud.CloseGroundContainer(notify: true);
             }
 
             if (hud.Vendor.IsOpen)
@@ -871,23 +852,6 @@ namespace Mag_ACClient
                 if (!client.Objects.TryGet(hud.Vendor.VendorId, out var vObj) || IsOutOfUseRange(playerOrigin, vObj))
                     hud.CloseVendor(confirmIfBasketsNonEmpty: false);
                 SyncVendorPurseAndRoom();
-            }
-
-            if (client.Trade.IsOpen)
-            {
-                if (pendingTradeAddItemId != 0)
-                {
-                    var addId = pendingTradeAddItemId;
-                    var expectedPartner = pendingTradePartnerId;
-                    pendingTradeAddItemId = 0;
-                    pendingTradePartnerId = 0;
-                    if (expectedPartner == 0 || client.Trade.PartnerId == expectedPartner)
-                        client.Trade.AddItem(addId, 0);
-                }
-
-                if (!client.Objects.TryGet(client.Trade.PartnerId, out var partnerObj)
-                    || (partnerObj.Position.IsInWorld && Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(partnerObj)) > 5.0f * 5.0f))
-                    client.Trade.Close();
             }
 
             var tradeVer = client.Trade.Version;

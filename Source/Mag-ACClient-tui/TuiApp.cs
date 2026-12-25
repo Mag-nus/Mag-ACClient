@@ -937,7 +937,7 @@ namespace Mag_ACClient.Tui
             });
         }
 
-        private void MoveItem(ObjectRow row, string what, Func<Inventory, Task<InventoryResult>> move)
+        private void MoveItem(ObjectRow row, string what, Func<Inventory, Task<EquipResult>> move)
         {
             var current = client;
             Run(current, () => move(current.Inventory), result =>
@@ -945,6 +945,8 @@ namespace Mag_ACClient.Tui
                 // A move that worked shows in the lists.
                 if (result.Outcome == InventoryOutcome.Busy)
                     model.AddLine(new ChatLine("You can only move or use one item at a time.", Color.LightYellow, ChatLineKind.Chat));
+                else if (result.Outcome == InventoryOutcome.Declined)
+                    model.AddLine(new ChatLine(result.Message, Color.LightYellow, ChatLineKind.Chat));
                 else if (result.Outcome == InventoryOutcome.Refused)
                     model.AddLine(new ChatLine($"The server wouldn't {what} {row.Text}: {result.Error}.", Color.Red, ChatLineKind.Chat));
             }, e => model.AddLine(new ChatLine($"Couldn't {what} {row.Text}: {e.Message}", Color.Red, ChatLineKind.Chat)));

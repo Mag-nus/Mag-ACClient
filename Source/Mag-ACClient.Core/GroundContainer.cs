@@ -1,0 +1,415 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+using ACE.Entity.Enum;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using Mag_ACClient.Core.Movement;
+using Mag_ACClient.Core.Networking;
+
+namespace Mag_ACClient.Core
+{
+    /// <summary>
+    /// The container in the world that the character has open: a corpse, a chest.<para />
+    /// There is one at a time. Using a container opens it, and the server then lists what it holds. Using it again closes it, and so does walking
+    /// away from it. When the character opens another, or loses sight of this one, the client tells the server that it no longer views it.
+    /// <see cref="Inventory.PickUpAsync"/> takes things out of it.<para />
+    /// retail: ClientUISystem::SetGroundObject, gmExternalContainerUI
+    /// </summary>
+    public sealed class GroundContainer
+    {
+        // How much later than its answer to the use the server may still list or close a container.
+        // In the retail captures it lists before it answers in all but 1 of 150, and most of the rest come within this.
+        // ACE answers at once, and closes a chest when its lid is half down.
+        private static readonly TimeSpan afterAnswer = TimeSpan.FromSeconds(1);
+
+        private readonly ClientSession session;
+        private readonly ObjectTable objects;
+        private readonly ObjectRangeWatch range;
+        private readonly TimeProvider timeProvider;
+        private readonly Lock gate = new Lock();
+
+        // The container the character has used last, whether or not the server lets it see inside. retail: ClientUISystem::groundObject
+        private uint groundId;
+
+        // What the server has listed, or null until it does.
+        private uint[] listed;
+
+        // For whoever waits for the container to open: set when it has, and everything listed has been described.
+        private TaskCompletionSource<bool> opened;
+
+        // For whoever waits for it to close.
+        private TaskCompletionSource<bool> closed;
+
+        // The line the server gave since the container was used, which is how it says that it won't open it.
+        private string line;
+
+        /// <param name="world">The world with the client's physics, or null for a client without the dat files.</param>
+        internal GroundContainer(ClientSession session, ObjectTable objects, CharacterWorld world, TimeProvider timeProvider)
+        {
+            this.session = session;
+            this.objects = objects;
+            this.timeProvider = timeProvider;
+            range = new ObjectRangeWatch(objects, world, timeProvider, OnOutOfReach);
+        }
+
+        /// <summary>
+        /// Uses something: <see cref="ItemUse.UseAsync(uint, CancellationToken)"/>, which tells this of it in turn.
+        /// </summary>
+        internal Func<uint, CancellationToken, Task<UseResult>> Use { get; set; }
+
+        /// <summary>
+        /// Told when another container is the character's, or none is any more.
+        /// </summary>
+        internal Action Changed { get; set; }
+
+        /// <summary>
+        /// The container that is open, or 0.
+        /// </summary>
+        public uint OpenId
+        {
+            get
+            {
+                lock (gate)
+                    return listed != null ? groundId : 0;
+            }
+        }
+
+        /// <summary>
+        /// What is in the container that is open, and in the packs in it. Empty when none is open.
+        /// </summary>
+        public List<KnownObject> GetItems()
+        {
+            var items = new List<KnownObject>();
+
+            foreach (var item in objects.GetContents(OpenId))
+            {
+                items.Add(item);
+
+                if (item.IsContainer)
+                    items.AddRange(objects.GetContents(item.Id));
+            }
+
+            return items;
+        }
+
+        /// <summary>
+        /// Opens a container, and waits until the server has shown what is in it. The server walks the character over to it if it is near.
+        /// One that is open already stays so: the retail client's player would close it by using it again.
+        /// </summary>
+        /// <param name="cancellationToken">Gives up waiting for the server.</param>
+        public async Task<UseResult> OpenAsync(uint containerId, CancellationToken cancellationToken = default)
+        {
+            if (!objects.TryGet(containerId, out var container))
+                return UseResult.Declined("The client doesn't know of that object.");
+
+            if (!container.IsContainer || container.Weenie.Type == ItemType.Creature || container.ContainerId != 0 || container.WielderId != 0)
+                return UseResult.Declined($"The {container.Name} isn't a container in the world");
+
+            if (OpenId == containerId)
+                return UseResult.Done;
+
+            var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            lock (gate)
+            {
+                opened = waiting;
+                line = null;
+            }
+
+            try
+            {
+                var result = await Use(containerId, cancellationToken).ConfigureAwait(false);
+                if (!result.Succeeded)
+                    return result;
+
+                string refusal;
+
+                lock (gate)
+                    refusal = groundId == containerId ? line : line ?? $"The {container.Name} is locked";
+
+                if (refusal == null || OpenId == containerId)
+                    await WaitAfterAnswerAsync(waiting, cancellationToken).ConfigureAwait(false);
+
+                if (OpenId == containerId)
+                    return UseResult.Done;
+
+                lock (gate)
+                    return UseResult.Refused(refusal ?? line ?? $"The server didn't show what is in the {container.Name}");
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    if (ReferenceEquals(opened, waiting))
+                        opened = null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Closes the container that is open, as the retail client does when its player closes the window: by using it again.
+        /// retail: gmExternalContainerUI::CloseCurrentContainer
+        /// </summary>
+        /// <param name="cancellationToken">Gives up waiting for the server.</param>
+        public async Task<UseResult> CloseAsync(CancellationToken cancellationToken = default)
+        {
+            var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            uint containerId;
+
+            lock (gate)
+            {
+                if (listed == null)
+                    return UseResult.Declined("No container is open");
+
+                containerId = groundId;
+                closed = waiting;
+
+                // It isn't closed a second time if the character walks away meanwhile: that would open it again.
+                range.Stop();
+            }
+
+            var result = await Use(containerId, cancellationToken).ConfigureAwait(false);
+
+            if (result.Succeeded)
+                await WaitAfterAnswerAsync(waiting, cancellationToken).ConfigureAwait(false);
+
+            lock (gate)
+            {
+                if (listed == null || groundId != containerId)
+                    return UseResult.Done;
+
+                range.Start(groundId);
+            }
+
+            return result.Succeeded ? UseResult.Refused("The server didn't close it") : result;
+        }
+
+        /// <summary>
+        /// Whether the character has this container open, or has asked to.
+        /// </summary>
+        internal bool IsGround(uint containerId)
+        {
+            lock (gate)
+                return containerId != 0 && groundId == containerId;
+        }
+
+        /// <summary>
+        /// The client has asked the server to use a container that isn't the character's own.
+        /// retail: CPlayerSystem::UsingItem, ItemHolder::AttemptSetGroundObject
+        /// </summary>
+        internal void OnUsed(KnownObject container)
+        {
+            // retail: "The %s is locked", and nothing else changes. The server has been asked by then.
+            if ((container.Weenie.ObjectFlags & ObjectDescriptionFlag.Openable) != 0)
+                SetGround(container.Id, askServer: true);
+        }
+
+        /// <summary>
+        /// Takes the server's word on the container. <see cref="ObjectTable"/> has taken the message already.
+        /// </summary>
+        internal void Process(ArrivedMessage message)
+        {
+            switch ((GameMessageOpcode)message.Opcode)
+            {
+                case GameMessageOpcode.GameEvent:
+                    OnEvent(message);
+                    break;
+
+                case GameMessageOpcode.ObjectCreate:
+                    CheckDescribed();
+                    break;
+
+                // retail: CPlayerSystem::RecvNotice_ServerSaysMoveItem, for the container itself.
+                // In the retail captures the client says so within 0.01 s of a corpse's end.
+                case GameMessageOpcode.ObjectDelete:
+                    if (message.Data.Length >= 8 && IsGround(message.FirstField()) && !objects.Contains(message.FirstField()))
+                        SetGround(0, askServer: true);
+
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// The character has left the world. The retail client says that it no longer views the container once it is back at character selection.
+        /// retail: ClientUISystem::CleanUpGameUI
+        /// </summary>
+        internal void LeaveWorld()
+        {
+            SetGround(0, askServer: true);
+        }
+
+        /// <summary>
+        /// Forgets the container of a world session that is over.
+        /// </summary>
+        internal void Reset()
+        {
+            SetGround(0, askServer: false);
+        }
+
+        private void OnEvent(ArrivedMessage message)
+        {
+            switch (message.EventType())
+            {
+                // retail: ClientUISystem::OnViewContents
+                case GameEventType.ViewContents:
+                    if (message.TryReadEvent(out GameEventViewContents view))
+                        OnContents(view);
+
+                    break;
+
+                // retail: the CloseGroundContainer case in the event dispatch
+                case GameEventType.CloseGroundContainer:
+                    if (message.TryReadEvent(out GameEventCloseGroundContainer close) && IsGround(close.ContainerId))
+                        SetGround(0, askServer: false);
+
+                    break;
+
+                // retail: ClientUISystem::Handle_VendorInfo
+                case GameEventType.ApproachVendor:
+                    SetGround(0, askServer: true);
+                    break;
+
+                // "Unable to move to object!" retail: ClientUISystem::Handle_Item__UseDone
+                case GameEventType.UseDone:
+                    if (message.TryReadEvent(out GameEventUseDone done)
+                        && done.Error is WeenieError.MotionFailure or WeenieError.ObjectGone or WeenieError.NoObject or WeenieError.CantGetThere)
+                        SetGround(0, askServer: true);
+
+                    break;
+
+                case GameEventType.CommunicationTransientString:
+                    if (message.TryReadEvent(out GameEventCommunicationTransientString said))
+                    {
+                        lock (gate)
+                        {
+                            if (opened != null)
+                                line ??= said.Text;
+                        }
+                    }
+
+                    break;
+
+                // retail: CPlayerSystem::RecvNotice_ServerSaysMoveItem
+                case GameEventType.InventoryPutObjInContainer:
+                case GameEventType.WieldObject:
+                case GameEventType.InventoryPutObjectIn3D:
+                    if (ItemMove.TryRead(message, out var move) && IsGround(move.ItemId))
+                        SetGround(0, askServer: true);
+
+                    break;
+            }
+        }
+
+        private void OnContents(in GameEventViewContents view)
+        {
+            var ids = new uint[view.Contents.Count];
+            for (var i = 0; i < ids.Length; i++)
+                ids[i] = view.Contents[i].ObjectId;
+
+            lock (gate)
+            {
+                if (groundId == 0 || view.ContainerId != groundId)
+                    return;
+
+                listed = ids;
+                range.Start(groundId);
+            }
+
+            CheckDescribed();
+        }
+
+        /// <summary>
+        /// The server describes the things in a container after it has listed them, or before.
+        /// </summary>
+        private void CheckDescribed()
+        {
+            lock (gate)
+            {
+                if (opened == null || listed == null)
+                    return;
+
+                foreach (var id in listed)
+                {
+                    if (!objects.Contains(id))
+                        return;
+                }
+
+                opened.TrySetResult(true);
+            }
+        }
+
+        /// <summary>
+        /// retail: ClientUISystem::SetGroundObject
+        /// </summary>
+        private void SetGround(uint containerId, bool askServer)
+        {
+            uint left;
+
+            lock (gate)
+            {
+                if (groundId == containerId)
+                    return;
+
+                left = groundId;
+                groundId = containerId;
+                listed = null;
+                range.Stop();
+
+                closed?.TrySetResult(true);
+                closed = null;
+            }
+
+            Changed?.Invoke();
+
+            if (left == 0)
+                return;
+
+            objects.CloseContents(left);
+
+            if (askServer)
+                session.SendAction(new GameActionNoLongerViewingContents(left));
+        }
+
+        /// <summary>
+        /// Closes the container when the character has gone out of reach of it.
+        /// retail: gmExternalContainerUI::OnObjectRangeExit
+        /// </summary>
+        private void OnOutOfReach(uint containerId)
+        {
+            if (OpenId == containerId)
+                _ = CloseUnansweredAsync();
+        }
+
+        private async Task CloseUnansweredAsync()
+        {
+            try
+            {
+                await CloseAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // The character left the world before the server answered.
+            }
+            catch (InvalidOperationException)
+            {
+                // The connection has closed.
+            }
+        }
+
+        private async Task WaitAfterAnswerAsync(TaskCompletionSource<bool> waiting, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await waiting.Task.WaitAsync(afterAnswer, timeProvider, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Whoever waits looks at what there is.
+            }
+        }
+    }
+}

@@ -190,9 +190,9 @@ namespace Mag_ACClient
             };
             EnqueueFeedback(splitting);
 
-            Watch(client.Inventory.SplitToContainerAsync(known.Id, playerId, 0, splitAmount), result =>
+            Watch(client.Inventory.SplitAsync(known.Id, splitAmount, playerId), split =>
             {
-                if (result.Outcome != InventoryOutcome.Moved)
+                if (split.Result.Outcome != InventoryOutcome.Moved)
                     EnqueueFeedback(cannotSplit);
             });
         }
@@ -243,7 +243,7 @@ namespace Mag_ACClient
                         break;
                     case PendingSplitTarget.SecureTrade:
                         if (client.Trade.IsOpen)
-                            client.Trade.AddItem(match.Id, 0);
+                            WatchUseTask(client.Trade.OfferAsync(match.Id, shutdownCts.Token));
                         break;
                     case PendingSplitTarget.Slumlord:
                         if (hud.Slumlord.IsOpen)
@@ -413,14 +413,6 @@ namespace Mag_ACClient
             t.Visible = true;
             t.PartnerName = client.Objects.TryGet(client.Trade.PartnerId, out var partner) ? partner.Name : "Player";
 
-            var clearedVer = client.Trade.AcceptanceClearedVersion;
-            if (clearedVer != lastTradeAcceptanceClearedVersion)
-            {
-                lastTradeAcceptanceClearedVersion = clearedVer;
-                t.Reset();
-                return;
-            }
-
             t.SelfAccepted = client.Trade.HasAccepted;
             t.PartnerAccepted = client.Trade.PartnerHasAccepted;
 
@@ -448,19 +440,33 @@ namespace Mag_ACClient
             }, TaskScheduler.Default);
         }
 
-        private void WatchInventoryTask(Task<InventoryResult> task) => Watch(task, r => ShowRefusal(r.Outcome, r.Error, r.Message));
+        private void WatchEquipTask(Task<EquipResult> task) => Watch(task, ShowRefusal);
 
-        private void WatchEquipTask(Task<EquipResult> task) => Watch(task, r => ShowRefusal(r.Outcome, r.Error, r.Message));
-
-        private void ShowRefusal(InventoryOutcome outcome, WeenieError error, string message)
+        // One in the packs is moved; anything else is picked up, or taken off.
+        private Task<EquipResult> PutInPacksAsync(uint objectId, uint preferredPack, int? amount)
         {
+            var playerId = client.Objects.PlayerId;
+
+            if (IsObjectOwnedByPlayer(objectId) && client.Objects.TryGet(objectId, out var item) && item.WielderId != playerId)
+            {
+                return client.Inventory.MoveAsync(objectId, playerId, amount: amount, ontoStack: true, orSidePack: true,
+                    preferredPack: preferredPack);
+            }
+
+            return client.Inventory.PickUpAsync(objectId, preferredPack, amount);
+        }
+
+        private void ShowRefusal(EquipResult result)
+        {
+            var (outcome, error, message) = result;
+
             if (!string.IsNullOrEmpty(message))
                 EnqueueFeedback(message);
 
             if (outcome == InventoryOutcome.Busy)
                 EnqueueFeedback("You can only move or use one item at a time");
             // retail: the InventoryServerSaveFailed case of the event dispatch leaves these without the general text.
-            else if (outcome == InventoryOutcome.Refused && error != WeenieError.None && (int)error is not (30 or 43 or 1007 or 1086 or 1130 or 1230 or 1231))
+            else if (outcome == InventoryOutcome.Refused && !result.Reported && error != WeenieError.None && (int)error is not (30 or 43 or 1007 or 1086 or 1130 or 1230 or 1231))
                 pendingFailures.Enqueue((uint)error);
         }
 
@@ -521,7 +527,7 @@ namespace Mag_ACClient
 
         private void WatchUseTask(Task<UseResult> task) => Watch(task, res =>
         {
-            if (res.Succeeded)
+            if (res.Succeeded || res.Reported)
                 return;
 
             if (!string.IsNullOrEmpty(res.Message))
@@ -529,6 +535,13 @@ namespace Mag_ACClient
             else
                 pendingFailures.Enqueue((uint)res.Error);
         });
+
+        // Dropping an item on another player opens the trade when there is none, and offers it once the server has.
+        private async Task<UseResult> OpenTradeAndOfferAsync(uint playerId, uint itemId)
+        {
+            var opened = await client.ItemUse.OpenTradeAsync(playerId, shutdownCts.Token).ConfigureAwait(false);
+            return opened.Succeeded ? await client.Trade.OfferAsync(itemId, shutdownCts.Token).ConfigureAwait(false) : opened;
+        }
 
         private bool IsItemInOwnTrade(uint objectId)
         {
@@ -578,10 +591,7 @@ namespace Mag_ACClient
                 && obj != null
                 && obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player))
             {
-                if (client.Combat.Mode != CombatMode.NonCombat)
-                    EnqueueFeedback("You need to be in peace mode to trade.");
-                else
-                    client.Trade.Open(objectId);
+                WatchUseTask(client.ItemUse.OpenTradeAsync(objectId, shutdownCts.Token));
                 return;
             }
 
@@ -606,7 +616,7 @@ namespace Mag_ACClient
             switch (plan.Action)
             {
                 case RetailUseAction.PickUp:
-                    WatchInventoryTask(client.Inventory.PickUpAsync(objectId, PreferredPack(), SplitFor(objectId)));
+                    WatchEquipTask(client.Inventory.PickUpAsync(objectId, PreferredPack(), SplitFor(objectId)));
                     break;
 
                 case RetailUseAction.Unequip:
@@ -616,10 +626,11 @@ namespace Mag_ACClient
                 case RetailUseAction.Wear:
                 case RetailUseAction.Wield:
                 case RetailUseAction.WieldLeft:
-                    WatchEquipTask(client.Inventory.AutoEquipAsync(
+                    WatchEquipTask(client.Inventory.EquipAsync(
                         objectId,
-                        preferLeftHand: plan.Action == RetailUseAction.WieldLeft,
-                        splitAmount: SplitFor(objectId)));
+                        leftHand: plan.Action == RetailUseAction.WieldLeft,
+                        amount: SplitFor(objectId),
+                        picksUp: true));
                     break;
 
                 case RetailUseAction.UseWithTarget:
@@ -909,7 +920,7 @@ namespace Mag_ACClient
                         break;
                     }
                     var split = SplitFor(item.Id);
-                    WatchInventoryTask(client.Inventory.GiveAsync(targetId, item.Id, split > 0 ? split : Math.Max(1, (int)item.StackSize)));
+                    WatchEquipTask(client.Inventory.GiveAsync(item.Id, targetId, split > 0 ? split : Math.Max(1, (int)item.StackSize)));
                     SelectTarget(targetId, target);
                     break;
 
@@ -917,9 +928,7 @@ namespace Mag_ACClient
                     if (!IsObjectOwnedByPlayer(item.Id))
                         EnqueueFeedback("You must pick that up first");
                     else
-                        WatchInventoryTask(SplitFor(item.Id) is int amount && amount > 0 && amount < item.StackSize
-                            ? client.Inventory.SplitTo3DAsync(item.Id, amount)
-                            : client.Inventory.DropAsync(item.Id));
+                        WatchEquipTask(client.Inventory.DropAsync(item.Id, SplitFor(item.Id) is int amount && amount > 0 && amount < item.StackSize ? amount : null));
                     break;
             }
         }
@@ -953,7 +962,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            WatchInventoryTask(client.Inventory.PickUpAsync(objectId, mainPack ? playerId : PreferredPack(), SplitFor(objectId)));
+            WatchEquipTask(PutInPacksAsync(objectId, mainPack ? playerId : PreferredPack(), SplitFor(objectId)));
         }
 
         private void OnItemDroppedOnContainer(HudItemDragPayload payload, uint targetContainerId, int targetSlotIndex)
@@ -984,8 +993,8 @@ namespace Mag_ACClient
                     slot--;
             }
 
-            WatchInventoryTask(client.Inventory.PlaceAsync(itemId, targetContainerId, merge: ontoIcon, slot: (uint)slot,
-                splitAmount: isSplit ? payload.SplitAmount : 0));
+            WatchEquipTask(client.Inventory.MoveAsync(itemId, targetContainerId, (uint)slot, isSplit ? payload.SplitAmount : null, ontoStack: ontoIcon,
+                orSidePack: true));
         }
 
         private void OnItemDroppedOnItem(HudItemDragPayload payload, HudItemEntry targetItem)
@@ -998,12 +1007,10 @@ namespace Mag_ACClient
                 return;
             }
 
-            if (client.Objects.TryGet(payload.Item.ObjectId, out var srcObj)
-                && client.Objects.TryGet(targetItem.ObjectId, out var dstObj)
-                && Inventory.CanMergeStacks(srcObj, dstObj, out var mergeCount))
+            if (client.Inventory.CanMerge(payload.Item.ObjectId, targetItem.ObjectId))
             {
-                var amount = payload.SplitAmount > 0 ? Math.Min(payload.SplitAmount, mergeCount) : mergeCount;
-                WatchInventoryTask(client.Inventory.MergeAsync(srcObj.Id, dstObj.Id, amount));
+                WatchEquipTask(client.Inventory.MergeAsync(payload.Item.ObjectId, targetItem.ObjectId, payload.SplitAmount > 0 ? payload.SplitAmount : null,
+                    carriedOnly: false));
                 return;
             }
 
@@ -1036,11 +1043,11 @@ namespace Mag_ACClient
             }
 
             EquipMask? requested = targetMask != EquipMask.None ? targetMask : null;
-            WatchEquipTask(client.Inventory.AutoEquipAsync(
+            WatchEquipTask(client.Inventory.EquipAsync(
                 payload.Item.ObjectId,
-                targetSlot: requested,
-                preferLeftHand: targetMask == EquipMask.Shield,
-                splitAmount: payload.SplitAmount));
+                slot: requested,
+                amount: payload.SplitAmount,
+                picksUp: true));
         }
 
         private void OnItemDroppedOnWorld(HudItemDragPayload payload, int screenX, int screenY)
@@ -1078,12 +1085,12 @@ namespace Mag_ACClient
                     // retail: ItemHolder::AttemptPlaceIn3D
                     if (pickedId == client.Objects.PlayerId)
                     {
-                        WatchInventoryTask(client.Inventory.PickUpAsync(itemId, PreferredPack(), isSplit ? payload.SplitAmount : 0));
+                        WatchEquipTask(PutInPacksAsync(itemId, PreferredPack(), isSplit ? payload.SplitAmount : null));
                         return;
                     }
-                    if (client.Objects.TryGet(itemId, out var srcObj) && Inventory.CanMergeStacks(srcObj, target, out var mergeCount))
+                    if (client.Inventory.CanMerge(itemId, pickedId))
                     {
-                        WatchInventoryTask(client.Inventory.MergeAsync(itemId, pickedId, Math.Min(amount, mergeCount)));
+                        WatchEquipTask(client.Inventory.MergeAsync(itemId, pickedId, amount, carriedOnly: false));
                         return;
                     }
                     if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Vendor))
@@ -1108,23 +1115,13 @@ namespace Mag_ACClient
                     {
                         if (isSplit)
                             EnqueueFeedback("You must split the stack before trading it.");
-                        else if (client.Trade.IsOpen && client.Trade.PartnerId == pickedId)
-                            client.Trade.AddItem(itemId, 0);
-                        else if (client.Trade.IsOpen)
-                            EnqueueFeedback("You are already trading with someone else.");
-                        else if (client.Combat.Mode != CombatMode.NonCombat)
-                            EnqueueFeedback("You need to be in peace mode to trade.");
                         else
-                        {
-                            pendingTradeAddItemId = itemId;
-                            pendingTradePartnerId = pickedId;
-                            client.Trade.Open(pickedId);
-                        }
+                            WatchUseTask(OpenTradeAndOfferAsync(pickedId, itemId));
                         return;
                     }
                     if ((target.Weenie.Type & ItemType.Creature) != 0)
                     {
-                        WatchInventoryTask(client.Inventory.GiveAsync(pickedId, itemId, amount));
+                        WatchEquipTask(client.Inventory.GiveAsync(itemId, pickedId, amount));
                         return;
                     }
                     if (ObjectTable.IsContainerObject(target))
@@ -1146,10 +1143,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            if (isSplit)
-                WatchInventoryTask(client.Inventory.SplitTo3DAsync(itemId, payload.SplitAmount));
-            else
-                WatchInventoryTask(client.Inventory.DropAsync(itemId));
+            WatchEquipTask(client.Inventory.DropAsync(itemId, isSplit ? payload.SplitAmount : null));
         }
 
         private static HudItemEntry ToHudItemEntry(KnownObject item, bool selected, int slotIndex = 0, int containedItemCount = 0)

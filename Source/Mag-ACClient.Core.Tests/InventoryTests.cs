@@ -35,6 +35,9 @@ namespace Mag_ACClient.Core.Tests
             {
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
+                await TestWorld.GiveRoomAsync(server, client);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Sword", Character), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Sword), "the sword");
                 Assert.IsFalse(client.Inventory.IsRequestPending);
                 await server.SendAsync(TestMessages.ItemCreate(Sword, "Sword", Character), GameMessageGroup.SmartboxQueue);
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Sword), "the sword");
@@ -45,7 +48,7 @@ namespace Mag_ACClient.Core.Tests
                 Assert.IsTrue(client.Inventory.IsRequestPending);
 
                 // While it is out, another isn't sent.
-                Assert.AreEqual(new InventoryResult(InventoryOutcome.Busy, WeenieError.None), await client.Inventory.DropAsync(Arrows).WaitAsync(timeout));
+                Assert.AreEqual(new EquipResult(InventoryOutcome.Busy, WeenieError.None, null), await client.Inventory.DropAsync(Sword).WaitAsync(timeout));
 
                 // The move of another item isn't the answer.
                 await server.SendAsync(TestMessages.ItemPutInContainer(Character, 2, Arrows, Pack));
@@ -85,6 +88,8 @@ namespace Mag_ACClient.Core.Tests
             {
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Sword", Character), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Sword), "the sword");
 
                 // A refusal with nothing asked changes nothing.
                 await server.SendAsync(Refusal(2, Arrows, 0x4CD));
@@ -94,7 +99,7 @@ namespace Mag_ACClient.Core.Tests
                 var wielding = client.Inventory.WieldAsync(Sword, EquipMask.MeleeWeapon);
                 await server.ReceiveActionAsync(GameActionType.GetAndWieldItem);
                 await server.SendAsync(Refusal(3, Arrows, 0x4CD));
-                Assert.AreEqual(new InventoryResult(InventoryOutcome.Refused, (WeenieError)0x4CD), await wielding.WaitAsync(timeout));
+                Assert.AreEqual(new InventoryResult(InventoryOutcome.Refused, (WeenieError)0x4CD, "The Sword can't be wielded"), await wielding.WaitAsync(timeout));
                 Assert.IsFalse(client.Inventory.IsRequestPending);
 
                 // The next one goes out.
@@ -137,6 +142,8 @@ namespace Mag_ACClient.Core.Tests
             {
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Sword", Character), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Sword), "the sword");
 
                 // Given away or used up: the server takes the item out of the character's packs.
                 var first = client.Inventory.PutInContainerAsync(Arrows, Pack);
@@ -210,6 +217,8 @@ namespace Mag_ACClient.Core.Tests
             {
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Sword", Character), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Sword), "the sword");
 
                 var dropping = client.Inventory.DropAsync(Sword);
                 await server.ReceiveActionAsync(GameActionType.DropItem);

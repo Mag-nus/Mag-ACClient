@@ -97,13 +97,13 @@ namespace Mag_ACClient.Core.Tests
             var targetedRes = await targeted.WaitAsync(Timeout);
             Assert.IsTrue(targetedRes.Succeeded);
 
-            // Timed enchantments record receipt timestamps.
+            // A timed enchantment counts down on the client's own clock.
             await server.SendAsync(TestMessages.CharacterEvent(Character, 7, GameEventType.MagicUpdateEnchantment,
                 w => TestMessages.WriteEnchantment(w, 202, 1, EnchantmentTypeFlags.Additive | EnchantmentTypeFlags.Beneficial, duration: 180.0)));
-            await WaitForAsync(() => client.Character.GetTimedEnchantments().Length == 1);
-            var timed = client.Character.GetTimedEnchantments();
-            Assert.AreEqual(202, timed[0].Enchantment.SpellId);
-            Assert.IsTrue(timed[0].ReceivedAt >= 0.0 && timed[0].ReceivedAt <= client.ElapsedSeconds);
+            await WaitForAsync(() => client.Character.GetEnchantments().Length == 1);
+            var enchantment = client.Character.GetEnchantments()[0];
+            Assert.AreEqual(202, enchantment.SpellId);
+            Assert.IsTrue(client.Character.GetTimeLeft(enchantment) is > 0 and <= 180);
 
             await client.DisposeAsync();
         }

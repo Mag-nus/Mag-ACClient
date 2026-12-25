@@ -19,7 +19,7 @@ namespace Mag_ACClient.Core
     /// They start as the description the server sends on entering the world, and follow the server's updates from then on.<para />
     /// So do the spells it knows and the enchantments acting on it.<para />
     /// The values are the character's own, before enchantments.
-    /// The most health, stamina or mana it can have isn't here: that takes a formula from the dat files.
+    /// The most health, stamina or mana it can have takes a formula from the dat files: <see cref="MaximumVitals"/>.
     /// </summary>
     public sealed class CharacterState
     {
@@ -29,18 +29,9 @@ namespace Mag_ACClient.Core
         public const int SpellBarCount = 8;
         public const uint MaxDesiredComponentLevel = 5000;
 
+        private readonly TimeProvider timeProvider;
+        private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
-        private long allegianceRefreshVersion;
-
-        public long AllegianceRefreshVersion
-        {
-            get
-            {
-                lock (gate)
-                    return allegianceRefreshVersion;
-            }
-        }
-
         private readonly Dictionary<PropertyInt, int> ints = new Dictionary<PropertyInt, int>();
         private readonly Dictionary<PropertyInt64, long> int64s = new Dictionary<PropertyInt64, long>();
         private readonly Dictionary<PropertyBool, bool> bools = new Dictionary<PropertyBool, bool>();
@@ -74,11 +65,10 @@ namespace Mag_ACClient.Core
         private GameEventStartBarber? activeBarber;
         private long barberVersion;
 
-        // The enchantments, in the retail client's four places for them, with receipt timestamps for live countdown rebasing.
+        // The enchantments, in the retail client's four places for them.
         private readonly List<Enchantment> multiplicative = new List<Enchantment>();
         private readonly List<Enchantment> additive = new List<Enchantment>();
         private readonly List<Enchantment> cooldowns = new List<Enchantment>();
-        private readonly Dictionary<uint, double> enchantmentReceivedAt = new Dictionary<uint, double>();
         private Enchantment? vitae;
 
         // The last sequence applied to each property, as the retail client keeps it with the object.
@@ -91,9 +81,19 @@ namespace Mag_ACClient.Core
         private long version;
         private long staleUpdates;
 
-        internal CharacterState()
+        /// <param name="timeProvider">The clock the enchantments run by. By default, the system's.</param>
+        internal CharacterState(TimeProvider timeProvider = null)
         {
+            this.timeProvider = timeProvider ?? TimeProvider.System;
+            startTimestamp = this.timeProvider.GetTimestamp();
         }
+
+        /// <summary>
+        /// Raised when the server has set or removed one of the character's instance IDs, even to what it was, and even before its description.
+        /// It is raised on the thread that takes the server's messages, with no lock of this class held.
+        /// retail: QualityChangeHandler
+        /// </summary>
+        internal event Action<PropertyInstanceId> InstanceIdChanged;
 
         /// <summary>
         /// The description the server sent on entering the world, as it was then, or null if it hasn't come.
@@ -509,28 +509,8 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Every enchantment acting on the character now, paired with the monotonic elapsed seconds at which it was received (for live timer rebasing).
-        /// </summary>
-        public (Enchantment Enchantment, double ReceivedAt)[] GetTimedEnchantments()
-        {
-            lock (gate)
-            {
-                var all = new List<(Enchantment, double)>(multiplicative.Count + additive.Count + cooldowns.Count + 1);
-                foreach (var one in multiplicative)
-                    all.Add((one, enchantmentReceivedAt.GetValueOrDefault(IdOf(one))));
-                foreach (var one in additive)
-                    all.Add((one, enchantmentReceivedAt.GetValueOrDefault(IdOf(one))));
-                foreach (var one in cooldowns)
-                    all.Add((one, enchantmentReceivedAt.GetValueOrDefault(IdOf(one))));
-                if (vitae is Enchantment penalty)
-                    all.Add((penalty, enchantmentReceivedAt.GetValueOrDefault(IdOf(penalty))));
-
-                return all.ToArray();
-            }
-        }
-
-        /// <summary>
-        /// Every enchantment acting on the character now: those that scale a value, those that add to one, cooldowns, and vitae if it has any.
+        /// Every enchantment on the character now: those that scale a value, those that add to one, cooldowns, and vitae if it has any.
+        /// Their times are on the client's own clock, which only <see cref="GetTimeLeft"/> knows how to read.
         /// </summary>
         public Enchantment[] GetEnchantments()
         {
@@ -549,120 +529,42 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Retail Enchantment::AffectsAttackSkills (0x573E10).
+        /// The enchantments that do something to the character now: of several of one kind only the strongest works. Vitae and cooldowns aren't
+        /// among them.
+        /// retail: CEnchantmentRegistry::GetEnchantmentsInEffect
         /// </summary>
-        public static bool IsAttackSkill(uint skillId) => skillId is 0x21u or 0x22u or 0x29u or 0x2Bu or 0x2Cu or 0x2Du or 0x2Eu or 0x2Fu or 0x31u;
-
-        /// <summary>
-        /// Retail Enchantment::AffectsDefenseSkills (0x573E80).
-        /// </summary>
-        public static bool IsDefenseSkill(uint skillId) => skillId is 6u or 7u or 15u or 0x30u;
-
-        /// <summary>
-        /// Retail CEnchantmentRegistry::CullEnchantmentsFromList + Enchantment::Duel:
-        /// duels Multiplicative and Additive enchantments together in one per-SpellCategory map, excludes Vitae/Cooldown,
-        /// matches AttackSkills/DefenseSkills flags, and breaks equal-PowerLevel ties by newer rebased StartTime.
-        /// </summary>
-        public static List<Enchantment> DuelEnchantments((Enchantment Enchantment, double ReceivedAt)[] timed, EnchantmentTypeFlags statFlag, uint statKey)
+        public Enchantment[] GetEnchantmentsInEffect()
         {
-            var winners = new Dictionary<SpellCategory, (Enchantment Ench, double RebasedStart)>();
-            var categoryOrder = new List<SpellCategory>();
-
-            foreach (var (ench, receivedAt) in timed)
-            {
-                var flags = ench.StatModType;
-                if ((flags & (EnchantmentTypeFlags.Vitae | EnchantmentTypeFlags.Cooldown)) != 0)
-                    continue;
-                if ((flags & statFlag) == 0)
-                    continue;
-                if ((flags & (EnchantmentTypeFlags.Multiplicative | EnchantmentTypeFlags.Additive)) == 0)
-                    continue;
-
-                var keyMatch = (flags & EnchantmentTypeFlags.MultipleStat) != 0 || ench.StatModKey == statKey;
-                if (!keyMatch && statFlag == EnchantmentTypeFlags.Skill)
-                    keyMatch = ((flags & EnchantmentTypeFlags.AttackSkills) != 0 && IsAttackSkill(statKey))
-                        || ((flags & EnchantmentTypeFlags.DefenseSkills) != 0 && IsDefenseSkill(statKey));
-                if (!keyMatch)
-                    continue;
-
-                var rebasedStart = receivedAt + ench.StartTime;
-                if (winners.TryGetValue(ench.SpellCategory, out var prev))
-                {
-                    if (ench.PowerLevel > prev.Ench.PowerLevel
-                        || (ench.PowerLevel == prev.Ench.PowerLevel && rebasedStart >= prev.RebasedStart))
-                        winners[ench.SpellCategory] = (ench, rebasedStart);
-                }
-                else
-                {
-                    winners[ench.SpellCategory] = (ench, rebasedStart);
-                    categoryOrder.Add(ench.SpellCategory);
-                }
-            }
-
-            // Apply multiplicative winners before additive winners, matching retail CEnchantmentRegistry.
-            var result = new List<Enchantment>(categoryOrder.Count);
-            foreach (var cat in categoryOrder)
-                if ((winners[cat].Ench.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
-                    result.Add(winners[cat].Ench);
-            foreach (var cat in categoryOrder)
-                if ((winners[cat].Ench.StatModType & EnchantmentTypeFlags.Multiplicative) == 0)
-                    result.Add(winners[cat].Ench);
-            return result;
+            return EnchantmentRules.Strongest(GetEnchantments(), _ => true).ToArray();
         }
 
         /// <summary>
-        /// Retail CEnchantmentRegistry::GetEnchantmentsInEffect (0x572EB0): duels multiplicative and additive
-        /// enchantments per SpellCategory using rebased StartTime so the Effects panel shows only active winners.
+        /// How many seconds one of the enchantments has left, or null for one that doesn't end by itself.
+        /// It stays on the character until the server says that it has ended: 10 to 16 s later, in the retail captures.
+        /// retail: CEnchantmentRegistry::OnCooldown, by Enchantment::_start_time and Enchantment::_duration
         /// </summary>
-        public (Enchantment Enchantment, double ReceivedAt)[] GetEnchantmentsInEffect()
+        public double? GetTimeLeft(in Enchantment enchantment)
         {
-            var timed = GetTimedEnchantments();
-            var winners = new Dictionary<SpellCategory, (Enchantment Ench, double ReceivedAt, double RebasedStart)>();
-            var order = new List<SpellCategory>();
-
-            foreach (var (ench, receivedAt) in timed)
-            {
-                var flags = ench.StatModType;
-                if ((flags & (EnchantmentTypeFlags.Vitae | EnchantmentTypeFlags.Cooldown)) != 0 || ench.SpellId >= 0x8000)
-                    continue;
-                if ((flags & (EnchantmentTypeFlags.Multiplicative | EnchantmentTypeFlags.Additive)) == 0)
-                    continue;
-
-                var rebasedStart = receivedAt + ench.StartTime;
-                if (winners.TryGetValue(ench.SpellCategory, out var prev))
-                {
-                    if (ench.PowerLevel > prev.Ench.PowerLevel
-                        || (ench.PowerLevel == prev.Ench.PowerLevel && rebasedStart >= prev.RebasedStart))
-                        winners[ench.SpellCategory] = (ench, receivedAt, rebasedStart);
-                }
-                else
-                {
-                    winners[ench.SpellCategory] = (ench, receivedAt, rebasedStart);
-                    order.Add(ench.SpellCategory);
-                }
-            }
-
-            var result = new (Enchantment, double)[order.Count];
-            for (var i = 0; i < order.Count; i++)
-            {
-                var w = winners[order[i]];
-                result[i] = (w.Ench, w.ReceivedAt);
-            }
-            return result;
+            return enchantment.Duration < 0 ? null : Math.Max(0, enchantment.StartTime + enchantment.Duration - Now);
         }
 
+
+        /// <summary>
+        /// What the enchantments in effect on one value scale it by and add to it, apart.
+        /// </summary>
         public (double Mult, double Add) GetDueledModifiers(EnchantmentTypeFlags statFlag, uint statKey)
         {
-            var dueled = DuelEnchantments(GetTimedEnchantments(), statFlag, statKey);
-            double mult = 1.0;
-            double add = 0.0;
-            foreach (var e in dueled)
+            var mult = 1.0;
+            var add = 0.0;
+
+            foreach (var one in EnchantmentRules.Strongest(GetEnchantments(), one => EnchantmentRules.Affects(one, statFlag, statKey)))
             {
-                if ((e.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
-                    mult *= e.StatModValue;
+                if ((one.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
+                    mult *= one.StatModValue;
                 else
-                    add += e.StatModValue;
+                    add += one.StatModValue;
             }
+
             return (mult, add);
         }
 
@@ -691,24 +593,21 @@ namespace Mag_ACClient.Core
         /// The seconds a cooldown still has to run: 0 if there is none, and infinity for one without an end.
         /// retail: CEnchantmentRegistry::OnCooldown
         /// </summary>
-        public double CooldownLeft(uint spellId, double nowSeconds)
+        public double CooldownLeft(uint spellId)
         {
             var baseId = spellId & 0xFFFFu;
             lock (gate)
             {
-                for (var i = 0; i < cooldowns.Count; i++)
+                foreach (var cooldown in cooldowns)
                 {
-                    var cd = cooldowns[i];
-                    if (cd.SpellId != baseId)
+                    if (cooldown.SpellId != baseId)
                         continue;
 
-                    if (cd.Duration < 0.0)
-                        return double.PositiveInfinity;
-
-                    var left = enchantmentReceivedAt.GetValueOrDefault(IdOf(cd)) + cd.StartTime + cd.Duration - nowSeconds;
+                    var left = GetTimeLeft(cooldown) ?? double.PositiveInfinity;
                     if (left > 0)
                         return left;
                 }
+
                 return 0;
             }
         }
@@ -847,7 +746,7 @@ namespace Mag_ACClient.Core
 
                 case GameEventType.MagicUpdateEnchantment:
                     if (message.TryReadEvent(out GameEventMagicUpdateEnchantment enchantment))
-                        Apply(() => UpdateEnchantment(enchantment.Enchantment, nowSeconds));
+                        Apply(() => UpdateEnchantment(enchantment.Enchantment));
 
                     break;
 
@@ -857,7 +756,7 @@ namespace Mag_ACClient.Core
                         Apply(() =>
                         {
                             foreach (var one in enchantments.Enchantments)
-                                UpdateEnchantment(one, nowSeconds);
+                                UpdateEnchantment(one);
                         });
                     }
 
@@ -1143,23 +1042,15 @@ namespace Mag_ACClient.Core
                 if (described.Enchantments is EnchantmentRegistry registry)
                 {
                     foreach (var one in registry.Multiplicative ?? [])
-                    {
-                        multiplicative.Add(one);
-                        enchantmentReceivedAt[IdOf(one)] = nowSeconds;
-                    }
+                        multiplicative.Add(OnOwnClock(one));
+
                     foreach (var one in registry.Additive ?? [])
-                    {
-                        additive.Add(one);
-                        enchantmentReceivedAt[IdOf(one)] = nowSeconds;
-                    }
+                        additive.Add(OnOwnClock(one));
+
                     foreach (var one in registry.Cooldowns ?? [])
-                    {
-                        cooldowns.Add(one);
-                        enchantmentReceivedAt[IdOf(one)] = nowSeconds;
-                    }
-                    vitae = registry.Vitae;
-                    if (vitae is Enchantment penalty)
-                        enchantmentReceivedAt[IdOf(penalty)] = nowSeconds;
+                        cooldowns.Add(OnOwnClock(one));
+
+                    vitae = registry.Vitae is Enchantment penalty ? OnOwnClock(penalty) : null;
                 }
             }
 
@@ -1187,8 +1078,10 @@ namespace Mag_ACClient.Core
         /// Puts an enchantment in its place, over the one with the same spell and layer if there is one.
         /// retail: CEnchantmentRegistry::UpdateEnchantment
         /// </summary>
-        private void UpdateEnchantment(Enchantment enchantment, double nowSeconds)
+        private void UpdateEnchantment(Enchantment enchantment)
         {
+            enchantment = OnOwnClock(enchantment);
+
             var type = enchantment.StatModType;
             var isMultiplicative = (type & EnchantmentTypeFlags.Multiplicative) != 0;
             var isAdditive = (type & EnchantmentTypeFlags.Additive) != 0;
@@ -1197,8 +1090,6 @@ namespace Mag_ACClient.Core
             // The retail client takes one that is exactly one of the three, or all of them.
             if (!(isMultiplicative ^ isAdditive ^ isCooldown))
                 return;
-
-            enchantmentReceivedAt[IdOf(enchantment)] = nowSeconds;
 
             if ((type & EnchantmentTypeFlags.Vitae) != 0)
             {
@@ -1227,6 +1118,18 @@ namespace Mag_ACClient.Core
                 Add(additive, enchantment);
         }
 
+        private double Now => timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+
+        /// <summary>
+        /// The server gives an enchantment's times as seconds from now, so those before now are negative.
+        /// retail: Enchantment::UnPack
+        /// </summary>
+        private Enchantment OnOwnClock(in Enchantment enchantment)
+        {
+            var now = Now;
+            return enchantment with { StartTime = now + enchantment.StartTime, LastTimeDegraded = now + enchantment.LastTimeDegraded };
+        }
+
         /// <summary>
         /// Adds an enchantment, in the place of another layer of the same spell if there is one.
         /// The server says only of the newest layer that it has ended.
@@ -1241,9 +1144,6 @@ namespace Mag_ACClient.Core
                 {
                     if (list[i].SpellId == enchantment.SpellId && list[i].Duration > 0)
                     {
-                        var oldId = IdOf(list[i]);
-                        if (oldId != IdOf(enchantment))
-                            enchantmentReceivedAt.Remove(oldId);
                         list[i] = enchantment;
                         return;
                     }
@@ -1259,7 +1159,6 @@ namespace Mag_ACClient.Core
             {
                 if (match(list[i]))
                 {
-                    enchantmentReceivedAt.Remove(IdOf(list[i]));
                     list.RemoveAt(i);
                 }
             }
@@ -1276,8 +1175,6 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void RemoveEnchantment(uint id)
         {
-            enchantmentReceivedAt.Remove(id);
-
             if (vitae is Enchantment penalty && IdOf(penalty) == id)
             {
                 vitae = null;
@@ -1342,11 +1239,26 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void Apply(PropertyUpdate update)
         {
+            if (!TryApply(update))
+                return;
+
+            if (update.Kind == PropertyUpdateKind.InstanceId)
+                InstanceIdChanged?.Invoke((PropertyInstanceId)update.Property);
+        }
+
+        /// <summary>
+        /// False when the update is about something else, or is older than the last one.
+        /// </summary>
+        private bool TryApply(PropertyUpdate update)
+        {
             lock (gate)
             {
-                // The retail client applies an update only to an object it has, and the character's values come with its description.
-                if (description == null || (!update.IsPrivate && update.ObjectId != characterId))
-                    return;
+                if (!update.IsPrivate && update.ObjectId != characterId)
+                    return false;
+
+                // The character's values come with its description.
+                if (description == null)
+                    return true;
 
                 // The kinds that change parts of one thing share its sequence.
                 var group = update.Kind switch
@@ -1360,7 +1272,7 @@ namespace Mag_ACClient.Core
                 if (sequences.TryGetValue((group, update.Property), out var last) && PropertyUpdate.IsStale(last, update.Sequence))
                 {
                     Interlocked.Increment(ref staleUpdates);
-                    return;
+                    return false;
                 }
 
                 sequences[(group, update.Property)] = update.Sequence;
@@ -1372,6 +1284,7 @@ namespace Mag_ACClient.Core
             }
 
             Interlocked.Increment(ref version);
+            return true;
         }
 
         private void Set(PropertyUpdate update)
@@ -1482,9 +1395,6 @@ namespace Mag_ACClient.Core
                 {
                     var iidProp = (PropertyInstanceId)update.Property;
                     instanceIds.Remove(iidProp);
-                    // Retail gmAllegianceUI.c:303-315: removing Patron or Monarch IID triggers an allegiance hierarchy refresh.
-                    if (iidProp == PropertyInstanceId.Patron || iidProp == PropertyInstanceId.Monarch)
-                        allegianceRefreshVersion++;
                     break;
                 }
 
@@ -1554,7 +1464,6 @@ namespace Mag_ACClient.Core
             multiplicative.Clear();
             additive.Clear();
             cooldowns.Clear();
-            enchantmentReceivedAt.Clear();
             vitae = null;
             titles.Clear();
             displayTitle = 0;

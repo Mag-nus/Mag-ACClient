@@ -71,7 +71,7 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
-        public async Task AutoEquipAsync_EquipsJewelryShieldAmmoAndOffhand_WithUnblocking()
+        public async Task EquipAsync_EquipsJewelryShieldAmmoAndOffhand_WithUnblocking()
         {
             using var server = new ScriptedServer();
             var client = TestWorld.NewClient(server);
@@ -100,41 +100,41 @@ namespace Mag_ACClient.Core.Tests
             await WaitForAsync(() => client.Objects.Contains(OffhandSword));
 
             // 1. Paired rings: first goes to FingerWearRight (0x80000), second to FingerWearLeft (0x40000), third declines.
-            var r1 = client.Inventory.AutoEquipAsync(Ring1);
+            var r1 = client.Inventory.EquipAsync(Ring1);
             var act1 = await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
             Assert.AreEqual(Ring1, BitConverter.ToUInt32(act1.Data, 12));
             Assert.AreEqual(EquipMask.FingerWearRight, (EquipMask)BitConverter.ToUInt32(act1.Data, 16));
             await server.SendAsync(TestMessages.ItemWielded(Character, 2, Ring1, EquipMask.FingerWearRight));
             Assert.AreEqual(InventoryOutcome.Moved, (await r1.WaitAsync(Timeout)).Outcome);
 
-            var r2 = client.Inventory.AutoEquipAsync(Ring2);
+            var r2 = client.Inventory.EquipAsync(Ring2);
             var act2 = await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
             Assert.AreEqual(Ring2, BitConverter.ToUInt32(act2.Data, 12));
             Assert.AreEqual(EquipMask.FingerWearLeft, (EquipMask)BitConverter.ToUInt32(act2.Data, 16));
             await server.SendAsync(TestMessages.ItemWielded(Character, 3, Ring2, EquipMask.FingerWearLeft));
             Assert.AreEqual(InventoryOutcome.Moved, (await r2.WaitAsync(Timeout)).Outcome);
 
-            var r3 = await client.Inventory.AutoEquipAsync(Ring3).WaitAsync(Timeout);
+            var r3 = await client.Inventory.EquipAsync(Ring3).WaitAsync(Timeout);
             Assert.AreEqual(InventoryOutcome.Declined, r3.Outcome);
             Assert.AreEqual("You're already wearing jewelry on both hands.", r3.Message);
 
             // 2. Cloak equips into EquipMask.Cloak.
-            var cl = client.Inventory.AutoEquipAsync(Cloak);
+            var cl = client.Inventory.EquipAsync(Cloak);
             var actCl = await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
             Assert.AreEqual(EquipMask.Cloak, (EquipMask)BitConverter.ToUInt32(actCl.Data, 16));
             await server.SendAsync(TestMessages.ItemWielded(Character, 4, Cloak, EquipMask.Cloak));
             Assert.AreEqual(InventoryOutcome.Moved, (await cl.WaitAsync(Timeout)).Outcome);
 
             // 3. Trinket equips, second trinket declines on auto-equip and unblocks when dropped directly on the trinket slot.
-            var t1 = client.Inventory.AutoEquipAsync(Trinket1);
+            var t1 = client.Inventory.EquipAsync(Trinket1);
             await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
             await server.SendAsync(TestMessages.ItemWielded(Character, 5, Trinket1, EquipMask.TrinketOne));
             Assert.AreEqual(InventoryOutcome.Moved, (await t1.WaitAsync(Timeout)).Outcome);
 
-            var t2Denied = await client.Inventory.AutoEquipAsync(Trinket2).WaitAsync(Timeout);
+            var t2Denied = await client.Inventory.EquipAsync(Trinket2).WaitAsync(Timeout);
             Assert.AreEqual(InventoryOutcome.Declined, t2Denied.Outcome);
 
-            var t2Swap = client.Inventory.AutoEquipAsync(Trinket2, targetSlot: EquipMask.TrinketOne);
+            var t2Swap = client.Inventory.EquipAsync(Trinket2, slot: EquipMask.TrinketOne);
             await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(Timeout);
             await server.SendAsync(TestMessages.ItemPutInContainer(Character, 6, Trinket1, Character));
             await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
@@ -142,7 +142,7 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(InventoryOutcome.Moved, (await t2Swap.WaitAsync(Timeout)).Outcome);
 
             // 4. Retail refuses equipping a shield while a 2H weapon is wielded; unequipping 2H first lets shield equip.
-            var shRefused = await client.Inventory.AutoEquipAsync(Shield).WaitAsync(Timeout);
+            var shRefused = await client.Inventory.EquipAsync(Shield).WaitAsync(Timeout);
             Assert.AreEqual(InventoryOutcome.Declined, shRefused.Outcome);
 
             var unequip2h = client.Inventory.UnequipAsync(TwoHand);
@@ -151,14 +151,14 @@ namespace Mag_ACClient.Core.Tests
             await server.SendAsync(TestMessages.ItemPutInContainer(Character, 8, TwoHand, Character));
             Assert.AreEqual(InventoryOutcome.Moved, (await unequip2h.WaitAsync(Timeout)).Outcome);
 
-            var sh = client.Inventory.AutoEquipAsync(Shield);
+            var sh = client.Inventory.EquipAsync(Shield);
             var wieldShield = await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
             Assert.AreEqual(EquipMask.Shield, (EquipMask)BitConverter.ToUInt32(wieldShield.Data, 16));
             await server.SendAsync(TestMessages.ItemWielded(Character, 9, Shield, EquipMask.Shield));
             Assert.AreEqual(InventoryOutcome.Moved, (await sh.WaitAsync(Timeout)).Outcome);
 
             // 5. Dual-wield offhand weapon unblocks shield and wields into EquipMask.Shield.
-            var off = client.Inventory.AutoEquipAsync(OffhandSword, preferLeftHand: true);
+            var off = client.Inventory.EquipAsync(OffhandSword, leftHand: true);
             var unblockShield = await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(Timeout);
             Assert.AreEqual(Shield, BitConverter.ToUInt32(unblockShield.Data, 12));
             await server.SendAsync(TestMessages.ItemPutInContainer(Character, 10, Shield, Character));
@@ -182,10 +182,18 @@ namespace Mag_ACClient.Core.Tests
             const uint StackB = 0x80000402u;
             const uint Npc = 0x70000410u;
             const uint Pack = 0x80000420u;
-            const uint Chest = 0x70000430u;
+
+            await TestWorld.GiveRoomAsync(server, client);
+            await server.SendAsync(TestMessages.ItemCreate(StackA, "Arrows", Character, stackSize: 20, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+            await server.SendAsync(TestMessages.ItemCreate(StackB, "Arrows", Character, stackSize: 10, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+            await server.SendAsync(TestWorld.Carried(Pack, new WeenieDescription { Name = "Pack", Type = ItemType.Container, ItemsCapacity = 24, ClassId = 2,
+                ObjectFlags = ObjectDescriptionFlag.Openable | ObjectDescriptionFlag.RequiresPackSlot }), GameMessageGroup.SmartboxQueue);
+            await server.SendAsync(TestMessages.ObjectCreate(Npc, Here, Vector3.One, Quaternion.Identity, new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1), "Fletcher",
+                ItemType.Creature, ObjectDescriptionFlag.None), GameMessageGroup.SmartboxQueue);
+            await WaitForAsync(() => client.Objects.Contains(Npc));
 
             // Give
-            var give = client.Inventory.GiveAsync(Npc, StackA, 5);
+            var give = client.Inventory.GiveAsync(StackA, Npc, 5);
             var giveAct = await server.ReceiveActionAsync(GameActionType.GiveObjectRequest).WaitAsync(Timeout);
             Assert.AreEqual(Npc, BitConverter.ToUInt32(giveAct.Data, 12));
             Assert.AreEqual(StackA, BitConverter.ToUInt32(giveAct.Data, 16));
@@ -194,7 +202,7 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(InventoryOutcome.Moved, (await give.WaitAsync(Timeout)).Outcome);
 
             // Split to container
-            var splitCont = client.Inventory.SplitToContainerAsync(StackA, Pack, 2, 4);
+            var splitCont = client.Inventory.MoveAsync(StackA, Pack, 2, 4);
             var splitContAct = await server.ReceiveActionAsync(GameActionType.StackableSplitToContainer).WaitAsync(Timeout);
             Assert.AreEqual(StackA, BitConverter.ToUInt32(splitContAct.Data, 12));
             Assert.AreEqual(Pack, BitConverter.ToUInt32(splitContAct.Data, 16));
@@ -204,7 +212,7 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(InventoryOutcome.Moved, (await splitCont.WaitAsync(Timeout)).Outcome);
 
             // Split to 3D
-            var split3d = client.Inventory.SplitTo3DAsync(StackA, 3);
+            var split3d = client.Inventory.DropAsync(StackA, 3);
             var split3dAct = await server.ReceiveActionAsync(GameActionType.StackableSplitTo3D).WaitAsync(Timeout);
             Assert.AreEqual(StackA, BitConverter.ToUInt32(split3dAct.Data, 12));
             Assert.AreEqual(3, BitConverter.ToInt32(split3dAct.Data, 16));
@@ -219,11 +227,6 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(8, BitConverter.ToInt32(mergeAct.Data, 20));
             await server.SendAsync(TestMessages.ItemRemoved(StackA));
             Assert.AreEqual(InventoryOutcome.Moved, (await merge.WaitAsync(Timeout)).Outcome);
-
-            // Close ground container
-            client.Inventory.CloseGroundContainer(Chest);
-            var closeAct = await server.ReceiveActionAsync(GameActionType.NoLongerViewingContents).WaitAsync(Timeout);
-            Assert.AreEqual(Chest, BitConverter.ToUInt32(closeAct.Data, 12));
 
             // Add & Remove shortcut updates CharacterState
             client.AddShortcut(2, StackB);

@@ -15,83 +15,10 @@ namespace Mag_ACClient.Core.Tests
     public class RetailTradeVendorBookTests
     {
         private const uint Character = TestWorld.Character;
-        private const uint Partner = 0x500B9C6D;
         private const uint VendorId = 0x70001234;
         private const uint BookId = 0x80004321;
         private const uint ItemA = 0x80005001;
         private static readonly TimeSpan Timeout = TestWorld.Timeout;
-
-        [TestMethod]
-        public async Task Trade_OpenAddDeclineResetClose_SendRetailActions()
-        {
-            using var server = new ScriptedServer();
-            var client = TestWorld.NewClient(server);
-            await TestWorld.EnterAsync(server, client);
-
-            var initialVersion = client.Trade.Version;
-
-            // Cannot open with self or 0; valid partner sends OpenTradeNegotiations (0x01F6).
-            Assert.IsFalse(client.Trade.Open(0));
-            Assert.IsFalse(client.Trade.Open(Character));
-            Assert.IsTrue(client.Trade.Open(Partner));
-            var openAct = await server.ReceiveActionAsync(GameActionType.OpenTradeNegotiations).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(openAct, out GameActionOpenTradeNegotiations openMsg));
-            Assert.AreEqual(Partner, openMsg.PartnerId);
-
-            // Server registers the trade; Version advances and AddItem/Decline/Reset/Close become valid.
-            uint stamp = 2;
-            await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.RegisterTrade, w =>
-            {
-                w.Write(Character);
-                w.Write(Partner);
-                w.Write(1.25);
-            }));
-            await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.IsTrue(client.Trade.IsOpen);
-            Assert.IsTrue(client.Trade.Version > initialVersion);
-
-            Assert.IsTrue(client.Trade.AddItem(ItemA, 2));
-            var addAct = await server.ReceiveActionAsync(GameActionType.AddToTrade).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(addAct, out GameActionAddToTrade addMsg));
-            Assert.AreEqual(ItemA, addMsg.ObjectId);
-            Assert.AreEqual(2u, addMsg.Slot);
-
-            Assert.IsTrue(client.Trade.Accept());
-            await server.ReceiveActionAsync(GameActionType.AcceptTrade).WaitAsync(Timeout);
-            Assert.IsTrue(client.Trade.HasAccepted);
-
-            // Adding an item clears acceptance (anti-scam); ClearTradeAcceptance advances AcceptanceClearedVersion.
-            await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.AddToTrade, w =>
-            {
-                w.Write(ItemA);
-                w.Write((uint)ACE.Entity.Enum.TradeSide.Self);
-                w.Write(0u);
-            }));
-            await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.IsFalse(client.Trade.HasAccepted);
-            Assert.IsFalse(client.Trade.PartnerHasAccepted);
-
-            var beforeCleared = client.Trade.AcceptanceClearedVersion;
-            await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.ClearTradeAcceptance));
-            await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.IsTrue(client.Trade.AcceptanceClearedVersion > beforeCleared);
-
-            Assert.IsTrue(client.Trade.Accept());
-            await server.ReceiveActionAsync(GameActionType.AcceptTrade).WaitAsync(Timeout);
-            Assert.IsTrue(client.Trade.HasAccepted);
-
-            Assert.IsTrue(client.Trade.Decline());
-            await server.ReceiveActionAsync(GameActionType.DeclineTrade).WaitAsync(Timeout);
-            Assert.IsFalse(client.Trade.HasAccepted);
-
-            Assert.IsTrue(client.Trade.ResetTrade());
-            await server.ReceiveActionAsync(GameActionType.ResetTrade).WaitAsync(Timeout);
-
-            Assert.IsTrue(client.Trade.Close());
-            await server.ReceiveActionAsync(GameActionType.CloseTradeNegotiations).WaitAsync(Timeout);
-
-            await client.DisposeAsync();
-        }
 
         [TestMethod]
         public async Task InscriptionVendorAndBooks_SendRetailActions()

@@ -63,6 +63,7 @@ namespace Mag_ACClient.Core.Movement
 
         private readonly Dictionary<uint, Landblock> landblocks = new Dictionary<uint, Landblock>();
         private readonly Dictionary<uint, WorldObject> objects = new Dictionary<uint, WorldObject>();
+        private readonly Doors doors = new Doors();
         private readonly WaitingMessages waiting = new WaitingMessages();
 
         private PhysicsWorld world;
@@ -120,6 +121,13 @@ namespace Mag_ACClient.Core.Movement
         /// The character's attack, which ends when the character sets off by itself.
         /// </summary>
         public Combat Combat { get; set; }
+
+        /// <summary>
+        /// Asks the server to use an object in the world, as the retail client does when its player double-clicks it.
+        /// A character that finds its own way opens the doors in it with this.
+        /// It is called after a frame, with no lock held, and nothing waits for the server's answer.
+        /// </summary>
+        public Action<uint> Use { get; set; }
 
         /// <summary>
         /// How many objects the world holds, the character among them.
@@ -331,11 +339,25 @@ namespace Mag_ACClient.Core.Movement
         /// </summary>
         public bool StopCompletely()
         {
+            return StopCompletely(evenIfServerMoves: true);
+        }
+
+        /// <summary>
+        /// Stops the character unless the server is moving it.
+        /// retail: CommandInterpreter::MaybeStopCompletely
+        /// </summary>
+        public void MaybeStopCompletely()
+        {
+            StopCompletely(evenIfServerMoves: false);
+        }
+
+        private bool StopCompletely(bool evenIfServerMoves)
+        {
             bool done;
 
             lock (gate)
             {
-                if (player == null)
+                if (player == null || commands.ControlledByServer && !evenIfServerMoves)
                     return false;
 
                 // Its keys go with all the others, in the one message that says the character stands.
@@ -404,23 +426,66 @@ namespace Mag_ACClient.Core.Movement
                 if (BodyInWorld(objectId) == null)
                     return PursuitOutcome.NoObject;
 
-                EndPursuit(PursuitOutcome.Stopped);
-
-                // retail: CommandInterpreter::HandleKeyboardCommand. A key takes the character back from the server, unless it is dead.
-                commands.TakeControlFromServer();
-
-                if (!commands.ControlledByServer)
-                {
-                    // The keys held are let go, so that the ones pressed from now on are all there is.
-                    if (!commands.IsStandingStill())
-                        commands.StopCompletely();
-
-                    pursuit = begun = new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding);
-                }
+                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding), ref begun);
             }
 
             FlushUnlessClosed();
             return begun != null ? PursuitOutcome.Done : PursuitOutcome.Interrupted;
+        }
+
+        /// <summary>
+        /// Sets the character off to a place, in place of whatever it was doing.
+        /// </summary>
+        /// <param name="isHeightKnown">Whether the place says how high it is.</param>
+        /// <param name="within">How near it is to come, in meters.</param>
+        /// <param name="timeout">The seconds it may take.</param>
+        /// <param name="finding">How it looks for a way around what is in between.</param>
+        /// <param name="begun">What it does from now on, when the answer is <see cref="PursuitOutcome.Done"/>.</param>
+        public PursuitOutcome Pursue(in WorldPosition place, bool isHeightKnown, float within, double timeout, PathFinding finding, out Pursuit begun)
+        {
+            begun = null;
+
+            lock (gate)
+            {
+                if (player == null)
+                    return PursuitOutcome.NoCharacter;
+
+                if (!place.IsInWorld || PeekLandblock(place.Cell | 0xFFFF) is not Landblock there || PeekLandblock(player.Position.Cell | 0xFFFF) is not Landblock here)
+                    return PursuitOutcome.OutOfReach;
+
+                // Every dungeon has a landblock of its own, and the only ways out of it are portals.
+                var isInDungeon = here.IsDungeon || there.IsDungeon;
+                if (isInDungeon && here.Id != there.Id)
+                    return PursuitOutcome.OutOfReach;
+
+                var toPlace = new Pursuit(0, within, follows: false, world.CurrentTime + timeout, finding)
+                {
+                    Place = new Destination(place, isHeightKnown),
+                    GoesInLegs = !isInDungeon,
+                };
+
+                Begin(toPlace, ref begun);
+            }
+
+            FlushUnlessClosed();
+            return begun != null ? PursuitOutcome.Done : PursuitOutcome.Interrupted;
+        }
+
+        /// <param name="begun">Set to the pursuit when the character is the client's to move.</param>
+        private void Begin(Pursuit next, ref Pursuit begun)
+        {
+            EndPursuit(PursuitOutcome.Stopped);
+
+            // retail: CommandInterpreter::HandleKeyboardCommand. A key takes the character back from the server, unless it is dead.
+            commands.TakeControlFromServer();
+            if (commands.ControlledByServer)
+                return;
+
+            // The keys held are let go, so that the ones pressed from now on are all there is.
+            if (!commands.IsStandingStill())
+                commands.StopCompletely();
+
+            pursuit = begun = next;
         }
 
         /// <summary>
@@ -444,6 +509,17 @@ namespace Mag_ACClient.Core.Movement
             var ended = pursuit;
             pursuit = null;
             ended?.End(commands, outcome);
+        }
+
+        /// <summary>
+        /// What the character is on its way to, as it is now, or null when that is an object that is gone.
+        /// </summary>
+        private Destination? DestinationOf(Pursuit pursued)
+        {
+            if (pursued.Place != null)
+                return pursued.Place;
+
+            return BodyInWorld(pursued.TargetId) is PhysicsObj body ? new Destination(body) : null;
         }
 
         /// <summary>
@@ -473,6 +549,21 @@ namespace Mag_ACClient.Core.Movement
         {
             lock (gate)
                 return objects.TryGetValue(objectId, out var known) ? known.Body.Position : null;
+        }
+
+        /// <summary>
+        /// The gap between the character and an object, in meters, or null when either has no body in the world.
+        /// retail: CPhysicsObj::get_distance_to_object, by their radii
+        /// </summary>
+        public float? GetGapTo(uint objectId)
+        {
+            lock (gate)
+            {
+                if (player?.CurCell == null || BodyInWorld(objectId) is not PhysicsObj body)
+                    return null;
+
+                return (float)WorldPosition.CylinderDistance(player.GetRadius(), player.GetHeight(), player.Position, body.GetRadius(), body.GetHeight(), body.Position);
+            }
         }
 
         /// <summary>
@@ -506,15 +597,20 @@ namespace Mag_ACClient.Core.Movement
                 if (world == null)
                     return null;
 
-                if (landblocks.TryGetValue(landblockId, out var loaded))
-                    return TerrainPatch.From(loaded);
-
-                if (!physics.Data.CellDat.AllFiles.ContainsKey(landblockId))
-                    return null;
-
-                // Only the ground is wanted, so this one is made without its buildings and objects, and isn't kept.
-                return TerrainPatch.From(world.CreateLandblock(landblockId));
+                return PeekLandblock(landblockId) is Landblock read ? TerrainPatch.From(read) : null;
             }
+        }
+
+        /// <summary>
+        /// A landblock to look at and not to walk on: one that isn't loaded is made without its buildings and objects, and isn't kept.
+        /// Null if the dat file has none there.
+        /// </summary>
+        private Landblock PeekLandblock(uint landblockId)
+        {
+            if (landblocks.TryGetValue(landblockId, out var loaded))
+                return loaded;
+
+            return physics.Data.CellDat.AllFiles.ContainsKey(landblockId) ? world.CreateLandblock(landblockId) : null;
         }
 
         /// <summary>
@@ -538,10 +634,11 @@ namespace Mag_ACClient.Core.Movement
         public bool Tick()
         {
             bool stepped;
+            uint doorToUse;
             lock (gate)
-                stepped = StepLocked();
+                stepped = StepLocked(out doorToUse);
 
-            FlushUnlessClosed();
+            AfterStep(doorToUse);
             return stepped;
         }
 
@@ -853,20 +950,24 @@ namespace Mag_ACClient.Core.Movement
             if (!gate.TryEnter())
                 return;
 
+            uint doorToUse;
+
             try
             {
-                StepLocked();
+                StepLocked(out doorToUse);
             }
             finally
             {
                 gate.Exit();
             }
 
-            FlushUnlessClosed();
+            AfterStep(doorToUse);
         }
 
-        private bool StepLocked()
+        private bool StepLocked(out uint doorToUse)
         {
+            doorToUse = 0;
+
             try
             {
                 if (player == null || world == null)
@@ -896,8 +997,14 @@ namespace Mag_ACClient.Core.Movement
                     commands.DoJump();
                 }
 
-                if (pursuit != null && pursuit.Step(commands, BodyInWorld(pursuit.TargetId), now) is PursuitOutcome outcome)
-                    EndPursuit(outcome);
+                if (pursuit != null)
+                {
+                    var outcome = pursuit.Step(commands, DestinationOf(pursuit), now, doors);
+                    doorToUse = pursuit.TakeDoorToUse();
+
+                    if (outcome is PursuitOutcome ended)
+                        EndPursuit(ended);
+                }
 
                 // retail: ACCmdInterp::RecvNotice_PlayerOptionChanged
                 var runs = commands.RunsByItself;
@@ -921,6 +1028,15 @@ namespace Mag_ACClient.Core.Movement
                 Failed(e);
                 return false;
             }
+        }
+
+        private void AfterStep(uint doorToUse)
+        {
+            // That the character stands goes out before the use.
+            FlushUnlessClosed();
+
+            if (doorToUse != 0)
+                Use?.Invoke(doorToUse);
         }
 
         private void FlushUnlessClosed()
@@ -967,6 +1083,7 @@ namespace Mag_ACClient.Core.Movement
             lastPlace = default;
             hasFailed = false;
             objects.Clear();
+            doors.Clear();
             landblocks.Clear();
             waiting.Clear();
         }
@@ -1109,6 +1226,9 @@ namespace Mag_ACClient.Core.Movement
                 return false;
 
             objects[created.ObjectId] = made;
+
+            if (made.Weenie.IsDoor)
+                doors.Add(made.Body);
 
             if (created.ObjectId == characterId)
                 OnOwnObject(made.Body, created.Physics);
@@ -1488,6 +1608,7 @@ namespace Mag_ACClient.Core.Movement
         private void Remove(WorldObject gone)
         {
             objects.Remove(gone.Weenie.ObjectId);
+            doors.Remove(gone.Body);
             gone.Body.DestroyObject();
         }
 

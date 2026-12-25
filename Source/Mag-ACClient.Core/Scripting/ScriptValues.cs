@@ -3,8 +3,10 @@ using System.Collections.Generic;
 
 using Lua;
 
+using ACE.DatLoader.Entity;
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
 
@@ -17,7 +19,10 @@ namespace Mag_ACClient.Core.Scripting
     internal static class ScriptValues
     {
         // A trade event's kind as scripts read it, by TradeUpdateKind.
-        private static readonly string[] tradeKinds = { "opened", "closed", "added", "removed", "accepted", "declined", "reset", "failed", "cleared" };
+        private static readonly string[] tradeKinds = { "opened", "closed", "added", "removed", "accepted", "declined", "reset", "failed", "cleared", "completed" };
+
+        // The same for a fellowship event, by FellowshipChangeKind.
+        private static readonly string[] fellowshipKinds = { "joined", "added", "left", "dismissed", "disbanded", "leader" };
 
         public static LuaTable FromObject(KnownObject known, float? distance)
         {
@@ -31,8 +36,17 @@ namespace Mag_ACClient.Core.Scripting
             table["value"] = known.Value;
             table["burden"] = known.Weenie.Burden ?? 0;
 
+            if (known.Weenie.Material is MaterialType material && material != MaterialType.Unknown)
+                table["material"] = material.ToString();
+
+            if (known.Weenie.Workmanship is float workmanship)
+                table["workmanship"] = workmanship;
+
             if (distance is float meters)
                 table["distance"] = meters;
+
+            if (known.Weenie.UseRadius is float useRadius)
+                table["use_radius"] = useRadius;
 
             if (known.ContainerId != 0)
                 table["container"] = known.ContainerId;
@@ -42,6 +56,44 @@ namespace Mag_ACClient.Core.Scripting
                 table["wielder"] = known.WielderId;
                 table["slot"] = known.WieldLocation.ToString();
             }
+
+            return table;
+        }
+
+        /// <summary>
+        /// What salvaging gave: a list with an entry for each material.
+        /// </summary>
+        public static LuaTable FromSalvage(IReadOnlyList<GameEventSalvageOperationsResult> reports)
+        {
+            var table = new LuaTable();
+            var count = 0;
+
+            foreach (var report in reports)
+            {
+                foreach (var result in report.Results)
+                {
+                    var entry = new LuaTable();
+                    entry["material"] = result.Material.ToString();
+                    entry["units"] = result.Units;
+                    entry["workmanship"] = result.Workmanship;
+                    entry["skill"] = report.SkillUsed.ToString();
+                    table[++count] = entry;
+                }
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// Something a vendor has for sale: an object, with what one costs and how many there are.
+        /// </summary>
+        public static LuaTable FromShopItem(ShopItem item)
+        {
+            var table = FromObject(item.Object, null);
+            table["cost"] = item.Cost;
+
+            if (item.Amount is int amount)
+                table["amount"] = amount;
 
             return table;
         }
@@ -72,6 +124,17 @@ namespace Mag_ACClient.Core.Scripting
                 table["east"] = east;
                 table["coordinates"] = WorldGeometry.FormatMapCoordinates(position);
             }
+
+            return table;
+        }
+
+        /// <param name="player">The character, which has just arrived from a teleport.</param>
+        public static LuaTable FromArrival(KnownObject player)
+        {
+            var table = new LuaTable();
+
+            if (player != null && player.Position.IsInWorld)
+                table["position"] = FromPosition(player.Position);
 
             return table;
         }
@@ -117,6 +180,83 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// Something the character has killed. The server says it in a line of text and doesn't name the object, so the creature is there only
+        /// when it is the one the character has selected, as what it attacks or casts on is.
+        /// </summary>
+        public static LuaTable FromKill(GameEventKillerNotification kill, GameClient client)
+        {
+            var table = new LuaTable();
+            table["text"] = kill.Text ?? string.Empty;
+
+            if (client.Objects.TryGet(client.Combat.SelectedId, out var selected) && !string.IsNullOrEmpty(selected.Name) && kill.Text != null
+                && kill.Text.Contains(selected.Name, StringComparison.OrdinalIgnoreCase))
+                SetObject(table, "creature", client.Objects, selected.Id);
+
+            return table;
+        }
+
+        /// <summary>
+        /// An enchantment on the character, with its name when the client has the dat files.
+        /// </summary>
+        public static LuaTable FromEnchantment(in Enchantment enchantment, GameClient client)
+        {
+            var table = new LuaTable();
+            table["spell"] = enchantment.SpellId;
+            table["power"] = enchantment.PowerLevel;
+            table["beneficial"] = (enchantment.StatModType & EnchantmentTypeFlags.Beneficial) != 0;
+
+            if (client.Spellcasting.Spells != null && client.Spellcasting.Spells.TryGet(enchantment.SpellId, out var spell))
+                table["name"] = spell.Name;
+
+            if (client.Character.GetTimeLeft(enchantment) is double left)
+                table["time_left"] = left;
+
+            return table;
+        }
+
+        /// <summary>
+        /// One of the character's skills. How good the character is at it, and what training it costs, take the dat files.
+        /// </summary>
+        public static LuaTable FromSkill(in SkillState skill, GameClient client)
+        {
+            var table = new LuaTable();
+            table["name"] = skill.Skill.ToString();
+            table["training"] = skill.Advancement.ToString().ToLowerInvariant();
+            table["ranks"] = skill.Ranks;
+            table["bonus"] = skill.Initial;
+
+            if (client.Advancement.GetValue(new Stat(skill.Skill)) is (int value, int current))
+            {
+                table["base"] = value;
+                table["current"] = current;
+            }
+
+            if (skill.Advancement < SkillAdvancementClass.Trained && client.Advancement.GetTrainingCost(skill.Skill) is int cost)
+                table["train_cost"] = cost;
+
+            return table;
+        }
+
+        /// <summary>
+        /// A spell, by its number and what the dat files have about it, if anything.
+        /// </summary>
+        public static LuaTable FromSpell(uint spellId, SpellBase spell)
+        {
+            var table = new LuaTable();
+            table["spell"] = spellId;
+
+            if (spell == null)
+                return table;
+
+            table["name"] = spell.Name;
+            table["school"] = spell.School.ToString();
+            table["level"] = SpellCatalog.GetLevel(spell);
+            table["mana"] = spell.BaseMana;
+            table["power"] = spell.Power;
+            return table;
+        }
+
+        /// <summary>
         /// A change to the character's trade. Players and items have their names when the client knows the objects.
         /// </summary>
         public static LuaTable FromTrade(TradeUpdate update, ObjectTable objects)
@@ -156,6 +296,85 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// The trade that is open. An item the client doesn't know has only its ID.
+        /// </summary>
+        public static LuaTable FromTrade(Trade trade, ObjectTable objects)
+        {
+            var table = new LuaTable();
+            SetObject(table, "player", objects, trade.PartnerId);
+            table["own_items"] = FromObjects(trade.GetOwnItems(), id => FromTraded(id, objects));
+            table["partner_items"] = FromObjects(trade.GetPartnerItems(), id => FromTraded(id, objects));
+            table["accepted"] = trade.HasAccepted;
+            table["partner_accepted"] = trade.PartnerHasAccepted;
+            return table;
+        }
+
+        private static LuaTable FromTraded(uint id, ObjectTable objects)
+        {
+            if (objects.TryGet(id, out var known))
+                return FromObject(known, null);
+
+            var table = new LuaTable();
+            table["id"] = id;
+            return table;
+        }
+
+        public static LuaTable FromFellowship(in GameEventFellowshipFullUpdate fellowship)
+        {
+            var table = new LuaTable();
+            table["name"] = fellowship.Name ?? string.Empty;
+            table["leader_id"] = fellowship.LeaderId;
+            table["open"] = fellowship.IsOpen;
+            table["locked"] = fellowship.IsLocked;
+            table["shares_xp"] = fellowship.ShareExperience;
+            table["size"] = fellowship.Fellows.Count;
+
+            foreach (var fellow in fellowship.Fellows)
+            {
+                if (fellow.CharacterId == fellowship.LeaderId)
+                    table["leader"] = fellow.Name;
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// A member of the fellowship, with how far off they are when the client can see them.
+        /// </summary>
+        public static LuaTable FromFellow(in Fellow fellow, uint leaderId, float? distance)
+        {
+            var table = new LuaTable();
+            table["id"] = fellow.CharacterId;
+            table["name"] = fellow.Name ?? string.Empty;
+            table["level"] = fellow.Level;
+            table["health"] = fellow.Health;
+            table["max_health"] = fellow.MaxHealth;
+            table["stamina"] = fellow.Stamina;
+            table["max_stamina"] = fellow.MaxStamina;
+            table["mana"] = fellow.Mana;
+            table["max_mana"] = fellow.MaxMana;
+            table["leader"] = fellow.CharacterId == leaderId;
+
+            if (distance is float meters)
+                table["distance"] = meters;
+
+            return table;
+        }
+
+        public static LuaTable FromFellowshipChange(in FellowshipChange change)
+        {
+            var table = new LuaTable();
+            table["kind"] = fellowshipKinds[(int)change.Kind];
+            table["fellowship"] = change.FellowshipName ?? string.Empty;
+            table["player_id"] = change.PlayerId;
+
+            if (change.PlayerName != null)
+                table["player"] = change.PlayerName;
+
+            return table;
+        }
+
+        /// <summary>
         /// Sets an object's ID under the name with "_id" after it, and under the name itself what the object is called, if the client knows it.
         /// </summary>
         private static void SetObject(LuaTable table, string name, ObjectTable objects, uint id)
@@ -167,6 +386,58 @@ namespace Mag_ACClient.Core.Scripting
 
             if (objects.TryGet(id, out var known) && known.Name != null)
                 table[name] = known.Name;
+        }
+
+        /// <summary>
+        /// The character's allegiance as a script sees it.
+        /// </summary>
+        /// <param name="patron">The character's patron, or null when it is the monarch.</param>
+        /// <param name="vassals">How many have sworn to the character itself.</param>
+        public static LuaTable FromAllegiance(in GameEventAllegianceUpdate allegiance, AllegianceData? patron, int vassals)
+        {
+            var hierarchy = allegiance.Profile.Hierarchy;
+            var monarch = hierarchy.Monarch.GetValueOrDefault();
+
+            var table = new LuaTable();
+            table["name"] = hierarchy.AllegianceName ?? string.Empty;
+            table["size"] = allegiance.Profile.TotalMembers;
+            table["locked"] = hierarchy.IsLocked;
+            table["monarch"] = monarch.Name ?? string.Empty;
+            table["monarch_id"] = monarch.CharacterId;
+            table["rank"] = allegiance.Rank;
+            table["vassals"] = vassals;
+            table["followers"] = allegiance.Profile.TotalVassals;
+
+            if (patron is AllegianceData sworn)
+            {
+                table["patron"] = sworn.Name ?? string.Empty;
+                table["patron_id"] = sworn.CharacterId;
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// A member of the character's allegiance as a script sees it.
+        /// </summary>
+        public static LuaTable FromAllegianceMember(in AllegianceData member, float? distance)
+        {
+            var table = new LuaTable();
+            table["id"] = member.CharacterId;
+            table["name"] = member.Name ?? string.Empty;
+            table["rank"] = member.Rank;
+            table["online"] = (member.Flags & AllegianceIndex.LoggedIn) != 0;
+            table["loyalty"] = member.Loyalty;
+            table["leadership"] = member.Leadership;
+            table["passed_up"] = member.CpTithed;
+
+            if (member.Level is uint level)
+                table["level"] = level;
+
+            if (distance is float meters)
+                table["distance"] = meters;
+
+            return table;
         }
 
         /// <summary>

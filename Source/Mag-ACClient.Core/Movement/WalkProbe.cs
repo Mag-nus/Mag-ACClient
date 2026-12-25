@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Physics;
 using ACE.Physics.Common;
@@ -19,6 +21,10 @@ namespace Mag_ACClient.Core.Movement
         // The longest takes a third of the time of the shortest.
         private const float Stride = 0.4f;
 
+        // Around a spot that held the body up, strides are as short as a frame's: a longer one can pass over an edge that the body is caught on.
+        private const float ShortStride = 0.14f;
+        private const float AroundASpot = 1.5f;
+
         // Nearer the end than this, the body is there.
         private const float Arrived = 0.05f;
 
@@ -30,9 +36,19 @@ namespace Mag_ACClient.Core.Movement
         // A slope turns a stride aside too, and that isn't counted: nothing is in the way there.
         private const float MostPush = 0.3f;
 
+        private readonly List<WorldPosition> spots = new List<WorldPosition>();
+
         public WalkProbe(PhysicsObj body)
             : base(body)
         {
+        }
+
+        /// <summary>
+        /// Remembers a spot that held the body up on a way which the walk had found free.
+        /// </summary>
+        public void HeldUpAt(in WorldPosition spot)
+        {
+            spots.Add(spot);
         }
 
         public override bool TryWalk(in Footing start, Vector2 offset, out Footing reached)
@@ -54,7 +70,7 @@ namespace Mag_ACClient.Core.Movement
                 {
                     var gone = from.To(reached.Position);
                     var aim = (offset - gone) / left;
-                    var stride = Math.Min(Stride, left);
+                    var stride = Math.Min(IsAroundASpot(reached.Position) ? ShortStride : Stride, left);
 
                     if (!TryStride(ref reached, aim * stride, out var touched))
                         return false;
@@ -82,6 +98,17 @@ namespace Mag_ACClient.Core.Movement
             {
                 kept.PutBack();
             }
+        }
+
+        private bool IsAroundASpot(in WorldPosition place)
+        {
+            foreach (var spot in spots)
+            {
+                if (place.Distance(spot) < AroundASpot)
+                    return true;
+            }
+
+            return false;
         }
 
         /// <summary>

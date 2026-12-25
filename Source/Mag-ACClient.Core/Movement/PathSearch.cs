@@ -41,6 +41,7 @@ namespace Mag_ACClient.Core.Movement
         private readonly PathProbe probe;
         private readonly Vector2 goal;
         private readonly float near;
+        private readonly Vector2 shift;
         private readonly Func<Footing, bool> isThere;
         private readonly float metersBefore;
         private readonly Dictionary<(int X, int Y), Node> squares = new Dictionary<(int X, int Y), Node>();
@@ -54,8 +55,12 @@ namespace Mag_ACClient.Core.Movement
         /// Whether a body that stands at a place is at the object.
         /// A place that is near enough on the map may be on another floor, or have a wall between.
         /// </param>
-        public PathSearch(PathProbe probe, in Footing start, in WorldPosition goal, float near, Func<Footing, bool> isThere)
+        /// <param name="isShifted">Whether the squares lie half a square further north and east than those of a search that isn't.</param>
+        public PathSearch(PathProbe probe, in Footing start, in WorldPosition goal, float near, Func<Footing, bool> isThere, bool isShifted = false)
         {
+            IsShifted = isShifted;
+            shift = isShifted ? new Vector2(Square / 2) : Vector2.Zero;
+
             this.probe = probe;
             this.near = near;
             this.isThere = isThere;
@@ -73,6 +78,8 @@ namespace Mag_ACClient.Core.Movement
         public Footing Start { get; }
 
         public WorldPosition Goal { get; }
+
+        public bool IsShifted { get; }
 
         /// <summary>
         /// The places to go by, in order, once a way is found. At the last of them the character is at the object.
@@ -225,7 +232,7 @@ namespace Mag_ACClient.Core.Movement
             if (known != null && (known.IsDone || known.Cost <= cost))
                 return;
 
-            var square = new Vector2(x, y) * Square;
+            var square = new Vector2(x, y) * Square + shift;
 
             if (!probe.TryWalk(node.Place, square - Start.To(node.Place.Position), out var reached))
                 return;

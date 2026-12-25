@@ -383,18 +383,15 @@ namespace Mag_ACClient.Mods
 
             public IReadOnlyList<ModEnchantmentSnapshot> GetEnchantments()
             {
-                var client = ModRuntimeBridge.GameClient;
-                var timed = State?.GetTimedEnchantments();
-                if (timed == null || timed.Length == 0)
+                var state = State;
+                var enchantments = state?.GetEnchantments();
+                if (enchantments == null || enchantments.Length == 0)
                     return Array.Empty<ModEnchantmentSnapshot>();
 
-                var now = client?.ElapsedSeconds ?? 0.0;
-                var list = new List<ModEnchantmentSnapshot>(timed.Length);
-                for (var i = 0; i < timed.Length; i++)
+                var list = new List<ModEnchantmentSnapshot>(enchantments.Length);
+                foreach (var e in enchantments)
                 {
-                    var (e, recv) = timed[i];
-                    var elapsed = Math.Max(0.0, now - recv);
-                    var remaining = e.Duration < 0 ? -1.0 : Math.Max(0.0, e.Duration - e.StartTime - elapsed);
+                    var remaining = state.GetTimeLeft(e) ?? -1.0;
                     list.Add(new ModEnchantmentSnapshot(
                         e.SpellId,
                         e.Layer,
@@ -1245,17 +1242,28 @@ namespace Mag_ACClient.Mods
             public void UseItem(uint objectId) { _ = ModRuntimeBridge.GameClient?.ItemUse.UseAsync(objectId); }
             public void ApplyItem(uint sourceItemId, uint targetObjectId) { _ = ModRuntimeBridge.GameClient?.ItemUse.UseAsync(sourceItemId, targetObjectId); }
             public void MoveItem(uint itemId, uint containerId, uint slot = 0) { _ = ModRuntimeBridge.GameClient?.Inventory.PutInContainerAsync(itemId, containerId, slot); }
-            public void SplitStack(uint stackId, uint containerId, uint slot, int amount) { _ = ModRuntimeBridge.GameClient?.Inventory.SplitToContainerAsync(stackId, containerId, slot, amount); }
+            public void SplitStack(uint stackId, uint containerId, uint slot, int amount)
+            {
+                var client = ModRuntimeBridge.GameClient;
+
+                // MoveAsync takes an amount that isn't part of the stack for the whole of it.
+                if (client != null && client.Objects.TryGet(stackId, out var stack) && amount > 0 && amount < stack.StackSize)
+                    _ = client.Inventory.MoveAsync(stackId, containerId, slot, amount);
+            }
             public void DropItem(uint itemId) { _ = ModRuntimeBridge.GameClient?.Inventory.DropAsync(itemId); }
-            public void EquipItem(uint itemId) { _ = ModRuntimeBridge.GameClient?.Inventory.EquipAsync(itemId); }
+            public void EquipItem(uint itemId) { _ = ModRuntimeBridge.GameClient?.Inventory.EquipAsync(itemId, picksUp: true); }
             public void UnequipItem(uint itemId) { _ = ModRuntimeBridge.GameClient?.Inventory.UnequipAsync(itemId); }
-            public void GiveItem(uint targetId, uint itemId, int amount = 1) { _ = ModRuntimeBridge.GameClient?.Inventory.GiveAsync(targetId, itemId, amount); }
+            public void GiveItem(uint targetId, uint itemId, int amount = 1) { _ = ModRuntimeBridge.GameClient?.Inventory.GiveAsync(itemId, targetId, amount); }
             public void SalvageItems(uint toolId, IReadOnlyList<uint> itemIds) => ModRuntimeBridge.GameClient?.CreateTinkeringTool(toolId, itemIds);
             public void CloseContainer(uint containerId) => ModRuntimeBridge.RequestCloseContainer(containerId);
-            public void CastSpell(uint spellId, uint targetId = 0) => ModRuntimeBridge.GameClient?.Combat.CastSpell(spellId, targetId);
+            public void CastSpell(uint spellId, uint targetId = 0)
+            {
+                var use = ModRuntimeBridge.GameClient?.ItemUse;
+                _ = targetId != 0 ? use?.CastTargetedSpellAsync(targetId, spellId) : use?.CastUntargetedSpellAsync(spellId);
+            }
             public void SetCombatMode(int combatMode) => ModRuntimeBridge.GameClient?.Combat.SetMode((CombatMode)combatMode);
             public void MeleeAttack(uint targetId, ModAttackHeight height = ModAttackHeight.Medium, float power = 0.5f) { _ = ModRuntimeBridge.GameClient?.Combat.AttackAsync(targetId, (AttackHeight)height, Math.Clamp(power, 0f, 1f)); }
-            public void MissileAttack(uint targetId, ModAttackHeight height = ModAttackHeight.Medium, float accuracy = 0.5f) { _ = ModRuntimeBridge.GameClient?.Combat.FireMissileAsync(targetId, (AttackHeight)height, Math.Clamp(accuracy, 0f, 1f)); }
+            public void MissileAttack(uint targetId, ModAttackHeight height = ModAttackHeight.Medium, float accuracy = 0.5f) { _ = ModRuntimeBridge.GameClient?.Combat.AttackAsync(targetId, (AttackHeight)height, Math.Clamp(accuracy, 0f, 1f)); }
             public void CancelAttack() => ModRuntimeBridge.GameClient?.Combat.CancelAttack();
             public void AddSpellBarEntry(uint spellId, uint slotIndex, uint barIndex) => ModRuntimeBridge.GameClient?.AddSpellFavorite(spellId, slotIndex, barIndex);
             public void RemoveSpellBarEntry(uint spellId, uint barIndex) => ModRuntimeBridge.GameClient?.RemoveSpellFavorite(spellId, barIndex);
@@ -1282,11 +1290,11 @@ namespace Mag_ACClient.Mods
                 ModRuntimeBridge.GameClient.SellToVendor(vendorId, profiles);
             }
 
-            public void TradeAddItem(uint objectId, uint slot = 0) => ModRuntimeBridge.GameClient?.Trade.AddItem(objectId, slot);
+            public void TradeAddItem(uint objectId) { _ = ModRuntimeBridge.GameClient?.Trade.OfferAsync(objectId); }
             public void TradeAccept() => ModRuntimeBridge.GameClient?.Trade.Accept();
-            public void TradeDecline() => ModRuntimeBridge.GameClient?.Trade.Decline();
-            public void TradeReset() => ModRuntimeBridge.GameClient?.Trade.ResetTrade();
-            public void TradeClose() => ModRuntimeBridge.GameClient?.Trade.Close();
+            public void TradeDecline() { _ = ModRuntimeBridge.GameClient?.Trade.DeclineAsync(); }
+            public void TradeReset() { _ = ModRuntimeBridge.GameClient?.Trade.ClearAsync(); }
+            public void TradeClose() { _ = ModRuntimeBridge.GameClient?.Trade.CloseAsync(); }
             public void RaiseAttribute(int attributeId, uint experience) => ModRuntimeBridge.GameClient?.RaiseAttribute((PropertyAttribute)attributeId, experience);
             public void RaiseVital(int vitalId, uint experience) => ModRuntimeBridge.GameClient?.RaiseVital((PropertyAttribute2nd)vitalId, experience);
             public void RaiseSkill(int skillId, uint experience) => ModRuntimeBridge.GameClient?.RaiseSkill((Skill)skillId, experience);

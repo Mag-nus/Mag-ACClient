@@ -57,6 +57,7 @@ namespace Mag_ACClient.Core.Tests
             {
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
+                await TestWorld.GiveRoomAsync(server, client);
 
                 // A sword and a shield in the hands and boots on the feet; a two-handed mace, better boots and a ring in the pack.
                 await server.SendAsync(TestMessages.ItemCreate(Sword, "Iron Sword", 0, Character, EquipMask.MeleeWeapon, validLocations: EquipMask.MeleeWeapon,
@@ -81,6 +82,7 @@ namespace Mag_ACClient.Core.Tests
                     print(inventory.equip('*Tetsubo*'))
                     print(inventory.equip('*Mace*'))
                     print(inventory.equip('*Mace*'))
+                    print(inventory.equip('Kite Shield'))
                     print(inventory.equip('Gold Ring'))
                     print(inventory.dequip('Gold Ring'))");
 
@@ -120,6 +122,7 @@ namespace Mag_ACClient.Core.Tests
                     "[script] Information: false\tnothing in the pack is called '*Tetsubo*'",
                     "[script] Information: true",
                     "[script] Information: false\tnothing in the pack is called '*Mace*'",
+                    "[script] Information: false\tA shield may not be worn with the Acid Great Star Mace",
                     "[script] Information: true",
                     "[script] Information: true",
                     "[script] Information: Script gear.lua finished",
@@ -160,7 +163,7 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual("02000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(timeout)));
 
                 // A low blow at three quarters power. As ACE does it: the first blow lands and ends with no error, the server begins the next by
-                // itself, that one is evaded, and the attack ends with an error because the creature is dead.
+                // itself, that one is evaded, the third kills, and the attack ends with an error because the creature is dead.
                 // The retail client answers that error by telling the server to stop.
                 Assert.AreEqual("40000070" + "03000000" + "0000403F", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout)));
                 await server.SendAsync(TestMessages.BlowLanded(Character, 2, "Olthoi Soldier", 120));
@@ -188,12 +191,12 @@ namespace Mag_ACClient.Core.Tests
                 CollectionAssert.AreEqual(new[]
                 {
                     "[script] Information: Script fight.lua started",
-                    "[script] Information: peace\tfalse\tThe character isn't in melee mode.\t0",
+                    "[script] Information: peace\tfalse\tThe character isn't in melee or missile mode.\t0\t0",
                     "[script] Information: false\tYou can't enter missile mode while wielding the Acid Great Star Mace",
                     "[script] Information: true\tmelee",
-                    "[script] Information: false\tYou must select a valid combat target before attacking\t0",
-                    "[script] Information: true\tActionCancelled\t2",
-                    "[script] Information: true\ttimed out\t2",
+                    "[script] Information: false\tYou must select a valid combat target before attacking\t0\t0",
+                    "[script] Information: true\tActionCancelled\t3\t0",
+                    "[script] Information: true\ttimed out\t2\t0",
                     "[script] Information: true\tpeace\t1",
                     "[script] Information: Script fight.lua finished",
                 }, log.Entries);
@@ -243,7 +246,7 @@ namespace Mag_ACClient.Core.Tests
                     "[script] Information: Script once.lua started",
                     "[script] Information: false\ttrue\ttrue",
                     "[script] Information: true\ttrue\ttrue",
-                    "[script] Information: true\tNone\t1",
+                    "[script] Information: true\tNone\t1\t0",
                     "[script] Information: Script once.lua finished",
                 }, log.Entries);
 
