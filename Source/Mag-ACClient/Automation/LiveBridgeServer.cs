@@ -261,6 +261,7 @@ namespace Mag_ACClient
                         cmd.Response = JsonSerializer.Serialize(new
                         {
                             ok = true,
+                            notices = hud.NoticeHistory.TakeLast(count),
                             windows = hud.Chat.Tabs.Select(tab => new
                             {
                                 name = tab.Name,

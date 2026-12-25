@@ -81,6 +81,8 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(1, hud.ScreenNotices.Count);
             hud.Update(4.5);
             Assert.AreEqual(0, hud.ScreenNotices.Count);
+            // Faded notices stay readable.
+            Assert.AreEqual(9, hud.NoticeHistory.Count);
         }
 
         [TestMethod]

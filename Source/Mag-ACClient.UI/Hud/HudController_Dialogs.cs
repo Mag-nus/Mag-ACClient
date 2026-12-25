@@ -109,6 +109,10 @@ namespace Mag_ACClient.UI
         private const int MaxScreenNotices = 4;
         private UiElement screenNoticeList;
         private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
+        private const int MaxNoticeHistory = 50;
+        private readonly Queue<string> noticeHistory = new Queue<string>();
+        // Notices that have faded too, oldest first, for automation to read.
+        public IReadOnlyCollection<string> NoticeHistory => noticeHistory;
 
         public float DefaultTooltipDelay { get; set; } = 0.25f;
         public string WorldHoverTooltip { get; set; }
@@ -160,6 +164,10 @@ namespace Mag_ACClient.UI
 
             var trimmed = text.Trim();
             var dur = Math.Max(0.5, durationSeconds);
+            noticeHistory.Enqueue(trimmed);
+            if (noticeHistory.Count > MaxNoticeHistory)
+                noticeHistory.Dequeue();
+
             // retail: gmSpewBoxUI::Update puts the newest on top in place of an equal one, whose time so starts again, and drops the oldest.
             if (screenNotices.Count > 0 && string.Equals(screenNotices[0].Text, trimmed, StringComparison.Ordinal))
                 screenNotices.RemoveAt(0);

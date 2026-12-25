@@ -34,7 +34,7 @@ namespace Mag_ACClient
         }
 
         private static List<string> ChatLines(GameWindowContext ctx) =>
-            ctx.ActiveScreen is HudController hud ? hud.Chat.Tabs.SelectMany(tab => tab.Lines).Select(line => line.Text).ToList() : new List<string>();
+            ctx.ActiveScreen is HudController hud ? hud.Chat.Tabs.SelectMany(tab => tab.Lines).Select(line => line.Text).Concat(hud.NoticeHistory).ToList() : new List<string>();
 
         private bool ExecuteWorldCommand(string name, JsonElement root, PendingCommand cmd, GameWindowContext ctx)
         {
