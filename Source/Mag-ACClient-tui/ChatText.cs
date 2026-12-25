@@ -1,6 +1,7 @@
 using System;
 
 using ACE.Entity.Enum;
+
 using Mag_ACClient.Core;
 using Mag_ACClient.Tui.Drawing;
 

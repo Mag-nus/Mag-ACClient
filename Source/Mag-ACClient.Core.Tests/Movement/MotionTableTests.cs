@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Physics.Common;
+
 using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests.Movement

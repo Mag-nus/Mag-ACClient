@@ -4,6 +4,7 @@ using System.Numerics;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages.GameActions;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core

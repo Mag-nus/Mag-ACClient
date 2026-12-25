@@ -8,6 +8,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 

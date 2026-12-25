@@ -8,6 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
+
 using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Core.Tests.Helpers;
 

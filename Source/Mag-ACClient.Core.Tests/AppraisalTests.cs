@@ -9,6 +9,7 @@ using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
+
 using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests

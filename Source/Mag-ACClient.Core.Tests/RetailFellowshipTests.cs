@@ -12,6 +12,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Creation;
 using Mag_ACClient.Core.Tests.Helpers;
 

@@ -1,6 +1,7 @@
 using System;
 
 using ACE.Networking.Client;
+
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;

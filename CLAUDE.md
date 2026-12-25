@@ -33,7 +33,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - Follow `.editorconfig`, which is ACE's: block-bodied methods, `var` for locals, usings outside the namespace.
 - `Nullable` and `ImplicitUsings` are disabled in every project.
 - One top-level type per file. Small private helper types can stay nested in the class that uses them.
-- `using` groups: `System*`, then third-party and `Microsoft*`, then every `ACE.*` namespace together, whichever library it comes from.
+- `using` groups: `System*`, then third-party and `Microsoft*`, then every `ACE.*` namespace together, whichever library it comes from, then `Mag_ACClient*`. One empty line between groups.
 - Every file has `using System;`, whether or not it needs it yet.
 - Comments: one sentence per line, wrapped at 150 columns.
 - `Source/ACE.Networking` and `Source/ACE.Physics` are written in ACE, for both a server and a client, and copied here whole. Change them only to fix something logged in `docs/ACE-ISSUES.md`. A new copy overwrites those fixes too: put back each one that ACE doesn't have yet, and run `Mag-ACClient.Core.Tests`, which fails without them.

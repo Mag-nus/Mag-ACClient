@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Client;
+
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Tui.Layout;

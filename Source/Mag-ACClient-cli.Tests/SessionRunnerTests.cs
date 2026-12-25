@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Common.Messages;
+
 using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Cli.Tests

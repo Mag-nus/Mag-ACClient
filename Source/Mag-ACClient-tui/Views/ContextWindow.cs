@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using ACE.Networking.Common.Messages.GameEvents;
+
 using Mag_ACClient.Tui.Drawing;
 using Mag_ACClient.Tui.Layout;
 

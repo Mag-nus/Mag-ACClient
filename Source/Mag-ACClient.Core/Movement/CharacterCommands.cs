@@ -7,6 +7,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Physics.Client;
 using ACE.Physics.Common;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core.Movement

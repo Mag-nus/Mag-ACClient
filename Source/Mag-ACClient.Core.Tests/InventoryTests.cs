@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.Entity.Enum;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
+
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
 

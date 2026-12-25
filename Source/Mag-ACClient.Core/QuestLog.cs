@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core

@@ -6,6 +6,7 @@ using System.Linq;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Tui.Drawing;
 
 namespace Mag_ACClient.Tui

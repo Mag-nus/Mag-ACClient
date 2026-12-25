@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core.Scripting

@@ -10,6 +10,7 @@ using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameMessages;
+
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
 

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 using ACE.Common.Logging;
+
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Movement;
 
