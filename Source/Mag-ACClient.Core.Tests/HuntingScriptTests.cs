@@ -82,7 +82,7 @@ namespace Mag_ACClient.Core.Tests
                 await EnterAsync(server, client);
                 await SetHealthAsync(server, client, 90);
 
-                var source = File.ReadAllText(FindScript()).Replace("local SPELLS = {}", "local SPELLS = { 'Strength Self I' }").Replace("local DRAW_TIME = 2", "local DRAW_TIME = 0.1");
+                var source = File.ReadAllText(RepoScripts.Find("hunting/hunt.lua")).Replace("local SPELLS = {}", "local SPELLS = { 'Strength Self I' }").Replace("local DRAW_TIME = 2", "local DRAW_TIME = 0.1");
                 var log = new NamedLog();
                 Script script;
 
@@ -184,7 +184,7 @@ namespace Mag_ACClient.Core.Tests
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Drudge), "the bow, the arrows and the drudge");
 
                 var log = new NamedLog();
-                var script = Start(client, log, File.ReadAllText(FindScript()).Replace("local MONSTERS = { \"*\" }", "local MONSTERS = { 'Drudge*' }").Replace("local DRAW_TIME = 2", "local DRAW_TIME = 0.1"));
+                var script = Start(client, log, File.ReadAllText(RepoScripts.Find("hunting/hunt.lua")).Replace("local MONSTERS = { \"*\" }", "local MONSTERS = { 'Drudge*' }").Replace("local DRAW_TIME = 2", "local DRAW_TIME = 0.1"));
 
                 Assert.AreEqual("04000000", await ReceiveAsync(server, GameActionType.ChangeCombatMode));
                 await MoveAsync(server, 5, Ready);
@@ -531,7 +531,7 @@ namespace Mag_ACClient.Core.Tests
 
         private static string ReadScriptWithATrip(string buy)
         {
-            return File.ReadAllText(FindScript())
+            return File.ReadAllText(RepoScripts.Find("hunting/hunt.lua"))
                 .Replace("local MONSTERS = { \"*\" }", "local MONSTERS = {}")
                 .Replace("local VENDOR = nil", "local VENDOR = 'Shop*'")
                 .Replace("local WAY_TO_VENDOR = {}", "local WAY_TO_VENDOR = { '42.08N, 33.64E' }")
@@ -578,19 +578,6 @@ namespace Mag_ACClient.Core.Tests
         private static Task MoveAsync(ScriptedServer server, ushort sequence, ushort forwardCommand)
         {
             return server.SendAsync(TestMessages.Motion(Character, 100, sequence, sequence, 0x3F, forwardCommand), GameMessageGroup.SmartboxQueue);
-        }
-
-        private static string FindScript()
-        {
-            for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder != null; folder = folder.Parent)
-            {
-                var script = Path.Combine(folder.FullName, "scripts", "hunting", "hunt.lua");
-                if (File.Exists(script))
-                    return script;
-            }
-
-            Assert.Inconclusive("The repo's scripts/hunting/hunt.lua wasn't found above the test's own folder.");
-            return null;
         }
 
         /// <summary>

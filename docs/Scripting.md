@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, and allegiances. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -67,7 +67,7 @@ end
 - **It ends** when it reaches its end with no handlers or timers left, when it calls `logout()`, when it is stopped, or on an error. With handlers or timers it stays.
 - **An error stops it**, and the log names the file and line: `walk.lua:12: attempt to index a nil value`. The character stays in the world. In the CLI a session that ends with a failed script makes the exit code 1.
 - **`pcall`** runs a function and catches its error, for a script that would rather carry on.
-- Each script has a Lua state of its own and can't reach another session's.
+- Each script has a Lua state of its own and can't reach another session's, but through [`team`](#functions).
 
 **What a function gives back**
 
@@ -101,6 +101,7 @@ end
 | `death` | `text`: the line the server sends a character that has died, such as "Frozen Wight Sorcerer's attack stops you cold!" | — |
 | `fellowship` | `kind`, `fellowship` (its name), and `player` and `player_id`: somebody, the character too, came into the character's fellowship or left it, or leads it now | — |
 | `kill` | The character killed something. `text`: the server's line for it, which has the creature's name in it. `creature` and `creature_id`, when it was the one the character last attacked or cast on | — |
+| `team` | `from`, `from_id` and `script`: whose script sent the character's script a message, with `team.say` or `team.tell`. `message`: what it sent. `to_all`: whether it went to the whole team | — |
 | `teleport` | `position`, as `character.position()` has it. The character has arrived somewhere: through a portal, by a recall or a spell, after its death, or because somebody else took it there | — |
 | `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player | — |
 
@@ -572,7 +573,60 @@ end
 - **By name,** `swear` takes the nearest such player. `break_vassal` takes a vassal wherever they are, in the world or not, and does nothing when the name fits more than one.
 - **How fresh it is:** on ACE, `online`, `level` and `passed_up` are as they were at the last change of who is in the allegiance, or at the last `refresh`. A retail server kept them up to date.
 
-**Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it.
+**What a script remembers**
+
+| Function | Does |
+|---|---|
+| `saved.get(name, default)` | What was saved under that name, or `default` when there is nothing |
+| `saved.set(name, value)` | Saves a value, for this run and all later ones. `saved.set(name, nil)` forgets it |
+| `saved.all()` | Everything that is saved, as a table of values by name |
+
+```lua
+-- Counts kills over all runs.
+on("kill", function()
+    saved.set("kills", saved.get("kills", 0) + 1)
+end)
+```
+
+- **Each character has its own values,** and all scripts that it runs see the same ones.
+- **A value** is text, a number, `true`, `false`, or a table: a list such as `{ "Drudge", "Mite" }`, or values by name such as `{ north = 42.1, east = 33.6 }`, with more tables in it if you like. A function can't be saved, nor a table with IDs for its keys: use `tostring(id)` as the name.
+- **A table is saved as it is at that moment.** After changing one, save it again.
+- **They are in a file,** `saved/<server>/<character> <ID>.json` in the client's own folder, written each time a value changes. You can read it, and change it while the character's script isn't running.
+- `saved.set` returns `true`, or `false` and why when the file can't be written, which the log says too. A file that can't be read stops the script, so that nothing is written over it.
+
+**Teamwork**
+
+| Function | Does |
+|---|---|
+| `team.members()` | The characters whose scripts run in the same CLI, on the same server: `name`, `id`, `script` (its file's name), `level`, `health`, `max_health` and the same for `stamina` and `mana`, `position`, and `me`, which is `true` for the character itself |
+| `team.say(message)` | Sends a message to every other script. Returns how many there are |
+| `team.tell(name, message)` | Sends one to the script of one character. Returns `true`, or `false` and why |
+| `team.claim(what)` | Claims something: a name you make up, such as `"north spot"`, or an object. Returns `true` if it is this script's now, or `false` and the name of the character that has it |
+| `team.release(what)` | Gives it up. Returns whether the script had it |
+| `team.set(name, value)` | Sets a value that every script sees. `nil` takes it away |
+| `team.get(name, default)` | Reads one, or `default` when there is none |
+| `team.add(name, number)` | Adds to one, 1 if no number is given, and returns the sum |
+
+```lua
+-- Calls the others to what this character fights, and helps when they call.
+on("team", function(note)
+    if note.message.target then combat.attack(note.message.target) end
+end)
+
+local monster = world.nearest("monster")
+if monster and team.claim(monster) then
+    team.say({ target = monster.id })
+    combat.attack(monster)
+end
+```
+
+- **Messages arrive as `team` events,** with `on("team", ...)` or `wait_for("team")`. A message can be anything that can be saved. One that comes before the script listens waits for it, up to the last 100.
+- **A claim is for what only one should do:** when two ask at the same moment, one gets it. It is free again when its script ends.
+- **Use `team.add` for a sum,** not `team.get` and then `team.set`: another script could change the value in between.
+- **It is all in memory:** the values last as long as the program, whichever script set them. The server hears nothing of any of it.
+- **A team is the scripts of one program.** Those of a second CLI, or of the TUI, aren't in it. In the TUI the character is alone in its team.
+
+**Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it, and keeps values with `saved`.
 
 ## Scripts in the repo
 
@@ -590,7 +644,7 @@ end
 
 **`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for its worth and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. What to fight, take, cast, sell and buy is at the top of the file. It needs the dat files.
 
-**`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, and `stay-in-world.lua` keeps a character in the world for a load test.
+**`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, `stay-in-world.lua` keeps a character in the world for a load test, and `team.lua` shows several characters working together: each counts its runs, takes a spot that no other has, and talks to the others.
 
 ## Mag-Tools commands
 
@@ -622,6 +676,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Script`** runs one file for one `GameClient`: it reads the file, makes the state, runs the main part, and hands events to handlers. **`ScriptLibrary`** has the functions, and **`ScriptValues`** makes the tables.
 - **Whoever runs the script gives it the server's messages** (`Script.OnMessage`), since a client's messages have one reader. The CLI's session and the TUI's loop each do.
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
+- **`ScriptTeam`** is what the scripts of one program share. The CLI makes one and gives it to every session, and each server's scripts have their own part of it. **`SavedValues`** is one character's file. It is written beside the old one and then put in its place, so a program that is killed leaves one or the other whole. Both hold values as JSON (`ScriptData`), because a Lua value belongs to its own script.
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
 - **`Trade`**, in Core, is the character's trade. The retail client keeps it twice, and so does this: what its window shows (`gmSecureTradeUI`), which a script sees, and what accepting sends back (`ClientTradeSystem`, `Trade`). When the two have a different number of items, a notice goes out in place of the trade, as from the retail client. `ItemUse` opens a trade, because using a player is what does it there.
 - **`Fellowship`**, in Core, is the fellowship the character is in (`ClientFellowshipSystem`), with what the buttons of the retail client's fellowship window do (`gmFellowshipUI`).
@@ -702,6 +757,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **One blow at a time,** with one-handed and two-handed weapons at a power of 0, 0.5 and 1: a stronger one took up to a second longer. It struck after running, and a cancel or peace mode 0.4 s into a full bar sent nothing. With repeated attacks, fights of 3 and 7 blows.
   - **From a wand:** a stein's spell on the character, a recall orb that took it away, and lightning that killed two drudges, 2 s each. Refused by the server: too little skill, and a dead target. By the client: no target, the wrong one, and peace mode.
   - **Not tried there:** a weapon in each hand.
+- **Saved values and teamwork on FrostfACE,** on 2026-12-25, with the CLI itself and two new characters at a time, deleted afterwards:
+  - **`team.lua`** twice in a row: each character counted its second run, had a spot of its own, and got the other's place.
+  - **A fight together:** one claimed three drudges in turn, told the other, and both attacked: a sword and a wand's lightning. The other was refused each claim. Both added up their kills and saved them.
+  - **200 questions** to a script that began to listen 3 s late: all were answered, in 2.7 s.
+  - **Not tried:** more than two characters.
+- **Saved values and teamwork, against the scripted server:** `SavedValuesTests` has what is saved read by the next script and by people, what can't be saved, a broken file left as it is, and a folder that can't be written. `ScriptTeamTests` has two scripts share values and messages, race for a hundred claims, and answer each other at once, and runs `team.lua`. The CLI's tests have two sessions in one team.
 - **Melee, against the scripted server:** `MeleeTests` has the wait for the bar, the stop before it, and a blow that isn't sent because it was cancelled, its target is gone or the character left melee mode. `SpellcastingTests` has a script cast from a wand.
 - **Melee and wands against retail captures:** in 920 captures, 74,050 melee attacks are ones the client would send, and are rebuilt byte for byte. 370 more were on something the server had just taken away. 719 attacks below full power came right after the character stopped, and all but 16 waited for the bar as the client does, most of them within 0.2 s of it. After a stop, many at full power went out sooner than a full bar, evenly spread over that second, so **the wait at full power, and the faster bar for two weapons, are by the decompilation only.** All 21 casts from a wand and 3,031 uses of one thing on another are ones the client would ask for, but for 2 with something it hadn't been told of. `RetailMeleeTests` does the same for two captures, or for a folder.
 - **Shooting, against the scripted server:** `MissileTests` has a script shoot until its arrows are gone and put on more. It has the wait until the character is ready, a shot cancelled before it goes, a killing shot, one that hits a wall, one that lands after the attack is over, a character that stops first, and ammunition and thrown weapons put on, added to and put away.
@@ -748,7 +809,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - An event for a blow struck. A script has the count, from `combat.attack`.
 - Attributes and skills with the enchantments on them.
 - Events for objects appearing and leaving, and for the character's own changes.
-- A pool of values that scripts share.
+- A team of scripts that run in more than one program.
 - Limits on a script's memory or time. A script that loops without waiting holds one thread until it is stopped.
 - A published Native AOT build with a script in it. Lua-CSharp says it needs no code generation at run time; that is untried here.
 - 1,000 scripted sessions against a server. The 19 KB above is the states alone.

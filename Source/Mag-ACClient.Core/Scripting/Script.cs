@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -13,6 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core.Scripting
@@ -31,13 +33,17 @@ namespace Mag_ACClient.Core.Scripting
         public const string DeathEvent = "death";
         public const string FellowshipEvent = "fellowship";
         public const string KillEvent = "kill";
+        public const string TeamEvent = "team";
         public const string TeleportEvent = "teleport";
         public const string TradeEvent = "trade";
 
-        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, KillEvent, TeleportEvent, TradeEvent };
+        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, KillEvent, TeamEvent, TeleportEvent, TradeEvent };
 
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
         private const int MaxPendingEvents = 1000;
+
+        // Messages from the team that the script hasn't listened for yet. Past this many the oldest is dropped.
+        private const int MaxUnheard = 100;
 
         // What a timer's turn is called among the events. It isn't an event a script can ask for by name.
         private const string TimerEvent = "timer";
@@ -52,6 +58,8 @@ namespace Mag_ACClient.Core.Scripting
         private readonly GameClient client;
         private readonly ILogger logger;
         private readonly TimeProvider timeProvider;
+        private readonly ScriptTeam team;
+        private readonly string savedFolder;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
 
         // Held by whichever piece of the script's code is running, and let go while that code waits.
@@ -61,6 +69,9 @@ namespace Mag_ACClient.Core.Scripting
         private readonly Lock sync = new Lock();
         private readonly List<Handler> handlers = new List<Handler>();
         private readonly List<Waiter> waiters = new List<Waiter>();
+
+        // A message from the team waits here until the script listens, so that an answer can't come too early to be heard.
+        private readonly Queue<PendingEvent> unheard = new Queue<PendingEvent>();
 
         private readonly long startTimestamp;
 
@@ -80,11 +91,15 @@ namespace Mag_ACClient.Core.Scripting
         /// <param name="client">The client of the character the script is for.</param>
         /// <param name="path">The script's file. It is read when the script is started.</param>
         /// <param name="logger">Where what the script prints goes, and word of how it ended.</param>
-        public Script(GameClient client, string path, ILogger logger = null, TimeProvider timeProvider = null)
+        /// <param name="team">The other scripts that the program runs, for what they share, or null when there are none.</param>
+        /// <param name="savedFolder">Where the values that scripts save are kept, or null for "saved" in the program's own folder.</param>
+        public Script(GameClient client, string path, ILogger logger = null, TimeProvider timeProvider = null, ScriptTeam team = null, string savedFolder = null)
         {
             this.client = client;
             this.logger = logger ?? NullLogger.Instance;
             this.timeProvider = timeProvider ?? TimeProvider.System;
+            this.team = team ?? new ScriptTeam();
+            this.savedFolder = savedFolder ?? System.IO.Path.Combine(AppContext.BaseDirectory, "saved");
             startTimestamp = this.timeProvider.GetTimestamp();
             Path = path;
 
@@ -101,6 +116,21 @@ namespace Mag_ACClient.Core.Scripting
         /// The file's name without its folder, which is how the script's errors name it.
         /// </summary>
         public string Name => System.IO.Path.GetFileName(Path);
+
+        /// <summary>
+        /// The name of the character the script is for, as its account's list has it.
+        /// </summary>
+        internal string CharacterName { get; private set; } = string.Empty;
+
+        /// <summary>
+        /// The name of the server the character is on.
+        /// </summary>
+        internal string ServerName { get; private set; } = string.Empty;
+
+        /// <summary>
+        /// The client of the character the script is for.
+        /// </summary>
+        internal GameClient Client => client;
 
         public ScriptStatus Status
         {
@@ -162,8 +192,18 @@ namespace Mag_ACClient.Core.Scripting
                 status = ScriptStatus.Running;
             }
 
+            var characterId = client.Session.CharacterId;
+            ServerName = client.Session.Server?.Name ?? string.Empty;
+
+            foreach (var one in client.Session.Characters?.Characters ?? Array.Empty<CharacterIdentity>())
+            {
+                if (one.Id == characterId)
+                    CharacterName = one.Name.TrimStart('+');
+            }
+
             client.Fellowship.Changed += OnFellowshipChanged;
             client.Travel.Arrived += OnArrived;
+            team.Join(this);
             running = Task.Run(RunAsync);
         }
 
@@ -280,6 +320,15 @@ namespace Mag_ACClient.Core.Scripting
             events.Writer.TryWrite(new PendingEvent(TeleportEvent, ScriptValues.FromArrival(client.Objects.Player), null, null, default));
         }
 
+        /// <summary>
+        /// Gives the script a message from another of the team. It hears it once it listens. Returns whether the script is still going.
+        /// </summary>
+        /// <param name="isToAll">Whether the message is to the whole team, and not to this script alone.</param>
+        internal bool OnTeamMessage(Script sender, JsonElement message, bool isToAll)
+        {
+            return Status == ScriptStatus.Running && events.Writer.TryWrite(new PendingEvent(TeamEvent, ScriptValues.FromTeamMessage(sender, message, isToAll), null, null, default));
+        }
+
         // ---------------------------------------------------------------- for the script's functions
 
         internal CancellationToken StopToken => stop.Token;
@@ -372,6 +421,8 @@ namespace Mag_ACClient.Core.Scripting
             lock (sync)
                 handlers.Add(handler);
 
+            HearTheUnheard(eventName);
+
             return () =>
             {
                 lock (sync)
@@ -398,6 +449,8 @@ namespace Mag_ACClient.Core.Scripting
             lock (sync)
                 waiters.Add(waiter);
 
+            HearTheUnheard(eventName);
+
             try
             {
                 return await WaitOutOfTurnAsync(token => timeout is TimeSpan limit
@@ -406,7 +459,9 @@ namespace Mag_ACClient.Core.Scripting
             }
             catch (TimeoutException)
             {
-                return null;
+                // It may have come at the last moment.
+                lock (sync)
+                    return waiter.Arrived.Task.IsCompletedSuccessfully ? waiter.Arrived.Task.Result : null;
             }
             finally
             {
@@ -444,7 +499,8 @@ namespace Mag_ACClient.Core.Scripting
                 state.OpenMathLibrary();
                 state.OpenBitwiseLibrary();
                 state.OpenCoroutineLibrary();
-                new ScriptLibrary(this, client, logger, timeProvider).Register(state);
+                var saved = new SavedValues(savedFolder, ServerName, CharacterName, client.Session.CharacterId);
+                new ScriptLibrary(this, client, team, saved, logger, timeProvider).Register(state);
 
                 logger.LogInformation("Script {Script} started", Name);
                 dispatching = DispatchAsync();
@@ -478,6 +534,7 @@ namespace Mag_ACClient.Core.Scripting
 
             // However the running ended, by now something has said how; if nothing has, it was stopped.
             End(ScriptStatus.Stopped, null);
+            team.Leave(this);
             client.Fellowship.Changed -= OnFellowshipChanged;
             client.Travel.Arrived -= OnArrived;
             await dispatching.ConfigureAwait(false);
@@ -509,34 +566,17 @@ namespace Mag_ACClient.Core.Scripting
             {
                 await foreach (var pending in events.Reader.ReadAllAsync(stop.Token).ConfigureAwait(false))
                 {
-                    var isAnswered = false;
-
-                    if (pending.Function != null)
+                    if (pending.Name != TeamEvent)
                     {
-                        if (!pending.Withdrawn.IsCancellationRequested)
-                            await CallAsync(pending.Function, pending.Arguments).ConfigureAwait(false);
+                        await HandAsync(pending).ConfigureAwait(false);
                     }
                     else
                     {
-                        foreach (var handler in TellWaiters(pending))
-                        {
-                            // One that ran before it may have taken it away.
-                            if (!IsSet(handler))
-                                continue;
+                        KeepUnheard(pending);
 
-                            var results = await CallAsync(handler.Function, pending.Arguments).ConfigureAwait(false);
-
-                            // The first that returns something has answered for the script. The rest still hear of the event.
-                            if (!isAnswered && results.Length > 0 && results[0].Type != LuaValueType.Nil)
-                            {
-                                isAnswered = true;
-                                pending.Answered?.Invoke(results);
-                            }
-                        }
+                        while (TryTakeUnheard(out var message))
+                            await HandAsync(message).ConfigureAwait(false);
                     }
-
-                    if (!isAnswered)
-                        pending.Answered?.Invoke(null);
 
                     EndIfIdle();
                 }
@@ -548,6 +588,78 @@ namespace Mag_ACClient.Core.Scripting
             {
                 End(ScriptStatus.Failed, Describe(e));
             }
+        }
+
+        private async Task HandAsync(PendingEvent pending)
+        {
+            var isAnswered = false;
+
+            if (pending.Function != null)
+            {
+                if (!pending.Withdrawn.IsCancellationRequested)
+                    await CallAsync(pending.Function, pending.Arguments).ConfigureAwait(false);
+            }
+            else
+            {
+                foreach (var handler in TellWaiters(pending))
+                {
+                    // One that ran before it may have taken it away.
+                    if (!IsSet(handler))
+                        continue;
+
+                    var results = await CallAsync(handler.Function, pending.Arguments).ConfigureAwait(false);
+
+                    // The first that returns something has answered for the script. The rest still hear of the event.
+                    if (!isAnswered && results.Length > 0 && results[0].Type != LuaValueType.Nil)
+                    {
+                        isAnswered = true;
+                        pending.Answered?.Invoke(results);
+                    }
+                }
+            }
+
+            if (!isAnswered)
+                pending.Answered?.Invoke(null);
+        }
+
+        private void KeepUnheard(in PendingEvent message)
+        {
+            // One without anything in it only says that the script listens now.
+            if (message.Arguments == null)
+                return;
+
+            lock (sync)
+            {
+                unheard.Enqueue(message);
+
+                if (unheard.Count > MaxUnheard)
+                    unheard.Dequeue();
+            }
+        }
+
+        private bool TryTakeUnheard(out PendingEvent message)
+        {
+            message = default;
+
+            lock (sync)
+                return Listens(TeamEvent) && unheard.TryDequeue(out message);
+        }
+
+        /// <summary>
+        /// Has the team's messages that came before the script listened handed out, now that it does.
+        /// </summary>
+        private void HearTheUnheard(string eventName)
+        {
+            if (eventName != TeamEvent)
+                return;
+
+            lock (sync)
+            {
+                if (unheard.Count == 0)
+                    return;
+            }
+
+            events.Writer.TryWrite(new PendingEvent(TeamEvent, null, null, null, default));
         }
 
         /// <summary>
@@ -651,7 +763,7 @@ namespace Mag_ACClient.Core.Scripting
 
         private bool Listens(string eventName)
         {
-            return HasHandler(eventName) || waiters.Exists(waiter => waiter.EventName == eventName);
+            return HasHandler(eventName) || waiters.Exists(waiter => waiter.EventName == eventName && !waiter.Arrived.Task.IsCompleted);
         }
 
         private bool HasHandler(string eventName)
@@ -713,6 +825,7 @@ namespace Mag_ACClient.Core.Scripting
             }
         }
 
+        /// <param name="Arguments">What the event carries.</param>
         /// <param name="Function">What to call, for a timer's turn, or null for an event: the script's handlers for it are called.</param>
         /// <param name="Answered">Told what the first handler to return something returned, or null once all are done and none has.</param>
         /// <param name="Withdrawn">Cancelled when the call is no longer wanted.</param>

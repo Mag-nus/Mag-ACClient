@@ -55,6 +55,7 @@ namespace Mag_ACClient.Tui
         private string characterName;
 
         // The script the character runs when it is in the world, and the one that is running or last ran there.
+        private readonly ScriptTeam team = new ScriptTeam();
         private string scriptPath;
         private Script script;
 
@@ -856,7 +857,7 @@ namespace Mag_ACClient.Tui
                 return;
 
             var current = client;
-            var started = script = new Script(client, scriptPath, scriptLogger, timeProvider);
+            var started = script = new Script(client, scriptPath, scriptLogger, timeProvider, team);
 
             // A question the script leaves is put to the player, as it would have been without the script.
             started.QuestionLeft = request => Post(() => Deliver(current, () => AskForTheServer(request)));

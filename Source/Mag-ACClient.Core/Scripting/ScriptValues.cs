@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 
 using Lua;
 
 using ACE.DatLoader.Entity;
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
@@ -362,6 +364,53 @@ namespace Mag_ACClient.Core.Scripting
                 table["distance"] = meters;
 
             return table;
+        }
+
+        /// <summary>
+        /// A message that one script of the team sent to another.
+        /// </summary>
+        public static LuaTable FromTeamMessage(Script sender, JsonElement message, bool isToAll)
+        {
+            var table = new LuaTable();
+            table["from"] = sender.CharacterName;
+            table["from_id"] = sender.Client.Session.CharacterId;
+            table["script"] = sender.Name;
+            table["message"] = ScriptData.ToLua(message);
+            table["to_all"] = isToAll;
+            return table;
+        }
+
+        /// <summary>
+        /// One of the team's scripts and its character, as that character's own client knows it.
+        /// </summary>
+        public static LuaTable FromTeamMember(Script member, bool isMe)
+        {
+            var client = member.Client;
+            var most = client.MaximumVitals;
+
+            var table = new LuaTable();
+            table["name"] = member.CharacterName;
+            table["id"] = client.Session.CharacterId;
+            table["script"] = member.Name;
+            table["me"] = isMe;
+            SetNumber(table, "level", client.Character.GetInt(PropertyInt.Level));
+            SetNumber(table, "health", client.Character.Health?.Current);
+            SetNumber(table, "max_health", most.Health);
+            SetNumber(table, "stamina", client.Character.Stamina?.Current);
+            SetNumber(table, "max_stamina", most.Stamina);
+            SetNumber(table, "mana", client.Character.Mana?.Current);
+            SetNumber(table, "max_mana", most.Mana);
+
+            if (client.Objects.Player is KnownObject player && player.Position.IsInWorld)
+                table["position"] = FromPosition(player.Position);
+
+            return table;
+        }
+
+        private static void SetNumber(LuaTable table, string name, long? number)
+        {
+            if (number is long given)
+                table[name] = given;
         }
 
         public static LuaTable FromFellowshipChange(in FellowshipChange change)

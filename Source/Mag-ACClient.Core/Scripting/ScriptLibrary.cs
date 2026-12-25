@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -82,16 +84,20 @@ namespace Mag_ACClient.Core.Scripting
 
         private readonly Script script;
         private readonly GameClient client;
+        private readonly ScriptTeam team;
+        private readonly SavedValues saved;
         private readonly ILogger logger;
         private readonly TimeProvider timeProvider;
 
         // What require has loaded, by the name it was asked for.
         private readonly Dictionary<string, LuaValue> modules = new Dictionary<string, LuaValue>(StringComparer.Ordinal);
 
-        public ScriptLibrary(Script script, GameClient client, ILogger logger, TimeProvider timeProvider)
+        public ScriptLibrary(Script script, GameClient client, ScriptTeam team, SavedValues saved, ILogger logger, TimeProvider timeProvider)
         {
             this.script = script;
             this.client = client;
+            this.team = team;
+            this.saved = saved;
             this.logger = logger;
             this.timeProvider = timeProvider;
         }
@@ -260,6 +266,23 @@ namespace Mag_ACClient.Core.Scripting
             allegiance["break_patron"] = new LuaFunction("allegiance.break_patron", (context, _) => AllegianceRequest(context, "allegiance.break_patron", client.Allegiance.BreakFromPatronAsync));
             allegiance["break_vassal"] = new LuaFunction("allegiance.break_vassal", AllegianceBreakVassal);
             globals["allegiance"] = allegiance;
+
+            var kept = new LuaTable();
+            kept["get"] = new LuaFunction("saved.get", SavedGet);
+            kept["set"] = new LuaFunction("saved.set", SavedSet);
+            kept["all"] = new LuaFunction("saved.all", SavedAll);
+            globals["saved"] = kept;
+
+            var shared = new LuaTable();
+            shared["get"] = new LuaFunction("team.get", TeamGet);
+            shared["set"] = new LuaFunction("team.set", TeamSet);
+            shared["add"] = new LuaFunction("team.add", TeamAdd);
+            shared["claim"] = new LuaFunction("team.claim", TeamClaim);
+            shared["release"] = new LuaFunction("team.release", TeamRelease);
+            shared["say"] = new LuaFunction("team.say", TeamSay);
+            shared["tell"] = new LuaFunction("team.tell", TeamTell);
+            shared["members"] = new LuaFunction("team.members", TeamMembers);
+            globals["team"] = shared;
         }
 
         // ---------------------------------------------------------------- the script itself
@@ -2188,6 +2211,182 @@ namespace Mag_ACClient.Core.Scripting
         private ValueTask<int> AllegianceRequest(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<UseResult>> request)
         {
             return ReturnUseAsync(context, Timeout(context, 0, function, DefaultUseTimeout), request);
+        }
+
+        // ---------------------------------------------------------------- what outlasts the script, and what the program's scripts share
+
+        /// <summary>
+        /// saved.get(name, default): what a script of this character saved under the name, or the default.
+        /// </summary>
+        private ValueTask<int> SavedGet(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "saved.get");
+            return Done(context.Return(ReadSaved(context).TryGetValue(name, out var value) ? ScriptData.ToLua(value) : OrNil(context, 1)));
+        }
+
+        /// <summary>
+        /// saved.set(name, value): saves a value, or with nil forgets it. Returns true, or false and why it couldn't be written.
+        /// </summary>
+        private ValueTask<int> SavedSet(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "saved.set");
+            var value = Data(context, 1, "saved.set");
+
+            // A file that can't be read has to end the script here too, before it is written over.
+            ReadSaved(context);
+
+            try
+            {
+                saved.Set(name, value);
+                return Done(context.Return(true));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Few scripts look at what this returns.
+                logger.LogWarning("{Name} wasn't saved: {Reason}", name, e.Message);
+                return Done(context.Return(false, e.Message));
+            }
+        }
+
+        private ValueTask<int> SavedAll(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var all = new LuaTable();
+
+            foreach (var (name, value) in ReadSaved(context))
+                all[name] = ScriptData.ToLua(value);
+
+            return Done(context.Return(all));
+        }
+
+        private IReadOnlyDictionary<string, JsonElement> ReadSaved(LuaFunctionExecutionContext context)
+        {
+            try
+            {
+                return saved.All;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                throw new LuaRuntimeException(context.State, $"the saved values in '{saved.Path}' can't be read: {e.Message}", 1);
+            }
+        }
+
+        private ValueTask<int> TeamGet(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(team.Get(script, Text(context, 0, "team.get")) is JsonElement value ? ScriptData.ToLua(value) : OrNil(context, 1)));
+        }
+
+        private ValueTask<int> TeamSet(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            team.Set(script, Text(context, 0, "team.set"), Data(context, 1, "team.set"));
+            return Done(context.Return());
+        }
+
+        /// <summary>
+        /// team.add(name, amount): adds to a number, 1 if not given, and returns what it is now.
+        /// </summary>
+        private ValueTask<int> TeamAdd(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "team.add");
+            var amount = OrNil(context, 1).Type == LuaValueType.Nil ? 1 : Number(context, 1, "team.add");
+
+            if (team.Add(script, name, amount) is double sum)
+                return Done(context.Return(sum));
+
+            throw new LuaRuntimeException(context.State, $"'{name}' isn't a number that can be added to", 1);
+        }
+
+        /// <summary>
+        /// team.claim(what): true if it is this script's from now on, or false and the name of the character whose script has it.
+        /// </summary>
+        private ValueTask<int> TeamClaim(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var holder = team.Claim(script, ClaimName(context, "team.claim"));
+            return Done(holder == script ? context.Return(true) : context.Return(false, holder.CharacterName));
+        }
+
+        private ValueTask<int> TeamRelease(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(team.Release(script, ClaimName(context, "team.release"))));
+        }
+
+        /// <summary>
+        /// team.say(message): sends it to every other script of the team, and returns how many there are.
+        /// </summary>
+        private ValueTask<int> TeamSay(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var message = Message(context, 0, "team.say");
+            var others = 0;
+
+            foreach (var member in team.GetMembers(script))
+            {
+                if (member != script && member.OnTeamMessage(script, message, isToAll: true))
+                    others++;
+            }
+
+            return Done(context.Return(others));
+        }
+
+        /// <summary>
+        /// team.tell(name, message): sends it to the script of one character. Returns true, or false when there is none.
+        /// </summary>
+        private ValueTask<int> TeamTell(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "team.tell").Trim().TrimStart('+');
+            var message = Message(context, 1, "team.tell");
+            var member = team.GetMembers(script).Find(one => string.Equals(one.CharacterName, name, StringComparison.OrdinalIgnoreCase));
+
+            if (member != null && member.OnTeamMessage(script, message, isToAll: false))
+                return Done(context.Return(true));
+
+            return Done(context.Return(false, $"no script runs here for a character called '{name}'"));
+        }
+
+        private ValueTask<int> TeamMembers(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var members = new LuaTable();
+            var index = 0;
+
+            foreach (var member in team.GetMembers(script))
+                members[++index] = ScriptValues.FromTeamMember(member, member == script);
+
+            return Done(context.Return(members));
+        }
+
+        /// <summary>
+        /// What a script claims: any name, or an object, by its ID.
+        /// </summary>
+        private static string ClaimName(LuaFunctionExecutionContext context, string function)
+        {
+            if (OrNil(context, 0).Type != LuaValueType.Table)
+                return Text(context, 0, function);
+
+            return ObjectId(context, 0, function).ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static JsonElement Message(LuaFunctionExecutionContext context, int index, string function)
+        {
+            return Data(context, index, function) ?? throw Bad(context, index, function, "a message: text, a number, true, false or a table");
+        }
+
+        /// <summary>
+        /// A copy of a value, to keep or to give to another script, or null for nil.
+        /// </summary>
+        private static JsonElement? Data(LuaFunctionExecutionContext context, int index, string function)
+        {
+            var value = OrNil(context, index);
+
+            if (value.Type == LuaValueType.Nil)
+                return null;
+
+            if (ScriptData.TryTake(value, out var data, out var problem))
+                return data;
+
+            throw new LuaRuntimeException(context.State, $"bad argument #{index + 1} to '{function}' (text, a number, true, false or a table of those expected, got {problem})", 1);
+        }
+
+        private static LuaValue OrNil(LuaFunctionExecutionContext context, int index)
+        {
+            return context.HasArgument(index) ? context.GetArgument(index) : LuaValue.Nil;
         }
 
         // ---------------------------------------------------------------- reading what the script passed

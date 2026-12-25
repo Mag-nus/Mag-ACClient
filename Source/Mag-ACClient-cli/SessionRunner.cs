@@ -37,6 +37,7 @@ namespace Mag_ACClient.Cli
         private readonly ILogger logger;
         private readonly ILogger scriptLogger;
         private readonly TimeProvider timeProvider;
+        private readonly ScriptTeam team;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
         private readonly CancellationTokenSource noMoreLogins = new CancellationTokenSource();
 
@@ -60,8 +61,9 @@ namespace Mag_ACClient.Cli
         /// <param name="gate">Where it waits its turn to log in again. Its first login is whenever it is started.</param>
         /// <param name="logger">The session's own logger.</param>
         /// <param name="scriptLogger">Where its script prints, or null for the session's own.</param>
+        /// <param name="team">What the scripts of all sessions share, or null for a session on its own.</param>
         public SessionRunner(SessionSettings settings, Func<SessionSettings, GameClientOptions> createOptions, LoginGate gate, ILogger logger,
-            TimeProvider timeProvider = null, ILogger scriptLogger = null)
+            TimeProvider timeProvider = null, ILogger scriptLogger = null, ScriptTeam team = null)
         {
             Settings = settings;
             this.createOptions = createOptions;
@@ -69,6 +71,7 @@ namespace Mag_ACClient.Cli
             this.logger = logger;
             this.scriptLogger = scriptLogger ?? logger;
             this.timeProvider = timeProvider ?? TimeProvider.System;
+            this.team = team;
         }
 
         public SessionSettings Settings { get; }
@@ -361,7 +364,7 @@ namespace Mag_ACClient.Cli
 
         private void Start(GameClient client, string path, TaskCompletionSource left)
         {
-            var started = new Script(client, path, scriptLogger, timeProvider);
+            var started = new Script(client, path, scriptLogger, timeProvider, team);
             started.QuestionLeft = request => AnswerNo(client, request);
 
             lock (scriptGate)

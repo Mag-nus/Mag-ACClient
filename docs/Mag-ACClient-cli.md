@@ -109,6 +109,7 @@ acclient's config files are a read-only reference: a client takes what applies f
   - It's parsed by our own INI reader, not the Win32 profile API, so it works cross-platform.
   - **Never written.** Retail saves it on exit.
 - **A file of the client's own** may be needed later, for properties the client itself has to save. A value there would override acclient's. It isn't designed.
+- **What scripts save** is in `saved/` in the client's own folder, a file for each character ([Scripting.md](Scripting.md#functions)). Nothing is written there unless a script asks for it.
 - **Not used:** `*.keymap` files (key bindings) and `UI-*.txt` files (window layouts).
 - **Server-side settings:** most per-character settings, such as chat filters and character options, live on the server. They arrive in PlayerDescription, so no file is needed.
 

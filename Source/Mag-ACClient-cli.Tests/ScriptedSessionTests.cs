@@ -139,6 +139,34 @@ namespace Mag_ACClient.Cli.Tests
         }
 
         [TestMethod]
+        public async Task TheScriptsOfAllSessions_AreOneTeam()
+        {
+            using (var firstServer = new ScriptedServer())
+            using (var secondServer = new ScriptedServer())
+            {
+                var listen = Write("listen.lua", "on('team', function(note) print(note.from, note.message) end)\nprint('ready')");
+                var speak = Write("speak.lua", "print(#team.members(), team.say('hello'))");
+                var one = new SessionSettings { Account = "one", Character = "First", Script = listen };
+                var two = new SessionSettings { Account = "two", Character = "Second" };
+
+                var log = new NamedLog();
+                var manager = new SessionManager(new[] { one, two }, session => ServerScript.Options(session == one ? firstServer : secondServer), TimeSpan.Zero, log.Create);
+                var running = manager.RunAsync();
+                await WorldScript.ServeEntryAsync(firstServer);
+                await WorldScript.ServeEntryAsync(secondServer);
+                await WorldScript.WaitForAsync(() => log.Has("[one/script] Information: ready") && manager.Sessions[1].Status == SessionStatus.InWorld, "both to be in the world");
+
+                manager.Sessions[1].SetScript(speak);
+                await WorldScript.WaitForAsync(() => log.Has("[one/script] Information: Second\thello"), "the message");
+                await WorldScript.WaitForAsync(() => log.Has("[two/script] Information: 2\t1"), "how many listened");
+
+                manager.Execute("/quit");
+                await Task.WhenAll(WorldScript.ServeLogoutAsync(firstServer), WorldScript.ServeLogoutAsync(secondServer));
+                await running.WaitAsync(timeout);
+            }
+        }
+
+        [TestMethod]
         public async Task TheConsole_ChangesAndListsScripts()
         {
             using (var server = new ScriptedServer())
