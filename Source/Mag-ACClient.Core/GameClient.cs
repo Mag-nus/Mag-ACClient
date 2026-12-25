@@ -416,18 +416,6 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Spends skill credits to train an untrained skill (0x0047).
-        /// retail: CM_Train::Event_TrainSkillAdvancementClass
-        /// </summary>
-        public void TrainSkill(ACE.Entity.Enum.Skill skill, int credits)
-        {
-            if (credits <= 0)
-                return;
-
-            Session.SendAction(new GameActionTrainSkill(skill, credits));
-        }
-
-        /// <summary>
         /// Asks the server to show a title of the character's (0x002C). It is shown once the server answers.
         /// retail: CM_Social::Event_SetDisplayCharacterTitle
         /// </summary>
@@ -495,38 +483,6 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Purchases one or more items from a vendor (0x005F).
-        /// retail: Vendor_Buy
-        /// </summary>
-        public void BuyFromVendor(uint vendorId, IReadOnlyList<ItemProfile> items, uint alternateCurrencyId = 0)
-        {
-            if (vendorId == 0 || items == null || items.Count == 0)
-                return;
-
-            Session.SendAction(new GameActionBuy(vendorId, items, alternateCurrencyId));
-            RecordShopEvent(vendorId);
-        }
-
-        /// <summary>
-        /// Sells one or more items to a vendor (0x0060).
-        /// retail: Vendor_Sell
-        /// </summary>
-        public void SellToVendor(uint vendorId, IReadOnlyList<ItemProfile> items)
-        {
-            if (vendorId == 0 || items == null || items.Count == 0)
-                return;
-
-            Session.SendAction(new GameActionSell(vendorId, items));
-            RecordShopEvent(vendorId);
-        }
-
-        private void RecordShopEvent(uint vendorId)
-        {
-            Inventory.RecordShopEvent(vendorId);
-            ItemUse.ExpectDone();
-        }
-
-        /// <summary>
         /// Requests a book's metadata and page list (0x00AA).
         /// retail: Book_Data
         /// </summary>
@@ -574,16 +530,6 @@ namespace Mag_ACClient.Core
         {
             if (bookId != 0 && pageIndex >= 0)
                 Session.SendAction(new GameActionBookModifyPage(bookId, pageIndex, text ?? string.Empty));
-        }
-
-        /// <summary>
-        /// Salvages one or more items with a salvaging tool (0x027D).
-        /// retail: Character_CreateTinkeringTool
-        /// </summary>
-        public void CreateTinkeringTool(uint toolId, IReadOnlyList<uint> items)
-        {
-            if (toolId != 0 && items != null && items.Count > 0)
-                Session.SendAction(new GameActionCreateTinkeringTool(toolId, items));
         }
 
         /// <summary>

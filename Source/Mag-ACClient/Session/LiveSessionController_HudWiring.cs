@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -171,7 +172,7 @@ namespace Mag_ACClient
                 TrainSkillRequested = (skill, credits) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.TrainSkill(skill, credits);
+                        WatchAskedTask(client.Advancement.TrainAsync(skill, AnswerTimeout()));
                 },
                 SetDisplayTitleRequested = titleId =>
                 {
@@ -181,50 +182,50 @@ namespace Mag_ACClient
                 CreateFellowshipRequested = (name, shareXp) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        WatchSocialTask(client.Fellowship.CreateAsync(name, shutdownCts.Token));
+                        WatchAskedTask(client.Fellowship.CreateAsync(name, shutdownCts.Token));
                 },
                 QuitFellowshipRequested = disband =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        WatchSocialTask(disband ? client.Fellowship.DisbandAsync(shutdownCts.Token) : client.Fellowship.QuitAsync(shutdownCts.Token));
+                        WatchAskedTask(disband ? client.Fellowship.DisbandAsync(shutdownCts.Token) : client.Fellowship.QuitAsync(shutdownCts.Token));
                 },
                 DismissFellowRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        WatchSocialTask(client.Fellowship.DismissAsync(id, shutdownCts.Token));
+                        WatchAskedTask(client.Fellowship.DismissAsync(id, shutdownCts.Token));
                 },
                 RecruitFellowRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        WatchSocialTask(client.Fellowship.RecruitAsync(id, shutdownCts.Token));
+                        WatchAskedTask(client.Fellowship.RecruitAsync(id, shutdownCts.Token));
                 },
                 AssignFellowshipLeaderRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        WatchSocialTask(client.Fellowship.SetLeaderAsync(id, shutdownCts.Token));
+                        WatchAskedTask(client.Fellowship.SetLeaderAsync(id, shutdownCts.Token));
                 },
                 SetFellowshipOpenRequested = open =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                     {
-                        WatchSocialTask(client.Fellowship.SetOpenAsync(open, shutdownCts.Token));
+                        WatchAskedTask(client.Fellowship.SetOpenAsync(open, shutdownCts.Token));
                         client.Fellowship.ShowOpen(open);
                     }
                 },
                 FellowshipPanelVisibilityChanged = open =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        WatchSocialTask(client.Fellowship.WatchAsync(open, shutdownCts.Token));
+                        WatchAskedTask(client.Fellowship.WatchAsync(open, shutdownCts.Token));
                 },
                 SwearAllegianceRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        WatchSocialTask(client.Allegiance.SwearAsync(id, shutdownCts.Token));
+                        WatchAskedTask(client.Allegiance.SwearAsync(id, shutdownCts.Token));
                 },
                 BreakAllegianceRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        WatchSocialTask(client.Allegiance.Patron?.CharacterId == id
+                        WatchAskedTask(client.Allegiance.Patron?.CharacterId == id
                             ? client.Allegiance.BreakFromPatronAsync(shutdownCts.Token)
                             : client.Allegiance.BreakFromVassalAsync(id, shutdownCts.Token));
                 },
@@ -368,17 +369,14 @@ namespace Mag_ACClient
                     var profiles = new List<ItemProfile>(items.Count);
                     foreach (var (objId, count) in items)
                         profiles.Add(new ItemProfile(count, objId));
-                    client.BuyFromVendor(vendorId, profiles, hud?.Vendor.CurrencyClassId ?? 0u);
+                    WatchAskedTask(client.Shop.BuyAsync(profiles, shutdownCts.Token));
                     inventorySyncDirty = true;
                 },
                 VendorSellRequested = (vendorId, items) =>
                 {
                     if (client == null || client.Session.State != ClientSessionState.InWorld || items == null || items.Count == 0)
                         return;
-                    var profiles = new List<ItemProfile>(items.Count);
-                    foreach (var (objId, count) in items)
-                        profiles.Add(new ItemProfile(count, objId));
-                    client.SellToVendor(vendorId, profiles);
+                    WatchAskedTask(client.Shop.SellAsync(items.Select(item => item.Item1).ToList(), shutdownCts.Token));
                     inventorySyncDirty = true;
                 },
                 ItemDroppedOnVendor = OnItemDroppedOnVendor,
@@ -426,7 +424,7 @@ namespace Mag_ACClient
             controller.SalvageRequested = (toolId, items) =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld && toolId != 0 && items.Count > 0)
-                    client.CreateTinkeringTool(toolId, items);
+                    Watch(client.Salvaging.SalvageAsync(items, AnswerTimeout(), toolId), salvaged => ShowDeclined(salvaged.Result));
             };
             controller.HouseTabOpened = () =>
             {

@@ -45,18 +45,18 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Breaks things down with the salvaging tool the character carries.
+        /// Breaks things down with <paramref name="toolId"/>, or else with the salvaging tool the character carries.
         /// Things of different materials go together when the character's option SalvageMultiple is on, and otherwise one material after another,
         /// as the retail client's player would have to do it.
         /// ACE says nothing at all when it takes none of the things, so there should be an end to the wait.
         /// </summary>
         /// <param name="cancellationToken">Gives up waiting for the server.</param>
-        public async Task<SalvageOutcome> SalvageAsync(IReadOnlyList<uint> itemIds, CancellationToken cancellationToken = default)
+        public async Task<SalvageOutcome> SalvageAsync(IReadOnlyList<uint> itemIds, CancellationToken cancellationToken = default, uint toolId = 0)
         {
             ArgumentNullException.ThrowIfNull(itemIds);
 
             var made = new List<GameEventSalvageOperationsResult>();
-            var problem = Prepare(itemIds, out var toolId, out var loads);
+            var problem = Prepare(itemIds, ref toolId, out var loads);
             if (problem != null)
                 return new SalvageOutcome(UseResult.Declined(problem), made);
 
@@ -103,7 +103,7 @@ namespace Mag_ACClient.Core
             }
         }
 
-        private string Prepare(IReadOnlyList<uint> itemIds, out uint toolId, out List<List<uint>> loads)
+        private string Prepare(IReadOnlyList<uint> itemIds, ref uint toolId, out List<List<uint>> loads)
         {
             var playerId = session.CharacterId;
             var traded = trade.GetOwnItems();
@@ -111,7 +111,8 @@ namespace Mag_ACClient.Core
             var materials = new List<MaterialType>();
 
             loads = new List<List<uint>>();
-            toolId = ObjectSearch.GetCarried(objects).Find(carried => (carried.Weenie.Type & ItemType.TinkeringTool) != 0)?.Id ?? 0;
+            if (toolId == 0)
+                toolId = ObjectSearch.GetCarried(objects).Find(carried => (carried.Weenie.Type & ItemType.TinkeringTool) != 0)?.Id ?? 0;
 
             if (toolId == 0)
                 return "The character carries no salvaging tool";

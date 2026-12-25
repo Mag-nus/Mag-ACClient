@@ -42,12 +42,6 @@ namespace Mag_ACClient.Core.Tests
             Assert.IsTrue(TryReadAction(skillAct, out GameActionRaiseSkill skillMsg));
             Assert.AreEqual(Skill.MissileWeapons, skillMsg.Skill);
             Assert.AreEqual(5000u, skillMsg.Experience);
-
-            client.TrainSkill(Skill.MeleeDefense, 10);
-            var trainAct = await server.ReceiveActionAsync(GameActionType.TrainSkill).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(trainAct, out GameActionTrainSkill trainMsg));
-            Assert.AreEqual(Skill.MeleeDefense, trainMsg.Skill);
-            Assert.AreEqual(10, trainMsg.Credits);
         }
 
         [TestMethod]

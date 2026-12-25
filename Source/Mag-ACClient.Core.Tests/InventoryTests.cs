@@ -113,29 +113,6 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
-        public async Task APurchase_KeepsTheCharacterBusyUntilTheServerAnswers()
-        {
-            using (var server = new ScriptedServer())
-            {
-                var client = TestWorld.NewClient(server);
-                await TestWorld.EnterAsync(server, client);
-
-                client.BuyFromVendor(0x70001234u, new[] { new ItemProfile(1, Arrows) });
-                await server.ReceiveActionAsync(GameActionType.Buy);
-                Assert.IsTrue(client.ItemUse.IsBusy);
-                Assert.IsTrue(client.Inventory.IsRequestPending);
-
-                await server.SendAsync(Refusal(2, Arrows, 0));
-                await server.SendAsync(TestMessages.CharacterEvent(Character, 3, GameEventType.UseDone, writer => writer.Write(0u)));
-                await TestWorld.ReadUntilEventAsync(client, 3);
-                Assert.IsFalse(client.ItemUse.IsBusy);
-                Assert.IsFalse(client.Inventory.IsRequestPending);
-
-                await client.DisposeAsync();
-            }
-        }
-
-        [TestMethod]
         public async Task ARequest_EndsWhenTheItemIsTakenAwayOrStacked()
         {
             using (var server = new ScriptedServer())

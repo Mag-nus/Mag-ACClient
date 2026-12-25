@@ -30,14 +30,7 @@ namespace Mag_ACClient.Core.Tests
 
             uint stamp = 2;
 
-            // Salvage action & result event.
-            client.CreateTinkeringTool(0x50000010u, new[] { 0x50000011u, 0x50000012u });
-            var salvageAct = await server.ReceiveActionAsync(GameActionType.CreateTinkeringTool).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(salvageAct, out GameActionCreateTinkeringTool salvageMsg));
-            Assert.AreEqual(0x50000010u, salvageMsg.ToolId);
-            Assert.AreEqual(2, salvageMsg.Items.Count);
-            Assert.AreEqual(0x50000011u, salvageMsg.Items[0]);
-
+            // Salvage result event.
             var salvageEvent = new GameEventSalvageOperationsResult(
                 Skill.Salvaging,
                 new[] { 0x50000012u },

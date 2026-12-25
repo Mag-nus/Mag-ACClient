@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -536,12 +537,17 @@ namespace Mag_ACClient
                 pendingFailures.Enqueue((uint)res.Error);
         });
 
-        // What the server says of a fellowship or an allegiance is shown as it arrives, so only what wasn't asked is told here.
-        private void WatchSocialTask(Task<UseResult> task) => Watch(task, res =>
+        // For requests whose answer is shown as it arrives, so only what wasn't asked of the server is told here.
+        private void WatchAskedTask(Task<UseResult> task) => Watch(task, ShowDeclined);
+
+        private void ShowDeclined(UseResult result)
         {
-            if (!res.Sent)
-                EnqueueFeedback(res.Message);
-        });
+            if (!result.Sent)
+                EnqueueFeedback(result.Message);
+        }
+
+        // ACE says nothing to some requests, and the next one of the kind is declined while one is out.
+        private static CancellationToken AnswerTimeout() => new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token;
 
         // Dropping an item on another player opens the trade when there is none, and offers it once the server has.
         private async Task<UseResult> OpenTradeAndOfferAsync(uint playerId, uint itemId)

@@ -34,25 +34,6 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(ItemA, inscrMsg.ObjectId);
             Assert.AreEqual("Forged in Holtburg", inscrMsg.Text);
 
-            // Buy (0x005F) with pyreals and alternate currency; Sell (0x0060).
-            var buyItems = new[] { new ItemProfile { Amount = 3, ObjectId = ItemA } };
-            client.BuyFromVendor(VendorId, buyItems, alternateCurrencyId: 20630u);
-            var buyAct = await server.ReceiveActionAsync(GameActionType.Buy).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(buyAct, out GameActionBuy buyMsg));
-            Assert.AreEqual(VendorId, buyMsg.VendorId);
-            Assert.AreEqual(1, buyMsg.Items.Count);
-            Assert.AreEqual(3, buyMsg.Items[0].Amount);
-            Assert.AreEqual(ItemA, buyMsg.Items[0].ObjectId);
-            Assert.AreEqual(20630u, buyMsg.AlternateCurrencyId);
-
-            var sellItems = new[] { new ItemProfile { Amount = 1, ObjectId = ItemA } };
-            client.SellToVendor(VendorId, sellItems);
-            var sellAct = await server.ReceiveActionAsync(GameActionType.Sell).WaitAsync(Timeout);
-            Assert.IsTrue(TryReadAction(sellAct, out GameActionSell sellMsg));
-            Assert.AreEqual(VendorId, sellMsg.VendorId);
-            Assert.AreEqual(1, sellMsg.Items.Count);
-            Assert.AreEqual(ItemA, sellMsg.Items[0].ObjectId);
-
             // Books: RequestBookData (0x00AA), RequestBookPage (0x00AE), Add (0x00AC), Modify (0x00AB), Delete (0x00AD).
             client.RequestBookData(BookId);
             var dataAct = await server.ReceiveActionAsync(GameActionType.BookData).WaitAsync(Timeout);

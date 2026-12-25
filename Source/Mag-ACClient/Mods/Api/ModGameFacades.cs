@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Linq;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -1237,7 +1239,7 @@ namespace Mag_ACClient.Mods
             public void EquipItem(uint itemId) { _ = ModRuntimeBridge.GameClient?.Inventory.EquipAsync(itemId, picksUp: true); }
             public void UnequipItem(uint itemId) { _ = ModRuntimeBridge.GameClient?.Inventory.UnequipAsync(itemId); }
             public void GiveItem(uint targetId, uint itemId, int amount = 1) { _ = ModRuntimeBridge.GameClient?.Inventory.GiveAsync(itemId, targetId, amount); }
-            public void SalvageItems(uint toolId, IReadOnlyList<uint> itemIds) => ModRuntimeBridge.GameClient?.CreateTinkeringTool(toolId, itemIds);
+            public void SalvageItems(uint toolId, IReadOnlyList<uint> itemIds) { _ = ModRuntimeBridge.GameClient?.Salvaging.SalvageAsync(itemIds, new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token, toolId); }
             public void CloseContainer(uint containerId) => ModRuntimeBridge.RequestCloseContainer(containerId);
             public void CastSpell(uint spellId, uint targetId = 0)
             {
@@ -1251,26 +1253,26 @@ namespace Mag_ACClient.Mods
             public void AddSpellBarEntry(uint spellId, uint slotIndex, uint barIndex) => ModRuntimeBridge.GameClient?.AddSpellFavorite(spellId, slotIndex, barIndex);
             public void RemoveSpellBarEntry(uint spellId, uint barIndex) => ModRuntimeBridge.GameClient?.RemoveSpellFavorite(spellId, barIndex);
 
+            // The currency is the open shop's own.
             public void VendorBuy(uint vendorId, IReadOnlyList<(uint ObjectId, uint Amount)> items, uint alternateCurrencyId = 0)
             {
-                if (items == null || items.Count == 0 || ModRuntimeBridge.GameClient == null)
+                var shop = ModRuntimeBridge.GameClient?.Shop;
+                if (items == null || items.Count == 0 || shop == null || shop.VendorId != vendorId)
                     return;
 
-                var profiles = new List<ItemProfile>(items.Count);
-                for (var i = 0; i < items.Count; i++)
-                    profiles.Add(new ItemProfile { ObjectId = items[i].ObjectId, Amount = (int)items[i].Amount });
-                ModRuntimeBridge.GameClient.BuyFromVendor(vendorId, profiles, alternateCurrencyId);
+                _ = shop.BuyAsync(items.Select(item => new ItemProfile((int)item.Amount, item.ObjectId)).ToList());
             }
 
+            // Stacks sell whole, except that part of one sold by itself is split off first.
             public void VendorSell(uint vendorId, IReadOnlyList<(uint ObjectId, uint Amount)> items)
             {
-                if (items == null || items.Count == 0 || ModRuntimeBridge.GameClient == null)
+                var shop = ModRuntimeBridge.GameClient?.Shop;
+                if (items == null || items.Count == 0 || shop == null || shop.VendorId != vendorId)
                     return;
 
-                var profiles = new List<ItemProfile>(items.Count);
-                for (var i = 0; i < items.Count; i++)
-                    profiles.Add(new ItemProfile { ObjectId = items[i].ObjectId, Amount = (int)items[i].Amount });
-                ModRuntimeBridge.GameClient.SellToVendor(vendorId, profiles);
+                _ = items.Count == 1
+                    ? shop.SellPartAsync(items[0].ObjectId, (int)items[0].Amount)
+                    : shop.SellAsync(items.Select(item => item.ObjectId).ToList());
             }
 
             public void TradeAddItem(uint objectId) { _ = ModRuntimeBridge.GameClient?.Trade.OfferAsync(objectId); }
@@ -1281,7 +1283,7 @@ namespace Mag_ACClient.Mods
             public void RaiseAttribute(int attributeId, uint experience) => ModRuntimeBridge.GameClient?.RaiseAttribute((PropertyAttribute)attributeId, experience);
             public void RaiseVital(int vitalId, uint experience) => ModRuntimeBridge.GameClient?.RaiseVital((PropertyAttribute2nd)vitalId, experience);
             public void RaiseSkill(int skillId, uint experience) => ModRuntimeBridge.GameClient?.RaiseSkill((Skill)skillId, experience);
-            public void TrainSkill(int skillId, int credits) => ModRuntimeBridge.GameClient?.TrainSkill((Skill)skillId, credits);
+            public void TrainSkill(int skillId, int credits) { _ = ModRuntimeBridge.GameClient?.Advancement.TrainAsync((Skill)skillId, new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token); }
             public void SetInscription(uint objectId, string text) => ModRuntimeBridge.GameClient?.SetInscription(objectId, text);
             public void SetDesiredComponentLevel(uint componentClassId, uint amount) => ModRuntimeBridge.GameClient?.SetDesiredComponentLevel(componentClassId, amount);
             public void CreateFellowship(string name, bool shareXp = true) { _ = ModRuntimeBridge.GameClient?.Fellowship.CreateAsync(name, shareXp: shareXp); }

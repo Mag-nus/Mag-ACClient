@@ -669,14 +669,6 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Holds the request slot for a purchase or sale that nobody waits for, until the vendor shows its goods again or the server refuses.
-        /// </summary>
-        internal void RecordShopEvent(uint vendorId)
-        {
-            TryBeginShopRequest(vendorId, out _);
-        }
-
-        /// <summary>
         /// Completes when no request is waiting for the server's answer.
         /// </summary>
         internal async Task WhenIdleAsync(CancellationToken cancellationToken)
