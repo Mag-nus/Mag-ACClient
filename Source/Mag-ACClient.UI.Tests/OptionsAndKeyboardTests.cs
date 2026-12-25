@@ -159,6 +159,19 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.Keyboard.IsOpen);
             Sync();
 
+            var bar = hud.FindElement(0x10000026u);
+            var thumb = bar.ScrollbarThumb.Bounds;
+            hud.HandleMouseDown(thumb.X + 2, thumb.Y + 2);
+            hud.HandleMouseMove(thumb.X + 2, thumb.Y + 42);
+            hud.HandleMouseUp();
+            var dragged = bar.ScrollbarTarget.Offset;
+            Assert.IsTrue(dragged > 0, "The thumb can be dragged.");
+
+            Sync();
+            hud.HandleMouseDown(thumb.X + 2, bar.Bounds.Y + bar.Bounds.Height * 3 / 4);
+            hud.HandleMouseUp();
+            Assert.IsTrue(bar.ScrollbarTarget.Offset > dragged, "A press on the track pages.");
+
             var kbSaved = 0;
             hud.KeyboardBindingsSaved = () => kbSaved++;
             hud.Keyboard.AwaitingEntry = hud.Keyboard.Entries[0];

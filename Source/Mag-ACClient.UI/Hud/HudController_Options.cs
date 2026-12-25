@@ -1210,11 +1210,18 @@ namespace Mag_ACClient.UI
         private bool HandleKeyboardModalMouseDown(int x, int y)
         {
             var kbHit = keyboardModalPanel?.HitTest(x, y);
+            if (TryBeginHudScrollbarInteraction(kbHit, x, y))
+                return true;
+
             for (var cur = kbHit; cur != null; cur = cur.Parent)
                 if (cur.Clicked != null)
                 {
                     if (cur.Enabled && cur.StateId != UiElement.StateDisabled)
+                    {
                         cur.Clicked(cur);
+                        if (cur.ButtonHotClick)
+                            StartHudRepeat(cur, () => cur.Clicked?.Invoke(cur), cur.ButtonHotClickDelay, cur.ButtonHotClickRepeat);
+                    }
                     return true;
                 }
             return true;
