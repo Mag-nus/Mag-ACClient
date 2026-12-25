@@ -54,7 +54,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: going to a place, by a position or the map's coordinates.
 - [x] Scripts: portals and recalls (`travel.portal`, `travel.recall`), a `teleport` event, and `hunt.lua` trips by them and back from a death. Run against an ACE server (2026-12-24).
 - [x] Scripts: values kept from run to run (`saved`), and the scripts of one CLI working together (`team`). Run against an ACE server (2026-12-25).
-- [ ] Scripts: a way planned over the whole map, with portals; unlocking a door.
+- [x] Scripts: a weapon in each hand, outfits (`inventory.outfit`, `wear`), and `unlock` for doors and chests, also on the way (`unlock` of `go_to`). Run against an ACE server (2026-12-25).
+- [ ] Scripts: a way planned over the whole map, with portals.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
 - [ ] Run the macros against an ACE server: a tinker, `LogOutOnDeath.lua`, an item low on mana. `AutoTradeAccept.lua` ran there on 2026-12-24.
@@ -63,7 +64,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Run against an ACE server: `give` of part of a stack that is taken and to a player, `follow`.
 - [x] Scripts: corpses and chests, the `kill` event, the most each vital can be, enchantments and their time left, and `scripts/hunting/hunt.lua`.
 - [x] Run against an ACE server: looting a corpse and a chest, `character.time_left`, and `scripts/hunting/hunt.lua` (2026-12-24).
-- [ ] Run against an ACE server: a locked chest, and a corpse the character may not loot.
+- [ ] Run against an ACE server: a corpse the character may not loot.
 - [x] Scripts: vendors (`vendor.open`, `buy`, `sell`), several handlers for an event, and a trip to sell and restock in `scripts/hunting/hunt.lua`.
 - [x] Run against an ACE server: a vendor, a long `go_to` to a place, and `hunt.lua`'s trip.
 - [x] Scripts: missile attacks, and putting on ammunition.
@@ -123,7 +124,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Appraise an object (`GameClient.AppraiseAsync`).
 - [x] Items: use, alone or on a target (`GameClient.ItemUse`).
 - [x] Containers: open a corpse or a chest, take from it and close it (`GameClient.Container`).
-- [ ] Containers: hooks and a house's storage, and unlocking a chest.
+- [x] Locks: keys and lockpicks on doors and chests (`GameClient.Locks`).
+- [ ] Containers: hooks and a house's storage.
 - [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
 - [x] Use: the retail client's use that skips the double-click's rules (for a wielded caster).
 - [x] Item moves: the retail client's refusals for something offered in a trade, in mid air, and while an attack is beginning.

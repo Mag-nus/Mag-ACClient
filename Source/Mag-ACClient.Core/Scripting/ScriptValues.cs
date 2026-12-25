@@ -66,6 +66,23 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// Something the character wears or wields: enough to find it again, in another run of a script too.
+        /// </summary>
+        public static LuaTable FromOutfitItem(OutfitItem item, ObjectTable objects)
+        {
+            var table = new LuaTable();
+            table["id"] = item.ItemId;
+
+            if (objects.TryGet(item.ItemId, out var known))
+                table["name"] = known.Name ?? string.Empty;
+
+            if (item.InLeftHand)
+                table["hand"] = "left";
+
+            return table;
+        }
+
+        /// <summary>
         /// What salvaging gave: a list with an entry for each material.
         /// </summary>
         public static LuaTable FromSalvage(IReadOnlyList<GameEventSalvageOperationsResult> reports)

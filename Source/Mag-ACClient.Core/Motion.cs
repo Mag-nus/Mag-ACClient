@@ -158,8 +158,9 @@ namespace Mag_ACClient.Core
         /// <param name="timeout">How long it may take.</param>
         /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="cancellationToken">Stops the character, and the task then ends with <see cref="PursuitOutcome.Stopped"/>.</param>
+        /// <param name="unlocks">Whether it unlocks the doors in its way, with whatever key or lockpick the character has (<see cref="Locks"/>).</param>
         public async Task<PursuitOutcome> GoToAsync(uint objectId, float within, TimeSpan timeout, PathFinding finding = PathFinding.Walk,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, bool unlocks = false)
         {
             CheckIsDistance(within);
 
@@ -169,7 +170,7 @@ namespace Mag_ACClient.Core
             if (world == null)
                 return PursuitOutcome.NoCharacter;
 
-            var outcome = world.Pursue(objectId, within, follows: false, timeout.TotalSeconds, finding, out var pursuit);
+            var outcome = world.Pursue(objectId, within, follows: false, timeout.TotalSeconds, finding, out var pursuit, unlocks);
             if (outcome != PursuitOutcome.Done)
                 return outcome;
 
@@ -187,8 +188,9 @@ namespace Mag_ACClient.Core
         /// <param name="timeout">How long it may take.</param>
         /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="cancellationToken">Stops the character, and the task then ends with <see cref="PursuitOutcome.Stopped"/>.</param>
+        /// <param name="unlocks">Whether it unlocks the doors in its way, with whatever key or lockpick the character has (<see cref="Locks"/>).</param>
         public async Task<PursuitOutcome> GoToPlaceAsync(WorldPosition place, bool isHeightKnown, float within, TimeSpan timeout,
-            PathFinding finding = PathFinding.Walk, CancellationToken cancellationToken = default)
+            PathFinding finding = PathFinding.Walk, CancellationToken cancellationToken = default, bool unlocks = false)
         {
             CheckIsDistance(within);
 
@@ -198,7 +200,7 @@ namespace Mag_ACClient.Core
             if (world == null)
                 return PursuitOutcome.NoCharacter;
 
-            var outcome = world.Pursue(place, isHeightKnown, Math.Max(within, NearestToPlace), timeout.TotalSeconds, finding, out var pursuit);
+            var outcome = world.Pursue(place, isHeightKnown, Math.Max(within, NearestToPlace), timeout.TotalSeconds, finding, out var pursuit, unlocks);
             if (outcome != PursuitOutcome.Done)
                 return outcome;
 

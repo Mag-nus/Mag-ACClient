@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -217,8 +217,10 @@ end
 | `inventory.split(item, amount, container)` | Takes so many of a stack for a new one, and returns the new one: `inventory.split("Arrow", 50)`. It goes in the side pack given, or with none wherever there is room |
 | `inventory.merge(item, stack, options)` | Puts a stack on another of its kind, or `{ amount = 5 }` of it, as many as there is room for |
 | `inventory.salvage(items, options)` | Breaks an item, or each in a list of items, down into bags of salvage. It returns `true` and what that made |
-| `inventory.equip(item)` | Wears or wields something from the pack, as the retail client does when its player uses the item. By name, it is the first match that isn't already on |
+| `inventory.equip(item, options)` | Wears or wields something from the pack, as the retail client does when its player uses the item. By name, it is the first match that isn't already on. `{ hand = "left" }` or `{ hand = "right" }` says which hand holds a weapon |
 | `inventory.dequip(item)` | Takes off something worn or wielded, into the packs |
+| `inventory.outfit()` | What is worn and wielded, as a list to keep: `id`, `name`, and `hand = "left"` for a weapon in the left hand |
+| `inventory.wear(outfit, options)` | Changes into such a list: takes off everything else, and puts on what isn't on yet. `options` may have `timeout`: 120 s if not given |
 
 - The server answers one item request at a time. A second one sent before the answer returns `false, "busy..."`.
 - **What is picked up goes where the retail client puts it:** on a stack of the same thing with room for all of it, or else in the main pack, or else in the first side pack with room. When all are full nothing is sent, and the answer is `false, "First is completely full!"`, with the character's name.
@@ -229,6 +231,22 @@ end
   - Ammunition goes to its weapon: the whole stack, or as much as there is room for when the character has the same kind on. Another kind that is on goes to the pack first. Thrown weapons are added to those in the hand in the same way. The refusals are `"Cannot be used with Yumi"` and `"You cannot wield more Arrows"`.
   - A shield goes on the arm, in place of the one there. With a bow, a two-handed weapon or a caster in the hand the answer is `"A shield may not be worn with the Yumi"`.
   - Jewelry goes where nothing is, a ring or a bracelet on the right side first. Nothing is taken off for it: `"You're already wearing jewelry on both hands."`.
+- **A weapon in each hand:** `inventory.equip("Dagger", { hand = "left" })` does what dropping the dagger on the shield's place does in the retail client. Only a melee weapon for one hand can go there. A shield or a weapon that is there goes to the pack first. To move a weapon from one hand to the other, name it by its table or its ID.
+- **An outfit** can be kept for later runs with `saved.set`, since an item keeps its ID. You can also write one yourself, with names: every name is for one item, and what is already on is taken first.
+
+```lua
+-- Put your melee gear on, run this once, and then change back into it from any script of this character.
+saved.set("melee", inventory.outfit())
+
+inventory.wear({ "Yumi", "Arrow", "Leather Cap" })     -- only these three
+inventory.wear({ "Short Sword", { name = "Dagger", hand = "left" }, "Leather Cap" })
+
+local ok, why = inventory.wear(saved.get("melee"))
+if not ok then print(why) end                          -- "Yumi: the character carries nothing of that name; ..."
+```
+
+  - `wear` returns `true` when all of the list is on. Otherwise it does what it can and returns `false` and what is wrong with each item. Everything else comes off, so a list with a name misspelled leaves that place empty.
+  - Taking things off needs room in the packs.
 - **Nothing is moved, dropped, split, merged or put on** from when an attack is sent until the server says its first blow is over. Something offered in a trade isn't dropped or merged, and nothing goes in a pack that is offered.
 - **`split` returns the new stack,** a table like any other object, or `false` and why. It has to leave some in the old stack.
 
@@ -278,7 +296,7 @@ end
 - **One is open at a time.** Opening another closes the first. So does walking away from it, as in the retail client.
 - For a corpse out of reach the server walks the character over, in a straight line. From further off go there first: `movement.go_to(corpse, { within = 1.5 })`.
 - A corpse appears a while after the `kill` event, so a script looks for it again for some seconds. `scripts/hunting/hunt.lua` does.
-- A chest that needs a key isn't unlocked. Hooks and a house's storage haven't been looked at.
+- A locked chest is unlocked first with `unlock` (below). Hooks and a house's storage haven't been looked at.
 
 **Choosing loot**
 
@@ -387,6 +405,7 @@ end
 | `use(object)` | Uses an item the character carries, or a thing in the world such as a door or an NPC |
 | `use(object, target)` | Uses one thing on another: `use("Healing Kit", character.id())` |
 | `use(object, target, options)` | The same, with `{ timeout = 30 }` for how long to wait for the server's answer, 10 s if not given. With no target, `use(object, nil, options)` |
+| `unlock(object, options)` | Unlocks a door or a chest with a key or a lockpick from the packs. By name, it is the nearest such door or chest |
 
 - It waits for the server's answer and returns `true`, or `false` and why: the server's error (`"YoureTooBusy"`), `"timed out"`, or what the retail client says when it won't ask the server.
 - By name, each thing is the first match the character carries, or else the nearest match in the world.
@@ -467,7 +486,8 @@ end
   - `"the server moved the character"`: it moved the character itself, as it does to use something out of reach, or it teleported it.
   - `"stopped"`: a handler told the character to do something else.
 - **A way goes around what the client has loaded:** the land, the buildings and the objects, where they stand when it looks.
-  - A closed door that a player may use counts as open for a way. The character stands before it, uses it as `use` does, and goes on when it has opened. A door that hasn't opened after 5 s counts as a wall for a minute: a locked one says nothing else. With `path = "straight"` no door is opened.
+  - A closed door that a player may use counts as open for a way. The character stands before it, uses it as `use` does, and goes on when it has opened. A door that is locked, or hasn't opened after 5 s, counts as a wall for a minute. With `path = "straight"` no door is opened.
+  - With `unlock = true` the character unlocks a locked door in its way, as `unlock` does, and goes through: `movement.go_to(place, { unlock = true })`. Each door is tried once. It isn't done unless you ask, because it can use up a key.
   - While a door opens, the server may turn the character to it or take it there. That doesn't end the way.
   - A door is used once. When the client can't use it then, because the character attacks or an item is being moved, it counts as one that didn't open.
   - A door that the character is sent to is walked up to and left as it is.
@@ -644,6 +664,7 @@ end)
 - **A value** is text, a number, `true`, `false`, or a table: a list such as `{ "Drudge", "Mite" }`, or values by name such as `{ north = 42.1, east = 33.6 }`, with more tables in it if you like. A function can't be saved, nor a table with IDs for its keys: use `tostring(id)` as the name.
 - **A table is saved as it is at that moment.** After changing one, save it again.
 - **They are in a file,** `saved/<server>/<character> <ID>.json` in the client's own folder, written each time a value changes. You can read it, and change it while the character's script isn't running.
+- `saved.kills = 5` saves nothing, so it stops the script and says what to write. So does the same with `team`.
 - `saved.set` returns `true`, or `false` and why when the file can't be written, which the log says too. A file that can't be read stops the script, so that nothing is written over it.
 
 **Teamwork**
@@ -738,6 +759,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory`**, in Core, also splits and merges stacks, and `StackRules` has when that is allowed (`ItemHolder::IsMergeAttemptLegal`). The server doesn't say which stack is the new one: the client takes the next of that kind and size that it is told of, as the retail client does (`ACCWeenieObject::DeclareValid`).
 - **`Salvaging`**, in Core, is the retail client's salvaging panel (`gmSalvageUI`).
+- **`Locks`**, in Core, unlocks doors and chests. The retail client has nothing like it: its player uses a key on a lock, and that is what is sent. The answer to a lockpick that failed has no error in it, so the client goes by the server's word that the door or chest is no longer locked. In the retail captures that comes with the answer, or up to 0.4 s after it.
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Advancement`**, in Core, raises and trains as the retail client's panels do (`gmAttributeUI`, `gmSkillUI`), and `SkillRules` works out how good the character is at a skill (`CACQualities::InqSkill`). The 2013 client is older than enlightenment, which adds to each trained skill. The server counts it in the captures of 2017, so ours does too, also for running and jumping.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both. The spell in a wand is cast by using the wand on its target (`gmSpellcastingUI::Cast`), without the rest of what a double-click on it does. `UseRules` has what may be used on what.
@@ -793,7 +815,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Worn:** two rings, two bracelets and an amulet, a third or second of each refused; two shields, a torch, a sword and a bow in each other's place, and a shield refused with the bow.
   - **Salvage:** six things of five materials in 2.5 s.
   - **Refused:** a drop in the middle of a jump and one of something offered in a trade, by the client; splitting what is offered, by the server.
-  - **Not tried there:** a cloak, a trinket, aetheria, a weapon for the left hand, and several materials at once.
+  - **Not tried there:** a cloak, a trinket, aetheria, and several materials at once.
 - **Leveling against an ACE server, 2026-12-24,** two new characters given experience with a server command:
   - **Raised and trained:** four attributes, the three vitals and four skills by up to 23 points, and two skills trained, each request answered within about 0.1 s. The sample above raised 259 points in 26 s, and stopped when the next one cost too much.
   - **Refused, all by the client:** more points than there are, more experience and more credits than the character had, and training a trained skill and one that is retired. So the server's own refusals haven't been seen there.
@@ -803,13 +825,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Refused:** declined, ignored by the option, busy with another offer, and not answered, which ACE says after 30 s. By the client: a door, a second patron, and the character's own vassal.
   - **A patron who logged out** was still `online` until `refresh`.
   - **Not tried there:** more than two members, a full patron, a locked allegiance and a ban.
-- **Not run against a server:** a locked chest, a corpse the character may not loot, a tinker, and three of the macros.
+- **Not run against a server:** a corpse the character may not loot, a tinker, and three of the macros.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **Melee and wands on FrostfACE,** on 2026-12-25, with two new characters that were deleted afterwards:
   - **One blow at a time,** with one-handed and two-handed weapons at a power of 0, 0.5 and 1: a stronger one took up to a second longer. It struck after running, and a cancel or peace mode 0.4 s into a full bar sent nothing. With repeated attacks, fights of 3 and 7 blows.
   - **From a wand:** a stein's spell on the character, a recall orb that took it away, and lightning that killed two drudges, 2 s each. Refused by the server: too little skill, and a dead target. By the client: no target, the wrong one, and peace mode.
-  - **Not tried there:** a weapon in each hand.
 - **Saved values and teamwork on FrostfACE,** on 2026-12-25, with the CLI itself and two new characters at a time, deleted afterwards:
   - **`team.lua`** twice in a row: each character counted its second run, had a spot of its own, and got the other's place.
   - **A fight together:** one claimed three drudges in turn, told the other, and both attacked: a sword and a wand's lightning. The other was refused each claim. Both added up their kills and saved them.
@@ -818,6 +839,14 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Loot rules on FrostfACE,** on 2026-12-25, with two new characters, deleted afterwards:
   - **30 random items** of the server's sixth tier were checked in 4.4 s, and each decision agrees with the item's numbers. 17 of them were salvaged in one go.
   - **`hunt.lua`, with only its settings changed:** it killed drudges, took what the rules said, and salvaged it between fights. It didn't sell in this run.
+- **Gear and locks on FrostfACE,** on 2026-12-25, with two new characters, deleted afterwards:
+  - **Outfits:** two weapons, a sword and a shield, a bow, and the two weapons with their hands swapped, each change in 0.2 s, and in combat mode in 2.3 to 3.5 s. One was saved, and put on by the next run.
+  - **Fighting with a sword and a dagger:** three drudges killed in melee mode.
+  - **Chests:** a wrong key was refused, the right one opened the chest, and a rare key that opens anything was left alone. A lockpick opened another chest at the first try, and failed ten times on a door that was too hard for it.
+  - **Doors:** `go_to` with `unlock` was told that a door was locked, tried a lockpick and then the right key, and was through in 1.7 s. Without it the character turned to another way, too long for the 40 s it had.
+  - **Not tried there:** an outfit with full packs, and a door that somebody else has open.
+- **Gear and locks, against the scripted server:** `GearAndLockTests` has a script unlock a chest, hold a weapon in each hand and change outfits, and compares what is sent. It has the refusals, and an answer to a lockpick before and after the lock opens. `CharacterWorldTests` has a locked door left at once, unlocked on the way, and given up.
+- **Gear and locks against retail captures:** `RetailLockTests` has the client read what became of 416 keys and lockpicks used in 920 captures. It has each of the 307 locks that opened and the 5 lockpicks that failed right. The server refused 103, and said nothing of one. The 27 weapons that players put in the left hand go where the client puts them.
 - **Loot rules, against the scripted server:** `LootTests` has the order of the rules, what is examined and what isn't, each kind of condition, and each mistake in a rule. `HuntingScriptTests` has `hunt.lua` examine, take and salvage.
 - **Appraisals against retail captures:** in 160 captures, players examined 26,337 items. All of their numbers are within what an item can have, and every spell on them is in the dat files. 11 were without success.
 - **Saved values and teamwork, against the scripted server:** `SavedValuesTests` has what is saved read by the next script and by people, what can't be saved, a broken file left as it is, and a folder that can't be written. `ScriptTeamTests` has two scripts share values and messages, race for a hundred claims, and answer each other at once, and runs `team.lua`. The CLI's tests have two sessions in one team.
@@ -860,7 +889,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 
 - **A try of `follow` and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
 - Listing what is in a pack that is sold: its player may drop a full one on the shop.
-- A way planned over the whole map, with the portals on it: a script says which portals to take. Unlocking a door.
+- A way planned over the whole map, with the portals on it: a script says which portals to take.
 - Locking a fellowship, which the retail client's window has no button for.
 - What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).

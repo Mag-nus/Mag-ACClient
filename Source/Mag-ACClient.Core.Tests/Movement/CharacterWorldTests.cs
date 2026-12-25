@@ -998,6 +998,99 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void ALockedDoor_IsLeftAtOnce_WhenTheServerSaysItIsLocked()
+        {
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(120));
+            WaitFor(() => used.Count == 1, seconds: 30);
+
+            // Another door's sound is not this one's.
+            Send(new GameMessageSound(used[0] == WestDoor ? EastDoor : WestDoor, Sound.OpenFailDueToLock, 1));
+            clock.Advance(1);
+            Assert.IsFalse(motion.IsMoving, "It didn't wait for the door that it used.");
+
+            Send(new GameMessageSound(used[0], Sound.OpenFailDueToLock, 1));
+            WaitFor(() => motion.IsMoving, seconds: 1.5);
+            Assert.IsTrue(motion.IsMoving, "It waited for a door that it knew to be locked.");
+
+            WaitFor(() => used.Count == 2, seconds: 30);
+            Open(used[1]);
+            WaitFor(() => going.IsCompleted, seconds: 20);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+        }
+
+        [TestMethod]
+        public void ALockedDoor_IsUnlocked_WhenThatIsAskedFor()
+        {
+            var unlocked = new List<uint>();
+            var unlocking = new TaskCompletionSource<bool>();
+            world.Unlock = (door, _) =>
+            {
+                unlocked.Add(door);
+                return unlocking.Task;
+            };
+
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(120), unlocks: true);
+            WaitFor(() => used.Count == 1, seconds: 30);
+            Assert.AreEqual(0, unlocked.Count, "It tried a key before it knew the door to be locked.");
+
+            Send(new GameMessageSound(used[0], Sound.OpenFailDueToLock, 1));
+            clock.Advance(0.5);
+            CollectionAssert.AreEqual(used, unlocked);
+
+            // A lockpick may take its time, and the character stands there meanwhile.
+            clock.Advance(20);
+            Assert.AreEqual(1, used.Count);
+            Assert.IsFalse(motion.IsMoving);
+
+            // It uses the door again once that is unlocked, and goes through.
+            unlocking.SetResult(true);
+            SpinWait.SpinUntil(() => { clock.Advance(0.1); return used.Count == 2; }, TimeSpan.FromSeconds(5));
+            CollectionAssert.AreEqual(new[] { unlocked[0], unlocked[0] }, used);
+
+            Open(used[0]);
+            WaitFor(() => going.IsCompleted, seconds: 20);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.AreEqual(1, unlocked.Count);
+        }
+
+        [TestMethod]
+        public void ALockedDoorThatNothingOpens_IsLeftForAnother_AndAWayThatEndsEndsTheUnlocking()
+        {
+            var unlocked = new List<uint>();
+            var given = new List<CancellationToken>();
+            world.Unlock = (door, cancellationToken) =>
+            {
+                unlocked.Add(door);
+                given.Add(cancellationToken);
+                return unlocked.Count == 1 ? Task.FromResult(false) : new TaskCompletionSource<bool>().Task.WaitAsync(cancellationToken);
+            };
+
+            CloseTheHouse();
+            Create(Other, inTheHouse);
+
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(120), unlocks: true);
+            WaitFor(() => used.Count == 1, seconds: 30);
+            Send(new GameMessageSound(used[0], Sound.OpenFailDueToLock, 1));
+
+            WaitFor(() => used.Count == 2, seconds: 30);
+            Assert.AreEqual(2, used.Distinct().Count(), "It went back to the door that nothing opened.");
+            Send(new GameMessageSound(used[1], Sound.OpenFailDueToLock, 1));
+            WaitFor(() => unlocked.Count == 2, seconds: 2);
+            CollectionAssert.AreEqual(used, unlocked);
+            Assert.IsFalse(given[1].IsCancellationRequested);
+
+            motion.StopAll();
+            Assert.AreEqual(PursuitOutcome.Stopped, Outcome(going));
+            Assert.IsTrue(SpinWait.SpinUntil(() => given[1].IsCancellationRequested, TimeSpan.FromSeconds(5)), "It went on trying keys.");
+        }
+
+        [TestMethod]
         public void ADoorThatStayedShut_IsTriedAgainAfterAMinute()
         {
             CloseTheHouse();

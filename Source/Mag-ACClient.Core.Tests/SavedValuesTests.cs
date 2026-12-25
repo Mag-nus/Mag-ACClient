@@ -109,6 +109,8 @@ namespace Mag_ACClient.Core.Tests
                         print(select(2, pcall(saved.set, 'x', value)))
                     end
                     print(saved.get('x'))
+                    print(pcall(function() saved.kills = 5 end))
+                    print(pcall(function() team.leader = 'me' end))
                     print(saved.set('empty', {}), next(saved.get('empty')))");
 
                 var expected = new[]
@@ -120,7 +122,12 @@ namespace Mag_ACClient.Core.Tests
                 for (var i = 0; i < expected.Length; i++)
                     StringAssert.EndsWith(printed[i], expected[i]);
 
-                CollectionAssert.AreEqual(new[] { "nil", "true\tnil" }, printed.Skip(expected.Length).ToArray());
+                var rest = printed.Skip(expected.Length).ToArray();
+                CollectionAssert.AreEqual(new[] { "nil", "true\tnil" }, new[] { rest[0], rest[3] });
+
+                // What looks as if it saved something says how to do it.
+                StringAssert.Contains(rest[1], "write saved.set(\"kills\", value)");
+                StringAssert.Contains(rest[2], "write team.set(\"leader\", value)");
 
                 await client.DisposeAsync();
             }

@@ -110,6 +110,11 @@ namespace Mag_ACClient.Core.Movement
         public Action<uint> Use { get; set; }
 
         /// <summary>
+        /// Unlocks a door that is in the character's way, and returns whether it is unlocked now. It is called as <see cref="Use"/> is.
+        /// </summary>
+        public Func<uint, CancellationToken, Task<bool>> Unlock { get; set; }
+
+        /// <summary>
         /// How many objects the world holds, the character among them.
         /// </summary>
         public int ObjectCount
@@ -301,7 +306,8 @@ namespace Mag_ACClient.Core.Movement
         /// <param name="timeout">The seconds it may take, or null for no limit.</param>
         /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="begun">What it does from now on, when the answer is <see cref="PursuitOutcome.Done"/>.</param>
-        public PursuitOutcome Pursue(uint objectId, float within, bool follows, double? timeout, PathFinding finding, out Pursuit begun)
+        /// <param name="unlocks">Whether it unlocks the doors in its way.</param>
+        public PursuitOutcome Pursue(uint objectId, float within, bool follows, double? timeout, PathFinding finding, out Pursuit begun, bool unlocks = false)
         {
             begun = null;
 
@@ -313,7 +319,7 @@ namespace Mag_ACClient.Core.Movement
                 if (BodyInWorld(objectId) == null)
                     return PursuitOutcome.NoObject;
 
-                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding), ref begun);
+                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding) { Unlocks = unlocks }, ref begun);
             }
 
             FlushUnlessClosed();
@@ -328,7 +334,9 @@ namespace Mag_ACClient.Core.Movement
         /// <param name="timeout">The seconds it may take.</param>
         /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="begun">What it does from now on, when the answer is <see cref="PursuitOutcome.Done"/>.</param>
-        public PursuitOutcome Pursue(in WorldPosition place, bool isHeightKnown, float within, double timeout, PathFinding finding, out Pursuit begun)
+        /// <param name="unlocks">Whether it unlocks the doors in its way.</param>
+        public PursuitOutcome Pursue(in WorldPosition place, bool isHeightKnown, float within, double timeout, PathFinding finding, out Pursuit begun,
+            bool unlocks = false)
         {
             begun = null;
 
@@ -349,6 +357,7 @@ namespace Mag_ACClient.Core.Movement
                 {
                     Place = new Destination(place, isHeightKnown),
                     GoesInLegs = !isInDungeon,
+                    Unlocks = unlocks,
                 };
 
                 Begin(toPlace, ref begun);
@@ -526,6 +535,8 @@ namespace Mag_ACClient.Core.Movement
                 return;
 
             var doorToUse = 0u;
+            var doorToUnlock = 0u;
+            Pursuit unlocking = null;
 
             try
             {
@@ -546,6 +557,8 @@ namespace Mag_ACClient.Core.Movement
                 {
                     var outcome = pursuit.Step(commands, DestinationOf(pursuit), now, doors);
                     doorToUse = pursuit.TakeDoorToUse();
+                    doorToUnlock = pursuit.TakeDoorToUnlock();
+                    unlocking = pursuit;
 
                     if (outcome is PursuitOutcome ended)
                         EndPursuit(ended);
@@ -580,6 +593,44 @@ namespace Mag_ACClient.Core.Movement
 
             if (doorToUse != 0)
                 Use?.Invoke(doorToUse);
+
+            if (doorToUnlock != 0)
+                _ = UnlockAsync(unlocking, doorToUnlock);
+        }
+
+        /// <summary>
+        /// Has a door unlocked for the character on its way, and gives that up when the character does.
+        /// </summary>
+        private async Task UnlockAsync(Pursuit unlocking, uint doorId)
+        {
+            var isOpen = false;
+
+            try
+            {
+                if (Unlock != null)
+                {
+                    using (var ended = new CancellationTokenSource())
+                    {
+                        var work = Unlock(doorId, ended.Token);
+
+                        if (await Task.WhenAny(work, unlocking.Completion).ConfigureAwait(false) != work)
+                            ended.Cancel();
+
+                        isOpen = await work.ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The way is over, or the character has left the world.
+            }
+            catch (InvalidOperationException)
+            {
+                // The connection has closed.
+            }
+
+            lock (gate)
+                unlocking.OnUnlocked(doorId, isOpen);
         }
 
         private void FlushUnlessClosed()
@@ -693,6 +744,12 @@ namespace Mag_ACClient.Core.Movement
                         else
                             waiting.Add(attached.ChildId, message, now);
                     }
+                    break;
+
+                // Used, a locked door or chest makes this sound, and stays as it is.
+                case GameMessageOpcode.Sound:
+                    if (pursuit != null && message.TryRead(out GameMessageSound heard) && heard.Sound == Sound.OpenFailDueToLock)
+                        pursuit.OnLocked(heard.ObjectId);
                     break;
 
                 // retail: ACCWeenieObject::OnStatUpdated
