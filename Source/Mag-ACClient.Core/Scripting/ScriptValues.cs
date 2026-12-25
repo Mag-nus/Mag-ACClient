@@ -53,6 +53,14 @@ namespace Mag_ACClient.Core.Scripting
             if (known.Weenie.UseRadius is float useRadius)
                 table["use_radius"] = useRadius;
 
+            // What belongs to a house: its sign, chests, hooks and doors.
+            if ((known.Weenie.HouseOwnerId ?? 0) != 0)
+                table["house_owner"] = known.Weenie.HouseOwnerId.Value;
+
+            // Of a hook which kind it is, and of any other thing which hooks take it.
+            if ((known.Weenie.HookType ?? HookType.Undef) != HookType.Undef)
+                table["hook"] = known.Weenie.HookType.Value.ToString().ToLowerInvariant();
+
             if (known.ContainerId != 0)
                 table["container"] = known.ContainerId;
 
@@ -279,6 +287,77 @@ namespace Mag_ACClient.Core.Scripting
                 table["ready_in"] = time.TotalSeconds;
 
             return table;
+        }
+
+        public static LuaTable FromHouse(HouseData house, DateTimeOffset now)
+        {
+            var table = new LuaTable();
+            table["type"] = house.Type.ToString().ToLowerInvariant();
+            table["rent"] = FromObjects(house.Rent, FromHousePayment);
+            table["rent_paid"] = house.MaintenanceFree || IsPaid(house.Rent);
+            table["rent_due_in"] = (Housing.GetRentDue(house) - now).TotalSeconds;
+            table["position"] = FromPosition(house.Position);
+
+            return table;
+        }
+
+        public static LuaTable FromHouseSign(uint id, HouseProfile house)
+        {
+            var table = new LuaTable();
+            table["id"] = id;
+            table["type"] = house.Type.ToString().ToLowerInvariant();
+            table["price"] = FromObjects(house.Buy, FromHousePayment);
+            table["rent"] = FromObjects(house.Rent, FromHousePayment);
+            table["rent_paid"] = house.MaintenanceFree || IsPaid(house.Rent);
+
+            if (house.OwnerId != 0)
+            {
+                table["owner"] = house.OwnerName ?? string.Empty;
+                table["owner_id"] = house.OwnerId;
+            }
+
+            if (house.MinLevel > 0)
+                table["min_level"] = house.MinLevel;
+
+            return table;
+        }
+
+        public static LuaTable FromHouseAccess(HouseAccess access)
+        {
+            var table = FromObjects(access.Guests, guest =>
+            {
+                var entry = new LuaTable();
+                entry["id"] = guest.CharacterId;
+                entry["name"] = guest.Name ?? string.Empty;
+                entry["storage"] = guest.HasStorageAccess;
+                return entry;
+            });
+
+            table["open"] = access.Flags.HasFlag(HARBitfield.OpenHouse);
+            table["allegiance"] = access.Flags.HasFlag(HARBitfield.AllegianceGuests);
+            table["allegiance_storage"] = access.Flags.HasFlag(HARBitfield.AllegianceStorage);
+            return table;
+        }
+
+        private static LuaTable FromHousePayment(HousePayment cost)
+        {
+            var table = new LuaTable();
+            table["name"] = cost.Name ?? string.Empty;
+            table["wcid"] = cost.ClassId;
+            table["amount"] = cost.Amount;
+            table["paid"] = cost.Paid;
+            return table;
+        }
+
+        private static bool IsPaid(IReadOnlyList<HousePayment> costs)
+        {
+            foreach (var cost in costs)
+            {
+                if (cost.Paid < cost.Amount)
+                    return false;
+            }
+
+            return true;
         }
 
         /// <summary>

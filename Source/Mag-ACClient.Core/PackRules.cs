@@ -38,7 +38,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Why the retail client wouldn't put an item in a container, or null. What a house's hook takes isn't looked at: the server says.
+        /// Why the retail client wouldn't put an item in a container, or null.
         /// retail: ItemHolder::AttemptToPlaceInContainer_IsContainerLegal, ItemHolder::AttemptToPlaceInContainer
         /// </summary>
         /// <param name="container">The character, for its main pack, or another container.</param>
@@ -55,6 +55,9 @@ namespace Mag_ACClient.Core
             if (Array.IndexOf(traded, container.Id) >= 0)
                 return $"The {container.Name} is being traded";
 
+            if (WhyNotHooked(container, item) is string problem)
+                return problem;
+
             if (item.ContainerId == container.Id && !takesSlot || GetFreeSlots(objects, container, item.IsContainer) > 0)
                 return null;
 
@@ -62,6 +65,24 @@ namespace Mag_ACClient.Core
                 return WhyNoRoom(container, item);
 
             return item.IsContainer ? $"The {container.Name} can fit no more containers!" : $"The {container.Name} is completely full!";
+        }
+
+        /// <summary>
+        /// Why a house's hook doesn't take an item, or null, also for a container that isn't a hook.
+        /// retail: ItemHolder::CheckHookStatus
+        /// </summary>
+        private static string WhyNotHooked(KnownObject container, KnownObject item)
+        {
+            var hook = container.Weenie.HookType ?? HookType.Undef;
+            var types = container.Weenie.HookItemTypes ?? ItemType.None;
+
+            if (hook == HookType.Undef || types == ItemType.None)
+                return null;
+
+            if ((container.Weenie.HouseOwnerId ?? 0) == 0)
+                return "That item cannot be placed on the hook. You must own the house to manipulate the hook.";
+
+            return ((item.Weenie.HookType ?? HookType.Undef) & hook) == 0 || (item.Weenie.Type & types) == 0 ? "That item cannot be placed on the hook." : null;
         }
 
         /// <summary>

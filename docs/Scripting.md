@@ -225,7 +225,7 @@ end
 - **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
 - Things more than 1 km off are left out: after a teleport the client still knows what it left behind for a while. `world.get` finds those too.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
-- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, `material` (such as `Iron`) and `workmanship` when it has them, `spell` (the number of the spell in it, such as a wand's) when it has one, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
+- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, `material` (such as `Iron`) and `workmanship` when it has them, `spell` (the number of the spell in it, such as a wand's) when it has one, `house_owner` (a character's `id`) when it belongs to somebody's house, `hook` (`"wall"`, `"floor"`, `"ceiling"`, `"yard"` or `"roof"`) for a house's hook and for what can be put on one, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
 - Wherever a function takes an object, it takes the table or the ID. The `inventory` functions that act on an item also take its name or a pattern.
 
 **What the character carries**
@@ -237,7 +237,7 @@ end
 | `inventory.find(name, options)` | One thing carried or worn, by name; `{ partial = true }` as above |
 | `inventory.pick_up(object, options)` | Picks an item up. `options` may have `timeout`: how long to wait for the server's answer, 30 s if not given |
 | `inventory.drop(item, options)` | Drops it on the ground, or `{ amount = 5 }` of a stack |
-| `inventory.move(item, container)` | Puts it in a side pack, or with no container in the main pack |
+| `inventory.move(item, container)` | Puts it in a side pack or in the container that is open, or with no container in the main pack |
 | `inventory.split(item, amount, container)` | Takes so many of a stack for a new one, and returns the new one: `inventory.split("Arrow", 50)`. It goes in the side pack given, or with none wherever there is room |
 | `inventory.merge(item, stack, options)` | Puts a stack on another of its kind, or `{ amount = 5 }` of it, as many as there is room for |
 | `inventory.salvage(items, options)` | Breaks an item, or each in a list of items, down into bags of salvage. It returns `true` and what that made |
@@ -321,7 +321,7 @@ end
 - **One is open at a time.** Opening another closes the first. So does walking away from it, as in the retail client.
 - For a corpse out of reach the server walks the character over, in a straight line. From further off go there first: `movement.go_to(corpse, { within = 1.5 })`.
 - A corpse appears a while after the `kill` event, so a script looks for it again for some seconds. `scripts/hunting/hunt.lua` does.
-- A locked chest is unlocked first with `unlock` (below). Hooks and a house's storage haven't been looked at.
+- A locked chest is unlocked first with `unlock` (below). A house's chests and hooks are opened like any other container (below, under the character's house).
 
 **Books, contracts and quests**
 
@@ -348,6 +348,44 @@ end
 - **A quest** has `name` (the server's own, such as `"stipendtimer_monthly"`), `message`, `solves`, `max_solves` when there is a limit, `solved_ago` in seconds, `ready`, and `ready_in` in seconds, which one that can't be done again hasn't got.
 - `quest.list` is for ACE servers, and only for those that let players use `/myquests` (`quest_info_enabled`). Retail had nothing like it. It goes by the computer's clock, so a clock that is off shifts `ready`.
 - `options` may have `timeout`: 60 s for a book, and 10 s for the others.
+
+**The character's house**
+
+| Function | Returns |
+|---|---|
+| `house.info()` | The character's house, or `nil` without one: `type` (`"apartment"`, `"cottage"`, `"villa"` or `"mansion"`), `rent`, `rent_paid`, `rent_due_in` in seconds, and `position` |
+| `house.sign(sign, options)` | What a house's sign says: `type`, `price`, `rent`, `rent_paid`, `min_level`, and `owner` and `owner_id` when somebody has it. `nil` and why when it can't be read |
+| `house.pay_rent(sign, options)` | Pays all that is owed for this period with what is in the packs: `true`, or `false` and why |
+| `house.containers()` | The chests and hooks of the character's own house that are near, nearest first |
+| `house.guests(options)` | The guest list: each guest's `name`, `id` and whether they may use the chests (`storage`). The list also has `open`, `allegiance` and `allegiance_storage`. `nil` and why without a house |
+| `house.add_guest(name, options)`, `house.remove_guest(name, options)` | Changes it: `true`, or `false` and why. With `storage = true` or `false` a guest may use the chests, or no longer |
+| `house.add_allegiance(options)`, `house.remove_allegiance(options)` | The same for the character's whole allegiance |
+| `house.set_open(open, options)` | Opens the house to everyone with `true`, or to its guests alone with `false` |
+| `house.show_hooks(shown, options)` | Shows the empty hooks, or hides them |
+
+```lua
+-- Pay the rent when it is owed. The character stands near its house.
+local home = house.info()
+if home and not home.rent_paid then print(house.pay_rent()) end
+
+-- Put everything called a gem in the first chest.
+for _, box in ipairs(house.containers()) do
+    if not box.hook then
+        container.open(box)
+        for _, gem in ipairs(inventory.items({ kind = "gem" })) do inventory.move(gem, box) end
+        container.close()
+        break
+    end
+end
+```
+
+- **Without a sign,** `sign` and `pay_rent` take that of the character's own house, when it is near. The server walks the character over in a straight line, so from further off go there first with `movement.go_to`.
+- **`rent` and `price`** are lists of `{ name, wcid, amount, paid }`.
+- **Rent in pyreals** is paid with coins when there are enough, and else with trade notes first, none of them worth more than what is still owed. If the character is short of anything, nothing is paid. Somebody else's rent is only paid with `others = true`.
+- **In an apartment hall the neighbors' chests are called `Storage` too.** `house.containers()` has the character's own alone.
+- **On a hook** goes one thing of the right `hook` kind, with `inventory.move(thing, hook)` while the hook is open. A hook can be opened while the hooks are shown. While they are hidden, using one uses what is on it.
+- `options` may have `timeout`: 30 s for a sign and the rent, and 10 s for the others.
+- Buying a house and giving one up aren't offered: they can't be undone, and the first costs a lot.
 
 **The character's own corpse**
 
@@ -899,6 +937,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
 - **`Books`**, in Core, opens a book by using it and asks for each page's text in turn, as the retail client does when its player turns the pages (`gmBookUI::OpenBook`, `SetCurPage`). The retail client also sends the text of a page that the player may write on back to the server when it turns it. `Books` only reads, and doesn't.
 - **`Contracts`**, in Core, keeps what the server tells of the character's contracts, and works out how each stands (`CPlayerSystem::UpdateContractTracker`, `gmContractsUI::FillProgressString`). **`QuestLog`** reads the lines of `/myquests`. They have no end, so it takes a second of silence for one.
+- **`Housing`**, in Core, keeps what the server tells of the character's house, reads signs and pays the rent (`gmHouseUI`, `gmSlumlordUI::MakePayment`). `RentPayment` chooses what to pay with. The server takes what it needs of a stack, but ACE takes the smallest trade notes first and rounds them up. So when several things are sent, a stack that isn't needed whole is split first, as the retail client does for its player.
+- **A change to the guest list is checked against the list.** The server answers with a line of text alone, in words of its own. So the list is asked for right after (`@house guest list`), and what it says decides.
 - **`Corpses`**, in Core, notes where the character died and what it wore when the server says that it died, which is before anything leaves it. The way back is this client's own: the retail client only tells its player where the last death outdoors was (`ClientCommunicationSystem::DoCorpse`).
 - **`CharacterSettings`**, in Core, changes an option. The server doesn't answer. 21 of the options go out by themselves at once, and a change to another goes out with all of them, as when the retail client's player applies them (`CPlayerModule::IsAutoSaveOption`, `PlayerOptionPage::SaveCurrentValues`).
 - **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
@@ -964,6 +1004,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Not tried there:** more than two members, a full patron, a locked allegiance and a ban.
 - **Books and contracts on FrostfACE,** on 2026-12-25: a letter read in the pack; five contracts that a server command gave, two of them abandoned. FrostfACE has `/myquests` off, so **`quest.list` hasn't run against a server** beyond being told so. A book that stands in the world hasn't been tried.
 - **Books and contracts against retail captures:** in 819 captures all 169 books that were opened and all 20,394 messages about contracts are read. In 158 the list of pages came before the answer to the use, and in 11 after it. None had the pages' text.
+- **A house on FrostfACE,** on 2026-12-25, an apartment that a new character got with a server command and gave up again:
+  - Its rent, with 10,000 owed, 8,375 pyreals in the pack and five notes of 10,000: one note paid it. Refused with too few pyreals, and when it was paid already.
+  - The guest list: somebody who doesn't exist, a guest with and without the chests, the house open and closed. The allegiance was refused, as the character had none.
+  - The chest: a letter put in, found there by a guest, and taken out again. A helmet put on a wall hook and taken back; a letter and an attuned thing refused.
+  - **Not tried there:** an allegiance's access, a house other than an apartment, and rent in anything but pyreals.
+- **Houses against retail captures:** in 729 captures the 8 payments of rent come to what the server then said was paid, the 37 signs that were read are told from other things, and the 15 things put on hooks would be sent. No capture has a guest list or a change to one.
 - **Corpses on FrostfACE,** on 2026-12-25, with two new characters:
   - **Recovered:** from the lifestone at Holtburg on foot, two corpses in one go: six things in 24 s, and a breastplate that went back on. In a room indoors, two things in 2 s.
   - **Not walked to:** the corpse in Holtburg from a lifestone indoors, refused at once.

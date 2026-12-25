@@ -80,7 +80,7 @@ namespace Mag_ACClient.Core
                 }
                 catch (TimeoutException)
                 {
-                    return (UseResult.Refused($"There is nothing to read in the {known.Name}"), null);
+                    return (UseResult.Refused($"The server didn't show anything to read in the {known.Name}"), null);
                 }
 
                 var pages = new PageData[contents.Pages.Count];

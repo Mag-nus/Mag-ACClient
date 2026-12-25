@@ -90,7 +90,7 @@ namespace Mag_ACClient.Core.Tests
                     "Asheron\tI have done all I can for now.",
                     "Bob\t",
                     "Bob\tSent along.",
-                    "nil\tThere is nothing to read in the Sword",
+                    "nil\tThe server didn't show anything to read in the Sword",
                     "nil\tnothing carried or nearby is called 'Letter'",
                     "nil\ttimed out"), string.Join("\n", Printed(log)));
 

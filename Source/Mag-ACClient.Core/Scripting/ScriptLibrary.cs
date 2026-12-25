@@ -251,6 +251,20 @@ namespace Mag_ACClient.Core.Scripting
             quest["list"] = new LuaFunction("quest.list", QuestList);
             globals["quest"] = quest;
 
+            var house = new LuaTable();
+            house["info"] = new LuaFunction("house.info", (context, _) => Done(context.Return(client.Housing.Own is HouseData own ? ScriptValues.FromHouse(own, timeProvider.GetUtcNow()) : LuaValue.Nil)));
+            house["sign"] = new LuaFunction("house.sign", HouseSign);
+            house["containers"] = new LuaFunction("house.containers", (context, _) => Done(context.Return(ScriptValues.FromObjects(client.Housing.FindOwnContainers(), entry => ScriptValues.FromObject(entry.Object, entry.Distance)))));
+            house["pay_rent"] = new LuaFunction("house.pay_rent", HousePayRent);
+            house["guests"] = new LuaFunction("house.guests", HouseGuests);
+            house["add_guest"] = new LuaFunction("house.add_guest", (context, _) => HouseGuest(context, "house.add_guest", true));
+            house["remove_guest"] = new LuaFunction("house.remove_guest", (context, _) => HouseGuest(context, "house.remove_guest", false));
+            house["add_allegiance"] = new LuaFunction("house.add_allegiance", (context, _) => HouseAllegiance(context, "house.add_allegiance", true));
+            house["remove_allegiance"] = new LuaFunction("house.remove_allegiance", (context, _) => HouseAllegiance(context, "house.remove_allegiance", false));
+            house["set_open"] = new LuaFunction("house.set_open", (context, _) => HouseSwitch(context, "house.set_open", client.Housing.SetOpenAsync));
+            house["show_hooks"] = new LuaFunction("house.show_hooks", (context, _) => HouseSwitch(context, "house.show_hooks", client.Housing.ShowHooksAsync));
+            globals["house"] = house;
+
             var magic = new LuaTable();
             magic["best"] = new LuaFunction("magic.best", MagicBest);
             magic["chance"] = new LuaFunction("magic.chance", (context, _) => MagicNumber(context, "magic.chance", client.Spellcasting.GetChance));
@@ -1447,7 +1461,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!context.HasArgument(index) || context.GetArgument(index).Type == LuaValueType.Nil)
                 return true;
 
-            if (!TryGetItem(context, index, function, () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out problem))
+            if (!TryGetItem(context, index, function, PacksToFill, "neither a pack nor the open container", out var id, out problem))
                 return false;
 
             pack = id;
@@ -1595,6 +1609,113 @@ namespace Mag_ACClient.Core.Scripting
             {
                 return context.Return(LuaValue.Nil, "timed out");
             }
+        }
+
+        // ---------------------------------------------------------------- the character's house
+
+        private async ValueTask<int> HouseSign(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "house.sign", DefaultContainerTimeout);
+
+            if (!TryGetSign(context, "house.sign", out var id, out var problem))
+                return context.Return(LuaValue.Nil, problem);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var (answer, profile) = await WaitAtMostAsync(timeout, token => client.Housing.ReadSignAsync(id, token)).ConfigureAwait(false);
+
+                return profile is HouseProfile house ? context.Return(ScriptValues.FromHouseSign(id, house)) : context.Return(LuaValue.Nil, answer.Message ?? Describe(answer.Error));
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        private async ValueTask<int> HousePayRent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "house.pay_rent", DefaultContainerTimeout);
+            var forOthers = Options(context, 1, "house.pay_rent")?["others"].ToBoolean() ?? false;
+
+            if (!TryGetSign(context, "house.pay_rent", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Housing.PayRentAsync(id, forOthers, token)).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> HouseGuests(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 0, "house.guests", DefaultUseTimeout);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var (answer, access) = await WaitAtMostAsync(timeout, token => client.Housing.GetAccessAsync(token)).ConfigureAwait(false);
+
+                return access is HouseAccess list ? context.Return(ScriptValues.FromHouseAccess(list)) : context.Return(LuaValue.Nil, answer.Message ?? Describe(answer.Error));
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        private async ValueTask<int> HouseGuest(LuaFunctionExecutionContext context, string function, bool isAllowed)
+        {
+            var name = context.HasArgument(0) && context.GetArgument(0).TryRead<LuaTable>(out var player) ? player["name"].ToString() : Text(context, 0, function);
+            var timeout = Timeout(context, 1, function, DefaultUseTimeout);
+            var storage = Options(context, 1, function)?["storage"] ?? LuaValue.Nil;
+
+            // To lose the chests alone, a guest is added without them.
+            return await ReturnUseAsync(context, timeout, async token =>
+            {
+                var result = await client.Housing.SetGuestAsync(name, isAllowed, token).ConfigureAwait(false);
+
+                return result.Succeeded && isAllowed && storage.Type != LuaValueType.Nil
+                    ? await client.Housing.SetStorageAsync(name, storage.ToBoolean(), token).ConfigureAwait(false)
+                    : result;
+            }).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> HouseAllegiance(LuaFunctionExecutionContext context, string function, bool isAllowed)
+        {
+            var timeout = Timeout(context, 0, function, DefaultUseTimeout);
+            var storage = Options(context, 0, function)?["storage"] ?? LuaValue.Nil;
+
+            return await ReturnUseAsync(context, timeout, async token =>
+            {
+                var result = await client.Housing.SetAllegianceAsync(isAllowed, token).ConfigureAwait(false);
+
+                return result.Succeeded && isAllowed && storage.Type != LuaValueType.Nil
+                    ? await client.Housing.SetAllegianceStorageAsync(storage.ToBoolean(), token).ConfigureAwait(false)
+                    : result;
+            }).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> HouseSwitch(LuaFunctionExecutionContext context, string function, Func<bool, CancellationToken, Task<UseResult>> request)
+        {
+            if (!context.HasArgument(0) || !context.GetArgument(0).TryRead<bool>(out var isOn))
+                throw Bad(context, 0, function, "true or false");
+
+            var timeout = Timeout(context, 1, function, DefaultUseTimeout);
+
+            return await ReturnUseAsync(context, timeout, token => request(isOn, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The sign of a house that a script names, or with none that of the character's own.
+        /// </summary>
+        private bool TryGetSign(LuaFunctionExecutionContext context, string function, out uint id, out string problem)
+        {
+            if (context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil)
+                return TryGetItem(context, 0, function, ThingsToUse, "nothing nearby", out id, out problem);
+
+            id = client.Housing.FindOwnSign()?.Id ?? 0;
+            problem = id == 0 ? "the sign of the character's own house isn't near" : null;
+            return id != 0;
         }
 
         // ---------------------------------------------------------------- the character's own corpses
@@ -1848,6 +1969,16 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// The containers around the character, nearest first.
         /// </summary>
+        private List<KnownObject> PacksToFill()
+        {
+            var packs = ObjectSearch.GetCarried(client.Objects);
+
+            if (client.Objects.TryGet(client.Container.OpenId, out var open))
+                packs.Add(open);
+
+            return packs;
+        }
+
         private List<KnownObject> NearbyContainers()
         {
             var containers = new List<KnownObject>();

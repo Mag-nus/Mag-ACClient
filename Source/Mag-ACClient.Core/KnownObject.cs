@@ -343,6 +343,13 @@ namespace Mag_ACClient.Core
             return held;
         }
 
+        internal KnownObject WithHouseOwner(uint ownerId)
+        {
+            var owned = (KnownObject)MemberwiseClone();
+            owned.Weenie = Weenie with { HouseOwnerId = ownerId };
+            return owned;
+        }
+
         internal KnownObject WithWielder(uint wielderId, byte sequence)
         {
             var held = (KnownObject)MemberwiseClone();

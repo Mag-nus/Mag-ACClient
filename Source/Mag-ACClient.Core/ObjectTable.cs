@@ -852,7 +852,8 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// A public update of an object's container or wielder, which is how the client learns who holds something that isn't the player's.
+        /// A public update of an object's container, wielder or house owner, which is how the client learns who holds something that isn't the
+        /// player's.
         /// For what the player's character holds, the retail client goes by the item moves alone.
         /// retail: ACCWeenieObject::OnStatUpdated
         /// </summary>
@@ -882,6 +883,11 @@ namespace Mag_ACClient.Core
                     Keep(IsHeldByPlayer(existing)
                         ? existing.WithWielder(existing.WielderId, update.Sequence)
                         : existing.WithWielder(holderId, update.Sequence));
+                    break;
+
+                // Somebody has bought or given up the house that this is a part of.
+                case PropertyInstanceId.HouseOwner:
+                    Keep(existing.WithHouseOwner(holderId));
                     break;
             }
         }

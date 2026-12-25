@@ -130,7 +130,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: use, alone or on a target (`GameClient.ItemUse`).
 - [x] Containers: open a corpse or a chest, take from it and close it (`GameClient.Container`).
 - [x] Locks: keys and lockpicks on doors and chests (`GameClient.Locks`).
-- [ ] Containers: hooks and a house's storage.
+- [x] Scripts: the character's house: its chests and hooks, its rent and its guests (`house.*`). Run against an ACE server (2026-12-25).
 - [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
 - [x] Use: the retail client's use that skips the double-click's rules (for a wielded caster).
 - [x] Item moves: the retail client's refusals for something offered in a trade, in mid air, and while an attack is beginning.
