@@ -51,6 +51,13 @@ namespace Mag_ACClient.Render
             automationMouse.SetButton(button, down);
         }
 
+        /// <param name="notches">Positive turns the wheel away from the user, as a real one reports it.</param>
+        internal void TurnAutomationWheel(float notches)
+        {
+            automationDriven = true;
+            automationMouse.Turn(notches);
+        }
+
         /// <summary>
         /// The real keyboard, with the keys that the automation holds added to it.
         /// </summary>

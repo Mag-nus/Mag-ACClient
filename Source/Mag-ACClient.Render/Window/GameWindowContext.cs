@@ -95,6 +95,9 @@ namespace Mag_ACClient.Render
         public void SetAutomationButton(MouseButton button, bool down) =>
             viewer.SetAutomationButton(button, down);
 
+        public void TurnAutomationWheel(float notches) =>
+            viewer.TurnAutomationWheel(notches);
+
         public void SetScreen(IUiScreen screen, bool renderWorld, HudController activeHud = null) =>
             viewer.SetActiveScreen(screen, renderWorld, activeHud);
 

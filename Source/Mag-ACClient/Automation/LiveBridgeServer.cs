@@ -396,6 +396,17 @@ namespace Mag_ACClient
                         return false;
                     }
 
+                    case "mouse_wheel":
+                    {
+                        var x = GetInt(root, "x", 0);
+                        var y = GetInt(root, "y", 0);
+                        var notches = GetInt(root, "notches", 0);
+                        ctx.MoveAutomationMouse(x, y);
+                        ctx.TurnAutomationWheel(notches);
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, x, y, notches });
+                        return false;
+                    }
+
                     case "text":
                     {
                         var text = GetString(root, "text") ?? string.Empty;
