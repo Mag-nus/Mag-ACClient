@@ -1439,14 +1439,6 @@ namespace Mag_ACClient.UI
                     return true;
                 }
             }
-            else if (Mode == PregameScreenMode.Disconnected)
-            {
-                if (c == '\x1B' || c == '\r' || c == '\n')
-                {
-                    ExitRequested?.Invoke();
-                    return true;
-                }
-            }
             else if (Mode == PregameScreenMode.Intro)
             {
                 if (c == '\x1B')

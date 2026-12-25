@@ -369,11 +369,12 @@ namespace Mag_ACClient.Assets
             GetSelectionSphere(WorldOrigin);
 
         /// <summary>
-        /// The box around the parts' vertices in the current pose, about the object's own origin and unturned.
+        /// The box around the parts' vertices in the current pose, about the object's own origin, turned to the heading.
         /// retail: CPartArray::GetBoundingBox
         /// </summary>
-        public (Vector3 Min, Vector3 Max) GetBoundingBox()
+        public (Vector3 Min, Vector3 Max) GetBoundingBox(float headingDegrees = 0f)
         {
+            var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -headingDegrees * (MathF.PI / 180f));
             var min = new Vector3(float.PositiveInfinity);
             var max = new Vector3(float.NegativeInfinity);
             for (var i = 0; i < resolvedParts.Count; i++)
@@ -391,7 +392,7 @@ namespace Mag_ACClient.Assets
                 }
 
                 var scaling = resolvedParts[i].DefaultScale * EffectiveScale;
-                var (origin, orientation) = GetPartWorldPose(i, Vector3.Zero, Quaternion.Identity, EffectiveScale);
+                var (origin, orientation) = GetPartWorldPose(i, Vector3.Zero, heading, EffectiveScale);
                 for (var corner = 0; corner < 8; corner++)
                 {
                     var local = new Vector3((corner & 1) == 0 ? partMin.X : partMax.X, (corner & 2) == 0 ? partMin.Y : partMax.Y, (corner & 4) == 0 ? partMin.Z : partMax.Z);

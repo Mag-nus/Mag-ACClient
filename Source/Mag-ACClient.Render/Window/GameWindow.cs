@@ -462,7 +462,7 @@ void main()
         private int worldWidth;
         private int worldHeight;
         private (int Width, int Height)? sizeWithoutResolution;
-        // the window part of the preferences last applied: applying again must not undo a resize or maximise made since
+        // the window part of the preferences last applied: applying again must not undo a size change made since
         private (bool FullScreen, string Resolution)? appliedWindowPreferences;
 
         internal IUiScreen ActiveScreen => options.Screen ?? options.Hud;
@@ -549,7 +549,8 @@ void main()
                 PreferredDepthBufferBits = 24,
                 PreferredStencilBufferBits = 8,
                 IsVisible = !UseOffscreenBuffer,
-                WindowBorder = pregame ? WindowBorder.Fixed : borderlessFullscreen ? WindowBorder.Hidden : WindowBorder.Resizable,
+                // retail: the framed window is a fixed size, without resize edges or a maximise button
+                WindowBorder = borderlessFullscreen ? WindowBorder.Hidden : WindowBorder.Fixed,
                 VSync = !options.HeadlessWindow
             };
 
@@ -1665,9 +1666,7 @@ void main()
             // FullScreen runs as a desktop-sized borderless window in-world only; pregame stays a framed 800x600 window.
             var borderlessFullscreen = renderWorld && options.FullScreen;
             var wasBorderless = window.WindowBorder == WindowBorder.Hidden;
-            var targetBorder = renderWorld
-                ? (borderlessFullscreen ? WindowBorder.Hidden : WindowBorder.Resizable)
-                : WindowBorder.Fixed;
+            var targetBorder = borderlessFullscreen ? WindowBorder.Hidden : WindowBorder.Fixed;
 
             if (window.WindowState != WindowState.Normal)
                 window.WindowState = WindowState.Normal;

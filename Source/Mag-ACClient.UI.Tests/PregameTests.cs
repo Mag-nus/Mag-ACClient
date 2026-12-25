@@ -195,11 +195,10 @@ namespace Mag_ACClient.UI.Tests
                 ExitRequested = () => exited = true
             };
 
-            Assert.IsFalse(disc.HandleChar('r'));
+            // retail: gmDisconnectedUI only answers its button
+            foreach (var key in new[] { 'r', '\r', '\x1B' })
+                Assert.IsFalse(disc.HandleChar(key));
             Assert.IsFalse(exited);
-
-            Assert.IsTrue(disc.HandleChar('\x1B'));
-            Assert.IsTrue(exited);
         }
 
         [TestMethod]

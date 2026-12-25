@@ -1033,34 +1033,30 @@ namespace Mag_ACClient
                 && bridge.TryGetVisual(hud.CurrentExamine.ObjectId, out var examineVisual)
                 && examineVisual.SetupId != 0)
             {
-                // retail: BasicCreatureExamineUI::Init frames the camera from the model's box once, so it holds still while the creature moves
+                // retail: BasicCreatureExamineUI::Init shows a fresh copy of the model, which holds its placement pose, and frames the camera from that copy's box as turned to face it
                 var rect = hud.ExamineCreatureViewportRect;
                 var aspect = rect.Width > 0 ? (float)rect.Height / rect.Width : 1f;
                 if (examineFraming.ObjectId != hud.CurrentExamine.ObjectId || examineFraming.Aspect != aspect)
                 {
-                    var (min, max) = examineVisual.GetBoundingBox();
+                    var (min, max) = new AnimatedObject(examineVisual.SetupId, appearance: examineVisual.Appearance).GetBoundingBox(HudController.PaperdollHeadingDegrees);
                     var size = max - min;
                     var fit = size.Z >= size.X * aspect ? size.Z : size.X * aspect;
                     var camera = (min + max) * 0.5f;
                     camera.Y -= fit * 1.2071068f + size.Y * 0.5f;
                     examineFraming = (hud.CurrentExamine.ObjectId, aspect, camera);
                 }
-                uint examineMtable = 0;
-                if (client.Objects.TryGet(hud.CurrentExamine.ObjectId, out var examineObj))
-                    examineMtable = examineObj.Physics.MotionTableId ?? 0;
-
                 ctx.SetInlineCharacterPreview(HudController.ExamineCreatureViewportElementId, new CharacterPreviewState(
                     Visible: true,
                     Viewport: rect,
                     SetupId: examineVisual.SetupId,
                     BackgroundSetupId: 0,
-                    AppearanceVersion: examineVisual.AppearanceVersion,
+                    // The counter is per object, so two creatures of one model would otherwise keep the first one's look
+                    AppearanceVersion: HashCode.Combine(examineVisual.Appearance, examineVisual.AppearanceVersion),
                     Appearance: examineVisual.Appearance,
                     HeadingDegrees: hud.ExamineCurrentHeading,
                     CameraPosition: examineFraming.Camera,
                     IsOlthoi: false,
-                    InlineElementId: HudController.ExamineCreatureViewportElementId,
-                    MotionTableId: examineMtable));
+                    InlineElementId: HudController.ExamineCreatureViewportElementId));
             }
             else
                 ctx.SetInlineCharacterPreview(HudController.ExamineCreatureViewportElementId, default);

@@ -102,7 +102,7 @@ namespace Mag_ACClient.Render
                 var fb = window.FramebufferSize;
                 if (fb.X > 0 && fb.Y > 0)
                 {
-                    // a size the desktop refuses is given up on, or manual resizes would never be remembered again
+                    // a size the desktop refuses is given up on, or the size would never be recorded again
                     if (fb.X == target.X && fb.Y == target.Y || pendingResizeRetries >= 6)
                         pendingClientSize = null;
                     else
