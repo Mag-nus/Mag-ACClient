@@ -262,7 +262,7 @@ namespace Mag_ACClient.Core.Tests.Helpers
         public static byte[] ItemCreate(uint objectId, string name, uint containerId, uint wielderId = 0, EquipMask location = EquipMask.None,
             ushort stackSize = 0, ushort maxStackSize = 0, uint value = 0, ushort instance = 1, EquipMask validLocations = EquipMask.None,
             CombatUse combatUse = CombatUse.None, CoverageMask priority = 0, ItemType type = ItemType.Misc, Usable usable = Usable.Undef,
-            ItemType targetType = ItemType.None, uint classId = 1, AmmoType ammoType = AmmoType.None)
+            ItemType targetType = ItemType.None, uint classId = 1, AmmoType ammoType = AmmoType.None, ushort spellId = 0)
         {
             return Build(GameMessageOpcode.ObjectCreate, writer =>
             {
@@ -300,6 +300,9 @@ namespace Mag_ACClient.Core.Tests.Helpers
 
                 if (priority != 0)
                     flags |= WeenieHeaderFlag.Priority;
+
+                if (spellId != 0)
+                    flags |= WeenieHeaderFlag.Spell;
 
                 writer.Write((uint)flags);
                 writer.WriteString16L(name);
@@ -341,6 +344,9 @@ namespace Mag_ACClient.Core.Tests.Helpers
 
                 if (priority != 0)
                     writer.Write((uint)priority);
+
+                if (spellId != 0)
+                    writer.Write(spellId);
 
                 writer.Align();
             });

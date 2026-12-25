@@ -150,6 +150,26 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.AreEqual(motion.Position, table.Player.Position);
         }
 
+        /// <summary>
+        /// The server has the character strike, and says no more about its motion after the blow.
+        /// </summary>
+        [TestMethod]
+        public void ACharacterThatStrikes_DoesNotMove()
+        {
+            Send(new GameMessageMovementEvent(Character, 1, MovementSequence: 2, ServerControlSequence: 2, IsAutonomous: false, new MovementData
+            {
+                CurrentStyle = MotionStance.SwordCombat,
+                State = new InterpretedMotionState { CurrentStyle = MotionStance.SwordCombat, ForwardCommand = MotionCommand.ThrustMed },
+            }));
+            Assert.IsFalse(motion.IsMoving);
+            clock.Advance(5);
+            Assert.IsFalse(motion.IsMoving);
+
+            Assert.IsTrue(motion.Start(MotionCommand.WalkForward));
+            clock.Advance(1);
+            Assert.IsTrue(motion.IsMoving);
+        }
+
         [TestMethod]
         public void ACharacterThatWalks_IsSlower()
         {

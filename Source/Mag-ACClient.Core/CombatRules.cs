@@ -45,6 +45,39 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// An object's flags when the server has said anew whether it is a player killer.
+        /// retail: PublicWeenieDesc::SetPlayerKillerStatus
+        /// </summary>
+        public static ObjectDescriptionFlag WithKillerStatus(ObjectDescriptionFlag flags, PlayerKillerStatus status)
+        {
+            flags &= ~(AnyPlayerKiller | ObjectDescriptionFlag.FreePkStatus);
+
+            switch (status)
+            {
+                case PlayerKillerStatus.PK:
+                    return flags | ObjectDescriptionFlag.PlayerKiller;
+
+                case PlayerKillerStatus.PKLite:
+                    return flags | ObjectDescriptionFlag.PkLiteStatus;
+
+                case PlayerKillerStatus.Free:
+                    return flags | ObjectDescriptionFlag.FreePkStatus;
+
+                default:
+                    return flags;
+            }
+        }
+
+        /// <summary>
+        /// How long the power bar takes to fill.
+        /// retail: ClientCombatSystem::GetPowerBarLevel
+        /// </summary>
+        public static TimeSpan GetBarFillTime(MotionStance stance)
+        {
+            return TimeSpan.FromSeconds(stance == MotionStance.DualWieldCombat ? 0.8 : 1);
+        }
+
+        /// <summary>
         /// Whether a character in this motion can shoot: standing still, with its missile weapon up and loaded.
         /// retail: ClientCombatSystem::PlayerInReadyPosition, for missile mode
         /// </summary>

@@ -116,6 +116,7 @@ namespace Mag_ACClient.Core.Scripting
             globals["appraise"] = new LuaFunction("appraise", Appraise);
             globals["use"] = new LuaFunction("use", Use);
             globals["cast"] = new LuaFunction("cast", Cast);
+            globals["cast_wand"] = new LuaFunction("cast_wand", CastWand);
             globals["give"] = new LuaFunction("give", Give);
             globals["spell_info"] = new LuaFunction("spell_info", SpellInfo);
 
@@ -865,15 +866,39 @@ namespace Mag_ACClient.Core.Scripting
                 && !TryGetItem(context, 1, "cast", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
                 return context.Return(false, problem);
 
-            // As a player selects a creature before casting on it: the server then says how its health goes.
-            if (targetId != client.Session.CharacterId && client.Combat.SelectedId != targetId && client.Objects.TryGet(targetId, out var target)
-                && target.Weenie.Type == ItemType.Creature)
-            {
-                await script.PaceAsync().ConfigureAwait(false);
-                client.Combat.Select(targetId);
-            }
-
+            await SelectCreatureAsync(targetId).ConfigureAwait(false);
             return await ReturnUseAsync(context, timeout, token => client.Spellcasting.CastAsync(spellId, targetId, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// cast_wand(target, options) casts the spell that is in the wand, orb or staff the character holds, and waits until it is done with it.
+        /// Without a target it is cast on the character itself, if it can be.
+        /// It returns whether the character got the spell off, and if not why.
+        /// </summary>
+        private async ValueTask<int> CastWand(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "cast_wand", DefaultCastTimeout);
+            var targetId = 0u;
+
+            if (context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil
+                && !TryGetItem(context, 0, "cast_wand", ThingsToUse, "nothing carried or nearby", out targetId, out var problem))
+                return context.Return(false, problem);
+
+            await SelectCreatureAsync(targetId).ConfigureAwait(false);
+            return await ReturnUseAsync(context, timeout, token => client.Spellcasting.CastHeldAsync(targetId, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Selects a creature that is about to be cast on, as a player does: the server then says how its health goes.
+        /// </summary>
+        private async ValueTask SelectCreatureAsync(uint targetId)
+        {
+            if (targetId == client.Session.CharacterId || client.Combat.SelectedId == targetId || !client.Objects.TryGet(targetId, out var target)
+                || target.Weenie.Type != ItemType.Creature)
+                return;
+
+            await script.PaceAsync().ConfigureAwait(false);
+            client.Combat.Select(targetId);
         }
 
         /// <summary>

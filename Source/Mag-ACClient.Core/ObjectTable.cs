@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 
 using ACE.Entity;
+using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
@@ -250,6 +251,8 @@ namespace Mag_ACClient.Core
                 case GameMessageOpcode.SetStackSize:
                 case GameMessageOpcode.PublicUpdateInstanceId:
                 case GameMessageOpcode.PublicUpdatePropertyBool:
+                case GameMessageOpcode.PublicUpdatePropertyInt:
+                case GameMessageOpcode.PrivateUpdatePropertyInt:
                 case GameMessageOpcode.Motion:
                 case GameMessageOpcode.SetState:
                 case GameMessageOpcode.ObjDescEvent:
@@ -400,6 +403,22 @@ namespace Mag_ACClient.Core
             {
                 if (tracking == ObjectTracking.All && message.TryRead(out GameMessagePublicUpdatePropertyBool change) && change.Property == PropertyBool.Locked)
                     OnLockChanged(change);
+
+                return;
+            }
+
+            if (opcode == GameMessageOpcode.PublicUpdatePropertyInt)
+            {
+                if (tracking == ObjectTracking.All && message.TryRead(out GameMessagePublicUpdatePropertyInt number) && number.Property == PropertyInt.PlayerKillerStatus)
+                    OnKillerStatusChanged(number.ObjectId, (PlayerKillerStatus)number.Value, number.Sequence);
+
+                return;
+            }
+
+            if (opcode == GameMessageOpcode.PrivateUpdatePropertyInt)
+            {
+                if (message.TryRead(out GameMessagePrivateUpdatePropertyInt own) && own.Property == PropertyInt.PlayerKillerStatus)
+                    OnKillerStatusChanged(playerId, (PlayerKillerStatus)own.Value, own.Sequence);
 
                 return;
             }
@@ -709,6 +728,21 @@ namespace Mag_ACClient.Core
                 return;
 
             objects[update.ObjectId] = existing.WithLock(update.Value, update.Sequence);
+        }
+
+        /// <summary>
+        /// Whether a player may be attacked goes by this.
+        /// retail: ACCWeenieObject::OnStatUpdated
+        /// </summary>
+        private void OnKillerStatusChanged(uint objectId, PlayerKillerStatus status, byte sequence)
+        {
+            if (!objects.TryGetValue(objectId, out var existing))
+                return;
+
+            if (existing.KillerStatusSequence.HasValue && PropertyUpdate.IsStale(existing.KillerStatusSequence.Value, sequence))
+                return;
+
+            objects[objectId] = existing.WithKillerStatus(status, sequence);
         }
 
         /// <summary>

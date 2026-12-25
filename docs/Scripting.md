@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, and allegiances. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, looting, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, and allegiances. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -200,7 +200,7 @@ end
 - **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
 - Things more than 1 km off are left out: after a teleport the client still knows what it left behind for a while. `world.get` finds those too.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
-- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, `material` (such as `Iron`) and `workmanship` when it has them, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
+- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, `material` (such as `Iron`) and `workmanship` when it has them, `spell` (the number of the spell in it, such as a wand's) when it has one, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
 - Wherever a function takes an object, it takes the table or the ID. The `inventory` functions that act on an item also take its name or a pattern.
 
 **What the character carries**
@@ -351,6 +351,7 @@ end
 | `cast(spell)` | Casts a spell that takes no target, or one on the character itself: `cast("Strength Self I")` |
 | `cast(spell, target)` | Casts a spell on something: `cast("Flame Bolt I", world.nearest("monster"))` |
 | `cast(spell, target, options)` | The same, with `{ timeout = 30 }` for how long to wait for the server's answer |
+| `cast_wand(target, options)` | Casts the spell that is in the wand, orb or staff in the character's hand: `cast_wand(world.nearest("monster"))` |
 
 - **The character has to be in magic mode,** with a wand in hand: `combat.mode("magic")`. Give it 2 s to draw the wand before the first cast.
 - `spell` is a name, a pattern with `*`, or the spell's number. Several spells can have one name; one that the character knows comes first, and then the lowest number. So write enough of the name: `"Incantation of Will*"` is the one for others, and `"Incantation of Will*Self"` the one for oneself.
@@ -362,7 +363,11 @@ end
   - no target for a spell that needs one, or one it can't be cast on.
 - A target given for a spell on oneself, or for one without a target, is ignored, as in the retail client.
 - A character that is walking stops first, as in the retail client.
-- It takes the dat files, which have the spells: see `--dats`.
+- `cast` takes the dat files, which have the spells: see `--dats`. `cast_wand` doesn't.
+- **`cast_wand` is the retail client's button for the wand's own spell.** The character needs neither to know the spell nor to have components for it. An object's `spell` says which one is in it.
+  - Some wands work on others, and some only on the character: without a target it is cast on the character. With the wrong one it returns `false`, and `"Select your target before using the White Virindi Wand"`, `"Cannot use the White Virindi Wand on yourself"` or `"You can't use the Casting Stein on what you don't own"`.
+  - The server may want a skill for it: `false, "Your_IsTooLowToUseItemMagic"`. The `chat` event with that error has the skill in its `text`.
+  - The character isn't stopped first, as it isn't by the retail client.
 
 **Moving**
 
@@ -464,6 +469,7 @@ travel.recall("lifestone")
 - **`combat.kills()` can be more than the attacks made:** a weapon that sweeps kills creatures beside its target.
 - **Reach.** Within 4 m the server strikes without the character having to walk (ACE's `StickyDistance`). For a creature further off, the server has the character run to it. With the dat files it does, which hasn't been tried against a server. Without them the server waits: at the timeout the script tells it to stop and gets `false, "timed out"`.
 - A character not set to repeat strikes one blow, and the attack is over when the server says so.
+- **In melee the character stops and the attack goes out `power` seconds later,** the time the retail client's power bar takes to get there. With a weapon in each hand the bar takes 0.8 of that. A `power` of 0 goes out at once. `combat.cancel()` or another combat mode before then means that nothing is sent.
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s. In missile mode there is no need to wait.
 - **With a bow, a crossbow, an atlatl or thrown weapons,** `combat.mode("missile")` and then `combat.attack` do what the retail client does when its player holds the attack key:
   - The character stops. The attack is sent once it stands with its weapon drawn and loaded, and then for `accuracy` seconds more, the time the retail client's bar takes. If it isn't ready within 10 s, the answer is `false, "The character didn't get ready to shoot."`.
@@ -626,7 +632,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Salvaging`**, in Core, is the retail client's salvaging panel (`gmSalvageUI`).
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Advancement`**, in Core, raises and trains as the retail client's panels do (`gmAttributeUI`, `gmSkillUI`), and `SkillRules` works out how good the character is at a skill (`CACQualities::InqSkill`). The 2013 client is older than enlightenment, which adds to each trained skill. The server counts it in the captures of 2017, so ours does too, also for running and jumping.
-- **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both.
+- **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both. The spell in a wand is cast by using the wand on its target (`gmSpellcastingUI::Cast`), without the rest of what a double-click on it does. `UseRules` has what may be used on what.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
 - **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
 - **`MaximumVitals`** and **`EnchantmentRules`**, in Core, work out the most health, stamina and mana, and which enchantments work (`CACQualities::InqAttribute2nd`, `CEnchantmentRegistry`). The server sends neither.
@@ -692,6 +698,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Not run against a server:** a locked chest, a corpse the character may not loot, a tinker, and three of the macros.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
+- **Melee and wands on FrostfACE,** on 2026-12-25, with two new characters that were deleted afterwards:
+  - **One blow at a time,** with one-handed and two-handed weapons at a power of 0, 0.5 and 1: a stronger one took up to a second longer. It struck after running, and a cancel or peace mode 0.4 s into a full bar sent nothing. With repeated attacks, fights of 3 and 7 blows.
+  - **From a wand:** a stein's spell on the character, a recall orb that took it away, and lightning that killed two drudges, 2 s each. Refused by the server: too little skill, and a dead target. By the client: no target, the wrong one, and peace mode.
+  - **Not tried there:** a weapon in each hand.
+- **Melee, against the scripted server:** `MeleeTests` has the wait for the bar, the stop before it, and a blow that isn't sent because it was cancelled, its target is gone or the character left melee mode. `SpellcastingTests` has a script cast from a wand.
+- **Melee and wands against retail captures:** in 920 captures, 74,050 melee attacks are ones the client would send, and are rebuilt byte for byte. 370 more were on something the server had just taken away. 719 attacks below full power came right after the character stopped, and all but 16 waited for the bar as the client does, most of them within 0.2 s of it. After a stop, many at full power went out sooner than a full bar, evenly spread over that second, so **the wait at full power, and the faster bar for two weapons, are by the decompilation only.** All 21 casts from a wand and 3,031 uses of one thing on another are ones the client would ask for, but for 2 with something it hadn't been told of. `RetailMeleeTests` does the same for two captures, or for a folder.
 - **Shooting, against the scripted server:** `MissileTests` has a script shoot until its arrows are gone and put on more. It has the wait until the character is ready, a shot cancelled before it goes, a killing shot, one that hits a wall, one that lands after the attack is over, a character that stops first, and ammunition and thrown weapons put on, added to and put away.
 - **Shooting against retail captures:** in 201 captures, 9,286 missile attacks are ones the client would send, and are rebuilt byte for byte. 12 more were on something the server had just taken away. 31 went out while the last the server had said of the character was something else than standing ready. All 1,054 weapons and stacks of ammunition wielded, and 2 added to, are what `equip` does. `RetailMissileTests` does the same for two captures, or for a folder. The attacks were all with bows and crossbows, so **thrown weapons, slings and atlatls are by the decompilation only.**
 - **Items, against the scripted server:** `ItemsTests` has a script split and merge stacks, drop part of one and salvage, and puts on jewelry, shields and a weapon for the left hand. It compares what is sent byte for byte, and has the refusals and the server's answers in retail's order and in ACE's.
@@ -732,8 +744,6 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - A way planned over the whole map, with the portals on it: a script says which portals to take. Unlocking a door.
 - Locking a fellowship, which the retail client's window has no button for.
 - What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.
-- The spells that a wand or another item casts when it is used.
-- The time the retail client's power bar takes before a melee attack, and its stop. Ours goes out at once.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - An event for a blow struck. A script has the count, from `combat.attack`.
 - Attributes and skills with the enchantments on them.

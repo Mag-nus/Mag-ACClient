@@ -26,9 +26,6 @@ namespace Mag_ACClient.Core
     {
         private static readonly TaskCreationOptions async = TaskCreationOptions.RunContinuationsAsynchronously;
 
-        // The power bar's time to fill. retail: ClientCombatSystem::GetPowerBarLevel
-        private static readonly TimeSpan barFillTime = TimeSpan.FromSeconds(1);
-
         // The retail client looks at each frame whether its character is ready to shoot.
         private static readonly TimeSpan readinessPoll = TimeSpan.FromMilliseconds(25);
 
@@ -87,7 +84,7 @@ namespace Mag_ACClient.Core
 
             public bool IsMissile;
 
-            // A missile attack is sent once the character is ready and the bar has filled.
+            // An attack is sent once the bar has filled.
             public bool IsSent;
 
             // What the server ended it with, while a missile is still on its way.
@@ -280,12 +277,12 @@ namespace Mag_ACClient.Core
         /// Attacks a creature with what the character wields, in melee or missile mode.
         /// The task is done when the attack is over: for a character that repeats its attacks, when the server ends it with an error or it is
         /// cancelled; for one that doesn't, after the one blow or shot.
-        /// Before it shoots the character stops, and the attack is sent once it stands ready and the power bar has filled.
-        /// A melee attack is sent at once, which the retail client does only for a blow that follows another.
-        /// retail: ClientCombatSystem::StartAttackRequest, ClientCombatSystem::ExecuteAttack
+        /// The character stops first, and the attack is sent once the power bar has filled.
+        /// For a missile attack the bar begins to fill only when the character stands ready to shoot.
+        /// retail: ClientCombatSystem::StartAttackRequest, ClientCombatSystem::UseTime, ClientCombatSystem::ExecuteAttack
         /// </summary>
         /// <param name="power">
-        /// How far the power bar is let fill, from 0 to 1, which is the accuracy of a missile attack.
+        /// How far the power bar is let fill, from 0 to 1, which is the accuracy of a missile attack. A full bar takes a second.
         /// The retail client's is set to half until its player moves it.
         /// </param>
         public Task<AttackResult> AttackAsync(uint targetId, AttackHeight height = AttackHeight.Medium, float power = 0.5f)
@@ -293,13 +290,10 @@ namespace Mag_ACClient.Core
             if (!(power >= 0 && power <= 1))
                 throw new ArgumentOutOfRangeException(nameof(power));
 
-            var repeats = RepeatsAttacks;
-
             if (WhyNotAttack(targetId, out var attackMode) is AttackResult refusal)
                 return Task.FromResult(refusal);
 
-            if (attackMode == CombatMode.Missile)
-                world?.MaybeStopCompletely();
+            world?.MaybeStopCompletely();
 
             Attack attack;
 
@@ -310,20 +304,9 @@ namespace Mag_ACClient.Core
                     return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, 0, null));
 
                 attack = pending = new Attack { IsMissile = attackMode == CombatMode.Missile };
-
-                if (!attack.IsMissile)
-                {
-                    attack.IsSent = true;
-                    awaitingDone = true;
-                    repeating = repeats;
-                }
             }
 
-            if (attack.IsMissile)
-                _ = ShootAsync(attack, targetId, height, power);
-            else
-                session.SendAction(new GameActionTargetedMeleeAttack(targetId, height, power));
-
+            _ = SendWhenChargedAsync(attack, targetId, height, power);
             return attack.Request.Task;
         }
 
@@ -503,40 +486,17 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Waits until the character is ready to shoot and the power bar has filled, and sends the attack.
+        /// Waits until the power bar has filled, and sends the attack.
         /// </summary>
-        private async Task ShootAsync(Attack attack, uint targetId, AttackHeight height, float accuracy)
+        private async Task SendWhenChargedAsync(Attack attack, uint targetId, AttackHeight height, float power)
         {
             try
             {
-                var began = timeProvider.GetTimestamp();
-                long? readySince = null;
-
-                while (true)
+                var problem = await (attack.IsMissile ? ChargeShotAsync(attack, power) : ChargeBlowAsync(attack, power)).ConfigureAwait(false);
+                if (problem != null)
                 {
-                    if (IsReadyToShoot())
-                    {
-                        readySince ??= timeProvider.GetTimestamp();
-
-                        if (timeProvider.GetElapsedTime(readySince.Value) >= barFillTime * accuracy)
-                            break;
-                    }
-                    else if (readySince != null)
-                    {
-                        // The bar starts over. retail: ClientCombatSystem::UseTime
-                        readySince = null;
-
-                        if (RepeatsAttacks && IsWaitingToBeSent(attack))
-                            session.SendAction(new GameActionCancelAttack());
-                    }
-
-                    if (WhyNotShoot(attack, timeProvider.GetElapsedTime(began)) is string problem)
-                    {
-                        Drop(attack, problem);
-                        return;
-                    }
-
-                    await Task.Delay(readinessPoll, timeProvider).ConfigureAwait(false);
+                    Drop(attack, problem);
+                    return;
                 }
 
                 // The target may have died meanwhile, and then the retail client has none to attack.
@@ -559,7 +519,10 @@ namespace Mag_ACClient.Core
                     repeating = repeats;
                 }
 
-                session.SendAction(new GameActionTargetedMissileAttack(targetId, height, accuracy));
+                if (attack.IsMissile)
+                    session.SendAction(new GameActionTargetedMissileAttack(targetId, height, power));
+                else
+                    session.SendAction(new GameActionTargetedMeleeAttack(targetId, height, power));
             }
             catch (Exception exception)
             {
@@ -578,17 +541,72 @@ namespace Mag_ACClient.Core
             }
         }
 
-        private bool IsReadyToShoot()
+        /// <summary>
+        /// Fills the bar for a blow. The retail client takes a character in melee mode to be ready whatever it does, so the bar fills at once.
+        /// Returns why the attack isn't to be sent after all, or null.
+        /// retail: ClientCombatSystem::PlayerInReadyPosition
+        /// </summary>
+        private async Task<string> ChargeBlowAsync(Attack attack, float power)
+        {
+            await Task.Delay(CombatRules.GetBarFillTime(GetMotion().Stance) * power, timeProvider).ConfigureAwait(false);
+            return WhyNotSend(attack);
+        }
+
+        /// <summary>
+        /// Waits until the character is ready to shoot, and then until the bar has filled.
+        /// Returns why the attack isn't to be sent after all, or null.
+        /// </summary>
+        private async Task<string> ChargeShotAsync(Attack attack, float accuracy)
+        {
+            var began = timeProvider.GetTimestamp();
+            long? readySince = null;
+
+            while (true)
+            {
+                var (stance, forward) = GetMotion();
+
+                if (CombatRules.IsReadyToShoot(stance, forward))
+                {
+                    readySince ??= timeProvider.GetTimestamp();
+
+                    if (timeProvider.GetElapsedTime(readySince.Value) >= CombatRules.GetBarFillTime(stance) * accuracy)
+                        return WhyNotSend(attack);
+                }
+                else if (readySince != null)
+                {
+                    // The bar starts over. retail: ClientCombatSystem::UseTime
+                    readySince = null;
+
+                    if (RepeatsAttacks && IsWaitingToBeSent(attack))
+                        session.SendAction(new GameActionCancelAttack());
+                }
+
+                if (WhyNotSend(attack) is string problem)
+                    return problem;
+
+                if (timeProvider.GetElapsedTime(began) >= mostUntilReady)
+                    return "The character didn't get ready to shoot.";
+
+                await Task.Delay(readinessPoll, timeProvider).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The character's stance and what it is doing.
+        /// </summary>
+        private (MotionStance Stance, MotionCommand Forward) GetMotion()
         {
             if (world != null)
             {
                 return world.Read(body => body.InqInterpretedMotionState() is { } state
-                    && CombatRules.IsReadyToShoot((MotionStance)state.CurrentStyle, (MotionCommand)state.ForwardCommand));
+                    ? ((MotionStance)state.CurrentStyle, (MotionCommand)state.ForwardCommand)
+                    : (MotionStance.Invalid, MotionCommand.Invalid));
             }
 
             // Without the dat files there is only what the server last said.
             return objects.Player?.Motion is { } motion
-                && CombatRules.IsReadyToShoot(motion.CurrentStyle, motion.State.ForwardCommand ?? MotionCommand.Ready);
+                ? (motion.CurrentStyle, motion.State.ForwardCommand ?? MotionCommand.Ready)
+                : (MotionStance.Invalid, MotionCommand.Invalid);
         }
 
         private bool IsWaitingToBeSent(Attack attack)
@@ -598,9 +616,9 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Why an attack isn't waited with any longer, or null.
+        /// Why an attack that waits for its bar isn't to be sent, or null.
         /// </summary>
-        private string WhyNotShoot(Attack attack, TimeSpan waited)
+        private string WhyNotSend(Attack attack)
         {
             lock (gate)
             {
@@ -611,10 +629,8 @@ namespace Mag_ACClient.Core
                 if (attack.Reason == WeenieError.YouAreOutOfAmmunition)
                     return OutOfAmmunition;
 
-                if (mode != CombatMode.Missile)
-                    return "The character isn't in missile mode.";
-
-                return waited >= mostUntilReady ? "The character didn't get ready to shoot." : null;
+                var needed = attack.IsMissile ? CombatMode.Missile : CombatMode.Melee;
+                return mode == needed ? null : $"The character isn't in {Describe(needed)} mode.";
             }
         }
 

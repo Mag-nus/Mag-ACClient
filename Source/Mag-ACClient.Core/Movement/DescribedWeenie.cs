@@ -55,6 +55,14 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
+        /// The server has said anew whether it is a player killer, which decides whom it runs into.
+        /// </summary>
+        public void SetKillerStatus(PlayerKillerStatus status)
+        {
+            description = description with { ObjectFlags = CombatRules.WithKillerStatus(description.ObjectFlags, status) };
+        }
+
+        /// <summary>
         /// The server says how fast an object runs with each move it gives it, and the physics keeps that.
         /// </summary>
         public override bool InqRunRate(ref float rate)

@@ -123,7 +123,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Containers: open a corpse or a chest, take from it and close it (`GameClient.Container`).
 - [ ] Containers: hooks and a house's storage, and unlocking a chest.
 - [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
-- [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster).
+- [x] Use: the retail client's use that skips the double-click's rules (for a wielded caster).
 - [x] Item moves: the retail client's refusals for something offered in a trade, in mid air, and while an attack is beginning.
 - [x] Items: give, the whole stack or part of it (`Inventory.GiveAsync`).
 - [x] Items: split stacks, merge two, drop and sell part of one (`Inventory.SplitAsync`, `MergeAsync`, `DropAsync`, `Shop.SellPartAsync`).
@@ -132,9 +132,9 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Character: raise attributes, vitals and skills, train skills (`GameClient.Advancement`), and skills with the enchantments on them (`SkillRules`).
 - [x] Allegiances: swear, break with the patron or a vassal, and list the members (`GameClient.Allegiance`).
 - [x] Combat: melee and missile attacks (`GameClient.Combat`).
-- [ ] Combat: before a melee attack, stop the character and wait until it is ready and the power bar has filled, as the retail client does and as our missile attacks do.
+- [x] Combat: before a melee attack, stop the character and wait until it is ready and the power bar has filled, as the retail client does and as our missile attacks do.
 - [x] Spellcasting (`GameClient.Spellcasting`).
-- [ ] The spells a wand casts when it is used.
+- [x] The spells a wand casts when it is used.
 
 ## The graphical client
 

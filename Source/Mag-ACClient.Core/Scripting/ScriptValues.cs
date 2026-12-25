@@ -42,6 +42,9 @@ namespace Mag_ACClient.Core.Scripting
             if (known.Weenie.Workmanship is float workmanship)
                 table["workmanship"] = workmanship;
 
+            if ((known.Weenie.SpellId ?? 0) != 0)
+                table["spell"] = known.Weenie.SpellId.Value;
+
             if (distance is float meters)
                 table["distance"] = meters;
 

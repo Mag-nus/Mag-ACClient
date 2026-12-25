@@ -71,8 +71,15 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Whether the character is doing anything but standing, whoever has it do so.
+        /// A blow it strikes where it stands isn't moving: its motion stays the blow until the server or its player gives it another.
         /// </summary>
-        public bool IsMoving => world != null && world.Read(body => body.Velocity != default || body.IsMovingTo() || !body.GetMotionInterp().IsStandingStill());
+        public bool IsMoving => world != null && world.Read(body => body.Velocity != default || body.IsMovingTo() || !body.GetMotionInterp().IsStandingStill() && !IsInAction(body));
+
+        private static bool IsInAction(PhysicsObj body)
+        {
+            var state = body.GetMotionInterp().InterpretedState;
+            return CharacterWorld.IsOnGround(body) && (state.ForwardCommand & (uint)CommandMask.Action) != 0 && state.SideStepCommand == 0 && state.TurnCommand == 0;
+        }
 
         /// <summary>
         /// Presses the key of a movement, which goes on until it is let go.

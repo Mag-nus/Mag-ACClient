@@ -109,6 +109,8 @@ namespace Mag_ACClient.Core
 
         internal byte? LockSequence { get; private set; }
 
+        internal byte? KillerStatusSequence { get; private set; }
+
         internal ushort StateSequence { get; private set; }
 
         internal ushort MovementSequence { get; private set; }
@@ -258,6 +260,7 @@ namespace Mag_ACClient.Core
             again.WielderSequence = null;
             again.StackSequence = null;
             again.LockSequence = null;
+            again.KillerStatusSequence = null;
 
             // retail: SmartBox::UpdateVisualDesc
             if (ObjectSequences.IsNewer(AppearanceSequence, sequences.Appearance))
@@ -359,6 +362,17 @@ namespace Mag_ACClient.Core
             var changed = (KnownObject)MemberwiseClone();
             changed.Weenie = Weenie with { ObjectFlags = isLocked ? flags : flags | ObjectDescriptionFlag.Openable };
             changed.LockSequence = sequence;
+            return changed;
+        }
+
+        /// <summary>
+        /// The same object, a player killer or not.
+        /// </summary>
+        internal KnownObject WithKillerStatus(PlayerKillerStatus status, byte sequence)
+        {
+            var changed = (KnownObject)MemberwiseClone();
+            changed.Weenie = Weenie with { ObjectFlags = CombatRules.WithKillerStatus(Weenie.ObjectFlags, status) };
+            changed.KillerStatusSequence = sequence;
             return changed;
         }
 

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
@@ -692,6 +693,19 @@ namespace Mag_ACClient.Core.Movement
                         else
                             waiting.Add(attached.ChildId, message, now);
                     }
+                    break;
+
+                // retail: ACCWeenieObject::OnStatUpdated
+                case GameMessageOpcode.PublicUpdatePropertyInt:
+                    if (message.TryRead(out GameMessagePublicUpdatePropertyInt number) && number.Property == PropertyInt.PlayerKillerStatus
+                        && objects.TryGetValue(number.ObjectId, out var other))
+                        other.Weenie.SetKillerStatus((PlayerKillerStatus)number.Value);
+                    break;
+
+                case GameMessageOpcode.PrivateUpdatePropertyInt:
+                    if (message.TryRead(out GameMessagePrivateUpdatePropertyInt own) && own.Property == PropertyInt.PlayerKillerStatus
+                        && objects.TryGetValue(characterId, out var self))
+                        self.Weenie.SetKillerStatus((PlayerKillerStatus)own.Value);
                     break;
 
                 // Who holds what decides what goes with whom.
