@@ -96,6 +96,17 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
+        /// <param name="player">The character, which has just arrived from a teleport.</param>
+        public static LuaTable FromArrival(KnownObject player)
+        {
+            var table = new LuaTable();
+
+            if (player != null && player.Position.IsInWorld)
+                table["position"] = FromPosition(player.Position);
+
+            return table;
+        }
+
         public static LuaTable FromChat(ChatMessage chat)
         {
             var table = new LuaTable();

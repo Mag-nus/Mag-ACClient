@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, wearing, using and giving items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, answering the server's questions, trading, and fellowships. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using and giving items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, answering the server's questions, trading, and fellowships. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -101,6 +101,7 @@ end
 | `death` | `text`: the line the server sends a character that has died, such as "Frozen Wight Sorcerer's attack stops you cold!" | — |
 | `fellowship` | `kind`, `fellowship` (its name), and `player` and `player_id`: somebody, the character too, came into the character's fellowship or left it, or leads it now | — |
 | `kill` | The character killed something. `text`: the server's line for it, which has the creature's name in it. `creature` and `creature_id`, when it was the one the character last attacked or cast on | — |
+| `teleport` | `position`, as `character.position()` has it. The character has arrived somewhere: through a portal, by a recall or a spell, after its death, or because somebody else took it there | — |
 | `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player | — |
 
 - **An event goes to its handlers one after another,** in the order they were set. So scripts loaded together with `require` can each listen to `chat`.
@@ -165,6 +166,7 @@ end
 - `options` is a table, and every part is optional: `{ partial = true, kind = "npc", within = 50 }`.
 - **Names are matched as Mag-Tools matches them:** the whole name, whatever its case. With `partial = true`, a name that has the text in it will do when no whole name matches.
 - **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
+- Things more than 1 km off are left out: after a teleport the client still knows what it left behind for a while. `world.get` finds those too.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
 - **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `use_radius` (how near the server wants the character to be to use it, in meters, if it says), `stack`, `value`, `burden`, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
 - Wherever a function takes an object, it takes the table or the ID. The `inventory` functions that act on an item also take its name or a pattern.
@@ -352,7 +354,7 @@ end
   - While a door opens, the server may turn the character to it or take it there. That doesn't end the way.
   - A door is used once. When the client can't use it then, because the character attacks or an item is being moved, it counts as one that didn't open.
   - A door that the character is sent to is walked up to and left as it is.
-  - No way goes through a portal or over a jump.
+  - No way goes over a jump, or through a portal: that is `travel.portal`'s.
   - The ground is gone over in squares of a meter, as far as some 65 m to every side on open ground. When that finds no way it is done once more with the squares half a meter further on, because whether a walk from square to square goes through a doorway depends on where they lie. A search that finds nothing takes 6 s.
   - A character that is held up for 1.5 s on its way stands and looks again.
   - When `follow` finds no way, the character stands and looks again after 5 s, then 10 s, and so on up to a minute, for as long as the object stays where it is.
@@ -360,6 +362,31 @@ end
 - **`follow` goes after the object whenever it is a meter further off than `within`,** and stands while it is near. Once it has been there, near is enough: what comes between the two then doesn't make it go. It ends when the character is told anything else to do with `movement.start`, `stop`, `turn_to`, `face` or `go_to`, when the object goes away, or when the server moves the character. `movement.following()` says whether it still does. Jumping and `movement.run` don't end it.
 - **A movement goes on after its script has ended,** a follow as much as a `movement.start`.
 - **A character that ran straight into something** stays where it is until it steps aside or turns, even when that thing is gone. The retail client's physics does the same.
+
+**Traveling**
+
+| Function | Does |
+|---|---|
+| `travel.portal(object, options)` | Goes to a portal and through it, and waits until the character has arrived. By name, it is the nearest such portal |
+| `travel.recall(place, options)` | Recalls the character, and waits until it has arrived: `"lifestone"`, `"marketplace"`, `"house"`, `"mansion"`, `"hometown"` (the allegiance's), `"pk_arena"` or `"pkl_arena"` |
+
+```lua
+-- To the Town Network, on to Cragstone, and back to the lifestone.
+local ok, why = travel.portal("Portal to Town Network")
+if ok then ok, why = travel.portal("Portal to Cragstone") end
+if not ok then print("didn't get there: " .. why) end
+travel.recall("lifestone")
+```
+
+- Both return `true` once the character stands on the other side and can move, or `false` and why. `options` may have `timeout`: 90 s for a portal, which the way to it takes from as well, and 45 s for a recall.
+- **A recall takes some 22 s:** 15 for the gesture and 7 in portal space. The character stops first, and peace mode comes with it.
+  - Walking doesn't move the character during the gesture, as in the retail client, but a jump breaks it off. When the character is then more than a few meters away, the recall fails with `"YouHaveMovedTooFar"`.
+  - Other reasons are `"YoureTooBusy"`, `"YouMustOwnHouseToUseCommand"`, `"YouAreNotInAllegiance"`, `"YouHaveBeenInPKBattleTooRecently"`, and on ACE `"ExitTrainingAcademyToUseCommand"` for a character that hasn't left the academy.
+  - A call that timed out doesn't stop the recall: the server may still teleport the character.
+- **To a portal that isn't right beside it** the character goes as `movement.go_to` does, with the dat files. Without them the server walks it there in a straight line.
+  - `"YouHaveBeenTeleportedTooRecently"`: ACE wants 3.5 s between two portals. Other refusals are `"YouMustCompleteQuestToUsePortal"` and `"YouAreNotPowerfulEnoughToUsePortal"`.
+  - `"The portal didn't take the character anywhere"`: the server took the use, and nothing came of it for 3 s.
+- One at a time: a second call meanwhile returns `false, "The character is on its way already"`.
 
 **Fighting**
 
@@ -467,7 +494,7 @@ end)
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
 - `loadtest.lua` loads `AutoRecharge.lua` with `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
-**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for its worth and to buy what it is to have, and comes back. What to fight, take, cast, sell and buy is at the top of the file. It needs the dat files.
+**`scripts/hunting/hunt.lua`** is a sample to start a hunting script from. Where the character stands, it fights the monsters that come near, with a melee weapon or from where it stands with a missile weapon, takes what is worth having from what it kills, uses a healing kit when its health is low, and casts its spells again before they run out. With a `VENDOR` in its settings, it also goes to sell what it took for its worth and to buy what it is to have, and comes back, on foot, through portals or by recalls. With `LOG_OUT_ON_DEATH = false` and a `WAY_FROM_LIFESTONE` it goes back to the hunt after a death. What to fight, take, cast, sell and buy is at the top of the file. It needs the dat files.
 
 **`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, and `stay-in-world.lua` keeps a character in the world for a load test.
 
@@ -504,6 +531,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
 - **`Trade`**, in Core, is the character's trade. The retail client keeps it twice, and so does this: what its window shows (`gmSecureTradeUI`), which a script sees, and what accepting sends back (`ClientTradeSystem`, `Trade`). When the two have a different number of items, a notice goes out in place of the trade, as from the retail client. `ItemUse` opens a trade, because using a player is what does it there.
 - **`Fellowship`**, in Core, is the fellowship the character is in (`ClientFellowshipSystem`), with what the buttons of the retail client's fellowship window do (`gmFellowshipUI`).
+- **`Travel`**, in Core, takes the character through portals and recalls it (`ClientCommunicationSystem::DoLifestone` and the others). It goes by the teleport: the server doesn't answer a recall, and mostly answers the use of a portal after the teleport has begun.
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both.
@@ -549,7 +577,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **What ends or stops one:** declined, reset, closed by either side, by the client a second after the other walked off, and by the server at a combat mode. Refused with a weapon drawn, and to a player who ignores trades.
   - **Fellowships:** created, joined, declined, refused by a player who ignores them, opened and closed, led by the other, dismissed from both sides, quit by the leader, and disbanded. With `watch` the other's stamina came as they jumped.
   - **Not tried there:** a third member, an invitation nobody answers, a trade into a full pack, and an item that a player may have only one of.
-- **Not run against a server:** the `death` event, a locked chest, a corpse the character may not loot, and three of the macros. A tinker and a death on ACE are still to try.
+- **Traveling against an ACE server, 2026-12-24,** two new characters, Holtburg and the Town Network:
+  - **Recalls:** to the lifestone and the marketplace, 21 to 22 s each. Refused in the training academy, without a house or an allegiance, to the arenas for a character that isn't a player killer, while another was under way, and after a jump and a walk of 30 m.
+  - **Portals:** from 86 m away in 19 s, and from 26 m on the other side in 14 s.
+  - **`hunt.lua`, with only its settings changed:** through two portals to a vendor, back by a recall, and back to the hunt after a death.
+  - **Not tried there:** the house, mansion and hometown recalls that succeed, the arenas', and a portal that refuses the character.
+- **Not run against a server:** a locked chest, a corpse the character may not loot, a tinker, and three of the macros.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **Shooting, against the scripted server:** `MissileTests` has a script shoot until its arrows are gone and put on more. It has the wait until the character is ready, a shot cancelled before it goes, a killing shot, one that hits a wall, one that lands after the attack is over, a character that stops first, and ammunition and thrown weapons put on, added to and put away.
@@ -561,6 +594,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Buying and selling, against the scripted server:** `ShopTests` has a script open a shop, buy, and sell two things at once, and compares what is sent byte for byte. It has the refusals, the server's answers in either order, a sale taken in part, a vendor's own currency, and the ways a shop closes.
 - **Buying and selling against retail captures:** 627 purchases and 234 sales in 488 captures are rebuilt byte for byte. All 749 whose price can be checked cost or paid what the client works out. The server refused 19, all or in part. The client wouldn't have asked for four, of things that the vendor doesn't buy, and the server took none of those things. `RetailShopTests` does the same for one capture, or for a folder.
 - **Trading and fellowships, against the scripted server:** `TradeTests` and `FellowshipTests` have a script do each thing above, and compare what is sent byte for byte. They have each refusal, the server's answers as retail servers sent them or as ACE does, and what ends a trade or a fellowship in the middle of a request.
+- **Traveling, against the scripted server:** `TravelTests` has each recall, a portal beside the character and one it walks to, the refusals, and the `teleport` event. `HuntingScriptTests` has `hunt.lua` go through a portal, recall, and come back from a death.
+- **Recalls against retail captures:** `RetailTravelTests` holds what the client takes for a recall's end against a capture, or a folder. In 812 captures, 400 recalls teleported and 14 were refused, as the client would have it. One, in one capture, had neither. The slowest teleport began 18 s after the request.
 - **Fellowships against retail captures:** `RetailFellowshipTests` replays the fellowships of a capture, or of a folder. Over 588 captures, 69 of them with a fellowship: 270 full updates and 22,942 of a member read, 23 names that the client would send as they are, and 239 invitations that it would have sent. In the three captures where a leader with others quit, the client passes the leadership to the same member as retail. Six times a full update was the first word of a member who came or went, so the events go by those too. All 12,828 other players described there are ones whose use opens a trade.
 - **Against 197 retail captures:**
   - **The maximum vitals:** 5,485 times a vital came to rest exactly on the client's number. It went over it 146 times: 127 within 10 s of an enchantment changing, and 19 in one capture, by 3 points, unexplained.
@@ -579,9 +614,9 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 
 **Not done:**
 
-- **A try of `follow`, jumping and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
+- **A try of `follow` and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
 - Selling part of a stack: the retail client splits it first. Listing what is in a pack that is sold: its player may drop a full one on the shop.
-- Ways through portals, and a way planned over the whole map. Unlocking a door.
+- A way planned over the whole map, with the portals on it: a script says which portals to take. Unlocking a door.
 - Locking a fellowship, which the retail client's window has no button for. `inventory.drop` and the other moves don't look whether an item is offered in a trade.
 - The spells that a wand or another item casts when it is used.
 - The time the retail client's power bar takes before a melee attack, and its stop. Ours goes out at once.

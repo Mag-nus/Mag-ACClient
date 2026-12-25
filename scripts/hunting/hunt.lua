@@ -11,8 +11,8 @@
 -- It needs the dat files (--dats): without them the client doesn't know the spells or the most health the character can have, and
 -- can't walk.
 --
--- A trip to a vendor starts from where the character then stands, and it needs a vendor it can walk to: no portals. It heals itself
--- on the way and doesn't fight. It sells only what this run of the script took from corpses for its worth: nothing named in TAKE, and
+-- A trip to a vendor starts from where the character then stands. It goes on foot, through portals and by recalls, as the settings say.
+-- It heals itself on the way and doesn't fight. It sells only what this run of the script took from corpses for its worth: nothing named in TAKE, and
 -- nothing the character had before.
 --
 -- docs/Scripting.md lists every function used here.
@@ -39,11 +39,16 @@ local TAKE_WORTH = 2000                 -- take anything worth at least this muc
 local VENDOR = nil                      -- who to sell to and buy from, such as "Shopkeeper*". nil for no trips
 local WAY_TO_VENDOR = {}                -- places to go by, in order, the last one near the vendor: { "42.1N, 33.6E", "42.4N, 33.9E" }
                                         -- It gets around a house by itself, but not around a lake or a range of hills
+                                        -- { portal = "Holtburg*" } goes through a portal, and { recall = "lifestone" } recalls
+local WAY_BACK = nil                    -- the way back from there. nil for the same places the other way round, which a way with a portal
+                                        -- or a recall in it doesn't allow: then this is needed
 local SELL_AT = 20                      -- go when there are this many things to sell
 local BUY = {}                          -- what to buy, up to how many: { { name = "Healing Kit", keep = 5 } }
                                         -- Having none left of one of them starts a trip too
 
 local LOG_OUT_ON_DEATH = true
+local WAY_FROM_LIFESTONE = nil          -- with LOG_OUT_ON_DEATH = false, the way back to the hunt after a death, written like WAY_TO_VENDOR
+                                        -- { } when the lifestone is near enough to walk straight back. nil to stay at the lifestone
 
 ---------------------------------------------------------------- small helpers
 
@@ -319,6 +324,56 @@ local function loot_kills()
     end
 end
 
+---------------------------------------------------------------- going places
+
+local camp = character.position()       -- where the hunt began
+local died = false                      -- since the character last came back
+local revived = false                   -- and it stands at its lifestone again
+
+-- Whether a step of a way takes the character through portal space, from where it can't walk back.
+local function is_jump(step)
+    return type(step) == "table" and (step.portal ~= nil or step.recall ~= nil)
+end
+
+-- Goes one step of a way.
+local function go(step)
+    if is_jump(step) then
+        if step.portal then return travel.portal(step.portal) end
+        return travel.recall(step.recall)
+    end
+    return movement.go_to(step, { within = 3 })
+end
+
+-- Goes a way, step by step. Returns how many of its steps it got through.
+local function go_along(way)
+    for i, step in ipairs(way) do
+        local ok, why
+
+        -- When the character heals itself the server may take it over for a moment, which ends the walk. So it sets off again.
+        -- A server also lets some seconds pass between two portals.
+        for try = 1, 5 do
+            if died then return i - 1 end
+            ok, why = go(step)
+            if ok then break end
+            sleep(2)
+        end
+
+        if not ok then
+            log.warn("stopped on the way at " .. tostring(character.position().coordinates) .. ": " .. why)
+            return i - 1
+        end
+    end
+    return #way
+end
+
+-- A way with one more step at its end.
+local function with_last(way, step)
+    local whole = {}
+    for _, one in ipairs(way) do table.insert(whole, one) end
+    table.insert(whole, step)
+    return whole
+end
+
 ---------------------------------------------------------------- selling and restocking
 
 local next_trip_at = 0                  -- by now()
@@ -408,26 +463,6 @@ local function restock()
     end
 end
 
--- Goes from place to place. Returns how many of them it got to.
-local function travel(places)
-    for i, place in ipairs(places) do
-        local ok, why
-
-        -- When the character heals itself the server may take it over for a moment, which ends the walk. So it sets off again.
-        for try = 1, 5 do
-            ok, why = movement.go_to(place, { within = 3 })
-            if ok then break end
-            sleep(2)
-        end
-
-        if not ok then
-            log.warn("stopped on the way at " .. tostring(character.position().coordinates) .. ": " .. why)
-            return i - 1
-        end
-    end
-    return #places
-end
-
 local function trade()
     local who = world.find(VENDOR, { kind = "vendor" })
     if not who then
@@ -455,16 +490,36 @@ local function make_a_trip()
     print("going to a vendor")
     combat.mode("peace")
 
-    local reached = travel(WAY_TO_VENDOR)
-    if reached == #WAY_TO_VENDOR then trade() end
+    local reached = go_along(WAY_TO_VENDOR)
+    if reached == #WAY_TO_VENDOR and not died then trade() end
 
-    -- Back by the same places, the last one first.
-    local way_back = {}
-    for i = reached, 1, -1 do table.insert(way_back, WAY_TO_VENDOR[i]) end
-    table.insert(way_back, began)
+    local way_back = WAY_BACK
+    if not way_back then
+        -- Back by the same places, the last one first.
+        way_back = {}
+        for i = reached, 1, -1 do table.insert(way_back, WAY_TO_VENDOR[i]) end
+    end
 
-    if travel(way_back) == #way_back then print("back from the vendor") end
+    way_back = with_last(way_back, began)
+    if go_along(way_back) == #way_back then print("back from the vendor") end
     next_trip_at = now() + TRIP_AGAIN
+end
+
+---------------------------------------------------------------- after a death
+
+local function come_back_from_death()
+    -- The server takes the character to its lifestone some seconds after it died.
+    local give_up_at = now() + 60
+    while not revived and now() < give_up_at do sleep(0.5) end
+
+    died = false
+    kills = {}                          -- those corpses are far away now
+
+    if not WAY_FROM_LIFESTONE then return end
+
+    print("going back to the hunt")
+    local way = with_last(WAY_FROM_LIFESTONE, camp)
+    if go_along(way) == #way then print("back at the hunt") end
 end
 
 ---------------------------------------------------------------- the hunt
@@ -472,7 +527,16 @@ end
 on("death", function(death)
     log.warn("died: " .. death.text)
     if LOG_OUT_ON_DEATH then logout() end
+    died, revived = true, false
 end)
+
+on("teleport", function() revived = died end)
+
+for _, step in ipairs(WAY_TO_VENDOR) do
+    if is_jump(step) and not WAY_BACK then
+        error("WAY_TO_VENDOR has a portal or a recall in it, so WAY_BACK has to say how to come back")
+    end
+end
 
 if WEAPON then
     hold(WEAPON)
@@ -489,6 +553,8 @@ end
 every(1, heal)
 
 while true do
+    if died then come_back_from_death() end
+
     keep_spells()
     loot_kills()
 

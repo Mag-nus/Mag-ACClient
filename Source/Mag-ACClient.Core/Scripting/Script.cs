@@ -31,9 +31,10 @@ namespace Mag_ACClient.Core.Scripting
         public const string DeathEvent = "death";
         public const string FellowshipEvent = "fellowship";
         public const string KillEvent = "kill";
+        public const string TeleportEvent = "teleport";
         public const string TradeEvent = "trade";
 
-        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, KillEvent, TradeEvent };
+        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, KillEvent, TeleportEvent, TradeEvent };
 
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
         private const int MaxPendingEvents = 1000;
@@ -162,6 +163,7 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             client.Fellowship.Changed += OnFellowshipChanged;
+            client.Travel.Arrived += OnArrived;
             running = Task.Run(RunAsync);
         }
 
@@ -262,6 +264,20 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             events.Writer.TryWrite(new PendingEvent(FellowshipEvent, ScriptValues.FromFellowshipChange(change), null, null, default));
+        }
+
+        /// <summary>
+        /// Tells the script that its character has arrived from a teleport, if it asked to be told.
+        /// </summary>
+        private void OnArrived()
+        {
+            lock (sync)
+            {
+                if (status != ScriptStatus.Running || !Listens(TeleportEvent))
+                    return;
+            }
+
+            events.Writer.TryWrite(new PendingEvent(TeleportEvent, ScriptValues.FromArrival(client.Objects.Player), null, null, default));
         }
 
         // ---------------------------------------------------------------- for the script's functions
@@ -463,6 +479,7 @@ namespace Mag_ACClient.Core.Scripting
             // However the running ended, by now something has said how; if nothing has, it was stopped.
             End(ScriptStatus.Stopped, null);
             client.Fellowship.Changed -= OnFellowshipChanged;
+            client.Travel.Arrived -= OnArrived;
             await dispatching.ConfigureAwait(false);
             state?.Dispose();
 

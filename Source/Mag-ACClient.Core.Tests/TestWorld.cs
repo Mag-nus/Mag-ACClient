@@ -32,7 +32,8 @@ namespace Mag_ACClient.Core.Tests
         public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
         /// <param name="physics">The dat files, for a character that can move, or null for one that can't.</param>
-        public static GameClient NewClient(ScriptedServer server, ClientPhysics physics = null)
+        /// <param name="teleportDelay">How long the character is in portal space, or null for as long as the retail client's.</param>
+        public static GameClient NewClient(ScriptedServer server, ClientPhysics physics = null, TimeSpan? teleportDelay = null)
         {
             return new GameClient(new GameClientOptions
             {
@@ -47,6 +48,7 @@ namespace Mag_ACClient.Core.Tests
                         Password = ScriptedServer.Password,
                     },
                     LoginCompleteDelay = TimeSpan.Zero,
+                    TeleportCompleteDelay = teleportDelay ?? TimeSpan.FromSeconds(6.7),
                 },
             });
         }

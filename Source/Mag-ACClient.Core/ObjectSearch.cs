@@ -10,6 +10,9 @@ namespace Mag_ACClient.Core
     /// </summary>
     public static class ObjectSearch
     {
+        // In meters. A server shows what is on the land around the character's own and one further, which ends well within this.
+        private const float FurthestNearby = 1000;
+
         /// <summary>
         /// What the character has on it: what is in its pack and its side packs, and what it wields.
         /// They are in order of name.
@@ -56,6 +59,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// What is out in the world around the character, nearest first: everything with a place of its own, and not the character.
         /// The distance is null while the character's own place isn't known.
+        /// What a teleport has left behind stays known for a while, as in the retail client, and isn't in it.
         /// </summary>
         public static List<(KnownObject Object, float? Distance)> GetNearby(ObjectTable objects)
         {
@@ -69,7 +73,10 @@ namespace Mag_ACClient.Core
                 if (known.Id == playerId || !known.Position.IsInWorld || known.ParentId != 0 || known.ContainerId != 0 || known.WielderId != 0)
                     continue;
 
-                nearby.Add((known, hasPlace ? WorldGeometry.GetDistance(player.Position, known.Position) : null));
+                float? distance = hasPlace ? WorldGeometry.GetDistance(player.Position, known.Position) : null;
+
+                if (!(distance > FurthestNearby))
+                    nearby.Add((known, distance));
             }
 
             nearby.Sort((a, b) =>

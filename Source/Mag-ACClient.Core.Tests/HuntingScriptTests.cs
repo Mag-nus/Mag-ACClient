@@ -40,6 +40,7 @@ namespace Mag_ACClient.Core.Tests
         private const uint WornArrows = 0x80000075;
         private const uint Drudge = 0x70000051;
         private const uint Shopkeeper = 0x70000060;
+        private const uint Portal = 0x70000080;
         private const uint StockedKit = 0x80000090;
         private const uint Gem = 0x80000062;
         private const uint Shell = 0x80000063;
@@ -338,6 +339,66 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public async Task Hunt_GoesThroughAPortal_AndRecalls_AndComesBackFromADeath()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics, TimeSpan.FromMilliseconds(150));
+                await EnterAsync(server, client);
+                await SetHealthAsync(server, client, 90);
+                await PutAVendorAsync(server, client);
+
+                var portal = TestWorld.Describe(Portal, "Holtburg Portal", TestWorld.OnTheLand - Vector3.UnitX * 2, ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Portal, instance: 1);
+                await server.SendAsync(RecordingSender.Write(portal with { Weenie = portal.Weenie with { Type = ItemType.Portal, Usable = Usable.Remote } }), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Portal), "the portal");
+
+                var source = ReadScriptWithATrip("{ { name = 'Arrow', keep = 100 } }")
+                    .Replace("{ '42.08N, 33.64E' }", "{ { portal = 'Holtburg*' } }")
+                    .Replace("local LOG_OUT_ON_DEATH = true", "local LOG_OUT_ON_DEATH = false")
+                    .Replace("local WAY_FROM_LIFESTONE = nil", "local WAY_FROM_LIFESTONE = {}");
+
+                // It can't go back through a portal by itself, and says so before it sets off.
+                // Start isn't for it: it goes on reading the client's messages, and the next script wouldn't get them all.
+                var path = Path.Combine(directory, "no-way-back.lua");
+                File.WriteAllText(path, source);
+                var refused = new Script(client, path);
+                refused.Start();
+                await refused.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Failed, refused.Status);
+                StringAssert.Contains(refused.Error, "WAY_BACK has to say how to come back");
+
+                var log = new NamedLog();
+                var script = Start(client, log, source.Replace("local WAY_BACK = nil", "local WAY_BACK = { { recall = 'lifestone' } }"));
+
+                Assert.AreEqual("80000070", await ReceiveAsync(server, GameActionType.Use));
+                await TeleportAsync(server, 1, 8);
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                Assert.AreEqual("60000070", await ReceiveAsync(server, GameActionType.Use));
+                await ShowShopAsync(server);
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+
+                // The recall leaves it 6 m from where it was, and it walks the rest.
+                await ReceiveAsync(server, GameActionType.TeleToLifestone);
+                await TeleportAsync(server, 2, 6);
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: back from the vendor"), "the character to come back");
+                Assert.IsTrue(client.Motion.Position.Value.Distance(new WorldPosition(TestWorld.Here, TestWorld.OnTheLand, Quaternion.Identity)) <= 3);
+
+                await SendEventAsync(server, GameEventType.VictimNotification, writer => writer.WriteString16L("Olthoi Soldier's attack stops you cold!"));
+                await Task.Delay(300);
+                await TeleportAsync(server, 3, 8);
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: back at the hunt"), "the character to come back from its death");
+                Assert.IsTrue(client.Motion.Position.Value.Distance(new WorldPosition(TestWorld.Here, TestWorld.OnTheLand, Quaternion.Identity)) <= 3);
+
+                Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
+                CollectionAssert.AreEqual(new[] { "going to a vendor", "back from the vendor", "going back to the hunt", "back at the hunt" }, Printed(log), string.Join("\n", log.Entries));
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task AScript_SeesKillsVitalsAndEnchantments()
         {
             using (var server = new ScriptedServer())
@@ -438,6 +499,17 @@ namespace Mag_ACClient.Core.Tests
             }));
 
             await WorldScript.WaitForAsync(() => client.Character.Health?.Current == health, "the character's health");
+        }
+
+        /// <summary>
+        /// Teleports the character to so many meters east of where it began, and waits until the client has said that it is there.
+        /// </summary>
+        private static async Task TeleportAsync(ScriptedServer server, ushort teleport, float distance)
+        {
+            teleport += 0x100;
+            await server.SendAsync(TestMessages.PlayerTeleport(teleport), GameMessageGroup.SmartboxQueue);
+            await server.SendAsync(TestMessages.PositionUpdate(Character, TestWorld.Here, TestWorld.OnTheLand + Vector3.UnitX * distance, 100, teleport, teleport), GameMessageGroup.SmartboxQueue);
+            await ReceiveAsync(server, GameActionType.LoginComplete);
         }
 
         private async Task HaveMoneyAsync(ScriptedServer server, GameClient client, int pyreals)

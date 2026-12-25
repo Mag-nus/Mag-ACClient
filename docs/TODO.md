@@ -14,7 +14,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 
 ## Next
 
-1. Try movement against an ACE server: walking, jumping, portals, and fights that the character has to walk to.
+1. Try movement against an ACE server: fights that the character has to walk to.
 2. Headless client `Mag-ACClient-cli`, for load tests and scripted characters. Plan: [Mag-ACClient-cli.md](Mag-ACClient-cli.md).
 3. Terminal client `Mag-ACClient-tui`, for one character. Plan: [Mag-ACClient-tui.md](Mag-ACClient-tui.md).
 
@@ -52,13 +52,14 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: ways indoors, up ramps and over other floors; near an object with a wall between isn't there.
 - [x] Scripts: a way goes through a closed door, which the character opens.
 - [x] Scripts: going to a place, by a position or the map's coordinates.
-- [ ] Scripts: a way planned over the whole map; ways through portals; unlocking a door.
+- [x] Scripts: portals and recalls (`travel.portal`, `travel.recall`), a `teleport` event, and `hunt.lua` trips by them and back from a death. Run against an ACE server (2026-12-24).
+- [ ] Scripts: a way planned over the whole map, with portals; unlocking a door.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
-- [ ] Run the macros against an ACE server: a tinker, a death, an item low on mana. `AutoTradeAccept.lua` ran there on 2026-12-24.
+- [ ] Run the macros against an ACE server: a tinker, `LogOutOnDeath.lua`, an item low on mana. `AutoTradeAccept.lua` ran there on 2026-12-24.
 - [x] Scripts: `give` and `cast`.
 - [x] Run `give` and `cast` against an ACE server (2026-12-24).
-- [ ] Run against an ACE server: `give` of part of a stack that is taken and to a player, `follow`, jumps.
+- [ ] Run against an ACE server: `give` of part of a stack that is taken and to a player, `follow`.
 - [x] Scripts: corpses and chests, the `kill` event, the most each vital can be, enchantments and their time left, and `scripts/hunting/hunt.lua`.
 - [x] Run against an ACE server: looting a corpse and a chest, `character.time_left`, and `scripts/hunting/hunt.lua` (2026-12-24).
 - [ ] Run against an ACE server: a locked chest, and a corpse the character may not loot.
@@ -93,7 +94,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Run chat rooms, channels, item requests and appraisal against ACE. Say, emote, tell, the character's state and the position report ran on 2026-11-30.
 - [x] Answer a teleport as retail does: movement state, position report, and login complete when the portal animation would end.
 - [x] Leave the world for character selection and enter again; create and delete characters.
-- [ ] Run a teleport, and a character create and delete, against ACE. Leaving the world and entering again ran on 2026-11-30.
+- [x] Run a teleport, and a character create and delete, against ACE.
 - [ ] Milestone: enter the world and print the objects around the player. `GameClient.Objects` has them; the app doesn't print them yet.
 
 ## World state

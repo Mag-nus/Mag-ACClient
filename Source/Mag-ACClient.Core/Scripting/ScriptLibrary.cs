@@ -57,6 +57,22 @@ namespace Mag_ACClient.Core.Scripting
         private const double DefaultGoToTimeout = 60;
         private const double DefaultGoToPlaceTimeout = 600;
 
+        // How long a portal, with the way to it, and a recall may take. The recalls in the retail captures took up to 18 s to begin, and a character
+        // that begins to teleport is there 7 s later.
+        private const double DefaultPortalTimeout = 90;
+        private const double DefaultRecallTimeout = 45;
+
+        private static readonly Dictionary<string, RecallPlace> recallPlaces = new Dictionary<string, RecallPlace>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "lifestone", RecallPlace.Lifestone },
+            { "marketplace", RecallPlace.Marketplace },
+            { "house", RecallPlace.House },
+            { "mansion", RecallPlace.Mansion },
+            { "hometown", RecallPlace.Hometown },
+            { "pk_arena", RecallPlace.PkArena },
+            { "pkl_arena", RecallPlace.PkLiteArena },
+        };
+
         private readonly Script script;
         private readonly GameClient client;
         private readonly ILogger logger;
@@ -188,6 +204,11 @@ namespace Mag_ACClient.Core.Scripting
             movement["moving"] = new LuaFunction("movement.moving", (context, _) => Done(context.Return(client.Motion.IsMoving)));
             movement["on_ground"] = new LuaFunction("movement.on_ground", (context, _) => Done(context.Return(client.Motion.IsOnGround)));
             globals["movement"] = movement;
+
+            var travel = new LuaTable();
+            travel["portal"] = new LuaFunction("travel.portal", TravelPortal);
+            travel["recall"] = new LuaFunction("travel.recall", TravelRecall);
+            globals["travel"] = travel;
 
             var trade = new LuaTable();
             trade["open"] = new LuaFunction("trade.open", TradeOpen);
@@ -1030,7 +1051,7 @@ namespace Mag_ACClient.Core.Scripting
         {
             var timeout = Timeout(context, 1, "vendor.open", DefaultShopTimeout);
 
-            if (!TryGetItem(context, 0, "vendor.open", NearbyVendors, "no vendor nearby", out var id, out var problem))
+            if (!TryGetItem(context, 0, "vendor.open", () => NearbyOf(ObjectClass.Vendor), "no vendor nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
             return await ReturnUseAsync(context, timeout, token => client.Shop.OpenAsync(id, token)).ConfigureAwait(false);
@@ -1128,19 +1149,19 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// The vendors around the character, nearest first.
+        /// The things of a kind around the character, nearest first.
         /// </summary>
-        private List<KnownObject> NearbyVendors()
+        private List<KnownObject> NearbyOf(ObjectClass kind)
         {
-            var vendors = new List<KnownObject>();
+            var things = new List<KnownObject>();
 
             foreach (var entry in ObjectSearch.GetNearby(client.Objects))
             {
-                if (ObjectClasses.Of(entry.Object) == ObjectClass.Vendor)
-                    vendors.Add(entry.Object);
+                if (ObjectClasses.Of(entry.Object) == kind)
+                    things.Add(entry.Object);
             }
 
-            return vendors;
+            return things;
         }
 
         // ---------------------------------------------------------------- moving about
@@ -1337,23 +1358,8 @@ namespace Mag_ACClient.Core.Scripting
                 case PursuitOutcome.NoCharacter:
                     return ReturnMoved(context, false);
 
-                case PursuitOutcome.NoObject:
-                    return context.Return(false, "the object isn't in the world around the character");
-
-                case PursuitOutcome.OutOfReach:
-                    return context.Return(false, "the place can't be walked to from here");
-
-                case PursuitOutcome.Blocked:
-                    return context.Return(false, "something is in the way");
-
-                case PursuitOutcome.TimedOut:
-                    return context.Return(false, "timed out");
-
-                case PursuitOutcome.Interrupted:
-                    return context.Return(false, "the server moved the character");
-
                 default:
-                    return context.Return(false, "stopped");
+                    return context.Return(false, PursuitWording.Describe(outcome));
             }
         }
 
@@ -1645,6 +1651,35 @@ namespace Mag_ACClient.Core.Scripting
             }
         }
 
+        // ---------------------------------------------------------------- traveling
+
+        /// <summary>
+        /// travel.portal(object, options) takes the character to a portal and through it, and waits until it has arrived.
+        /// By name, it is the nearest such portal.
+        /// </summary>
+        private async ValueTask<int> TravelPortal(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "travel.portal", DefaultPortalTimeout);
+
+            if (!TryGetItem(context, 0, "travel.portal", () => NearbyOf(ObjectClass.Portal), "no portal nearby", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Travel.GoThroughAsync(id, timeout, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// travel.recall(place, options) recalls the character, and waits until it has arrived.
+        /// </summary>
+        private async ValueTask<int> TravelRecall(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "travel.recall", DefaultRecallTimeout);
+
+            if (!recallPlaces.TryGetValue(Text(context, 0, "travel.recall"), out var place))
+                throw Bad(context, 0, "travel.recall", $"one of {string.Join(", ", recallPlaces.Keys)}");
+
+            return await ReturnUseAsync(context, timeout, token => client.Travel.RecallAsync(place, token)).ConfigureAwait(false);
+        }
+
         // ---------------------------------------------------------------- trading
 
         /// <summary>
@@ -1654,7 +1689,7 @@ namespace Mag_ACClient.Core.Scripting
         {
             var timeout = Timeout(context, 1, "trade.open", DefaultTradeTimeout);
 
-            if (!TryGetItem(context, 0, "trade.open", NearbyPlayers, "no player nearby", out var id, out var problem))
+            if (!TryGetItem(context, 0, "trade.open", () => NearbyOf(ObjectClass.Player), "no player nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
             return await ReturnUseAsync(context, timeout, token => client.ItemUse.OpenTradeAsync(id, token)).ConfigureAwait(false);
@@ -1707,19 +1742,6 @@ namespace Mag_ACClient.Core.Scripting
             return ObjectSearch.GetCarried(client.Objects).FindAll(item => Array.IndexOf(offered, item.Id) < 0);
         }
 
-        private List<KnownObject> NearbyPlayers()
-        {
-            var players = new List<KnownObject>();
-
-            foreach (var entry in ObjectSearch.GetNearby(client.Objects))
-            {
-                if (ObjectClasses.Of(entry.Object) == ObjectClass.Player)
-                    players.Add(entry.Object);
-            }
-
-            return players;
-        }
-
         // ---------------------------------------------------------------- the fellowship
 
         /// <summary>
@@ -1760,7 +1782,7 @@ namespace Mag_ACClient.Core.Scripting
         {
             var timeout = Timeout(context, 1, "fellowship.recruit", DefaultRecruitTimeout);
 
-            if (!TryGetItem(context, 0, "fellowship.recruit", NearbyPlayers, "no player nearby", out var id, out var problem))
+            if (!TryGetItem(context, 0, "fellowship.recruit", () => NearbyOf(ObjectClass.Player), "no player nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
             return await ReturnUseAsync(context, timeout, token => client.Fellowship.RecruitAsync(id, token)).ConfigureAwait(false);

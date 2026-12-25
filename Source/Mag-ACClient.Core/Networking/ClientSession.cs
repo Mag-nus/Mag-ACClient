@@ -171,6 +171,16 @@ namespace Mag_ACClient.Core.Networking
         public bool IsTeleporting => teleporting;
 
         /// <summary>
+        /// Raised when the server begins to teleport the character, while the message that says so is handled.
+        /// </summary>
+        internal event Action TeleportStarted;
+
+        /// <summary>
+        /// Raised when the client has reported that the character has arrived from a teleport.
+        /// </summary>
+        internal event Action TeleportCompleted;
+
+        /// <summary>
         /// Connects, answers the server's dat check, and returns the account's characters.
         /// </summary>
         /// <exception cref="LoginRejectedException">The server refused the login, for example over a wrong password.</exception>
@@ -651,6 +661,7 @@ namespace Mag_ACClient.Core.Networking
 
             var arrived = teleportArrived = new TaskCompletionSource<bool>(Async);
             _ = CompleteTeleportAsync(worldSession, arrived.Task);
+            TeleportStarted?.Invoke();
         }
 
         /// <summary>
@@ -661,6 +672,7 @@ namespace Mag_ACClient.Core.Networking
         private async Task CompleteTeleportAsync(int session, Task arrived)
         {
             var began = timeProvider.GetTimestamp();
+            var hasArrived = false;
 
             try
             {
@@ -672,6 +684,7 @@ namespace Mag_ACClient.Core.Networking
 
                 SendAction(new GameActionLoginComplete());
                 SessionLog.TeleportCompleted(logger, timeProvider.GetElapsedTime(began).TotalSeconds);
+                hasArrived = true;
             }
             catch (OperationCanceledException)
             {
@@ -686,6 +699,9 @@ namespace Mag_ACClient.Core.Networking
                 if (session == worldSession)
                     teleporting = false;
             }
+
+            if (hasArrived)
+                TeleportCompleted?.Invoke();
         }
 
         /// <summary>
