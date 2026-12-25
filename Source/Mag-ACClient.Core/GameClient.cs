@@ -88,6 +88,7 @@ namespace Mag_ACClient.Core
 
             Travel = new Travel(Session, Objects, ItemUse, Motion, this.timeProvider);
             Locks = new Locks(Objects, ItemUse, AppraiseAsync, this.timeProvider);
+            Crafting = new Crafting(Session, Objects, Character, ItemUse, this.timeProvider);
 
             if (world != null)
             {
@@ -193,6 +194,11 @@ namespace Mag_ACClient.Core
         /// Unlocks doors and chests with the character's keys and lockpicks.
         /// </summary>
         public Locks Locks { get; }
+
+        /// <summary>
+        /// Crafts and tinkers.
+        /// </summary>
+        public Crafting Crafting { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -349,6 +355,10 @@ namespace Mag_ACClient.Core
             Locks.Process(message);
             TakeAppraisal(message);
 
+            // The question about a craft is answered there, and nobody is to answer it again.
+            if (Crafting.Process(message))
+                return;
+
             if (handler != null)
                 handler(message);
             else
@@ -426,6 +436,7 @@ namespace Mag_ACClient.Core
             Fellowship.Reset();
             Allegiance.Reset();
             Travel.Reset();
+            Crafting.Reset();
 
             lock (appraisalGate)
             {

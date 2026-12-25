@@ -52,6 +52,12 @@ namespace Mag_ACClient.Core.Scripting
         // Every key in the packs may have to be tried, and then a lockpick again and again. An outfit is moved one item at a time.
         private const double DefaultUnlockTimeout = 60;
         private const double DefaultWearTimeout = 120;
+
+        // The server asks after 1.1 s in the retail captures, and is done 0.2 s after the player has said yes.
+        private const double DefaultCraftTimeout = 20;
+
+        // A craft that fails uses up what it takes, and can destroy the item. So a script has to say when less than this will do.
+        private const int DefaultCraftChance = 100;
         private const double DefaultShopTimeout = 30;
 
         // The server answered a salvaging within 0.1 s in the retail captures, and ACE doesn't when it takes none of the things.
@@ -134,6 +140,7 @@ namespace Mag_ACClient.Core.Scripting
             globals["appraise"] = new LuaFunction("appraise", Appraise);
             globals["use"] = new LuaFunction("use", Use);
             globals["unlock"] = new LuaFunction("unlock", Unlock);
+            globals["craft"] = new LuaFunction("craft", Craft);
             globals["cast"] = new LuaFunction("cast", Cast);
             globals["cast_wand"] = new LuaFunction("cast_wand", CastWand);
             globals["give"] = new LuaFunction("give", Give);
@@ -1011,6 +1018,39 @@ namespace Mag_ACClient.Core.Scripting
             var timeout = Timeout(context, 2, "use", DefaultUseTimeout);
 
             return await ReturnUseAsync(context, timeout, token => hasTarget ? client.ItemUse.UseAsync(id, targetId, token) : client.ItemUse.UseAsync(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// craft(tool, target, options) uses one thing on another to make or change something, and waits until it is known what came of it.
+        /// When the server says that it may fail, it goes on only from the chance the options ask for, in percent: 100 without one.
+        /// It returns whether it came off, what the server said of it or why it didn't, and the chance if the server gave one.
+        /// </summary>
+        private async ValueTask<int> Craft(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var options = Options(context, 2, "craft");
+            var timeout = Timeout(context, 2, "craft", DefaultCraftTimeout);
+            var chance = (double)DefaultCraftChance;
+
+            if (options != null && options["chance"].Type != LuaValueType.Nil && (!options["chance"].TryRead(out chance) || !(chance >= 0 && chance <= 100)))
+                throw Bad(context, 2, "craft", "chance as a number from 0 to 100");
+
+            if (!TryGetItem(context, 0, "craft", ThingsToUse, "nothing carried or nearby", out var toolId, out var problem)
+                || !TryGetItem(context, 1, "craft", ThingsToUse, "nothing carried or nearby", out var targetId, out problem))
+                return context.Return(false, problem);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var result = await WaitAtMostAsync(timeout, token => client.Crafting.CraftAsync(toolId, targetId, (int)Math.Ceiling(chance), token)).ConfigureAwait(false);
+                var said = result.Succeeded ? result.Text : result.Answer.Message ?? Describe(result.Answer.Error);
+
+                return result.Chance is int given ? context.Return(result.Succeeded, said, given) : context.Return(result.Succeeded, said);
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(false, "timed out");
+            }
         }
 
         /// <summary>

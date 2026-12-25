@@ -12,7 +12,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using ACE.Networking.Common.Messages;
-using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Networking;
@@ -749,7 +748,7 @@ namespace Mag_ACClient.Core.Scripting
             if (client.Session.State != ClientSessionState.InWorld)
                 return;
 
-            client.Session.SendAction(new GameActionConfirmationResponse(request.Type, request.ContextId, accepted));
+            _ = client.Crafting.AnswerAsync(request.Type, request.ContextId, accepted);
             logger.LogInformation("Script {Script} answered {Answer} to the server's question ({Type}): {Text}", Name, accepted ? "yes" : "no", request.Type, request.Text);
         }
 

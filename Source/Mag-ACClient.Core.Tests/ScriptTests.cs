@@ -208,7 +208,7 @@ namespace Mag_ACClient.Core.Tests
                 var left = new ConcurrentQueue<GameEventCharacterConfirmationRequest>();
                 var script = Start(client, log, "leave.lua", @"
                     on('confirmation', function(q)
-                        if q.kind == 'CraftInteraction' then return true end
+                        if q.kind == 'Augmentation' then return true end
                         if q.kind == 'Yes_No' then return false end
                     end)
                     print('ready')");
@@ -218,10 +218,10 @@ namespace Mag_ACClient.Core.Tests
 
                 // The handler returns nothing for an invitation, so the script sends no answer to it.
                 await server.SendAsync(TestMessages.ConfirmationRequest(Character, 2, ConfirmationType.Fellowship, 7, "Asheron"));
-                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 3, ConfirmationType.CraftInteraction, 8, "Sure?"));
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 3, ConfirmationType.Augmentation, 8, "Sure?"));
                 await server.SendAsync(TestMessages.ConfirmationRequest(Character, 4, ConfirmationType.Yes_No, 9, "Really?"));
 
-                Assert.AreEqual("05000000" + "08000000" + "01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+                Assert.AreEqual("06000000" + "08000000" + "01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
                 Assert.AreEqual("07000000" + "09000000" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
                 CollectionAssert.AreEqual(new[] { new GameEventCharacterConfirmationRequest(ConfirmationType.Fellowship, 7, "Asheron") }, left.ToArray());
 

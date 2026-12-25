@@ -55,6 +55,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: portals and recalls (`travel.portal`, `travel.recall`), a `teleport` event, and `hunt.lua` trips by them and back from a death. Run against an ACE server (2026-12-24).
 - [x] Scripts: values kept from run to run (`saved`), and the scripts of one CLI working together (`team`). Run against an ACE server (2026-12-25).
 - [x] Scripts: a weapon in each hand, outfits (`inventory.outfit`, `wear`), and `unlock` for doors and chests, also on the way (`unlock` of `go_to`). Run against an ACE server (2026-12-25).
+- [x] Scripts: crafting and tinkering (`craft`), by the chance the server says. Run against an ACE server (2026-12-25).
 - [x] Scripts: the best spell of a kind, its chance and range, components, and what a spell did (`magic`), and a mage in `hunt.lua`. Run against an ACE server (2026-12-25).
 - [ ] Scripts: a way planned over the whole map, with portals.
 - [x] Scripts: `use`, alone or on a target.

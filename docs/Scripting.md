@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, and choosing the best spell for it, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, crafting and tinkering, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, and choosing the best spell for it, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -107,6 +107,7 @@ end
 
 - **An event goes to its handlers one after another,** in the order they were set. So scripts loaded together with `require` can each listen to `chat`.
 - A script with a `confirmation` handler gets every question first. The first handler that returns something answers it, and the others still hear it. One that no handler returns anything for goes on as if there were no handler: the CLI answers no, and the TUI asks the player.
+- The question about a craft that `craft` has begun goes to no handler: `craft` answers it. A handler's yes to any other craft goes out half a second later, because ACE often refuses one that comes at once.
 - For `Fellowship` and `SwearAllegiance` the text is only the name of whoever asks.
 - **A `trade` event's `kind`:**
   - `opened`: a trade is open with `player`.
@@ -415,6 +416,36 @@ end
   - Uses go out at least 0.2 s apart. A use asked for sooner waits.
   - Where a double-click wears, wields, takes off or picks up the item, `use` returns `false` and says so: that is `inventory.equip`, `dequip` and `pick_up`.
 - Where the retail client asks its player first, such as before a mana stone destroys an item, `use` doesn't ask: the script has decided.
+
+**Crafting and tinkering**
+
+| Function | Does |
+|---|---|
+| `craft(tool, target, options)` | Uses one thing on another to make or change something: arrowheads on shafts, or salvage on a weapon. `{ chance = 90 }` goes on from that chance in percent: without it, only when the server says 100. `{ timeout = 20 }` is how long to wait |
+
+It returns three values: whether it came off, what the server said of it or why it didn't, and the chance, when the server gave one.
+
+```lua
+chat.send("/config UseCraftSuccessDialog on")       -- once for a character: the server then says the chance first
+
+local helm = inventory.find("Iron Helm")
+
+for _, bag in ipairs(inventory.items()) do
+    if bag.material == "Steel" and string.find(bag.name, "Salvage") then
+        local ok, said, chance = craft(bag, helm)
+        print(ok, said, chance)                     -- false  The chance is only 84 percent  84
+        if not ok then break end
+    end
+end
+```
+
+- **A tinker that fails destroys the item and the bag.** So `craft` declines whatever is less than certain, and nothing is used up, unless the script asks for less with `chance`. `{ chance = 0 }` takes any.
+- **The server says the chance only with the character's option `UseCraftSuccessDialog` on,** and it is off for a new character. Without it the server crafts at once. So `craft` then returns `false` and says so, except with `{ chance = 0 }`.
+- The server rounds the chance: a craft at 100 percent can be 99.5.
+- What can't fail, such as applying leather, the server does without a question, and there is no third value.
+- **Whether it came off is in the server's wording only.** `craft` takes a line that says fail, ruined, cannot or the like for a failure. The line is the second value either way.
+- Otherwise the second value is the server's reason: `"The material is not complete!"` for a bag with less than 100 units, `"YouAreTooEncumbered"`, or `"YouMustBeInPeaceModeToTrade"` when the character isn't in peace mode. Or it is what the retail client says when it won't ask: `"Cannot use the Salvage (100) with the Cap"`.
+- A bag's name doesn't have its material in it, though the game shows it: go by `material`, as above.
 
 **Casting spells**
 
@@ -787,6 +818,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Advancement`**, in Core, raises and trains as the retail client's panels do (`gmAttributeUI`, `gmSkillUI`), and `SkillRules` works out how good the character is at a skill (`CACQualities::InqSkill`). The 2013 client is older than enlightenment, which adds to each trained skill. The server counts it in the captures of 2017, so ours does too, also for running and jumping.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both. The spell in a wand is cast by using the wand on its target (`gmSpellcastingUI::Cast`), without the rest of what a double-click on it does. `UseRules` has what may be used on what.
+- **`Crafting`**, in Core, uses one thing on another and answers the server's question by the chance in it. `CraftAttempt` reads what the server says of one craft. Retail says what came of a recipe right before its answer to the use, and of a tinker right after it. ACE answers when it asks, and has only the line when the craft is done. For both it is over when there is an answer and a line.
 - **`SpellEffects`**, in Core, keeps what the character's spells did. The server tells only in the chat, in a line such as "You cast Imperil Other II on Drudge Skulker, refreshing Imperil Other II", which comes before it answers the cast.
 - **The levels of a spell** have no number in the dat file that they share. `SpellCatalog` takes the spells with the same category, school, target and icon for one kind. The category alone has both Flame Bolt and Flame Arc.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
@@ -884,6 +916,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Items against retail captures:** in 812 captures, 2,917 merges, 31 splits, 7 stacks dropped in part and 770 salvagings of 1,199 items are ones the client would send, byte for byte, and there is none it wouldn't have. 74 more requests were about something it hadn't been told of, or that was just gone. Of 488 pieces of jewelry, shields and weapons for the left hand put on, 470 went where the client puts them. The other 18 look dragged there: weapons to the left hand, and a few pieces of jewelry to the left side first. `RetailItemsTests` does the same for two captures, or for a folder.
 - **Raising and training, against the scripted server:** `AdvancementTests` has a script raise an attribute, a vital and a skill, train skills, and list its skills and spells with enchantments on. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.
 - **Raising and training against retail captures:** in 812 captures, 2,426 raises, 1,061 of them by ten, and 35 trainings are ones the client would send, byte for byte. 20 more were raises of a vital by ten with the experience for only one, which the retail client's button lets through by mistake; the server refused each, and ours doesn't ask. After a raise the server says what the attribute or skill is now: all 2,282 times, it is what the client works out. `RetailAdvancementTests` does the same for one capture, or for a folder.
+- **Crafting and tinkering, against an ACE server, 2026-12-25,** two new characters:
+  - **Arrows:** 16 bundles, most at 99 percent, and none failed. Declined at 99, 98 and 95 percent without `chance`, and with the option off.
+  - **Tinkering:** at 5 to 46 percent, 1 came off and 5 failed, and were told so. The bag and the item were gone. Nothing was used up by a chance that was declined.
+  - **A yes sent at once** was refused with `"YoureTooBusy"` 13 times in 16. Half a second later all 24 were taken, 6 of them by `AutoPercentConfirmation.lua` after a plain `use`.
+- **Crafting, against the scripted server:** `CraftingTests` has a script craft in retail's order and in ACE's, with a chance that is good enough and one that isn't, failures, refusals, somebody else tinkering nearby, and the option off.
+- **Crafting against retail captures:** in 1,121 captures, players were asked about 186 crafts and declined 16. Of the rest, 152 came off, 13 failed and 3 were refused, and in each case that agrees with what became of the things. `RetailCraftTests` does the same for one capture, or for a folder.
 - **Fighting with magic, against an ACE server, 2026-12-25,** two new characters as mages:
   - **`hunt.lua` as a mage** killed 5 to 7 drudges in each of three runs of 80 s. It weakened each, took loot, and looked after its stamina and mana with spells, with lower ones as the mana ran out.
   - **What spells did:** `"landed"` and `"surpassed"` were as the server's lines have them, on the character, on worn armor and on monsters. No monster resisted one, so **`"resisted"` is by the retail captures only.**

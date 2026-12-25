@@ -177,6 +177,30 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** with the panel open, a player doesn't see a vassal log in, gain a level or pass up experience until the next opening.
 - **Fix and ease:** moderate: keep what the client said last, and every 5 s look whether what it was sent has changed. Leave the closing unanswered. What looking costs for an allegiance of thousands isn't checked.
 
+## 32. A craft's use is answered before the craft is done
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and live (2026-12-25).
+- **ACE:** `RecipeManager.ShowDialog` (`RecipeManager.cs:323`) sends the question and then the answer to the use, with no error. When the player has said yes, `UseObjectOnTarget` sends the line for what came of it, and no answer. After a no, `Confirmation_CraftInteration` reports `YouChickenOut`, without an answer.
+- **Retail:** the answer waits for the player. In 1,121 captures with 186 such questions, no use was answered before the player had decided, apart from repeated ones that were refused as busy. After a yes the answer came within 0.3 s, when the craft was done. After a no, `YouChickenOut` was reported and was in the answer as well.
+- **Impact:** the retail client stops showing itself as busy while its player still decides. A client that waits for the answer doesn't know that the craft isn't done; ours waits for the line too.
+- **Fix and ease:** easy: leave the answer out of `ShowDialog`, and send it after `HandleRecipe` and with `YouChickenOut`. What a question that times out was answered with isn't in the captures.
+
+## 33. A quick yes to a craft is refused as busy
+
+- **Status:** Confirmed live (2026-12-25) and by reading ACE's `origin/master` at `6c95d9667`.
+- **ACE:** in `RecipeManager.UseObjectOnTarget` the question goes out in one action of a chain, and the next one sets `IsBusy` to false. `ActionQueue.RunActions` leaves that one for the next tick. A yes that arrives before it is answered with `YoureTooBusy`, and the question is used up. Live, 13 of 16 that were sent at once were refused, and none of 24 that were sent after 0.5 s.
+- **Retail:** in the captures 167 were answered yes, at least 14 of them within 0.02 s, by plugins. None was refused as busy.
+- **Impact:** Mag-Tools' automatic yes, and any other plugin's, fails most of the time on a fast connection. Our client waits 0.5 s.
+- **Fix and ease:** easy: clear `IsBusy` in the action that sends the question, before it is sent.
+
+## 34. What came of a recipe is said in another kind of line
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and live (2026-12-25).
+- **ACE:** `RecipeManager.CreateDestroyItems` sends the recipe's message as `ChatMessageType.Craft`. In the question, "5 percent is due to your augmentation." is on a line of its own.
+- **Retail:** a recipe's message is `Broadcast`, right before the answer to the use. Only a tinker's line, which everybody nearby gets, is `Craft`. The question is all on one line.
+- **Impact:** the line has another color, and goes to another chat window when the player has sorted them.
+- **Fix and ease:** easy.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
