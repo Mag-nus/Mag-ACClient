@@ -202,6 +202,12 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(SwordId, useTargetHit);
             Assert.IsFalse(hud.IsUseTargetMode);
 
+            // The pointer on an item's icon targets the item; off the icons it is the world's.
+            hud.HandleMouseMove(invSlot0.Bounds.X + 10, invSlot0.Bounds.Y + 10);
+            Assert.AreEqual(SwordId, hud.ItemUnderPointer);
+            hud.HandleMouseMove(200, 200);
+            Assert.IsNull(hud.ItemUnderPointer);
+
             hud.BeginUseTargetMode(0x80000099u);
             Assert.IsTrue(hud.HandleRightClick(200, 200));
             Assert.IsFalse(hud.IsUseTargetMode);

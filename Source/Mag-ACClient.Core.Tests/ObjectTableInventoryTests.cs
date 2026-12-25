@@ -93,9 +93,9 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(0u, Get(Sword).ContainerId);
             Assert.AreEqual(0, table.GetContents(Player).Count - 1);
 
-            // And gone.
+            // Out of the inventory.
             Send(TestMessages.ItemRemoved(Pack));
-            Assert.IsFalse(table.Contains(Pack));
+            Assert.AreEqual(0u, Get(Pack).ContainerId);
             Assert.IsTrue(table.Contains(Sword));
         }
 

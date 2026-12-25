@@ -148,8 +148,8 @@ namespace Mag_ACClient.UI
         {
             if (!useTargetState.HasValue)
                 return;
-            var mode = useTargetState.Value.Mode;
-            switch (mode)
+            var dispatched = useTargetState;
+            switch (dispatched.Value.Mode)
             {
                 case HudTargetCursorMode.UseObject:
                     ActionTargetUseSelected?.Invoke(targetObjectId);
@@ -161,7 +161,9 @@ namespace Mag_ACClient.UI
                     UseTargetSelected?.Invoke(targetObjectId);
                     break;
             }
-            CancelUseTargetMode();
+            // Using an item can start a target mode of its own, which stays.
+            if (useTargetState == dispatched)
+                CancelUseTargetMode();
         }
 
         public void CancelUseTargetMode()
@@ -1001,6 +1003,51 @@ namespace Mag_ACClient.UI
 
             if (payload.Source == HudItemDragSource.ToolbarShortcut)
                 ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
+        }
+
+        /// <summary>
+        /// The item of the icon under the pointer, 0 for an empty slot, or null when the pointer is on no item slot.
+        /// retail: UIElement_SmartBoxWrapper::FindObject, which looks in the world only when the element under the pointer holds no item.
+        /// </summary>
+        public uint? ItemUnderPointer
+        {
+            get
+            {
+                var x = lastMouseX;
+                var y = lastMouseY;
+                if (TryFindItemSlotAt(x, y, out var slotHit) && !slotHit.IsDropOnlyMask)
+                    return slotHit.Item?.ObjectId ?? 0;
+
+                if (Vendor.IsOpen && vendorPage != null && vendorPage.Visible && vendorPage.Bounds.Contains(x, y))
+                {
+                    if (Vendor.ActiveTab == 0)
+                        foreach (var (slot, fallbackRect, idx) in visibleVendorStockSlots)
+                            if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.StockItems.Count)
+                                return Vendor.StockItems[idx].ObjectId;
+                    if (Vendor.ActiveTab == 1)
+                        foreach (var (slot, fallbackRect, idx) in visibleVendorBuySlots)
+                            if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.BuyBasket.Count)
+                                return Vendor.BuyBasket[idx].ObjectId;
+                    if (Vendor.ActiveTab == 2)
+                        foreach (var (slot, fallbackRect, idx) in visibleVendorSellSlots)
+                            if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.SellBasket.Count)
+                                return Vendor.SellBasket[idx].ObjectId;
+                }
+
+                HudItemEntry listed = null;
+                if (Trade.Visible && tradePanel != null && tradePanel.Visible && tradePanel.Bounds.Contains(x, y))
+                {
+                    if (!TryHitTradeListItem(tradePartnerListEl, Trade.PartnerItems, x, y, out listed))
+                        TryHitTradeListItem(tradeSelfListEl, Trade.SelfItems, x, y, out listed);
+                }
+                else if (Salvage.IsOpen)
+                    TryHitTradeListItem(salvageItemsListEl, Salvage.Items, x, y, out listed);
+
+                if (listed == null && Slumlord.IsOpen && slumlordPage != null && slumlordPage.Visible)
+                    TryHitTradeListItem(Slumlord.ActiveTab == 0 ? slumlordBuyListEl : slumlordMaintListEl, Slumlord.ActiveStagedItems, x, y, out listed);
+
+                return listed?.ObjectId;
+            }
         }
 
         private bool TryFindItemSlotAt(int x, int y, out ItemSlotHit hit)

@@ -180,6 +180,9 @@ namespace Mag_ACClient
                         {
                             var removedId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
                             RemoveShortcutsNoLongerCarried(removedId);
+                            // retail: ACCWeenieObject::Remove
+                            if (removedId == selectedTargetId)
+                                ClearSelection(willinglyLost: false);
                             if (client.Objects.TryGet(removedId, out var removedInvObj))
                                 ModRuntimeBridge.NotifyObjectChanged(removedInvObj);
                         }

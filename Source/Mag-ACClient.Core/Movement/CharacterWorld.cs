@@ -55,6 +55,7 @@ namespace Mag_ACClient.Core.Movement
         private readonly Lock gate = new Lock();
 
         private const double MouseTurnSendInterval = 0.5;
+        private const double DrawDelay = 0.05;
 
         private static readonly ACE.Physics.Common.Sphere[] ViewerSpheres =
         {
@@ -80,7 +81,8 @@ namespace Mag_ACClient.Core.Movement
         private Pursuit pursuit;
         private double lastSweep;
         private double lastStepTime;
-        private double lastStepDuration = PhysicsGlobals.MinQuantum;
+        private double prevStepTime;
+        private double olderStepTime;
         private MotionCommand activeMouseTurn = MotionCommand.Invalid;
         private double lastMouseTurnSentAt = double.NegativeInfinity;
         private bool hasFailed;
@@ -106,6 +108,8 @@ namespace Mag_ACClient.Core.Movement
             public WorldPosition PrevPosition;
             public bool HasPrevPosition;
             public AnimationFrame PrevAnimFrame;
+            public WorldPosition OlderPosition;
+            public AnimationFrame OlderAnimFrame;
 
             // Who carries, wears or wields it, or 0. It goes when its holder goes.
             public uint HolderId;
@@ -881,6 +885,10 @@ namespace Mag_ACClient.Core.Movement
             lock (gate)
             {
                 destination.Clear();
+
+                // Steps are as uneven as the frames they fall on. Drawing this far behind, between the two on either side, keeps the pace even.
+                var drawTime = Now - DrawDelay;
+                var earlier = prevStepTime > 0.0 && drawTime < prevStepTime;
                 foreach (var (id, entry) in objects)
                 {
                     var body = entry.Body;
@@ -913,8 +921,8 @@ namespace Mag_ACClient.Core.Movement
                         : null;
                     destination[id] = new WorldObjectSnapshot(
                         id,
-                        body.Position,
-                        entry.HasPrevPosition ? entry.PrevPosition : body.Position,
+                        earlier ? entry.PrevPosition : body.Position,
+                        earlier ? entry.OlderPosition : entry.HasPrevPosition ? entry.PrevPosition : body.Position,
                         body.CurCell.Id,
                         IsOnGround(body),
                         (ushort)body.UpdateTimes[(int)PhysicsTimeStamp.Teleport],
@@ -927,10 +935,10 @@ namespace Mag_ACClient.Core.Movement
                         state != null ? state.SideStepSpeed : 1f,
                         state != null ? (MotionCommand)state.TurnCommand : MotionCommand.Invalid,
                         state != null ? state.TurnSpeed : 1f,
-                        animFrame,
+                        earlier ? entry.PrevAnimFrame ?? animFrame : animFrame,
                         executedHooks,
                         shadowCellIds,
-                        entry.PrevAnimFrame,
+                        earlier ? entry.OlderAnimFrame : entry.PrevAnimFrame,
                         contactNormal,
                         body.GetVelocity());
                 }
@@ -938,8 +946,8 @@ namespace Mag_ACClient.Core.Movement
                 if (world == null || lastStepTime <= 0.0)
                     return 1f;
 
-                var dur = lastStepDuration > 1e-4 ? lastStepDuration : PhysicsGlobals.MinQuantum;
-                return (float)Math.Clamp((Now - lastStepTime) / dur, 0.0, 1.0);
+                var (from, to) = earlier ? (olderStepTime, prevStepTime) : (prevStepTime, lastStepTime);
+                return to > from ? (float)Math.Clamp((drawTime - from) / (to - from), 0.0, 1.0) : 1f;
             }
         }
 
@@ -992,6 +1000,8 @@ namespace Mag_ACClient.Core.Movement
                 if (quantum >= PhysicsGlobals.MinQuantum)
                     foreach (var entry in objects.Values)
                     {
+                        entry.OlderPosition = entry.PrevPosition;
+                        entry.OlderAnimFrame = entry.PrevAnimFrame;
                         entry.PrevPosition = entry.Body.Position;
                         entry.HasPrevPosition = true;
                         entry.PrevAnimFrame = entry.Body.PartArray?.Sequence?.GetCurrAnimFrame();
@@ -1002,7 +1012,8 @@ namespace Mag_ACClient.Core.Movement
                 if (!stepped)
                     return false;
 
-                lastStepDuration = quantum is > 0.001 and < 0.25 ? quantum : PhysicsGlobals.MinQuantum;
+                olderStepTime = prevStepTime;
+                prevStepTime = lastStepTime;
                 lastStepTime = now;
 
                 if (jumpAt is double jumpTime && now >= jumpTime)
@@ -1130,8 +1141,7 @@ namespace Mag_ACClient.Core.Movement
             player = null;
             characterId = 0;
             jumpAt = null;
-            lastStepTime = 0.0;
-            lastStepDuration = PhysicsGlobals.MinQuantum;
+            lastStepTime = prevStepTime = olderStepTime = 0.0;
             activeMouseTurn = MotionCommand.Invalid;
             lastMouseTurnSentAt = double.NegativeInfinity;
             lastPlace = default;
@@ -1170,8 +1180,8 @@ namespace Mag_ACClient.Core.Movement
 
                 // retail: the object is taken out of its container at once, and destroyed some seconds later.
                 case GameMessageOpcode.InventoryRemoveObject:
-                    if (message.FirstField() != characterId)
-                        Destroy(message.FirstField());
+                    if (message.FirstField() != characterId && objects.TryGetValue(message.FirstField(), out var removed))
+                        removed.HolderId = 0;
                     break;
 
                 case GameMessageOpcode.UpdatePosition:
@@ -1308,7 +1318,7 @@ namespace Mag_ACClient.Core.Movement
             else if (parentId == 0 && created.Physics.Position is WorldPosition place && place.IsInWorld)
                 made.Body.EnterWorld(place);
 
-            made.PrevPosition = made.Body.Position;
+            made.OlderPosition = made.PrevPosition = made.Body.Position;
             made.HasPrevPosition = true;
 
             // What arrived for the object before it did.
@@ -1565,7 +1575,7 @@ namespace Mag_ACClient.Core.Movement
                     player.SetPositionSimple(place, sliding: true);
                     if (objects.TryGetValue(characterId, out var forcedPlayer))
                     {
-                        forcedPlayer.PrevPosition = player.Position;
+                        forcedPlayer.OlderPosition = forcedPlayer.PrevPosition = player.Position;
                         forcedPlayer.HasPrevPosition = true;
                     }
                     commands.SendPositionEvent();
@@ -1584,7 +1594,7 @@ namespace Mag_ACClient.Core.Movement
                     player.SetVelocity(Vector3.Zero, sendEvent: true);
                     if (objects.TryGetValue(characterId, out var teleportedPlayer))
                     {
-                        teleportedPlayer.PrevPosition = player.Position;
+                        teleportedPlayer.OlderPosition = teleportedPlayer.PrevPosition = player.Position;
                         teleportedPlayer.HasPrevPosition = true;
                     }
                     ReportPlace();
@@ -1669,12 +1679,6 @@ namespace Mag_ACClient.Core.Movement
         {
             // retail: a delete of the player's own object is never acted on.
             if (deleted.ObjectId != characterId && TryFind(deleted.ObjectId, deleted.InstanceSequence, message, now, out var gone))
-                Remove(gone);
-        }
-
-        private void Destroy(uint objectId)
-        {
-            if (objects.TryGetValue(objectId, out var gone))
                 Remove(gone);
         }
 

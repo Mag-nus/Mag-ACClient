@@ -730,14 +730,11 @@ namespace Mag_ACClient
                             EnqueueFeedback($"You can't open or close this {obj.Name} that way");
                             break;
                         }
-                        if (ObjectTable.IsContainerObject(obj) && !IsObjectOwnedByPlayer(objectId) && !obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Openable))
+                        // retail: ItemHolder::UseObject says nothing about a monster once the character is ready to fight
+                        if (client.Combat.IsAttackable(objectId))
                         {
-                            EnqueueFeedback($"The {obj.Name} is locked");
-                            break;
-                        }
-                        if (client.Combat.IsAttackable(objectId) && client.Combat.Mode == CombatMode.NonCombat)
-                        {
-                            EnqueueFeedback($"To attack {obj.Name}, click on the dove icon first");
+                            if (client.Combat.Mode == CombatMode.NonCombat)
+                                EnqueueFeedback($"To attack {obj.Name}, click on the dove icon first");
                             break;
                         }
                     }

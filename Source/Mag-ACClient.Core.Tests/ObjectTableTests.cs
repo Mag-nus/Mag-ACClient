@@ -92,6 +92,17 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public void ADeleteAfterAnInventoryRemoval_DoesNotWaitForTheNextCreation()
+        {
+            Create(Drudge, instance: 5, position: 1, teleport: 0, cell: 0);
+            table.Process(Message(TestMessages.ItemRemoved(Drudge)), now);
+            Delete(Drudge, instance: 5);
+
+            Create(Drudge, instance: 5, position: 1, teleport: 0, cell: 0);
+            Assert.IsTrue(table.Contains(Drudge));
+        }
+
+        [TestMethod]
         public void ADeleteOfThePlayer_IsIgnored()
         {
             Create(Player, instance: 4, position: 1, teleport: 0, Here);

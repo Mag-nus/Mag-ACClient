@@ -74,7 +74,7 @@ namespace Mag_ACClient.Core.Tests
                 // The target is gone by the time the bar has filled.
                 Assert.IsNull(client.Combat.SetMode(CombatMode.Melee));
                 striking = client.Combat.AttackAsync(Olthoi, power: 0.3f);
-                await server.SendAsync(TestMessages.ItemRemoved(Olthoi), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ObjectDelete(Olthoi, 1), GameMessageGroup.SmartboxQueue);
                 Assert.AreEqual(AttackResult.Declined("You must select a valid combat target before attacking"), await striking.WaitAsync(timeout));
 
                 // Of the three the server has heard only that the first was called off, and what follows is the first blow it is asked for.

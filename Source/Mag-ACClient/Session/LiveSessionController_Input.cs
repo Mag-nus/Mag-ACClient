@@ -217,8 +217,9 @@ namespace Mag_ACClient
                 return;
             }
 
-            KnownObject hoveredObj = null;
-            var hasHover = !inPortalSpace && lastHoveredWorldObjectId != 0 && client.Objects.TryGet(lastHoveredWorldObjectId, out hoveredObj);
+            var hoveredId = hud.ItemUnderPointer
+                ?? (client.Objects.TryGet(lastHoveredWorldObjectId, out _) ? lastHoveredWorldObjectId : 0u);
+            var hasHover = !inPortalSpace && hoveredId != 0;
             var targetMode = !hud.IsUseTargetMode ? CursorTargetMode.None : hud.UseTarget.Value.Mode switch
             {
                 HudTargetCursorMode.UseObject => CursorTargetMode.Use,
@@ -226,7 +227,7 @@ namespace Mag_ACClient
                 _ => CursorTargetMode.UseWithTarget
             };
             var compatible = hasHover && targetMode == CursorTargetMode.UseWithTarget
-                && string.IsNullOrEmpty(client.ItemUse.ValidateTarget(hud.UseTarget.Value.SourceObjectId, hoveredObj.Id));
+                && string.IsNullOrEmpty(client.ItemUse.ValidateTarget(hud.UseTarget.Value.SourceObjectId, hoveredId));
             var combatCategory = client.Combat.Mode switch
             {
                 CombatMode.Melee or CombatMode.Missile => CursorCombatCategory.MeleeOrMissile,

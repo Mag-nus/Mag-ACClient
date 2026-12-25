@@ -400,8 +400,9 @@ namespace Mag_ACClient.Core
                         stillHolding.Add(known.ContainerId);
 
                     // What is carried or held goes with its holder, below.
-                    var isOutOfView = isInClosed || known.Id != playerId && known.Position.IsInWorld && known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0 &&
-                        (known.Position.Cell >> 16) != (player.Position.Cell >> 16) && WorldGeometry.GetDistance(player.Position, known.Position) > OutOfViewDistance;
+                    var isOutOfView = isInClosed || known.Id != playerId && known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0 &&
+                        (!known.Position.IsInWorld ||
+                        (known.Position.Cell >> 16) != (player.Position.Cell >> 16) && WorldGeometry.GetDistance(player.Position, known.Position) > OutOfViewDistance);
 
                     if (!isOutOfView)
                     {
@@ -568,10 +569,10 @@ namespace Mag_ACClient.Core
 
                 // retail: the object is taken out of its container at once, and destroyed some seconds later.
                 case GameMessageOpcode.InventoryRemoveObject:
-                    if (objectId != playerId)
+                    if (objectId != playerId && objects.TryGetValue(objectId, out var removed))
                     {
-                        objects.Remove(objectId);
-                        RemoveFromContainerOrders(objectId);
+                        RemoveItemFromAllContainers(objectId);
+                        objects[objectId] = removed.HeldBy(0, 0, EquipMask.None);
                     }
                     break;
 

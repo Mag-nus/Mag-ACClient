@@ -977,6 +977,13 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0x7000A000u, examinedId);
             Assert.IsFalse(hud.IsUseTargetMode);
 
+            // Using an item that needs a target leaves its own target mode on.
+            hud.ActionTargetUseSelected = hud.BeginUseTargetMode;
+            hud.BeginActionTargetMode(HudTargetCursorMode.UseObject);
+            Assert.IsTrue(hud.HandleMouseDown(groundGrid.Bounds.X + 10, groundGrid.Bounds.Y + 10));
+            Assert.AreEqual(0x7000A000u, hud.UseTarget?.SourceObjectId);
+            hud.CancelUseTargetMode();
+
             // Single-line editable text box horizontally scrolls when text exceeds available width.
             hud.ChatFocused = true;
             foreach (var ch in new string('W', 120))
