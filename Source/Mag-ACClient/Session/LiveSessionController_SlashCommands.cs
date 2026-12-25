@@ -424,8 +424,8 @@ namespace Mag_ACClient
 
             if (client?.Session.Characters is { UseTurbineChat: true })
                 ShowInfo("Using Turbine Chat.");
-            // The version string of the retail executable; options.ClientVersion is what login sends.
-            ShowInfo("Client version 00.00.11.6096");
+            // Our own build where retail prints its executable's; options.ClientVersion is what login sends.
+            ShowInfo(ProgramVersion.VersionLine(typeof(LiveSessionController).Assembly));
             if (client?.Session.State == ClientSessionState.InWorld && IsPlayerPsr())
                 client.Session.Send(new GameMessageGetServerVersion());
             return true;
