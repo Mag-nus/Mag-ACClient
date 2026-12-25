@@ -218,6 +218,69 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// A hit the character has taken, with the health it has left.
+        /// </summary>
+        public static LuaTable FromHit(in HitTaken hit, CharacterState character)
+        {
+            var table = new LuaTable();
+            table["attacker"] = hit.Attacker ?? string.Empty;
+            table["damage"] = hit.Damage;
+            table["critical"] = hit.IsCritical;
+
+            if (hit.Type is DamageType type)
+                table["damage_type"] = type.ToString();
+
+            if (hit.Location is DamageLocation location)
+                table["part"] = location.ToString();
+
+            if (hit.Spell != null)
+                table["spell"] = hit.Spell;
+
+            if (character.Health is VitalState health)
+                table["health"] = health.Current;
+
+            return table;
+        }
+
+        /// <summary>
+        /// A change to the number of something that the character carries.
+        /// </summary>
+        public static LuaTable FromCarriedChange(in ObjectChange change)
+        {
+            var table = new LuaTable();
+            table["kind"] = "item";
+            table["item"] = change.Object.Name ?? string.Empty;
+            table["item_id"] = change.Object.Id;
+            table["before"] = change.Before;
+            table["now"] = change.Now;
+            return table;
+        }
+
+        /// <summary>
+        /// A change to the character itself.
+        /// </summary>
+        public static LuaTable FromCharacterChange(in CharacterChange change, GameClient client)
+        {
+            if (change.Kind == CharacterChangeKind.EnchantmentBegun || change.Kind == CharacterChangeKind.EnchantmentEnded)
+            {
+                var enchantment = FromEnchantment(change.Enchantment, client);
+                enchantment["kind"] = "enchantment";
+                enchantment["ended"] = change.Kind == CharacterChangeKind.EnchantmentEnded;
+
+                if (change.Kind == CharacterChangeKind.EnchantmentEnded)
+                    enchantment["time_left"] = LuaValue.Nil;
+
+                return enchantment;
+            }
+
+            var table = new LuaTable();
+            table["kind"] = change.Kind.ToString().ToLowerInvariant();
+            table["before"] = change.Before;
+            table["now"] = change.Now;
+            return table;
+        }
+
+        /// <summary>
         /// An enchantment on the character, with its name when the client has the dat files.
         /// </summary>
         public static LuaTable FromEnchantment(in Enchantment enchantment, GameClient client)

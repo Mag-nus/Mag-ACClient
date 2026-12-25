@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, crafting and tinkering, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, and choosing the best spell for it, watching the character's health and enchantments, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, going through portals and recalling, wearing, using, splitting, giving and salvaging items, crafting and tinkering, changing outfits, unlocking doors and chests, looting by rules, buying and selling, examining, melee and missile attacks, casting spells and the spell in a wand, and choosing the best spell for it, watching the character's health and enchantments, hearing of what comes, goes, hurts it or changes, spending its experience and skill credits, answering the server's questions, trading, fellowships, allegiances, keeping values for the next run, and working together with the other scripts of the same CLI. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -96,11 +96,15 @@ end
 
 | Event | The handler gets | Its answer |
 |---|---|---|
+| `appear` | The thing that has come into view, as an [object](#functions) with its `kind`, `name` and `distance`: a player walks up, a monster is born, an item is dropped | — |
+| `change` | `kind`, `before` and `now`: the character's `health`, `stamina`, `mana` or `level`, or how many it has of an `item` | — |
 | `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel`, `room` or `error` (ACE's name for a numbered error, such as `YoureTooBusy`) when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error` | — |
 | `confirmation` | `kind` and `text`: one of the server's yes-or-no questions. `kind` is `Fellowship`, `SwearAllegiance`, `AlterSkill`, `AlterAttribute`, `CraftInteraction`, `Augmentation` or `Yes_No` | Return `true` for yes and `false` for no. Return nothing to leave the question alone |
 | `death` | `text`: the line the server sends a character that has died, such as "Frozen Wight Sorcerer's attack stops you cold!" | — |
 | `fellowship` | `kind`, `fellowship` (its name), and `player` and `player_id`: somebody, the character too, came into the character's fellowship or left it, or leads it now | — |
+| `hurt` | An attack has hurt the character. `attacker` (its name), `damage`, `critical`, and `health`, what is left. A blow or a shot has `damage_type` and `part`, such as `Slash` and `Head`; a spell has `spell`, its name | — |
 | `kill` | The character killed something. `text`: the server's line for it, which has the creature's name in it. `creature` and `creature_id`, when it was the one the character last attacked or cast on | — |
+| `leave` | The thing that is gone, as an object without `distance`: it died, was picked up, logged out or went through a portal, or the character has left it far behind | — |
 | `team` | `from`, `from_id` and `script`: whose script sent the character's script a message, with `team.say` or `team.tell`. `message`: what it sent. `to_all`: whether it went to the whole team | — |
 | `teleport` | `position`, as `character.position()` has it. The character has arrived somewhere: through a portal, by a recall or a spell, after its death, or because somebody else took it there | — |
 | `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player | — |
@@ -109,6 +113,24 @@ end
 - A script with a `confirmation` handler gets every question first. The first handler that returns something answers it, and the others still hear it. One that no handler returns anything for goes on as if there were no handler: the CLI answers no, and the TUI asks the player.
 - The question about a craft that `craft` has begun goes to no handler: `craft` answers it. A handler's yes to any other craft goes out half a second later, because ACE often refuses one that comes at once.
 - For `Fellowship` and `SwearAllegiance` the text is only the name of whoever asks.
+- **`appear` and `leave`** tell only of what happens while the script listens. For what is around already there is `world.objects()`. After a teleport everything around the character appears.
+
+```lua
+on("appear", function(thing)
+    if thing.kind == "player" then
+        print(thing.name .. " is here, leaving")
+        logout()
+    end
+end)
+```
+
+  - It is the server that decides how near is in view: about 100 m on the land, and less in a dungeon.
+  - The server doesn't say when something walks out of view, so there is no `leave` for that. If it comes back it appears again.
+  - `leave` for what the character has left behind comes about half a minute later.
+- **A `change` event's `kind`:**
+  - `health`, `stamina`, `mana` and `level`.
+  - `item`: `item` and `item_id` are what it is about. `before` is 0 when it is new, and `now` is 0 when it is gone. Putting something on, or in another pack, is no change.
+  - `enchantment`: a spell has begun on the character or been cast again, or has ended, with `ended` false or true. It has what `character.enchantments()` has: `name`, `spell`, `beneficial` and `time_left`. The server says so 10 to 16 s after the time has run out.
 - **A `trade` event's `kind`:**
   - `opened`: a trade is open with `player`.
   - `added`, `removed`: `item` is offered, or no longer offered, on `side`: `own` or `partner`.
@@ -819,6 +841,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **`Advancement`**, in Core, raises and trains as the retail client's panels do (`gmAttributeUI`, `gmSkillUI`), and `SkillRules` works out how good the character is at a skill (`CACQualities::InqSkill`). The 2013 client is older than enlightenment, which adds to each trained skill. The server counts it in the captures of 2017, so ours does too, also for running and jumping.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both. The spell in a wand is cast by using the wand on its target (`gmSpellcastingUI::Cast`), without the rest of what a double-click on it does. `UseRules` has what may be used on what.
 - **`Crafting`**, in Core, uses one thing on another and answers the server's question by the chance in it. `CraftAttempt` reads what the server says of one craft. Retail says what came of a recipe right before its answer to the use, and of a tinker right after it. ACE answers when it asks, and has only the line when the craft is done. For both it is over when there is an answer and a line.
+- **`ObjectTable.Changed`** and **`CharacterState.Changed`**, in Core, say what has come, gone or changed, right after the message that did it. The table compares an object before and after, so it doesn't matter which of the server's messages it was. The server describes a thing when it comes into view, and again when it is back, so a second description is an `appear` too. `HitTaken` reads the hits: a blow has a message of its own, and a spell only a line of text.
 - **`SpellEffects`**, in Core, keeps what the character's spells did. The server tells only in the chat, in a line such as "You cast Imperil Other II on Drudge Skulker, refreshing Imperil Other II", which comes before it answers the cast.
 - **The levels of a spell** have no number in the dat file that they share. `SpellCatalog` takes the spells with the same category, school, target and icon for one kind. The category alone has both Flame Bolt and Flame Arc.
 - **`GroundContainer`**, in Core, is the corpse or chest that is open (`ClientUISystem::SetGroundObject`, `gmExternalContainerUI`), and `PackRules` chooses where an item picked up goes (`ItemHolder::AttemptAutoMerge`, `AttemptToPlaceInContainer`).
@@ -916,6 +939,9 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Items against retail captures:** in 812 captures, 2,917 merges, 31 splits, 7 stacks dropped in part and 770 salvagings of 1,199 items are ones the client would send, byte for byte, and there is none it wouldn't have. 74 more requests were about something it hadn't been told of, or that was just gone. Of 488 pieces of jewelry, shields and weapons for the left hand put on, 470 went where the client puts them. The other 18 look dragged there: weapons to the left hand, and a few pieces of jewelry to the left side first. `RetailItemsTests` does the same for two captures, or for a folder.
 - **Raising and training, against the scripted server:** `AdvancementTests` has a script raise an attribute, a vital and a skill, train skills, and list its skills and spells with enchantments on. It compares what is sent byte for byte, and has the refusals and the server's answers as retail sent them and as ACE does.
 - **Raising and training against retail captures:** in 812 captures, 2,426 raises, 1,061 of them by ten, and 35 trainings are ones the client would send, byte for byte. 20 more were raises of a vital by ten with the experience for only one, which the retail client's button lets through by mistake; the server refused each, and ours doesn't ask. After a raise the server says what the attribute or skill is now: all 2,282 times, it is what the client works out. `RetailAdvancementTests` does the same for one capture, or for a folder.
+- **Events against an ACE server, 2026-12-25,** two new characters in Holtburg and the training academy: a visitor that came and logged out, monsters made and killed, 28 blows with the health left after each, items made, dropped, picked up, merged and lost at a death, a level, vitae that began and ended, and a monster's spell. A spell that hurts wasn't seen: that rests on the captures.
+- **Events against the scripted server:** `EventTests` has a script hear each kind.
+- **Events against retail captures:** `RetailEventTests` adds up what the listeners are told, and has it agree with the object table: in 100 captures with 3.3 million messages, 154,000 things that appeared, 103,000 that left and 21,800 changes to what was carried, it always did. Of 6,485 hits, 5,580 came right after a loss of just that much health; the rest are mostly several at once. Listening takes no time that could be measured.
 - **Crafting and tinkering, against an ACE server, 2026-12-25,** two new characters:
   - **Arrows:** 16 bundles, most at 99 percent, and none failed. Declined at 99, 98 and 95 percent without `chance`, and with the option off.
   - **Tinkering:** at 5 to 46 percent, 1 came off and 5 failed, and were told so. The bag and the item were gone. Nothing was used up by a chance that was declined.
@@ -964,7 +990,6 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - An event for a blow struck. A script has the count, from `combat.attack`.
-- Events for objects appearing and leaving, and for the character's own changes.
 - A team of scripts that run in more than one program.
 - Limits on a script's memory or time. A script that loops without waiting holds one thread until it is stopped.
 - A published Native AOT build with a script in it. Lua-CSharp says it needs no code generation at run time; that is untried here.

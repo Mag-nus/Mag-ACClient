@@ -58,10 +58,19 @@ namespace Mag_ACClient.Core
         private WorldPosition? ownPlace;
         private double lastViewSweep;
 
+        // What has happened to the objects since the listeners were last told.
+        private readonly List<ObjectChange> changes = new List<ObjectChange>();
+
         internal ObjectTable(ObjectTracking tracking)
         {
             this.tracking = tracking;
         }
+
+        /// <summary>
+        /// Raised when something has come into the world around the character or gone from it, and when what the character carries has changed.
+        /// It is raised on the thread that takes the server's messages, with no lock of this class held.
+        /// </summary>
+        internal event Action<ObjectChange> Changed;
 
         public int Count
         {
@@ -147,6 +156,15 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// How far the object is from the character, in meters, or null when either has no place in the world.
+        /// </summary>
+        public float? GetDistance(KnownObject known)
+        {
+            var player = Player;
+            return player != null && player.Position.IsInWorld && known.Position.IsInWorld ? WorldGeometry.GetDistance(player.Position, known.Position) : null;
+        }
+
+        /// <summary>
         /// The objects in a container now: a character's main pack, by the character's ID, or a side pack or a chest by its own.
         /// They come in no particular order: the order of a container's slots isn't kept.
         /// </summary>
@@ -200,6 +218,7 @@ namespace Mag_ACClient.Core
                 waiting.Clear();
                 outOfViewSince.Clear();
                 closed.Clear();
+                changes.Clear();
                 playerId = characterId;
                 ownPlace = null;
             }
@@ -270,6 +289,8 @@ namespace Mag_ACClient.Core
                     return;
             }
 
+            ObjectChange[] news;
+
             lock (gate)
             {
                 Dispatch(message, now);
@@ -278,7 +299,92 @@ namespace Mag_ACClient.Core
 
                 if (now - lastViewSweep >= SweepInterval)
                     ForgetWhatIsOutOfView(now);
+
+                if (changes.Count == 0)
+                    return;
+
+                news = changes.ToArray();
+                changes.Clear();
             }
+
+            foreach (var one in news)
+                Changed?.Invoke(one);
+        }
+
+        /// <summary>
+        /// Puts the object as it is now in the place of what was known of it.
+        /// </summary>
+        /// <param name="isDescribed">
+        /// Whether the server has just described the object. It does so when the object comes into view, and again when it is back:
+        /// in retail captures nearly every second description came after more than 25 s without a word about the object.
+        /// </param>
+        private void Keep(KnownObject known, bool isDescribed = false)
+        {
+            if (Changed != null)
+            {
+                objects.TryGetValue(known.Id, out var before);
+                Note(before, known, isDescribed);
+            }
+
+            objects[known.Id] = known;
+        }
+
+        private void Forget(uint objectId)
+        {
+            if (Changed != null && objects.TryGetValue(objectId, out var before))
+                Note(before, null, false);
+
+            objects.Remove(objectId);
+        }
+
+        /// <summary>
+        /// Keeps what a change to an object means to the character, for the listeners. Either side is null for an object that isn't known.
+        /// </summary>
+        private void Note(KnownObject before, KnownObject now, bool isDescribed)
+        {
+            var wasAround = before != null && IsAround(before);
+            var isAround = now != null && IsAround(now);
+
+            if (isAround && (!wasAround || isDescribed))
+                changes.Add(new ObjectChange(ObjectChangeKind.Appeared, now));
+            else if (wasAround && !isAround)
+                changes.Add(new ObjectChange(ObjectChangeKind.Left, before));
+
+            var wasHeld = before != null && before.Id != playerId && IsHeldByPlayer(before);
+            var isHeld = now != null && now.Id != playerId && IsHeldByPlayer(now);
+            NoteCarried(now ?? before, wasHeld ? CountOf(before) : 0, isHeld ? CountOf(now) : 0);
+
+            // What is in a pack comes and goes with it. On entering the world the server may describe it before the pack.
+            if (wasHeld == isHeld || !(now ?? before).IsContainer)
+                return;
+
+            foreach (var known in objects.Values)
+            {
+                if (known.ContainerId == (now ?? before).Id)
+                    NoteCarried(known, wasHeld ? CountOf(known) : 0, isHeld ? CountOf(known) : 0);
+            }
+        }
+
+        /// <summary>
+        /// How many there are of an object. One that doesn't stack has no stack size.
+        /// </summary>
+        private static uint CountOf(KnownObject known)
+        {
+            return Math.Max(1, known.StackSize);
+        }
+
+        private void NoteCarried(KnownObject known, uint before, uint now)
+        {
+            if (before != now)
+                changes.Add(new ObjectChange(ObjectChangeKind.CarriedChanged, known, before, now));
+        }
+
+        /// <summary>
+        /// Whether the object has a place of its own in the world, and isn't the character itself.
+        /// </summary>
+        private bool IsAround(KnownObject known)
+        {
+            return known.Id != playerId && known.Position.IsInWorld && known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0;
         }
 
         /// <summary>
@@ -332,7 +438,7 @@ namespace Mag_ACClient.Core
 
                 foreach (var objectId in gone)
                 {
-                    objects.Remove(objectId);
+                    Forget(objectId);
                     outOfViewSince.Remove(objectId);
                 }
 
@@ -468,7 +574,7 @@ namespace Mag_ACClient.Core
                 // retail: the object is taken out of its container at once, and destroyed some seconds later.
                 case GameMessageOpcode.InventoryRemoveObject:
                     if (objectId != playerId)
-                        objects.Remove(objectId);
+                        Forget(objectId);
                     break;
 
                 case GameMessageOpcode.ObjectCreate:
@@ -508,14 +614,14 @@ namespace Mag_ACClient.Core
                 // The same creation described again, or an older creation than the one already known.
                 if (existing.InstanceSequence == instance)
                 {
-                    objects[created.ObjectId] = InItsPlace(existing.DescribedAgain(created, created.ObjectId == playerId));
+                    Keep(InItsPlace(existing.DescribedAgain(created, created.ObjectId == playerId)), isDescribed: true);
                     outOfViewSince.Remove(created.ObjectId);
                 }
 
                 return;
             }
 
-            objects[created.ObjectId] = InItsPlace(KnownObject.From(created));
+            Keep(InItsPlace(KnownObject.From(created)), isDescribed: true);
 
             // What arrived for the object before it did.
             // retail: SmartBox::ProcessObjectNetBlobs
@@ -543,7 +649,7 @@ namespace Mag_ACClient.Core
 
             // A delete of an earlier creation is ignored.
             if (existing.InstanceSequence == deleted.InstanceSequence)
-                objects.Remove(deleted.ObjectId);
+                Forget(deleted.ObjectId);
         }
 
         /// <summary>
@@ -564,7 +670,7 @@ namespace Mag_ACClient.Core
             if (!ObjectSequences.IsNewer(existing.PositionSequence, update.PositionSequence) || ObjectSequences.IsNewer(update.TeleportSequence, existing.TeleportSequence))
                 return;
 
-            objects[update.ObjectId] = InItsPlace(existing.MovedTo(update.Position, update.PositionSequence, update.TeleportSequence));
+            Keep(InItsPlace(existing.MovedTo(update.Position, update.PositionSequence, update.TeleportSequence)));
 
             // The server still counts the object as one the character sees.
             outOfViewSince.Remove(update.ObjectId);
@@ -585,7 +691,7 @@ namespace Mag_ACClient.Core
             if (existing.InstanceSequence != pickup.InstanceSequence || !ObjectSequences.IsNewer(existing.PositionSequence, pickup.PositionSequence))
                 return;
 
-            objects[pickup.ObjectId] = existing.MovedTo(default, pickup.PositionSequence, existing.TeleportSequence);
+            Keep(existing.MovedTo(default, pickup.PositionSequence, existing.TeleportSequence));
         }
 
         /// <summary>
@@ -659,7 +765,7 @@ namespace Mag_ACClient.Core
             if (parent.InstanceSequence != update.ParentInstanceSequence || !ObjectSequences.IsNewer(child.PositionSequence, update.ChildPositionSequence))
                 return;
 
-            objects[update.ChildId] = child.AttachedTo(update.ParentId, update.Location, update.ChildPositionSequence);
+            Keep(child.AttachedTo(update.ParentId, update.Location, update.ChildPositionSequence));
         }
 
         /// <summary>
@@ -679,7 +785,7 @@ namespace Mag_ACClient.Core
             else if (wielderId == playerId)
                 wielderId = 0;
 
-            objects[move.ItemId] = existing.HeldBy(move.ContainerId, wielderId, move.Location);
+            Keep(existing.HeldBy(move.ContainerId, wielderId, move.Location));
         }
 
         /// <summary>
@@ -711,7 +817,7 @@ namespace Mag_ACClient.Core
 
             foreach (var objectId in gone ?? [])
             {
-                objects.Remove(objectId);
+                Forget(objectId);
                 outOfViewSince.Remove(objectId);
             }
         }
@@ -764,18 +870,18 @@ namespace Mag_ACClient.Core
                         return;
 
                     // The sequence counts either way.
-                    objects[update.ObjectId] = IsHeldByPlayer(existing)
+                    Keep(IsHeldByPlayer(existing)
                         ? existing.WithContainer(existing.ContainerId, update.Sequence)
-                        : existing.WithContainer(holderId, update.Sequence);
+                        : existing.WithContainer(holderId, update.Sequence));
                     break;
 
                 case PropertyInstanceId.Wielder:
                     if (existing.WielderSequence.HasValue && PropertyUpdate.IsStale(existing.WielderSequence.Value, update.Sequence))
                         return;
 
-                    objects[update.ObjectId] = IsHeldByPlayer(existing)
+                    Keep(IsHeldByPlayer(existing)
                         ? existing.WithWielder(existing.WielderId, update.Sequence)
-                        : existing.WithWielder(holderId, update.Sequence);
+                        : existing.WithWielder(holderId, update.Sequence));
                     break;
             }
         }
@@ -808,7 +914,7 @@ namespace Mag_ACClient.Core
 
             // retail: a size over what the stack can hold is noted and not applied.
             var fits = update.StackSize <= (existing.Weenie.MaxStackSize ?? 0);
-            objects[update.ObjectId] = existing.WithStack(update.Sequence, fits ? update.StackSize : null, update.Value);
+            Keep(existing.WithStack(update.Sequence, fits ? update.StackSize : null, update.Value));
         }
 
         /// <summary>

@@ -902,12 +902,8 @@ namespace Mag_ACClient.Core.Scripting
             if (!client.Objects.TryGet(ObjectId(context, 0, "world.get"), out var known))
                 return Done(context.Return(LuaValue.Nil));
 
-            var player = client.Objects.Player;
-            float? distance = null;
-            if (player != null && player.Position.IsInWorld && known.Position.IsInWorld && known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0)
-                distance = WorldGeometry.GetDistance(player.Position, known.Position);
-
-            return Done(context.Return(ScriptValues.FromObject(known, distance)));
+            var hasPlace = known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0;
+            return Done(context.Return(ScriptValues.FromObject(known, hasPlace ? client.Objects.GetDistance(known) : null)));
         }
 
         /// <summary>
@@ -1633,17 +1629,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!client.Objects.TryGet(client.Container.OpenId, out var open))
                 return Done(context.Return(LuaValue.Nil));
 
-            return Done(context.Return(ScriptValues.FromObject(open, DistanceTo(open))));
-        }
-
-        /// <summary>
-        /// How far an object is from the character, or null when one of them has no place in the world.
-        /// </summary>
-        private float? DistanceTo(KnownObject known)
-        {
-            var player = client.Objects.Player;
-
-            return player != null && player.Position.IsInWorld && known.Position.IsInWorld ? WorldGeometry.GetDistance(player.Position, known.Position) : null;
+            return Done(context.Return(ScriptValues.FromObject(open, client.Objects.GetDistance(open))));
         }
 
         private ValueTask<int> ContainerItems(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -1814,7 +1800,7 @@ namespace Mag_ACClient.Core.Scripting
             if (client.Shop.Profile is not VendorProfile profile || !client.Objects.TryGet(client.Shop.VendorId, out var open))
                 return Done(context.Return(LuaValue.Nil));
 
-            var table = ScriptValues.FromObject(open, DistanceTo(open));
+            var table = ScriptValues.FromObject(open, client.Objects.GetDistance(open));
             table["money"] = client.Shop.Money;
 
             if (profile.CurrencyClassId != 0)
@@ -2497,7 +2483,7 @@ namespace Mag_ACClient.Core.Scripting
             fellows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
 
             return Done(context.Return(ScriptValues.FromObjects(fellows, fellow =>
-                ScriptValues.FromFellow(fellow, leaderId, client.Objects.TryGet(fellow.CharacterId, out var known) ? DistanceTo(known) : null))));
+                ScriptValues.FromFellow(fellow, leaderId, client.Objects.TryGet(fellow.CharacterId, out var known) ? client.Objects.GetDistance(known) : null))));
         }
 
         /// <summary>
@@ -2608,7 +2594,7 @@ namespace Mag_ACClient.Core.Scripting
 
             return Done(context.Return(ScriptValues.FromObjects(members, member =>
             {
-                var table = ScriptValues.FromAllegianceMember(member, client.Objects.TryGet(member.CharacterId, out var known) ? DistanceTo(known) : null);
+                var table = ScriptValues.FromAllegianceMember(member, client.Objects.TryGet(member.CharacterId, out var known) ? client.Objects.GetDistance(known) : null);
                 table["monarch"] = member.CharacterId == monarchId;
                 table["patron"] = member.CharacterId == patronId;
                 table["vassal"] = IsVassal(member);

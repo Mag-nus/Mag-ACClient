@@ -27,16 +27,23 @@ namespace Mag_ACClient.Core.Scripting
     /// </summary>
     public sealed class Script : IAsyncDisposable
     {
+        public const string AppearEvent = "appear";
+        public const string ChangeEvent = "change";
         public const string ChatEvent = "chat";
         public const string ConfirmationEvent = "confirmation";
         public const string DeathEvent = "death";
         public const string FellowshipEvent = "fellowship";
+        public const string HurtEvent = "hurt";
         public const string KillEvent = "kill";
+        public const string LeaveEvent = "leave";
         public const string TeamEvent = "team";
         public const string TeleportEvent = "teleport";
         public const string TradeEvent = "trade";
 
-        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, KillEvent, TeamEvent, TeleportEvent, TradeEvent };
+        internal static readonly string[] EventNames =
+        {
+            AppearEvent, ChangeEvent, ChatEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, HurtEvent, KillEvent, LeaveEvent, TeamEvent, TeleportEvent, TradeEvent,
+        };
 
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
         private const int MaxPendingEvents = 1000;
@@ -200,6 +207,8 @@ namespace Mag_ACClient.Core.Scripting
                     CharacterName = one.Name.TrimStart('+');
             }
 
+            client.Objects.Changed += OnObjectChanged;
+            client.Character.Changed += OnCharacterChanged;
             client.Fellowship.Changed += OnFellowshipChanged;
             client.Travel.Arrived += OnArrived;
             team.Join(this);
@@ -237,6 +246,7 @@ namespace Mag_ACClient.Core.Scripting
             bool answers;
             bool hearsQuestions;
             bool hearsDeath;
+            bool hearsHurt;
             bool hearsKill;
             bool hearsTrade;
 
@@ -249,6 +259,7 @@ namespace Mag_ACClient.Core.Scripting
                 answers = HasHandler(ConfirmationEvent);
                 hearsQuestions = answers || Listens(ConfirmationEvent);
                 hearsDeath = Listens(DeathEvent);
+                hearsHurt = Listens(HurtEvent);
                 hearsKill = Listens(KillEvent);
                 hearsTrade = Listens(TradeEvent);
             }
@@ -261,6 +272,10 @@ namespace Mag_ACClient.Core.Scripting
                 if (trade.Kind != TradeUpdateKind.Completed)
                     return false;
             }
+
+            // The line about a spell is chat too.
+            if (hearsHurt && HitTaken.TryRead(message, out var hit))
+                events.Writer.TryWrite(new PendingEvent(HurtEvent, ScriptValues.FromHit(hit, client.Character), null, null, default));
 
             if (hearsChat && ChatMessage.TryRead(message, out var chat))
             {
@@ -289,6 +304,45 @@ namespace Mag_ACClient.Core.Scripting
                 answers ? results => Answer(request, results) : null, default));
 
             return answers;
+        }
+
+        /// <summary>
+        /// Tells the script of something that has come or gone, or of a change to what its character carries, if it asked to be told.
+        /// </summary>
+        private void OnObjectChanged(ObjectChange change)
+        {
+            var eventName = change.Kind switch
+            {
+                ObjectChangeKind.Appeared => AppearEvent,
+                ObjectChangeKind.Left => LeaveEvent,
+                _ => ChangeEvent,
+            };
+
+            lock (sync)
+            {
+                if (status != ScriptStatus.Running || !Listens(eventName))
+                    return;
+            }
+
+            // How far off a thing is that has gone means nothing: the character may have been taken to the other end of the world since it saw it.
+            var arguments = change.Kind == ObjectChangeKind.CarriedChanged ? ScriptValues.FromCarriedChange(change)
+                : ScriptValues.FromObject(change.Object, change.Kind == ObjectChangeKind.Appeared ? client.Objects.GetDistance(change.Object) : null);
+
+            events.Writer.TryWrite(new PendingEvent(eventName, arguments, null, null, default));
+        }
+
+        /// <summary>
+        /// Tells the script of a change to its character, if it asked to be told.
+        /// </summary>
+        private void OnCharacterChanged(CharacterChange change)
+        {
+            lock (sync)
+            {
+                if (status != ScriptStatus.Running || !Listens(ChangeEvent))
+                    return;
+            }
+
+            events.Writer.TryWrite(new PendingEvent(ChangeEvent, ScriptValues.FromCharacterChange(change, client), null, null, default));
         }
 
         /// <summary>
@@ -534,6 +588,8 @@ namespace Mag_ACClient.Core.Scripting
             // However the running ended, by now something has said how; if nothing has, it was stopped.
             End(ScriptStatus.Stopped, null);
             team.Leave(this);
+            client.Objects.Changed -= OnObjectChanged;
+            client.Character.Changed -= OnCharacterChanged;
             client.Fellowship.Changed -= OnFellowshipChanged;
             client.Travel.Arrived -= OnArrived;
             await dispatching.ConfigureAwait(false);

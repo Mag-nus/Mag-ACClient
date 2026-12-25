@@ -60,6 +60,9 @@ namespace Mag_ACClient.Core
         private long version;
         private long staleUpdates;
 
+        // What has happened to the character since the listeners were last told.
+        private readonly List<CharacterChange> changes = new List<CharacterChange>();
+
         /// <param name="timeProvider">The clock the enchantments run by. By default, the system's.</param>
         internal CharacterState(TimeProvider timeProvider = null)
         {
@@ -73,6 +76,13 @@ namespace Mag_ACClient.Core
         /// retail: QualityChangeHandler
         /// </summary>
         internal event Action<PropertyInstanceId> InstanceIdChanged;
+
+        /// <summary>
+        /// Raised when the character's health, stamina, mana or level has changed, or an enchantment on it has begun or ended.
+        /// What its description brings isn't told, since that is what it already was.
+        /// It is raised on the thread that takes the server's messages, with no lock of this class held.
+        /// </summary>
+        internal event Action<CharacterChange> Changed;
 
         /// <summary>
         /// The description the server sent on entering the world, as it was then, or null if it hasn't come.
@@ -300,6 +310,7 @@ namespace Mag_ACClient.Core
                 characterId = newCharacterId;
                 description = null;
                 sequences.Clear();
+                changes.Clear();
                 ClearValues();
             }
 
@@ -310,6 +321,28 @@ namespace Mag_ACClient.Core
         /// Takes a message from the server, in the order the session delivers them.
         /// </summary>
         internal void Process(ArrivedMessage message)
+        {
+            Take(message);
+
+            if (Changed == null)
+                return;
+
+            CharacterChange[] news;
+
+            lock (gate)
+            {
+                if (changes.Count == 0)
+                    return;
+
+                news = changes.ToArray();
+                changes.Clear();
+            }
+
+            foreach (var one in news)
+                Changed?.Invoke(one);
+        }
+
+        private void Take(ArrivedMessage message)
         {
             switch (message.EventType())
             {
@@ -373,21 +406,13 @@ namespace Mag_ACClient.Core
 
                 // retail: CEnchantmentRegistry::PurgeEnchantments keeps the permanent ones, whose duration is -1.
                 case GameEventType.MagicPurgeEnchantments:
-                    Apply(() =>
-                    {
-                        multiplicative.RemoveAll(one => one.Duration != -1.0);
-                        additive.RemoveAll(one => one.Duration != -1.0);
-                    });
+                    Apply(() => RemoveEnchantments(one => one.Duration != -1.0));
 
                     break;
 
                 // retail: CEnchantmentRegistry::PurgeBadEnchantments keeps those too, and the ones that do the character good.
                 case GameEventType.MagicPurgeBadEnchantments:
-                    Apply(() =>
-                    {
-                        multiplicative.RemoveAll(IsBadAndTemporary);
-                        additive.RemoveAll(IsBadAndTemporary);
-                    });
+                    Apply(() => RemoveEnchantments(IsBadAndTemporary));
 
                     break;
 
@@ -508,6 +533,8 @@ namespace Mag_ACClient.Core
             if (!(isMultiplicative ^ isAdditive ^ isCooldown))
                 return;
 
+            Note(CharacterChangeKind.EnchantmentBegun, enchantment);
+
             if ((type & EnchantmentTypeFlags.Vitae) != 0)
             {
                 vitae = enchantment;
@@ -583,12 +610,37 @@ namespace Mag_ACClient.Core
         {
             if (vitae is Enchantment penalty && IdOf(penalty) == id)
             {
+                Note(CharacterChangeKind.EnchantmentEnded, penalty);
                 vitae = null;
                 return;
             }
 
             if (!RemoveFirst(cooldowns, id) && !RemoveFirst(multiplicative, id))
                 RemoveFirst(additive, id);
+        }
+
+        private void RemoveEnchantments(Predicate<Enchantment> ended)
+        {
+            foreach (var one in multiplicative.FindAll(ended))
+                Note(CharacterChangeKind.EnchantmentEnded, one);
+
+            foreach (var one in additive.FindAll(ended))
+                Note(CharacterChangeKind.EnchantmentEnded, one);
+
+            multiplicative.RemoveAll(ended);
+            additive.RemoveAll(ended);
+        }
+
+        private void Note(CharacterChangeKind kind, in Enchantment enchantment)
+        {
+            if (Changed != null)
+                changes.Add(new CharacterChange(kind, Enchantment: enchantment));
+        }
+
+        private void Note(CharacterChangeKind kind, long before, long now)
+        {
+            if (Changed != null && before != now)
+                changes.Add(new CharacterChange(kind, before, now));
         }
 
         private static bool Replace(List<Enchantment> list, Enchantment enchantment)
@@ -608,12 +660,13 @@ namespace Mag_ACClient.Core
             return replaced;
         }
 
-        private static bool RemoveFirst(List<Enchantment> list, uint id)
+        private bool RemoveFirst(List<Enchantment> list, uint id)
         {
             for (var i = 0; i < list.Count; i++)
             {
                 if (IdOf(list[i]) == id)
                 {
+                    Note(CharacterChangeKind.EnchantmentEnded, list[i]);
                     list.RemoveAt(i);
                     return true;
                 }
@@ -698,6 +751,9 @@ namespace Mag_ACClient.Core
             switch (update.Kind)
             {
                 case PropertyUpdateKind.Int:
+                    if (update.Property == (uint)PropertyInt.Level)
+                        Note(CharacterChangeKind.Level, ints.GetValueOrDefault(PropertyInt.Level), update.Integer);
+
                     ints[(PropertyInt)update.Property] = (int)update.Integer;
                     break;
 
@@ -757,16 +813,22 @@ namespace Mag_ACClient.Core
 
                 case PropertyUpdateKind.Vital:
                     if (TryGetVitalIndex(update.Property, out var index))
-                        vitals[index] = update.Vital;
+                        SetVital(index, update.Vital);
 
                     break;
 
                 case PropertyUpdateKind.VitalLevel:
                     if (TryGetVitalIndex(update.Property, out index))
-                        vitals[index] = vitals[index].GetValueOrDefault() with { Current = (uint)update.Integer };
+                        SetVital(index, vitals[index].GetValueOrDefault() with { Current = (uint)update.Integer });
 
                     break;
             }
+        }
+
+        private void SetVital(int index, VitalState now)
+        {
+            Note(CharacterChangeKind.Health + index, vitals[index]?.Current ?? 0, now.Current);
+            vitals[index] = now;
         }
 
         private void Remove(PropertyUpdate update)
