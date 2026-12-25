@@ -12,6 +12,7 @@ using ACE.DatLoader.Entity;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Movement;
 
@@ -44,6 +45,10 @@ namespace Mag_ACClient.Core.Scripting
         private const double DefaultPickUpTimeout = 30;
         private const double DefaultContainerTimeout = 30;
         private const double DefaultShopTimeout = 30;
+        private const double DefaultTradeTimeout = 30;
+
+        // Whoever is invited to a fellowship has 30 s to answer on ACE, and the server says so when they haven't.
+        private const double DefaultRecruitTimeout = 45;
 
         // How near the character comes to an object it goes to, how near it keeps to one it follows, and how long the way to one may take,
         // unless the script says.
@@ -185,8 +190,27 @@ namespace Mag_ACClient.Core.Scripting
             globals["movement"] = movement;
 
             var trade = new LuaTable();
+            trade["open"] = new LuaFunction("trade.open", TradeOpen);
+            trade["current"] = new LuaFunction("trade.current", TradeCurrent);
+            trade["add"] = new LuaFunction("trade.add", TradeAdd);
             trade["accept"] = new LuaFunction("trade.accept", TradeAccept);
+            trade["decline"] = new LuaFunction("trade.decline", (context, _) => TradeRequest(context, "trade.decline", client.Trade.DeclineAsync));
+            trade["reset"] = new LuaFunction("trade.reset", (context, _) => TradeRequest(context, "trade.reset", client.Trade.ClearAsync));
+            trade["close"] = new LuaFunction("trade.close", (context, _) => TradeRequest(context, "trade.close", client.Trade.CloseAsync));
             globals["trade"] = trade;
+
+            var fellowship = new LuaTable();
+            fellowship["current"] = new LuaFunction("fellowship.current", FellowshipCurrent);
+            fellowship["members"] = new LuaFunction("fellowship.members", FellowshipMembers);
+            fellowship["create"] = new LuaFunction("fellowship.create", FellowshipCreate);
+            fellowship["recruit"] = new LuaFunction("fellowship.recruit", FellowshipRecruit);
+            fellowship["dismiss"] = new LuaFunction("fellowship.dismiss", (context, _) => FellowRequest(context, "fellowship.dismiss", client.Fellowship.DismissAsync));
+            fellowship["set_leader"] = new LuaFunction("fellowship.set_leader", (context, _) => FellowRequest(context, "fellowship.set_leader", client.Fellowship.SetLeaderAsync));
+            fellowship["set_open"] = new LuaFunction("fellowship.set_open", (context, _) => FellowshipSwitch(context, "fellowship.set_open", client.Fellowship.SetOpenAsync));
+            fellowship["watch"] = new LuaFunction("fellowship.watch", (context, _) => FellowshipSwitch(context, "fellowship.watch", client.Fellowship.WatchAsync));
+            fellowship["quit"] = new LuaFunction("fellowship.quit", (context, _) => FellowshipRequest(context, "fellowship.quit", client.Fellowship.QuitAsync));
+            fellowship["disband"] = new LuaFunction("fellowship.disband", (context, _) => FellowshipRequest(context, "fellowship.disband", client.Fellowship.DisbandAsync));
+            globals["fellowship"] = fellowship;
         }
 
         // ---------------------------------------------------------------- the script itself
@@ -1624,13 +1648,174 @@ namespace Mag_ACClient.Core.Scripting
         // ---------------------------------------------------------------- trading
 
         /// <summary>
+        /// trade.open(player, options) opens a trade with another player, and waits until it is open. By name, it is the nearest such player.
+        /// </summary>
+        private async ValueTask<int> TradeOpen(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "trade.open", DefaultTradeTimeout);
+
+            if (!TryGetItem(context, 0, "trade.open", NearbyPlayers, "no player nearby", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.ItemUse.OpenTradeAsync(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// trade.current() is the trade that is open: with whom, what each side offers and who has accepted. It is nil when none is.
+        /// </summary>
+        private ValueTask<int> TradeCurrent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(client.Trade.IsOpen ? context.Return(ScriptValues.FromTrade(client.Trade, client.Objects)) : context.Return(LuaValue.Nil));
+        }
+
+        /// <summary>
+        /// trade.add(item, options) offers something the character carries, and waits for the server's answer.
+        /// </summary>
+        private async ValueTask<int> TradeAdd(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "trade.add", DefaultUseTimeout);
+
+            // What is offered already is passed over, so that a script can offer one thing after another of the same name.
+            if (!TryGetItem(context, 0, "trade.add", NotOffered, "nothing the character carries, and doesn't offer yet,", out var id, out var problem))
+                return context.Return(false, client.Trade.IsOpen ? problem : "no trade is open");
+
+            return await ReturnUseAsync(context, timeout, token => client.Trade.OfferAsync(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// trade.accept() accepts the trade that is open, as the Accept button of the retail client's trade window does.
         /// </summary>
         private async ValueTask<int> TradeAccept(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             await script.PaceAsync().ConfigureAwait(false);
 
-            return client.Trade.Accept() ? context.Return(true) : context.Return(false, "no trade is open");
+            var refusal = client.Trade.Accept();
+            return refusal == null ? context.Return(true) : context.Return(false, refusal);
+        }
+
+        /// <summary>
+        /// trade.decline(options), trade.reset(options), trade.close(options).
+        /// </summary>
+        private ValueTask<int> TradeRequest(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<UseResult>> request)
+        {
+            return ReturnUseAsync(context, Timeout(context, 0, function, DefaultUseTimeout), request);
+        }
+
+        private List<KnownObject> NotOffered()
+        {
+            var offered = client.Trade.GetOwnItems();
+            return ObjectSearch.GetCarried(client.Objects).FindAll(item => Array.IndexOf(offered, item.Id) < 0);
+        }
+
+        private List<KnownObject> NearbyPlayers()
+        {
+            var players = new List<KnownObject>();
+
+            foreach (var entry in ObjectSearch.GetNearby(client.Objects))
+            {
+                if (ObjectClasses.Of(entry.Object) == ObjectClass.Player)
+                    players.Add(entry.Object);
+            }
+
+            return players;
+        }
+
+        // ---------------------------------------------------------------- the fellowship
+
+        /// <summary>
+        /// fellowship.current() is the fellowship the character is in: its name, its leader and whether it is open. It is nil when it is in none.
+        /// </summary>
+        private ValueTask<int> FellowshipCurrent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(client.Fellowship.Current is GameEventFellowshipFullUpdate now ? context.Return(ScriptValues.FromFellowship(now)) : context.Return(LuaValue.Nil));
+        }
+
+        /// <summary>
+        /// fellowship.members() lists the members, the character among them, in order of name. The list is empty when it is in no fellowship.
+        /// </summary>
+        private ValueTask<int> FellowshipMembers(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var fellows = Fellows(out var leaderId);
+            fellows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+
+            return Done(context.Return(ScriptValues.FromObjects(fellows, fellow =>
+                ScriptValues.FromFellow(fellow, leaderId, client.Objects.TryGet(fellow.CharacterId, out var known) ? DistanceTo(known) : null))));
+        }
+
+        /// <summary>
+        /// fellowship.create(name, options) begins a fellowship that the character leads.
+        /// </summary>
+        private async ValueTask<int> FellowshipCreate(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "fellowship.create");
+            var timeout = Timeout(context, 1, "fellowship.create", DefaultUseTimeout);
+
+            return await ReturnUseAsync(context, timeout, token => client.Fellowship.CreateAsync(name, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// fellowship.recruit(player, options) invites a player, and waits until they have joined or said no. By name, it is the nearest such player.
+        /// </summary>
+        private async ValueTask<int> FellowshipRecruit(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "fellowship.recruit", DefaultRecruitTimeout);
+
+            if (!TryGetItem(context, 0, "fellowship.recruit", NearbyPlayers, "no player nearby", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Fellowship.RecruitAsync(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// fellowship.dismiss(member, options), fellowship.set_leader(member, options). A member may be anywhere in the world.
+        /// </summary>
+        private async ValueTask<int> FellowRequest(LuaFunctionExecutionContext context, string function, Func<uint, CancellationToken, Task<UseResult>> request)
+        {
+            var timeout = Timeout(context, 1, function, DefaultUseTimeout);
+            uint id;
+
+            if (context.HasArgument(0) && context.GetArgument(0).Type == LuaValueType.String)
+            {
+                var name = context.GetArgument(0).Read<string>();
+                var fellow = Fellows(out _).Find(one => ObjectSearch.FitsPattern(one.Name, name));
+
+                if (fellow.CharacterId == 0)
+                    return context.Return(false, $"nobody in the fellowship is called '{name}'");
+
+                id = fellow.CharacterId;
+            }
+            else
+            {
+                id = ObjectId(context, 0, function);
+            }
+
+            return await ReturnUseAsync(context, timeout, token => request(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// fellowship.set_open(open, options), fellowship.watch(on, options).
+        /// </summary>
+        private ValueTask<int> FellowshipSwitch(LuaFunctionExecutionContext context, string function, Func<bool, CancellationToken, Task<UseResult>> request)
+        {
+            if (!context.HasArgument(0) || !context.GetArgument(0).TryRead<bool>(out var on))
+                throw Bad(context, 0, function, "true or false");
+
+            return ReturnUseAsync(context, Timeout(context, 1, function, DefaultUseTimeout), token => request(on, token));
+        }
+
+        /// <summary>
+        /// fellowship.quit(options), fellowship.disband(options).
+        /// </summary>
+        private ValueTask<int> FellowshipRequest(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<UseResult>> request)
+        {
+            return ReturnUseAsync(context, Timeout(context, 0, function, DefaultUseTimeout), request);
+        }
+
+        private List<Fellow> Fellows(out uint leaderId)
+        {
+            var now = client.Fellowship.Current;
+            leaderId = now?.LeaderId ?? 0;
+            return now == null ? new List<Fellow>() : new List<Fellow>(now.Value.Fellows);
         }
 
         // ---------------------------------------------------------------- reading what the script passed

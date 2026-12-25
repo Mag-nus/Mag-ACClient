@@ -31,7 +31,10 @@ namespace Mag_ACClient.Core
         /// <summary>The character can't offer <see cref="TradeUpdate.ItemId"/>, for the reason in <see cref="TradeUpdate.Reason"/>.</summary>
         ItemFailed,
 
-        /// <summary>The trade the two had accepted didn't go through.</summary>
+        /// <summary>The trade the two had accepted didn't go through, and nothing is offered any more.</summary>
         AcceptanceCleared,
+
+        /// <summary>The trade went through. A <see cref="Reset"/> follows, and the trade stays open.</summary>
+        Completed,
     }
 }

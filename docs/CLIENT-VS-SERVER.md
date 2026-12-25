@@ -34,7 +34,8 @@ ACE's rewritten libraries have one type for each packet, message and physics obj
 | A vendor's shop | `Shop`, `ShopRules` | `Vendor`, `Player_Commerce.cs` | ACE holds the stock and has the last word on a sale. The client keeps what it was shown, works out the prices as the retail client does, and asks for nothing that the retail client wouldn't. The two round a price differently for several of one thing ([ACE-ISSUES.md](ACE-ISSUES.md), 26). |
 | Combat | `Combat`, `CombatRules` | `Player_Melee.cs`, `Player_Missile.cs`, `Player_Combat.cs` | ACE decides whether a blow lands and repeats the attack; the client only tracks its mode and whether an attack is out, and when the character is ready to shoot. |
 | Casting | `Spellcasting`, `SpellRules`, `SpellCatalog` | `Player_Magic.cs`, `Player_Spells.cs`, `SpellFormula` | Both work out a spell's components from the same dat table. The client checks only that it has one of each, and the kind of target, before it asks. ACE checks the rest and uses the components up. |
-| Trading | `Trade` | `Player_Trade.cs` | The client keeps the whole trade as the retail client does, because accepting sends it back. ACE goes by its own `ItemsInTradeWindow`. |
+| Trading | `Trade` | `Player_Trade.cs` | The client keeps the whole trade as the retail client does, because accepting sends it back, and closes it when the two are too far apart. ACE goes by its own `ItemsInTradeWindow`. |
+| The fellowship | `Fellowship`, over the library's `GameEventFellowshipFullUpdate` and `Fellow` | `Entity/Fellowship.cs`, `Player_Fellowship.cs` | ACE decides who is in it and shares out the experience. The client keeps what it was told, and asks for nothing that the retail client's window has no button for at that moment. |
 
 ## Different on purpose
 

@@ -65,7 +65,8 @@ namespace Mag_ACClient.Core
                 options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider));
 
             Chat = new Chat(Session, Character, this.timeProvider);
-            Trade = new Trade(Session);
+            Trade = new Trade(Session, Objects, world, this.timeProvider);
+            Fellowship = new Fellowship(Session, Objects, Character);
             Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
             Inventory = new Inventory(Session, Objects, Character, Combat, Trade);
             Motion = new Motion(world);
@@ -74,7 +75,7 @@ namespace Mag_ACClient.Core
                 world.Combat = Combat;
 
             Container = new GroundContainer(Session, Objects, world, this.timeProvider);
-            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, this.timeProvider);
+            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, Trade, this.timeProvider);
             Container.Use = ItemUse.UseAsync;
             Shop = new Shop(Objects, Character, Inventory, ItemUse, world, this.timeProvider);
 
@@ -153,6 +154,11 @@ namespace Mag_ACClient.Core
         /// The character's trade with another player.
         /// </summary>
         public Trade Trade { get; }
+
+        /// <summary>
+        /// The fellowship the character is in.
+        /// </summary>
+        public Fellowship Fellowship { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -298,6 +304,7 @@ namespace Mag_ACClient.Core
             Combat.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
+            Fellowship.Process(message);
             TakeAppraisal(message);
 
             if (handler != null)
@@ -371,6 +378,7 @@ namespace Mag_ACClient.Core
             Combat.Reset();
             ItemUse.Reset();
             Trade.Reset();
+            Fellowship.Reset();
 
             lock (appraisalGate)
             {

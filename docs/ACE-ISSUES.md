@@ -145,6 +145,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Here:** `Combat` takes either.
 - **Fix and ease:** trivial: send `GameEventWeenieError` with it in both places.
 
+## 28. A new fellowship is followed by an event retail didn't send
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and by reading the client.
+- **ACE:** `Player.FellowshipCreate` (`Player_Fellowship.cs:32`) sends `GameEventFellowshipFellowUpdateDone` (`0x1C9`) after the full update.
+- **Retail:** in 808 captures there are 72 fellowships created and 681 full updates, and not one `0x1C9`.
+- **Impact:** none found. The retail client hands the event to a function that does nothing with it (`CM_Fellowship::DispatchUI_FellowUpdateDone`, acclient.c:702950).
+- **Fix and ease:** trivial: don't send it. Nothing else in ACE.Server uses the event.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

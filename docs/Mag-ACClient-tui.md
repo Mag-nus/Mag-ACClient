@@ -166,7 +166,7 @@ Colors aren't in the file yet.
 2. **Done.** Chat window and input line, with the commands Core has.
 3. **Done.** Dialog boxes: confirmations and popups.
 4. **Done.** Vitals bar and the character, inventory and equipment tabs.
-5. **Done as far as Core goes:** appraisal in the context window, the target bar, spells. Trade and party wait for Core.
+5. **Done as far as Core goes:** appraisal in the context window, the target bar, spells. Core has the trade (`Trade`) and the party (`Fellowship`) now, for scripts; the client has no tabs for them.
 6. **Done as far as Core goes.** Scripting, with the CLI.
 
 **Checked:**

@@ -7,8 +7,10 @@ using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -27,8 +29,7 @@ namespace Mag_ACClient.Core.Tests
 
         /// <summary>
         /// An acceptance with a trade nobody set up in it: no partner, a stamp of -1, and nothing else.
-        /// The retail client's trade window sends it when its lists don't have as many items as the trade.
-        /// This client has no window, and never sends it.
+        /// It goes out when the trade window's lists don't have as many items as the trade that is sent back.
         /// </summary>
         // retail: gmSecureTradeUI::AcceptTheTrade, ClientTradeSystem::NotifyServerThatTradeIsOutOfSync, Trade::Trade
         private const string OutOfSync = "00000000" + "000000000000F0BF" + "00000000" + "00000000" + "00000000" + "00000000" + "00000000" + "00000000";
@@ -49,6 +50,12 @@ namespace Mag_ACClient.Core.Tests
             public readonly int[] Events = new int[Enum.GetValues<TradeUpdateKind>().Length];
 
             public int Deaths;
+
+            /// <summary>
+            /// The other players the server described, and those of them that using doesn't open a trade with.
+            /// </summary>
+            public int Players;
+            public int PlayersNotTradedWith;
 
             /// <summary>
             /// The reasons the server gave for closing a trade, apart for the closes that came after the capture's own player closed it.
@@ -72,6 +79,7 @@ namespace Mag_ACClient.Core.Tests
             public void Print()
             {
                 Console.WriteLine($"  {Captures} captures, {CapturesWithATrade} with a trade; {Deaths} deaths read");
+                Console.WriteLine($"  other players: {Players}, of which {PlayersNotTradedWith} aren't traded with when used");
                 Console.WriteLine("  events: " + string.Join(", ", Enum.GetValues<TradeUpdateKind>().Select(kind => $"{kind} {Events[(int)kind]}")));
                 Console.WriteLine("  resets: " + string.Join(", ", Resets.Select(pair => $"{pair.Key} x{pair.Value}")));
                 Console.WriteLine("  closes: " + string.Join(", ", Closes.Select(pair => $"{pair.Key} x{pair.Value}")));
@@ -98,6 +106,7 @@ namespace Mag_ACClient.Core.Tests
 
             Assert.AreEqual(0, totals.Failures.Count, string.Join(Environment.NewLine, totals.Failures.Take(20)));
             Assert.IsTrue(totals.Acceptances > 0);
+            Assert.AreEqual(0, totals.PlayersNotTradedWith);
         }
 
         /// <summary>
@@ -162,6 +171,7 @@ namespace Mag_ACClient.Core.Tests
         private static List<CapturedMessage> TradeMessagesOf(string path, Totals totals)
         {
             var kept = new List<CapturedMessage>();
+            uint player = 0;
             var playerClosed = false;
             var afterAnAcceptance = false;
 
@@ -184,6 +194,19 @@ namespace Mag_ACClient.Core.Tests
                         kept.Add(message);
 
                     continue;
+                }
+
+                if (opcode == GameMessageOpcode.PlayerCreate && data.Length >= 8)
+                    player = BitConverter.ToUInt32(data, 4);
+
+                if (opcode == GameMessageOpcode.ObjectCreate && WholeMessage.TryRead(data, out GameMessageObjectCreate created)
+                    && (created.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 && created.ObjectId != player)
+                {
+                    totals.Players++;
+
+                    // retail: ItemHolder::DetermineUseResult, where anything loose is picked up, and what can be used is.
+                    if ((created.Weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 || ((created.Weenie.Usable ?? Usable.Undef) & Usable.No) == 0)
+                        totals.PlayersNotTradedWith++;
                 }
 
                 if (opcode != GameMessageOpcode.GameEvent || data.Length < 16)
@@ -315,21 +338,19 @@ namespace Mag_ACClient.Core.Tests
 
                     var theirs = Convert.ToHexString(data.AsSpan(12));
 
-                    if (theirs == OutOfSync)
-                    {
-                        totals.OutOfSyncNotices++;
-                        continue;
-                    }
+                    var refusal = client.Trade.Accept();
 
-                    if (!client.Trade.Accept())
+                    if (refusal != null)
                     {
-                        totals.Failures.Add($"{name}, packet {message.Packet}: the client has no trade to accept, and retail sent {theirs}");
+                        totals.Failures.Add($"{name}, packet {message.Packet}: the client doesn't accept, because {refusal}, and retail sent {theirs}");
                         continue;
                     }
 
                     var ours = TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.AcceptTrade).WaitAsync(timeout));
 
-                    if (ours == theirs)
+                    if (ours == theirs && theirs == OutOfSync)
+                        totals.OutOfSyncNotices++;
+                    else if (ours == theirs)
                         totals.Acceptances++;
                     else
                         totals.Failures.Add($"{name}, packet {message.Packet}: retail sent {theirs} and the client {ours}");

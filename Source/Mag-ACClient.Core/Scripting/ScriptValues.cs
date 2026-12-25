@@ -17,7 +17,10 @@ namespace Mag_ACClient.Core.Scripting
     internal static class ScriptValues
     {
         // A trade event's kind as scripts read it, by TradeUpdateKind.
-        private static readonly string[] tradeKinds = { "opened", "closed", "added", "removed", "accepted", "declined", "reset", "failed", "cleared" };
+        private static readonly string[] tradeKinds = { "opened", "closed", "added", "removed", "accepted", "declined", "reset", "failed", "cleared", "completed" };
+
+        // The same for a fellowship event, by FellowshipChangeKind.
+        private static readonly string[] fellowshipKinds = { "joined", "added", "left", "dismissed", "disbanded", "leader" };
 
         public static LuaTable FromObject(KnownObject known, float? distance)
         {
@@ -203,6 +206,85 @@ namespace Mag_ACClient.Core.Scripting
                     table["reason"] = update.Reason.ToString();
                     break;
             }
+
+            return table;
+        }
+
+        /// <summary>
+        /// The trade that is open. An item the client doesn't know has only its ID.
+        /// </summary>
+        public static LuaTable FromTrade(Trade trade, ObjectTable objects)
+        {
+            var table = new LuaTable();
+            SetObject(table, "player", objects, trade.PartnerId);
+            table["own_items"] = FromObjects(trade.GetOwnItems(), id => FromTraded(id, objects));
+            table["partner_items"] = FromObjects(trade.GetPartnerItems(), id => FromTraded(id, objects));
+            table["accepted"] = trade.HasAccepted;
+            table["partner_accepted"] = trade.PartnerHasAccepted;
+            return table;
+        }
+
+        private static LuaTable FromTraded(uint id, ObjectTable objects)
+        {
+            if (objects.TryGet(id, out var known))
+                return FromObject(known, null);
+
+            var table = new LuaTable();
+            table["id"] = id;
+            return table;
+        }
+
+        public static LuaTable FromFellowship(in GameEventFellowshipFullUpdate fellowship)
+        {
+            var table = new LuaTable();
+            table["name"] = fellowship.Name ?? string.Empty;
+            table["leader_id"] = fellowship.LeaderId;
+            table["open"] = fellowship.IsOpen;
+            table["locked"] = fellowship.IsLocked;
+            table["shares_xp"] = fellowship.ShareExperience;
+            table["size"] = fellowship.Fellows.Count;
+
+            foreach (var fellow in fellowship.Fellows)
+            {
+                if (fellow.CharacterId == fellowship.LeaderId)
+                    table["leader"] = fellow.Name;
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// A member of the fellowship, with how far off they are when the client can see them.
+        /// </summary>
+        public static LuaTable FromFellow(in Fellow fellow, uint leaderId, float? distance)
+        {
+            var table = new LuaTable();
+            table["id"] = fellow.CharacterId;
+            table["name"] = fellow.Name ?? string.Empty;
+            table["level"] = fellow.Level;
+            table["health"] = fellow.Health;
+            table["max_health"] = fellow.MaxHealth;
+            table["stamina"] = fellow.Stamina;
+            table["max_stamina"] = fellow.MaxStamina;
+            table["mana"] = fellow.Mana;
+            table["max_mana"] = fellow.MaxMana;
+            table["leader"] = fellow.CharacterId == leaderId;
+
+            if (distance is float meters)
+                table["distance"] = meters;
+
+            return table;
+        }
+
+        public static LuaTable FromFellowshipChange(in FellowshipChange change)
+        {
+            var table = new LuaTable();
+            table["kind"] = fellowshipKinds[(int)change.Kind];
+            table["fellowship"] = change.FellowshipName ?? string.Empty;
+            table["player_id"] = change.PlayerId;
+
+            if (change.PlayerName != null)
+                table["player"] = change.PlayerName;
 
             return table;
         }

@@ -29,10 +29,11 @@ namespace Mag_ACClient.Core.Scripting
         public const string ChatEvent = "chat";
         public const string ConfirmationEvent = "confirmation";
         public const string DeathEvent = "death";
+        public const string FellowshipEvent = "fellowship";
         public const string KillEvent = "kill";
         public const string TradeEvent = "trade";
 
-        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, KillEvent, TradeEvent };
+        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, KillEvent, TradeEvent };
 
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
         private const int MaxPendingEvents = 1000;
@@ -160,6 +161,7 @@ namespace Mag_ACClient.Core.Scripting
                 status = ScriptStatus.Running;
             }
 
+            client.Fellowship.Changed += OnFellowshipChanged;
             running = Task.Run(RunAsync);
         }
 
@@ -210,6 +212,15 @@ namespace Mag_ACClient.Core.Scripting
                 hearsTrade = Listens(TradeEvent);
             }
 
+            if (hearsTrade && TradeUpdate.TryRead(message, out var trade))
+            {
+                events.Writer.TryWrite(new PendingEvent(TradeEvent, ScriptValues.FromTrade(trade, client.Objects), null, null, default));
+
+                // That one went through is said by one of the server's numbered errors, which are chat too.
+                if (trade.Kind != TradeUpdateKind.Completed)
+                    return false;
+            }
+
             if (hearsChat && ChatMessage.TryRead(message, out var chat))
             {
                 events.Writer.TryWrite(new PendingEvent(ChatEvent, ScriptValues.FromChat(chat), null, null, default));
@@ -230,12 +241,6 @@ namespace Mag_ACClient.Core.Scripting
                 return false;
             }
 
-            if (hearsTrade && TradeUpdate.TryRead(message, out var trade))
-            {
-                events.Writer.TryWrite(new PendingEvent(TradeEvent, ScriptValues.FromTrade(trade, client.Objects), null, null, default));
-                return false;
-            }
-
             if (!hearsQuestions || !message.TryReadEvent(out GameEventCharacterConfirmationRequest request))
                 return false;
 
@@ -243,6 +248,20 @@ namespace Mag_ACClient.Core.Scripting
                 answers ? results => Answer(request, results) : null, default));
 
             return answers;
+        }
+
+        /// <summary>
+        /// Tells the script of a change to its character's fellowship, if it asked to be told.
+        /// </summary>
+        private void OnFellowshipChanged(FellowshipChange change)
+        {
+            lock (sync)
+            {
+                if (status != ScriptStatus.Running || !Listens(FellowshipEvent))
+                    return;
+            }
+
+            events.Writer.TryWrite(new PendingEvent(FellowshipEvent, ScriptValues.FromFellowshipChange(change), null, null, default));
         }
 
         // ---------------------------------------------------------------- for the script's functions
@@ -443,6 +462,7 @@ namespace Mag_ACClient.Core.Scripting
 
             // However the running ended, by now something has said how; if nothing has, it was stopped.
             End(ScriptStatus.Stopped, null);
+            client.Fellowship.Changed -= OnFellowshipChanged;
             await dispatching.ConfigureAwait(false);
             state?.Dispose();
 

@@ -50,6 +50,7 @@ namespace Mag_ACClient.Core
         private readonly Inventory inventory;
         private readonly Combat combat;
         private readonly GroundContainer container;
+        private readonly Trade trade;
         private readonly TimeProvider timeProvider;
         private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
@@ -59,19 +60,20 @@ namespace Mag_ACClient.Core
 
         private TimeSpan? lastUse;
 
-        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, GroundContainer container, TimeProvider timeProvider)
+        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, GroundContainer container, Trade trade, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
             this.inventory = inventory;
             this.combat = combat;
             this.container = container;
+            this.trade = trade;
             this.timeProvider = timeProvider;
             startTimestamp = timeProvider.GetTimestamp();
         }
 
         /// <summary>
-        /// Uses something that needs no target, and waits for the server's answer.
+        /// Uses something that needs no target, and waits for the server's answer. Using a player opens a trade with them.
         /// The retail client's player is asked first before using an altar that changes who may attack the character, or a rare item that is used
         /// up. Here whoever calls has decided.
         /// retail: ItemHolder::UseObject
@@ -87,6 +89,9 @@ namespace Mag_ACClient.Core
             var problem = WhyNotUsedNow(item);
             if (problem != null)
                 return UseResult.Declined(problem);
+
+            if (DetermineUseResult(item) == 5)
+                return await TradeWithAsync(objectId, cancellationToken).ConfigureAwait(false);
 
             if ((UsableOf(item) & Usable.TargetMask) != 0)
                 return UseResult.Declined($"Choose a target for the {item.Name}");
@@ -132,6 +137,27 @@ namespace Mag_ACClient.Core
             // The retail client won't drain a retained item with a mana stone that is empty. Whether a stone is empty is in how it glows, which
             // this client doesn't follow once the stone is created, so that is left to the server.
             return await SendAsync(new GameActionUseWithTarget(objectId, targetId), new Request(), cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Opens a trade with another player, as the retail client does when its player uses them, and waits until it is open.
+        /// </summary>
+        /// <param name="cancellationToken">Gives up waiting for the server.</param>
+        public async Task<UseResult> OpenTradeAsync(uint playerId, CancellationToken cancellationToken = default)
+        {
+            await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
+
+            if (!objects.TryGet(playerId, out var player))
+                return UseResult.Declined("The client doesn't know of that object.");
+
+            if (playerId == session.CharacterId || (player.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) == 0)
+                return UseResult.Declined($"{player.Name} isn't another player");
+
+            var problem = WhyNotUsedNow(player);
+            if (problem != null)
+                return UseResult.Declined(problem);
+
+            return await TradeWithAsync(playerId, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -214,6 +240,17 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// retail: CPlayerSystem::UsingItem, ClientTradeSystem::AttemptToOpenTradeNegotiations
+        /// </summary>
+        private async Task<UseResult> TradeWithAsync(uint playerId, CancellationToken cancellationToken)
+        {
+            if (combat.Mode != CombatMode.NonCombat)
+                return UseResult.Declined("You need to be in peace mode to trade.");
+
+            return await trade.OpenAsync(playerId, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Waits until 0.2 s after the last use. Each caller takes the next turn, so two uses asked for at once go out that far apart.
         /// </summary>
         private async Task WaitForTurnAsync(CancellationToken cancellationToken)
@@ -262,6 +299,9 @@ namespace Mag_ACClient.Core
                     return $"The retail client begins a game when the {item.Name} is used, which this client can't play.";
             }
 
+            if (IsTraded(item))
+                return $"You cannot use the {item.Name} because you are trading it";
+
             if (item.WieldLocation == EquipMask.None && LeastLimited(UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
                 return $"You must wield the {item.Name} to use it";
 
@@ -270,9 +310,8 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// What the retail client does when its player uses a thing: 0 nothing, 1 uses it, 2 puts it in the pack, 3 wields it, 4 wears it,
-        /// 6 opens the salvaging panel, 7 begins a game, 8 wields it in the left hand.
-        /// What isn't here: a pack of spell components, which it tells from other packs by the dat files; and 5, trading with another player,
-        /// which is 0 here.
+        /// 5 trades with another player, 6 opens the salvaging panel, 7 begins a game, 8 wields it in the left hand.
+        /// What isn't here is a pack of spell components, which it tells from other packs by the dat files.
         /// For 8 the retail client also uses the thing, if it can be used. Here it is only put on, like 3.
         /// retail: ItemHolder::DetermineUseResult
         /// </summary>
@@ -305,7 +344,10 @@ namespace Mag_ACClient.Core
                 return 7;
             }
 
-            return (UsableOf(item) & Usable.No) == 0 ? 1 : 0;
+            if ((UsableOf(item) & Usable.No) == 0)
+                return 1;
+
+            return (weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 && item.Id != playerId ? 5 : 0;
         }
 
         private static bool GoesWhereNothingIs(EquipMask valid, EquipMask location, EquipMask places)
@@ -333,6 +375,9 @@ namespace Mag_ACClient.Core
                         return $"You must wield the {item.Name} to use it";
                 }
             }
+
+            if (IsTraded(target))
+                return $"You can't use the {item.Name} on an item you are trading";
 
             // The character is its own, so these are about something else.
             if (!IsOwnedByPlayer(target))
@@ -383,6 +428,14 @@ namespace Mag_ACClient.Core
                 return Usable.Wielded;
 
             return uses & Usable.Self;
+        }
+
+        /// <summary>
+        /// Whether the character offers a thing in its trade.
+        /// </summary>
+        private bool IsTraded(KnownObject thing)
+        {
+            return Array.IndexOf(trade.GetOwnItems(), thing.Id) >= 0;
         }
 
         /// <summary>

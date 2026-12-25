@@ -147,26 +147,32 @@ namespace Mag_ACClient.Core.Tests
                     writer.Write(2.5);
                 }));
 
-                // Bob accepts, and so does the macro: the trade as it stands, with Bob's acceptance in it.
-                await server.SendAsync(Accepted(3, Bob));
-                Assert.AreEqual("AcceptTrade 60000050" + "0000000000000440" + "02000000" + "00000000" + "01000000" + "01000000" + "00000000" + "00000000",
-                    await NextActionAsync(server));
-
-                // A second acceptance straight after is let pass. So are the character's own, one from a player who isn't listed, and one from
-                // a player the client doesn't know.
+                // Bob offers something and accepts, and so does the macro: the trade as it stands, with Bob's acceptance in it.
+                await server.SendAsync(Offered(3));
                 await server.SendAsync(Accepted(4, Bob));
+                Assert.AreEqual("AcceptTrade 60000050" + "0000000000000440" + "02000000" + "00000000" + "01000000" + "01000000" + "00000000" +
+                    "01000000" + "400D039000000000", await NextActionAsync(server));
+
+                // A second acceptance straight after is let pass. So is one when the character has accepted already, the character's own, one from
+                // a player who isn't listed, and one from a player the client doesn't know.
+                await server.SendAsync(Accepted(5, Bob));
                 await Task.Delay(apart);
-                await server.SendAsync(Accepted(5, Character));
+                await server.SendAsync(Accepted(6, Bob));
                 await Task.Delay(apart);
-                await server.SendAsync(Accepted(6, Eve));
+                await server.SendAsync(Accepted(7, Character));
                 await Task.Delay(apart);
-                await server.SendAsync(Accepted(7, Stranger));
+                await server.SendAsync(Accepted(8, Eve));
+                await Task.Delay(apart);
+                await server.SendAsync(Accepted(9, Stranger));
                 await Task.Delay(apart);
 
-                // The next thing the macro sends is its answer to the listed player whose name is all punctuation.
-                await server.SendAsync(Accepted(8, Robot));
-                Assert.AreEqual("AcceptTrade 60000050" + "0000000000000440" + "02000000" + "00000000" + "01000000" + "01000000" + "00000000" + "00000000",
-                    await NextActionAsync(server));
+                // The trade goes through and another is offered. The next thing the macro sends is its answer to the listed player whose name is
+                // all punctuation.
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 10, GameEventType.ResetTrade, writer => writer.Write(0u)));
+                await server.SendAsync(Offered(11));
+                await server.SendAsync(Accepted(12, Robot));
+                Assert.AreEqual("AcceptTrade 60000050" + "0000000000000440" + "02000000" + "00000000" + "01000000" + "01000000" + "00000000" +
+                    "01000000" + "400D039000000000", await NextActionAsync(server));
 
                 await WorldScript.WaitForAsync(() => log.Has("[script] Information: Accepted the trade with Mr. T-1000 (new)"), "the second acceptance to be logged");
                 CollectionAssert.AreEqual(new[]
@@ -538,6 +544,19 @@ namespace Mag_ACClient.Core.Tests
             BitConverter.TryWriteBytes(bytes, (ushort)text.Length);
             Encoding.ASCII.GetBytes(text, 0, text.Length, bytes, 2);
             return "Talk " + Convert.ToHexString(bytes);
+        }
+
+        /// <summary>
+        /// Something the other player offers.
+        /// </summary>
+        private static byte[] Offered(uint stamp)
+        {
+            return TestMessages.CharacterEvent(Character, stamp, GameEventType.AddToTrade, writer =>
+            {
+                writer.Write(0x90030D40);
+                writer.Write((uint)TradeSide.Partner);
+                writer.Write(0u);
+            });
         }
 
         private static byte[] Accepted(uint stamp, uint who)

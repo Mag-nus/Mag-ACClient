@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, wearing, using and giving items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, answering the server's questions, and accepting a trade. It can't yet open a trade or offer items in one. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object or a place on the map and following somebody, wearing, using and giving items, looting, buying and selling, examining, melee and missile attacks, casting spells, watching the character's health and enchantments, answering the server's questions, trading, and fellowships. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -99,6 +99,7 @@ end
 | `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel`, `room` or `error` (ACE's name for a numbered error, such as `YoureTooBusy`) when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error` | — |
 | `confirmation` | `kind` and `text`: one of the server's yes-or-no questions. `kind` is `Fellowship`, `SwearAllegiance`, `AlterSkill`, `AlterAttribute`, `CraftInteraction`, `Augmentation` or `Yes_No` | Return `true` for yes and `false` for no. Return nothing to leave the question alone |
 | `death` | `text`: the line the server sends a character that has died, such as "Frozen Wight Sorcerer's attack stops you cold!" | — |
+| `fellowship` | `kind`, `fellowship` (its name), and `player` and `player_id`: somebody, the character too, came into the character's fellowship or left it, or leads it now | — |
 | `kill` | The character killed something. `text`: the server's line for it, which has the creature's name in it. `creature` and `creature_id`, when it was the one the character last attacked or cast on | — |
 | `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player | — |
 
@@ -110,10 +111,16 @@ end
   - `added`, `removed`: `item` is offered, or no longer offered, on `side`: `own` or `partner`.
   - `accepted`, `declined`: `player` accepts what is offered, or takes that back. The server says so for the character itself too.
   - `failed`: the character can't offer `item`, for `reason`.
-  - `cleared`: a trade both had accepted didn't go through.
-  - `reset`: the offers and acceptances are cleared, as after a trade that went through.
-  - `closed`: the trade is over, for `reason`.
-- `player` and `item` are names, and are missing when the client doesn't know the object. `player_id` and `item_id` are always there. `reason` is ACE's name for a numbered error, such as `TradeClosed`.
+  - `completed`: the trade went through. A `reset` follows, and the trade stays open for another. It is also a `chat` event, with the error `TradeComplete`.
+  - `cleared`: a trade both had accepted didn't go through. Nothing is offered any more.
+  - `reset`: the offers and acceptances are cleared, by a player or after a trade that went through.
+  - `closed`: the trade is over. Its `reason` says little: ACE sends 1 and 2, which show as `NoMem` and `BadParam`.
+- `player` and `item` are names, and are missing when the client doesn't know the object. `player_id` and `item_id` are always there. `reason` is ACE's name for a numbered error, such as `AttunedItem`.
+- **A `fellowship` event's `kind`:**
+  - `joined`: the character is in a fellowship now. `player` is its leader.
+  - `added`, `left`, `dismissed`: `player` has come, has left, or was put out by the leader. When it is the character itself, it is in no fellowship any more.
+  - `leader`: `player` leads it now.
+  - `disbanded`: `player`, its leader, has ended it.
 
 **Chat**
 
@@ -257,7 +264,7 @@ end
 - By name, the item is the first match the character carries, and the target the nearest creature or player that matches.
 - It is one item request like those of `inventory`: one at a time.
 - **To somebody out of reach the server walks the character over,** in a straight line, and gives up after 15 s with `"ActionCancelled"`. It opens no door. So go there first with `movement.go_to`, which does.
-- **Nothing is sent** while an attack is going on, for an item offered in a trade, or for what the retail client does another way: a vendor is sold to, with `vendor.sell`, and with the option `DragItemOnPlayerOpensSecureTrade` on, a player is offered a trade, which isn't done yet.
+- **Nothing is sent** while an attack is going on, for an item offered in a trade, or for what the retail client does another way: a vendor is sold to, with `vendor.sell`, and with the option `DragItemOnPlayerOpensSecureTrade` on, a player is offered things in a trade, with `trade.open` and `trade.add`.
 
 **Using things**
 
@@ -383,10 +390,66 @@ end
 
 | Function | Does |
 |---|---|
-| `trade.accept()` | Accepts the trade that is open, as the Accept button of the retail client's trade window does. Returns `true`, or `false` and why: `"no trade is open"` |
+| `trade.open(player)` | Opens a trade with another player nearby, and waits until it is open. The other player isn't asked |
+| `trade.add(item)` | Offers something the character carries: `trade.add("Trade Note*")` |
+| `trade.accept()` | Accepts what both sides offer. It doesn't wait for the other player |
+| `trade.decline()` | Takes the acceptance back |
+| `trade.reset()` | Clears what both sides offer. The trade stays open |
+| `trade.close()` | Closes the trade |
+| `trade.current()` | The open trade, or `nil`: `player`, `player_id`, `own_items` and `partner_items` (lists of items), `accepted`, `partner_accepted` |
 
-- The trade goes through when both players have accepted. The `trade` event says what the other player does.
-- Opening a trade, offering items and declining aren't done.
+```lua
+if trade.open("Bob the Mule") and trade.add("Trade Note*") and trade.accept() then
+    -- Bob has a minute between one thing and the next.
+    local event
+    repeat event = wait_for("trade", 60) until not event or event.kind == "completed"
+    print(event and "traded" or "Bob didn't accept")
+    trade.close()
+end
+```
+
+- Each returns `true`, or `false` and why: the server's reason (`"TradeIgnoringRequests"`, `"You cannot trade that!"`), what the retail client says when it won't ask the server (`"You need to be in peace mode to trade."`), or `"timed out"`. All but `accept` take `options` last, with `timeout`: 30 s for `open` and 10 s for the others if not given.
+- **The trade goes through when both players have accepted.** The `trade` event says so, and what the other player does.
+- **Any change to what is offered takes back both acceptances.** So look at `partner_items` right before `accept`, and again after a change.
+- By name, `open` takes the nearest such player, and `add` the first match that isn't offered yet, worn things too. So calling `add` again with the same name offers the next.
+- A stack is offered whole. For a pack with things in it, those are offered and not the pack.
+- An empty trade can't be accepted, as in the retail client.
+- `use(player)` opens a trade too, as a double-click on a player does.
+- **To somebody out of reach the server walks the character over,** in a straight line.
+- **The trade closes** when the two are more than 5 m apart, and when either goes into a combat mode.
+- What is offered can't be used or given away meanwhile. There is no taking back one item: `reset` clears all of them.
+
+**Fellowships**
+
+| Function | Does |
+|---|---|
+| `fellowship.create(name)` | Begins a fellowship that the character leads. Experience is shared when the character's option `FellowshipShareXP` is on |
+| `fellowship.recruit(player)` | Invites a player nearby, and waits until they join or say no |
+| `fellowship.dismiss(member)` | Puts a member out. Leader only, as are the next three |
+| `fellowship.set_leader(member)` | Makes another member the leader |
+| `fellowship.set_open(true)` | Lets every member recruit. `false` leaves that to the leader |
+| `fellowship.disband()` | Ends the fellowship |
+| `fellowship.quit()` | Leaves it. A leader first makes another member the leader |
+| `fellowship.watch(true)` | Asks the server to keep telling the members' health, stamina and mana. `false` stops it |
+| `fellowship.current()` | The fellowship, or `nil`: `name`, `leader`, `leader_id`, `open`, `locked`, `shares_xp`, `size` |
+| `fellowship.members()` | The members, the character among them: `id`, `name`, `level`, `health`, `max_health`, `stamina`, `max_stamina`, `mana`, `max_mana`, `leader`, and `distance` when they are near enough to be seen |
+
+```lua
+-- Uses a healing kit on whoever in the fellowship is near and badly hurt.
+fellowship.watch(true)
+every(1, function()
+    for _, member in ipairs(fellowship.members()) do
+        local is_near = member.distance and member.distance < 3
+        if is_near and member.health < member.max_health / 2 then use("*Healing Kit", member.id) end
+    end
+end)
+```
+
+- The ones that ask the server return `true`, or `false` and why: the server's line (`"Bob is busy."`, `"Bob has declined your offer of fellowship."`), its error, why nothing was sent, or `"timed out"`. They take `options` last, with `timeout`: 45 s for `recruit`, because the other player has 30 s to answer, and 10 s for the others.
+- **An invitation to somebody else's fellowship** is a `confirmation` event of the kind `Fellowship`. Whether the character is asked at all is up to its options: `/config IgnoreFellowshipRequests off`, and with `AutoAcceptFellowRequest on` it joins without being asked.
+- **Without `watch`, the members' health is as it was** when the server last told the whole fellowship. The retail client asks for it while its fellowship window is open. It holds until the character leaves the world.
+- By name, `recruit` takes the nearest such player, and `dismiss` and `set_leader` a member wherever they are.
+- The name gets the form of a character's name, as in the retail client: no digits, and a capital first. A fellowship has nine members at most.
 
 **Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it.
 
@@ -425,7 +488,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt cast[p] spell [on target]` | `cast(spell, target)`, with `*` in a name for a partial match | Done |
 | `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done: in melee for a creature within 4 m, and with missiles |
 | `/mt vendor ...` | `vendor.open`, `vendor.buy`, `vendor.sell` and `vendor.close` | Done |
-| `/mt fellow ...`, `/mt trade ...` | `trade.accept()` | Accepting a trade is done. The rest not yet |
+| `/mt fellow ...`, `/mt trade ...` | `fellowship.create`, `recruit`, `dismiss`, `quit` and `disband`, `trade.open`, `trade.add`, `trade.accept` and so on | Done |
 | `/mt face`, `/mt jump`, `/mt movement` | `movement.turn_to(degrees)`, `movement.jump(power)`, `movement.start(direction)` and `movement.stop`. `movement.face`, `go_to` and `follow` are this client's own | Done. Tried against a server: `start`, `stop` by a cast, and `go_to` |
 | `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does with `inventory.move` |
 | `/mt send`, `/mt click x y`, `/mt get xy`, `/mt client minimize` | Keys, the mouse and the window | Not applicable: these clients have no window |
@@ -439,7 +502,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Whoever runs the script gives it the server's messages** (`Script.OnMessage`), since a client's messages have one reader. The CLI's session and the TUI's loop each do.
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
-- **`Trade`**, in Core, keeps the character's trade from the server's events as the retail client does (`ClientTradeSystem`, `Trade`), because accepting a trade sends all of it back.
+- **`Trade`**, in Core, is the character's trade. The retail client keeps it twice, and so does this: what its window shows (`gmSecureTradeUI`), which a script sees, and what accepting sends back (`ClientTradeSystem`, `Trade`). When the two have a different number of items, a notice goes out in place of the trade, as from the retail client. `ItemUse` opens a trade, because using a player is what does it there.
+- **`Fellowship`**, in Core, is the fellowship the character is in (`ClientFellowshipSystem`), with what the buttons of the retail client's fellowship window do (`gmFellowshipUI`).
 - **`Motion.GoToAsync`**, **`GoToPlaceAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **`Spellcasting`**, in Core, casts spells as the retail client does (`ClientMagicSystem::CastSpell`): `SpellCatalog` has the dat file's spells, and `SpellRules` what is checked before the server is asked. The server answers a cast as it does a use, so `ItemUse` keeps both.
@@ -452,7 +516,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 **Checked:**
 
 - **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions or leave them, hear of a trade and accept it, hear of a death, have several handlers for one event, find and move things, fail with the right file and line, and stop wherever they are.
-- **Trading against retail captures:** `RetailTradeTests` sends a client every trade event of a capture, and has it accept wherever the capture's player did. Over 89 captures, 30 of them with a trade: all 5,794 events read, each as long as its kind is, and all 57 acceptances are byte for byte what the retail client sent. Three more are the retail trade window's notice that its lists are out of step with the trade, which this client never sends. No capture has an item taken back out of a trade (`RemoveFromTrade`): that one is read as the decompilation has it. The low-mana and mana-stone lines are server text in the captures, and the craft question is worded as `AutoPercentConfirmation.lua` expects.
+- **Trading against retail captures:** `RetailTradeTests` sends a client every trade event of a capture, and has it accept wherever the capture's player did. Over 89 captures, 30 of them with a trade: all 5,794 events read, each as long as its kind is, and all 57 acceptances are byte for byte what the retail client sent. The retail trade window's three notices that its lists are out of step with the trade go out where retail sent them too. Over 588 more captures, 39 of them with a trade, all 26 acceptances are the same as well. No capture has an item taken back out of a trade (`RemoveFromTrade`): that one is read as the decompilation has it. The low-mana and mana-stone lines are server text in the captures, and the craft question is worded as `AutoPercentConfirmation.lua` expects.
 - **The macros, against the scripted server:** `MacroScriptTests` runs each file in `scripts/macros/` as it is, with shorter waits written over the file's own. The craft question answered only at 100 percent; the logout on death; a trade accepted after a listed player, and not after a second acceptance at once, the character's own, an unlisted player's or an unknown one's; a recharge that examines the stones, uses the one with mana, later uses a charge, uses an infinite stone before anything else, and gives up; and the four loaded together by `require`. It also runs `scripts/loadtest.lua` as it is, with shorter waits: setting up uses nothing, and the stone is used when the server warns, with `LOG_WHAT_IS_HEARD` on and off.
 - **Giving and casting against an ACE server, 2026-12-24,** two accounts, one at a time, in the training academy:
   - **Casts that came off:** on the character by name and by number, on an item carried and one worn, a bolt that killed a golem, and a ring without a target. The reasons for those that didn't came back: a fizzle, no portal to summon, and "too busy" for a second cast while the first went on to succeed. A character that was turning sent its stop right before the cast.
@@ -480,7 +544,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Called off** before the shot, and begun while running: the character stopped first.
   - **`hunt.lua` with a bow:** 22 kills in two runs, with arrows put on when they ran out.
   - **Not tried there:** a target out of range.
-- **Not run against a server:** trading, the `death` and `trade` events, a locked chest, a corpse the character may not loot, and the macros. Two characters trading, a tinker and a death on ACE are still to try.
+- **Trading and fellowships against an ACE server, 2026-12-24,** two accounts together in Holtburg, one of which did what the other's tells asked for:
+  - **Trades:** opened with `trade.open` and by using the player, beside them and from 35 m away, where the server walked the character over in 3.7 s. Four went through, one of them with a player who ran `AutoTradeAccept.lua`. 94 things were offered one after another: ACE refused the 14 attuned ones, each with its line, and the client a sack whose contents were offered already.
+  - **What ends or stops one:** declined, reset, closed by either side, by the client a second after the other walked off, and by the server at a combat mode. Refused with a weapon drawn, and to a player who ignores trades.
+  - **Fellowships:** created, joined, declined, refused by a player who ignores them, opened and closed, led by the other, dismissed from both sides, quit by the leader, and disbanded. With `watch` the other's stamina came as they jumped.
+  - **Not tried there:** a third member, an invitation nobody answers, a trade into a full pack, and an item that a player may have only one of.
+- **Not run against a server:** the `death` event, a locked chest, a corpse the character may not loot, and three of the macros. A tinker and a death on ACE are still to try.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **Shooting, against the scripted server:** `MissileTests` has a script shoot until its arrows are gone and put on more. It has the wait until the character is ready, a shot cancelled before it goes, a killing shot, one that hits a wall, one that lands after the attack is over, a character that stops first, and ammunition and thrown weapons put on, added to and put away.
@@ -491,6 +560,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Looting and hunting, against the scripted server:** `ContainerTests` has a script open a corpse, take a stack and a sword, and close it, and has the ways a container isn't opened, closes or is left. `HuntingScriptTests` runs `hunt.lua` as it is, from its first spell through a fight and a healing kit to a looted corpse and its death, with a bow until its arrows are gone and it puts on more, and on a trip to a vendor and back.
 - **Buying and selling, against the scripted server:** `ShopTests` has a script open a shop, buy, and sell two things at once, and compares what is sent byte for byte. It has the refusals, the server's answers in either order, a sale taken in part, a vendor's own currency, and the ways a shop closes.
 - **Buying and selling against retail captures:** 627 purchases and 234 sales in 488 captures are rebuilt byte for byte. All 749 whose price can be checked cost or paid what the client works out. The server refused 19, all or in part. The client wouldn't have asked for four, of things that the vendor doesn't buy, and the server took none of those things. `RetailShopTests` does the same for one capture, or for a folder.
+- **Trading and fellowships, against the scripted server:** `TradeTests` and `FellowshipTests` have a script do each thing above, and compare what is sent byte for byte. They have each refusal, the server's answers as retail servers sent them or as ACE does, and what ends a trade or a fellowship in the middle of a request.
+- **Fellowships against retail captures:** `RetailFellowshipTests` replays the fellowships of a capture, or of a folder. Over 588 captures, 69 of them with a fellowship: 270 full updates and 22,942 of a member read, 23 names that the client would send as they are, and 239 invitations that it would have sent. In the three captures where a leader with others quit, the client passes the leadership to the same member as retail. Six times a full update was the first word of a member who came or went, so the events go by those too. All 12,828 other players described there are ones whose use opens a trade.
 - **Against 197 retail captures:**
   - **The maximum vitals:** 5,485 times a vital came to rest exactly on the client's number. It went over it 146 times: 127 within 10 s of an enchantment changing, and 19 in one capture, by 3 points, unexplained.
   - **Where a pick-up goes:** of 208 that retail put on a stack, the client finds one for 207, the same one for 197. Of 2,689 put in a pack, it chooses the same one for 2,146. The rest went to a side pack that the player had chosen.
@@ -511,7 +582,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **A try of `follow`, jumping and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
 - Selling part of a stack: the retail client splits it first. Listing what is in a pack that is sold: its player may drop a full one on the shop.
 - Ways through portals, and a way planned over the whole map. Unlocking a door.
-- What is marked "not yet" above: fellowships, and the rest of trading: opening a trade, offering items, declining.
+- Locking a fellowship, which the retail client's window has no button for. `inventory.drop` and the other moves don't look whether an item is offered in a trade.
 - The spells that a wand or another item casts when it is used.
 - The time the retail client's power bar takes before a melee attack, and its stop. Ours goes out at once.
 - A list of the spells the character knows, and a spell's name from its number.

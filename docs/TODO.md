@@ -55,7 +55,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Scripts: a way planned over the whole map; ways through portals; unlocking a door.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
-- [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.
+- [ ] Run the macros against an ACE server: a tinker, a death, an item low on mana. `AutoTradeAccept.lua` ran there on 2026-12-24.
 - [x] Scripts: `give` and `cast`.
 - [x] Run `give` and `cast` against an ACE server (2026-12-24).
 - [ ] Run against an ACE server: `give` of part of a stack that is taken and to a player, `follow`, jumps.
@@ -66,7 +66,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Run against an ACE server: a vendor, a long `go_to` to a place, and `hunt.lua`'s trip.
 - [x] Scripts: missile attacks, and putting on ammunition.
 - [x] Run against an ACE server: missile attacks, and `hunt.lua` with a bow (2026-12-24).
-- [ ] Scripts: fellowship, and the rest of trading (opening a trade, offering, declining), each from the retail client.
+- [x] Scripts: fellowships, and the rest of trading (opening a trade, offering, declining, closing), each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
@@ -122,7 +122,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Containers: open a corpse or a chest, take from it and close it (`GameClient.Container`).
 - [ ] Containers: hooks and a house's storage, and unlocking a chest.
 - [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
-- [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading.
+- [ ] Use: the retail client's use that skips the double-click's rules (for a wielded caster).
+- [ ] Item moves: the retail client's refusal for something offered in a trade ("You are trading the %s, it cannot be dropped"). Only `GiveAsync` has it.
 - [ ] Items: refuse a drop and a move between packs while an attack is beginning, as the retail client does and as picking up, giving, equipping and `ItemUse` do ("You cannot move or use an item while attacking").
 - [x] Items: give, the whole stack or part of it (`Inventory.GiveAsync`).
 - [ ] Items: split stacks, and merge two the character carries. What it picks up is merged.

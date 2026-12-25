@@ -261,7 +261,7 @@ namespace Mag_ACClient.Core
                 return $"The retail client sells the {item.Name} when it is given to a vendor: sell it there instead.";
 
             if ((target.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 && character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
-                return $"The retail client offers the {item.Name} in a trade while the option DragItemOnPlayerOpensSecureTrade is on, which this client doesn't do yet.";
+                return $"The retail client offers the {item.Name} in a trade while the option DragItemOnPlayerOpensSecureTrade is on: offer it there instead.";
 
             if (target.Weenie.Type != ItemType.Creature)
                 return $"Cannot give {item.Name} to {target.Name}";

@@ -6,7 +6,7 @@ using Mag_ACClient.Core.Movement;
 namespace Mag_ACClient.Core
 {
     /// <summary>
-    /// Sees when the character goes out of reach of an object in the world that it has open: a container, a shop.<para />
+    /// Sees when the character goes out of reach of an object in the world that it has open, such as a container or a shop, or trades with.<para />
     /// retail: CPlayerSystem::RegisterObjectRangeHandler, CPlayerSystem::CalculateObjectRangeChecks
     /// </summary>
     internal sealed class ObjectRangeWatch
@@ -24,6 +24,7 @@ namespace Mag_ACClient.Core
         private readonly Lock gate = new Lock();
 
         private uint watchedId;
+        private float? watchedRange;
         private ITimer timer;
 
         /// <param name="world">The world with the client's physics, or null for a client without the dat files.</param>
@@ -42,11 +43,13 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Watches an object, in place of the last.
         /// </summary>
-        public void Start(uint objectId)
+        /// <param name="range">How far off is out of reach, in meters, or null for as far as the object can be used from.</param>
+        public void Start(uint objectId, float? range = null)
         {
             lock (gate)
             {
                 watchedId = objectId;
+                watchedRange = range;
                 timer?.Dispose();
                 timer = timeProvider.CreateTimer(Check, null, interval, interval);
             }
@@ -64,6 +67,7 @@ namespace Mag_ACClient.Core
         private void Check(object state)
         {
             uint objectId;
+            float? range;
 
             lock (gate)
             {
@@ -71,13 +75,14 @@ namespace Mag_ACClient.Core
                     return;
 
                 objectId = watchedId;
+                range = watchedRange;
             }
 
-            if (IsOutOfReach(objectId))
+            if (IsOutOfReach(objectId, range))
                 left(objectId);
         }
 
-        private bool IsOutOfReach(uint objectId)
+        private bool IsOutOfReach(uint objectId, float? range)
         {
             var player = objects.Player;
 
@@ -86,7 +91,7 @@ namespace Mag_ACClient.Core
 
             // retail: ACCWeenieObject::ObjectsInRange, which goes by the gap between the two and not by their middles.
             var gap = world?.GetGapTo(objectId) ?? WorldGeometry.GetDistance(player.Position, watched.Position) - UnknownRadii;
-            return gap > (watched.Weenie.UseRadius ?? 0);
+            return gap > (range ?? watched.Weenie.UseRadius ?? 0);
         }
     }
 }

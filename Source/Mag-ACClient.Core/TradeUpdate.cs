@@ -9,7 +9,7 @@ namespace Mag_ACClient.Core
 {
     /// <summary>
     /// A change to the character's trade with another player.
-    /// Nine game events say it.
+    /// Nine game events say it, and one of the server's numbered errors says that a trade went through.
     /// A tenth, OpenTrade, only shows the retail client's trade window, and isn't read.
     /// retail: the CM_Trade::DispatchUI_Recv functions
     /// </summary>
@@ -56,7 +56,7 @@ namespace Mag_ACClient.Core
         public WeenieError Reason { get; private set; }
 
         /// <summary>
-        /// Reads a message as any of the nine events.
+        /// Reads a message as any of the nine events, or as the word that a trade went through.
         /// False when it is none of them, or can't be read.
         /// </summary>
         public static bool TryRead(ArrivedMessage message, out TradeUpdate update)
@@ -126,6 +126,12 @@ namespace Mag_ACClient.Core
 
                 case GameEventType.ClearTradeAcceptance:
                     update = new TradeUpdate { Kind = TradeUpdateKind.AcceptanceCleared };
+                    break;
+
+                case GameEventType.WeenieError:
+                    if (message.TryReadEvent(out GameEventWeenieError error) && error.Error == WeenieError.TradeComplete)
+                        update = new TradeUpdate { Kind = TradeUpdateKind.Completed };
+
                     break;
             }
 
