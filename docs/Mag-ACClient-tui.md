@@ -41,7 +41,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 - **Fewer tabs and keys.** There is no trade or party tab, no combat mode, and no approach, follow, use or open. A script can change the combat mode, go to an object, follow one and use one; the dashboard has no keys for them.
 - **No mouse.**
 - **Movement.** Holtburger can approach and follow from its dashboard. This client's character moves when a script or the server has it move, and a script can have it go to an object or follow one; the dashboard has no keys for it yet.
-- **Scripting.** Holtburger runs JavaScript. This client runs Lua, as the CLI does: one script at a time ([Scripting.md](Scripting.md)).
+- **Scripting.** Holtburger runs JavaScript. This client runs Lua, as the CLI does: one script at a time ([the scripting guide](../site/scripting/index.md)).
 
 ## What it shows
 
@@ -99,7 +99,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
 ## Scripts
 
-The character runs one Lua script at a time, the same scripts the CLI runs. [Scripting.md](Scripting.md) says what one can do.
+The character runs one Lua script at a time, the same scripts the CLI runs. [The scripting guide](../site/scripting/index.md) says what one can do.
 
 - `--script <file>` starts it when the character enters the world. `/script <file>` on the input line starts another in its place, `/script -stop` stops it, and `/script` alone says how it is doing.
 - What it prints is in the log view, under `<account>/script`, with how it started and ended.

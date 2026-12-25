@@ -43,7 +43,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] A run long enough to show whether memory settles, and more than 300 sessions once characters can move apart.
 - [ ] Spend less on each object a session sees when the dat files are loaded: 11 KB for a character in view, against 2.3 KB without the files, and ten times the CPU ([measured](Mag-ACClient-cli.md#milestones)). Most of it is the bodies and their parts.
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
-- [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
+- [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [the scripting guide](../site/scripting/index.md).
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `scripts/loadtest.lua`.
 - [x] Movement, for scripts and when the server moves the character to its target, on ACE's physics library: [ACE.Physics.md](ACE.Physics.md).
 - [ ] Let the load test attack further off than 4 m, once the server's moves have been tried.

@@ -32,7 +32,7 @@ namespace Mag_ACClient.Core.Scripting
     /// A function that looks for something returns nil when there is none.
     /// One that asks the server for something returns true, or false and why not.
     /// Only a call that is wrong in itself, such as a number where a name belongs, stops the script with an error.
-    /// docs/Scripting.md lists them for script writers.
+    /// site/scripting/ lists them for script writers.
     /// </summary>
     internal sealed class ScriptLibrary
     {

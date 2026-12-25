@@ -18,7 +18,7 @@
 -- What it takes from a corpse, and what it does with it, is up to the rules in LOOT. It sells and salvages only what this run of the script took
 -- to sell or to salvage, and nothing the character had before. What is salvaged is gone, so try your rules with keep first.
 --
--- docs/Scripting.md lists every function used here.
+-- site/scripting/ lists every function used here.
 
 ---------------------------------------------------------------- settings
 
@@ -49,7 +49,7 @@ local CAST_AGAIN_AT = 120               -- seconds: a spell with less time left 
 local WAND = "*Wand*"                   -- what to hold while casting
 
 -- What to do with the things in a corpse: keep, sell or salvage them, or leave them there. The first rule that a thing fits decides, and
--- what fits none is left. A number is the least it has to be. docs/Scripting.md lists all that a rule can ask for.
+-- what fits none is left. A number is the least it has to be. site/scripting/loot.md lists all that a rule can ask for.
 local LOOT = {
     { keep = true, name = { "Pyreal", "*Trade Note*", "*Mana Stone*", "*Key" } },
     { sell = true, value = 2000 },

@@ -53,7 +53,7 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
   - Tells, fellowship chat and local speech don't use Turbine chat.
 - **Character list:** an allowed-slots value of −1 means 20.
 - **Idle traffic:** a character that stands still sends exactly what a retail client standing still sends. The cadence is in the [ACE.Networking plan](ACE.Networking.md#retail-client-behavior).
-- **Movement** sends what the retail client sends when its player moves: see [ACE.Physics.md](ACE.Physics.md). Scripts ask for it ([Scripting.md](Scripting.md#functions)), and the server does when an attack needs the character nearer.
+- **Movement** sends what the retail client sends when its player moves: see [ACE.Physics.md](ACE.Physics.md). Scripts ask for it ([the scripting guide](../site/scripting/movement.md)), and the server does when an attack needs the character nearer.
 - **Code comments** cite the retail source, e.g. `// retail: CPlayerSystem 110 s login watchdog`.
 
 ## Command-line arguments
@@ -109,7 +109,7 @@ acclient's config files are a read-only reference: a client takes what applies f
   - It's parsed by our own INI reader, not the Win32 profile API, so it works cross-platform.
   - **Never written.** Retail saves it on exit.
 - **A file of the client's own** may be needed later, for properties the client itself has to save. A value there would override acclient's. It isn't designed.
-- **What scripts save** is in `saved/` in the client's own folder, a file for each character, and the files they read and write are in `files/` beside it ([Scripting.md](Scripting.md#functions)). Nothing is written there unless a script asks for it.
+- **What scripts save** is in `saved/` in the client's own folder, a file for each character, and the files they read and write are in `files/` beside it ([the scripting guide](../site/scripting/saved.md)). Nothing is written there unless a script asks for it.
 - **Not used:** `*.keymap` files (key bindings) and `UI-*.txt` files (window layouts).
 - **Server-side settings:** most per-character settings, such as chat filters and character options, live on the server. They arrive in PlayerDescription, so no file is needed.
 
@@ -209,19 +209,19 @@ acclient's are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they ar
 
 ## Prompts
 
-The CLI never asks anyone, and a prompt can't be answered from the command input. A script handler answers it if the script has one, and otherwise the default applies. It applies too when the handler returns nothing. The [TUI](Mag-ACClient-tui.md#scope) shows the same prompts on screen.
+The CLI never asks anyone, and a prompt can't be answered from the command input. A script handler answers it if the script has one, and otherwise the default applies. It applies too when the handler returns nothing. The [TUI](Mag-ACClient-tui.md#what-it-shows) shows the same prompts on screen.
 
 | Server sends | Question | Default | Reply |
 |---|---|---|---|
 | `CharacterList` | Which character | The one `--character`, `--character-index` or the accounts file names; without one, the session ends with an error | `CharacterEnterWorldRequest` |
 | `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes or no | No, and the log says so | `ConfirmationResponse` |
 | `CharacterError`, `PopupString` | None; it is logged | — | — |
-| Trade | For scripts: [Scripting.md](Scripting.md#functions) | Left alone | — |
+| Trade | For scripts: [the scripting guide](../site/scripting/players.md#trading) | Left alone | — |
 | Books | Later | — | — |
 
 ## Scripting
 
-**Lua, with [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp).** [Scripting.md](Scripting.md) has what a script can do, how the engine is built and what was measured. It is in Core, so the TUI runs the same scripts.
+**Lua, with [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp).** [The scripting guide](../site/scripting/index.md) has what a script can do, and [Scripting.md](Scripting.md) how the engine is built and what was measured. It is in Core, so the TUI runs the same scripts.
 
 - Lua is the usual language for game macros.
 - Lua-CSharp is pure C# with no code generation at run time, and a C# function called from Lua can await. So a script waits for the server without holding a thread, which matters with 1,000 sessions in one process.
@@ -237,7 +237,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 **A session's script**
 
 - A session runs one script at a time, in a Lua state of its own.
-- It starts with the script `--script` or the accounts file names, once the character is in the world. Without a character it starts at the character list ([Scripting.md](Scripting.md#functions)). `/script` changes it while the client runs.
+- It starts with the script `--script` or the accounts file names, once the character is in the world. Without a character it starts at the character list ([the scripting guide](../site/scripting/characters.md)). `/script` changes it while the client runs.
 - A script that is replaced is stopped where it is, and the new one starts in a fresh state. The file is read again each time, so `/script` with the same file reloads it.
 - When a session logs in again after losing its connection, its script starts again from the top.
 - A script that calls `logout()` ends its session, which doesn't log in again.

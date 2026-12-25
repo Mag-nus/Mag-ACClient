@@ -35,7 +35,7 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the Core tests' helpers |
 | `Source/Mag-ACClient/` | The graphical client: an empty project here. It is written on the `graphical-client` branch. |
 | `Source/Mag-ACClient.Tests/` | Tests for it: an empty project here |
-| `scripts/` | Lua scripts: four of Mag-Tools' macros in `macros/`, a sample hunting script in `hunting/`, and scripts for trying a server or a build in `testing/`. `docs/Scripting.md` lists what a script can do. |
+| `scripts/` | Lua scripts: four of Mag-Tools' macros in `macros/`, a sample hunting script in `hunting/`, and scripts for trying a server or a build in `testing/`. [The scripting guide](site/scripting/index.md) lists what a script can do. |
 | `scripts/loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. It loads `scripts/macros/AutoRecharge.lua`. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
@@ -46,7 +46,8 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/ACE.Physics/` | From ACE: the retail client's physics, which moves the character. `Source/ACE.Physics.Tests/` has no tests yet, in ACE either. |
 | `Source/Mag-ACClient.Core/` | What the three clients share: `GameClient`, the session, the objects it knows, its character's state and movement, chat, item requests, and the Lua script engine |
 | `Source/Mag-ACClient.Core.Tests/` | Tests for it, including runs over retail packet captures |
-| `docs/` | [TODO list](docs/TODO.md), [networking](docs/ACE.Networking.md), [movement](docs/ACE.Physics.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script reference](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
+| `site/` | [The guide for users](site/index.md): getting started, each client, and scripting. `.github/workflows/site.yml` publishes it with GitHub Pages when a change to it reaches `main`. |
+| `docs/` | For working on the code: [TODO list](docs/TODO.md), [networking](docs/ACE.Networking.md), [movement](docs/ACE.Physics.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script engine](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
 | `tools/` | `acpcap.py`: summarizes AC transport behavior (flags, checksums, cadence, header values) in packet captures. Python 3, standard library only. |
 
 ## Requirements

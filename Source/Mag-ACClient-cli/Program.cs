@@ -25,7 +25,7 @@ namespace Mag_ACClient.Cli
   --password, -P <password>   Its password. -v, the retail client's, does the same.
   --character, -c <name>      The character to enter the world as, by name.
   --character-index, -i <n>   Or by its place in the retail client's list, from 0.
-  --script <file>             A Lua script each character runs once it is in the world. docs/Scripting.md has what one can do.
+  --script <file>             A Lua script each character runs once it is in the world. site/scripting/ has what one can do.
                               Without a character it runs at the character list, and logs in the characters it wants.
   --dats <folder>             The game's dat files, which moving the character and casting take. If not given, the program's own folder or Dats inside it. none does without.
   --accounts <file>           Many sessions: a file of account,password,character,script lines.

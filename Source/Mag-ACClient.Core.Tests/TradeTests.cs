@@ -365,7 +365,7 @@ namespace Mag_ACClient.Core.Tests
         }
 
         /// <summary>
-        /// The example in docs/Scripting.md.
+        /// The example in site/scripting/players.md.
         /// </summary>
         [TestMethod]
         public async Task AScript_WaitsUntilTheOtherPlayerHasAccepted()
