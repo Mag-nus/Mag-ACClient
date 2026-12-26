@@ -50,7 +50,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - `docs/TODO.md` tracks pending work. Check items off as they land.
 - `docs/CLIENT-VS-SERVER.md` tracks where the client code has its own type for something ACE has too. Add a row when a new client type mirrors one of ACE's.
 - How to call a library, and where it differs from retail: its own `README.md`, in `Source/ACE.DatLoader`, `Source/ACE.Networking` and `Source/ACE.Physics`. Read it before changing how the clients use that library. Where its example and retail differ, retail decides.
-- Retail's behavior and what the clients do with the libraries: `docs/ACE.Networking.md`, `docs/ACE.Physics.md`. Plans: `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
+- Retail's behavior and what the clients do with the libraries: `docs/ACE.Networking.md`, `docs/ACE.Physics.md`. Plans: `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. How the graphical client's use of the shared code differs: `docs/GRAPHICAL-CLIENT-DIFFERENCES.md`. Other AC clients: `docs/REFERENCES.md`.
 - `site/` is the public site, for people who use the clients and write scripts. `docs/` is for working on the code: plans, retail's behavior, what was checked, what isn't done. Write each thing in one of the two.
   - A push to `main` that changes `site/` publishes it (`.github/workflows/site.yml`: Jekyll, with the theme Just the Docs). Link its pages to each other by file, `[Loot](loot.md)`, and to the rest of the repo by its address on GitHub. LF line endings.
   - Its look is in `site/_sass/`. The artwork is our own, made by `tools/site-artwork.py`: put nothing on the site from the game's files.

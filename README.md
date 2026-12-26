@@ -2,6 +2,8 @@
 
 A client for Asheron's Call, written in C#, for connecting to [ACEmulator (ACE)](https://github.com/ACEmulator/ACE) servers.
 
+**The site: <https://mag-nus.github.io/Mag-ACClient/>** has how to get started, a page for each client, and the scripting guide.
+
 It reuses ACE's shared libraries for the parts a client and server have in common: reading the game's `.dat` files, the game's data types and enums, the network protocol, and the physics that moves a character.
 
 > **Status:** early. The headless and terminal clients log in, enter the world, chat, fight, move and run scripts. Of movement, going to an object has been tried against a live server, and little else. The graphical client is being written on the `graphical-client` branch, and its projects are empty here. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
@@ -46,8 +48,8 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/ACE.Physics/` | From ACE: the retail client's physics, which moves the character. `Source/ACE.Physics.Tests/` has no tests yet, in ACE either. |
 | `Source/Mag-ACClient.Core/` | What the three clients share: `GameClient`, the session, the objects it knows, its character's state and movement, chat, item requests, and the Lua script engine |
 | `Source/Mag-ACClient.Core.Tests/` | Tests for it, including runs over retail packet captures |
-| `site/` | [The guide for users](site/): getting started, each client, and scripting. `.github/workflows/site.yml` publishes it with GitHub Pages when a change to it reaches `main`. |
-| `docs/` | For working on the code: [TODO list](docs/TODO.md), [networking](docs/ACE.Networking.md), [movement](docs/ACE.Physics.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script engine](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
+| `site/` | The source of [the site](https://mag-nus.github.io/Mag-ACClient/), the guide for users: getting started, each client, and scripting. `.github/workflows/site.yml` publishes it with GitHub Pages when a change to it reaches `main`. |
+| `docs/` | For working on the code: [TODO list](docs/TODO.md), [networking](docs/ACE.Networking.md), [movement](docs/ACE.Physics.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script engine](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [how the graphical client differs](docs/GRAPHICAL-CLIENT-DIFFERENCES.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
 | `tools/` | `acpcap.py`: summarizes AC transport behavior (flags, checksums, cadence, header values) in packet captures. `portals.py`: makes the list of portals. `site-artwork.py` and `terminal-picture.py`: draw the site's artwork and the pictures of the clients. Python 3, standard library only. |
 
 ## Requirements
