@@ -1018,11 +1018,11 @@ namespace Mag_ACClient.UI
                     {
                         scrollEl.Visible = true;
                         scrollEl.MouseVisible = false;
-                        scrollEl.BindScrollbar(spellbarScroll);
                     }
 
                     var listEl = tabPage.FindById(SpellcastingSubMenuListId);
                     spellbarTabLists[i] = listEl;
+                    BindScroll(listEl, scrollEl, spellbarScroll);
                     if (listEl != null)
                     {
                         listEl.ClipChildren = true;

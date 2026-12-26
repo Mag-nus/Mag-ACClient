@@ -697,9 +697,14 @@ namespace Mag_ACClient.UI
 
         private static void BindScroll(UiElement listEl, UiElement scrollEl, ScrollState scroll)
         {
-            // retail: UIElement_Scrollable::ListenToElementMessage, the wheel needs a vertical scrollbar
-            if (listEl != null && scrollEl?.ScrollbarIsHorizontal != true)
+            // unlike retail, which wheels only a list with a vertical scrollbar (UIElement_Scrollable::ListenToElementMessage)
+            if (listEl != null)
+            {
                 listEl.Scrolled = (_, delta) => scroll.StepBy(-delta);
+                // the bar of a sideways list is beside it, not inside it
+                if (scrollEl?.ScrollbarIsHorizontal == true)
+                    scrollEl.Scrolled = listEl.Scrolled;
+            }
             scrollEl?.BindScrollbar(scroll);
         }
 

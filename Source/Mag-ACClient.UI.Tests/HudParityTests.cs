@@ -214,17 +214,19 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void Wheel_ScrollsOnlyListsWithAVerticalScrollbar()
+        public void Wheel_ScrollsSidewaysListsToo()
         {
             if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var hud = new HudController();
-            UiElement Get(string field) => (UiElement)typeof(HudController).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(hud);
-            foreach (var field in new[] { "vendorStockListEl", "vendorBuyListEl", "vendorSellListEl", "groundItemsEl", "salvageItemsListEl", "slumlordBuyListEl", "slumlordMaintListEl" })
-                Assert.IsNull(Get(field).Scrolled, field);
-            foreach (var field in new[] { "invItemGridEl", "spellbookListEl", "journalNotesEntryEl", "examineInscriptionEl" })
-                Assert.IsNotNull(Get(field).Scrolled, field);
+            object Get(string field) => typeof(HudController).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(hud);
+            foreach (var field in new[] { "invItemGridEl", "spellbookListEl", "journalNotesEntryEl", "examineInscriptionEl",
+                "vendorStockListEl", "vendorStockScrollEl", "vendorBuyListEl", "vendorSellListEl",
+                "groundItemsEl", "groundItemsScrollEl", "salvageItemsListEl", "slumlordBuyListEl", "slumlordMaintListEl",
+                "tradePartnerListEl", "tradeSelfListEl" })
+                Assert.IsNotNull(((UiElement)Get(field)).Scrolled, field);
+            Assert.IsNotNull(((UiElement[])Get("spellbarTabLists"))[0].Scrolled, "spellbarTabLists");
         }
 
         [TestMethod]
