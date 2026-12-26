@@ -36,6 +36,27 @@ namespace Mag_ACClient.Core.Scripting
     /// </summary>
     internal sealed class ScriptLibrary
     {
+        /// <summary>
+        /// What the character is asked to do, for what stands in its way.
+        /// </summary>
+        private enum ActionKind
+        {
+            /// <summary>
+            /// To move an item, buy or sell. The server takes one such request at a time.
+            /// </summary>
+            ItemRequest,
+
+            /// <summary>
+            /// To use something, which the retail client doesn't while an item request is out either.
+            /// </summary>
+            Use,
+
+            /// <summary>
+            /// To attack, cast or recall itself.
+            /// </summary>
+            Other,
+        }
+
         private static readonly TimeSpan appraisalTimeout = TimeSpan.FromSeconds(10);
         private const string NotAnswered = "the server didn't answer";
         private const string NotKnown = "the client doesn't know that object";
@@ -55,6 +76,13 @@ namespace Mag_ACClient.Core.Scripting
 
         // A server ends a cancelled attack with the shot or the blow that is under way: on ACE that takes up to about two seconds.
         private static readonly TimeSpan attackEndTimeout = TimeSpan.FromSeconds(3);
+
+        // What a character that is at something says to a request for something else: the server's error by its name, and the retail client's words.
+        private const string TooBusy = nameof(WeenieError.YoureTooBusy);
+        private const string OneItemAtATime = "You can only move or use one item at a time";
+
+        // How often a fight that waits for the character to be free looks.
+        private static readonly TimeSpan busyCheck = TimeSpan.FromSeconds(0.1);
 
         // How long the server has to answer a use before the script stops waiting, unless the script says.
         private const double DefaultUseTimeout = 10;
@@ -129,6 +157,11 @@ namespace Mag_ACClient.Core.Scripting
         private readonly ScriptFiles files;
         private readonly ILogger logger;
         private readonly TimeProvider timeProvider;
+
+        // How many things the script has the character at, and how many of those are item requests.
+        // They are counted from when they are asked for, which the client itself does only once they are sent.
+        private int actions;
+        private int itemRequests;
 
         // Lua's own string.rep.
         private LuaFunction repeatString;
@@ -1545,7 +1578,7 @@ namespace Mag_ACClient.Core.Scripting
 
             var timeout = Timeout(context, 2, "use", DefaultUseTimeout);
 
-            return await ReturnUseAsync(context, timeout, token => hasTarget ? client.ItemUse.UseAsync(id, targetId, token) : client.ItemUse.UseAsync(id, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => hasTarget ? client.ItemUse.UseAsync(id, targetId, token) : client.ItemUse.UseAsync(id, token)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1566,19 +1599,20 @@ namespace Mag_ACClient.Core.Scripting
                 || !TryGetItem(context, 1, "craft", ThingsToUse, "nothing carried or nearby", out var targetId, out problem))
                 return context.Return(false, problem);
 
-            await script.PaceAsync().ConfigureAwait(false);
-
-            try
+            return await DoAsync(context, ActionKind.Use, async () =>
             {
-                var result = await WaitAtMostAsync(timeout, token => client.Crafting.CraftAsync(toolId, targetId, (int)Math.Ceiling(chance), token)).ConfigureAwait(false);
-                var said = result.Succeeded ? result.Text : result.Answer.Message ?? Describe(result.Answer.Error);
+                try
+                {
+                    var result = await WaitAtMostAsync(timeout, token => client.Crafting.CraftAsync(toolId, targetId, (int)Math.Ceiling(chance), token)).ConfigureAwait(false);
+                    var said = result.Succeeded ? result.Text : result.Answer.Message ?? Describe(result.Answer.Error);
 
-                return result.Chance is int given ? context.Return(result.Succeeded, said, given) : context.Return(result.Succeeded, said);
-            }
-            catch (OperationCanceledException) when (!script.IsCutShort)
-            {
-                return context.Return(false, "timed out");
-            }
+                    return result.Chance is int given ? context.Return(result.Succeeded, said, given) : context.Return(result.Succeeded, said);
+                }
+                catch (OperationCanceledException) when (!script.IsCutShort)
+                {
+                    return context.Return(false, "timed out");
+                }
+            }).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1610,6 +1644,10 @@ namespace Mag_ACClient.Core.Scripting
 
             if (!TryGetItem(context, 0, "unlock", NearbyDoorsAndChests, "no door or chest nearby", out var id, out var problem))
                 return context.Return(false, problem);
+
+            // It may take many uses, with time for something else between them.
+            if (WhyNotNow(ActionKind.Use) is string refusal)
+                return await RefuseAsync(context, refusal).ConfigureAwait(false);
 
             return await ReturnUseAsync(context, timeout, token => client.Locks.UnlockAsync(id, toolId, tries, token)).ConfigureAwait(false);
         }
@@ -1644,6 +1682,9 @@ namespace Mag_ACClient.Core.Scripting
                 && !TryGetItem(context, 1, "cast", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
                 return context.Return(false, problem);
 
+            if (WhyNotNow(ActionKind.Other) is string busy)
+                return await RefuseAsync(context, busy).ConfigureAwait(false);
+
             if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
                 return context.Return(false, refusal);
 
@@ -1664,6 +1705,9 @@ namespace Mag_ACClient.Core.Scripting
             if (context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil
                 && !TryGetItem(context, 0, "cast_wand", ThingsToUse, "nothing carried or nearby", out targetId, out var problem))
                 return context.Return(false, problem);
+
+            if (WhyNotNow(ActionKind.Other) is string busy)
+                return await RefuseAsync(context, busy).ConfigureAwait(false);
 
             if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
                 return context.Return(false, refusal);
@@ -1720,12 +1764,80 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// Sends a use or a cast in its turn, waits for the server's answer, and returns true, or false and why.
+        /// Why the character can't begin something else just now, or null.
+        /// What it does first stands, whichever piece of the script or key of the player's it came from, and nothing is sent for the second.
+        /// The retail client itself refuses only item requests, by what this says of them. It sends the rest, and shows the server's "You're too busy!".
+        /// But by then the character has stopped, and what it was doing may be over.
+        /// retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest, ClientMagicSystem::CastSpell, ClientCombatSystem::ExecuteAttack
+        /// </summary>
+        private string WhyNotNow(ActionKind kind)
+        {
+            var isForItem = kind != ActionKind.Other;
+
+            if (isForItem && (itemRequests > 0 || client.Inventory.IsRequestPending))
+                return OneItemAtATime;
+
+            if (isForItem && client.Combat.IsAttackCharging)
+                return "You cannot move or use an item while attacking";
+
+            return actions > 0 || client.ItemUse.IsBusy || client.Inventory.IsBusy || client.Combat.IsAttackCharging ? TooBusy : null;
+        }
+
+        /// <summary>
+        /// Refuses a request, at the pace of one that is sent: a script may ask again and again.
+        /// </summary>
+        private async ValueTask<int> RefuseAsync(LuaFunctionExecutionContext context, string refusal)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+            return context.Return(false, refusal);
+        }
+
+        /// <summary>
+        /// Has the character do something in its turn, and returns what comes of it, or false and why the character can't just now.
+        /// </summary>
+        private async ValueTask<int> DoAsync(LuaFunctionExecutionContext context, ActionKind kind, Func<ValueTask<int>> action)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (WhyNotNow(kind) is string refusal)
+                return context.Return(false, refusal);
+
+            // The script's other pieces only run once this waits, so they find it counted.
+            var isItemRequest = kind == ActionKind.ItemRequest;
+            actions++;
+            itemRequests += isItemRequest ? 1 : 0;
+
+            try
+            {
+                return await action().ConfigureAwait(false);
+            }
+            finally
+            {
+                actions--;
+                itemRequests -= isItemRequest ? 1 : 0;
+            }
+        }
+
+        /// <summary>
+        /// Has the character do something that is answered as a use is, unless it is busy, and returns true, or false and why.
+        /// </summary>
+        private ValueTask<int> ReturnActionAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<UseResult>> request,
+            ActionKind kind = ActionKind.Use)
+        {
+            return DoAsync(context, kind, () => AnswerAsync(context, timeout, request));
+        }
+
+        /// <summary>
+        /// Sends a request in its turn, waits for the server's answer, and returns true, or false and why.
         /// </summary>
         private async ValueTask<int> ReturnUseAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<UseResult>> request)
         {
             await script.PaceAsync().ConfigureAwait(false);
+            return await AnswerAsync(context, timeout, request).ConfigureAwait(false);
+        }
 
+        private async ValueTask<int> AnswerAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<UseResult>> request)
+        {
             try
             {
                 var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
@@ -1744,23 +1856,24 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// Casts in its turn, waits for the server's answer, and returns true and what the spell did, if the server has said, or false and why.
         /// </summary>
-        private async ValueTask<int> ReturnCastAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<CastResult>> request)
+        private ValueTask<int> ReturnCastAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<CastResult>> request)
         {
-            await script.PaceAsync().ConfigureAwait(false);
-
-            try
+            return DoAsync(context, ActionKind.Other, async () =>
             {
-                var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
+                try
+                {
+                    var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
 
-                if (!result.Succeeded)
-                    return context.Return(false, result.Answer.Message ?? Describe(result.Answer.Error));
+                    if (!result.Succeeded)
+                        return context.Return(false, result.Answer.Message ?? Describe(result.Answer.Error));
 
-                return result.Outcome == CastOutcome.Unknown ? context.Return(true) : context.Return(true, result.Outcome.ToString().ToLowerInvariant());
-            }
-            catch (OperationCanceledException) when (!script.IsCutShort)
-            {
-                return context.Return(false, "timed out");
-            }
+                    return result.Outcome == CastOutcome.Unknown ? context.Return(true) : context.Return(true, result.Outcome.ToString().ToLowerInvariant());
+                }
+                catch (OperationCanceledException) when (!script.IsCutShort)
+                {
+                    return context.Return(false, "timed out");
+                }
+            });
         }
 
         /// <summary>
@@ -1916,7 +2029,7 @@ namespace Mag_ACClient.Core.Scripting
                 return context.Return(false, problem);
 
             IReadOnlyList<GameEventSalvageOperationsResult> reports = null;
-            var count = await ReturnUseAsync(context, timeout, async token =>
+            var count = await ReturnActionAsync(context, timeout, async token =>
             {
                 var outcome = await client.Salvaging.SalvageAsync(ids, token).ConfigureAwait(false);
                 if (outcome.Result.Succeeded)
@@ -2001,8 +2114,8 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "inventory.equip", () => ObjectSearch.GetPacked(client.Objects), "nothing in the pack", out var id, out var problem))
                 return context.Return(false, problem);
 
-            await script.PaceAsync().ConfigureAwait(false);
-            return Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.EquipAsync(id, inLeftHand).WaitAsync(token)).ConfigureAwait(false));
+            return await DoAsync(context, ActionKind.ItemRequest, async () =>
+                Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.EquipAsync(id, inLeftHand).WaitAsync(token)).ConfigureAwait(false))).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2032,6 +2145,9 @@ namespace Mag_ACClient.Core.Scripting
                 return context.Return(LuaValue.Nil, problem);
 
             await script.PaceAsync().ConfigureAwait(false);
+
+            if (WhyNotNow(ActionKind.Use) is string refusal)
+                return context.Return(LuaValue.Nil, refusal);
 
             try
             {
@@ -2099,6 +2215,9 @@ namespace Mag_ACClient.Core.Scripting
                 return context.Return(LuaValue.Nil, problem);
 
             await script.PaceAsync().ConfigureAwait(false);
+
+            if (WhyNotNow(ActionKind.Use) is string refusal)
+                return context.Return(LuaValue.Nil, refusal);
 
             try
             {
@@ -2337,25 +2456,26 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "inventory.dequip", () => ObjectSearch.GetWielded(client.Objects), "nothing worn", out var id, out var problem))
                 return context.Return(false, problem);
 
-            await script.PaceAsync().ConfigureAwait(false);
-            return Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.UnequipAsync(id).WaitAsync(token)).ConfigureAwait(false));
+            return await DoAsync(context, ActionKind.ItemRequest, async () =>
+                Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.UnequipAsync(id).WaitAsync(token)).ConfigureAwait(false))).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Asks in its turn for an item to be moved, waits for the server's answer, and returns true, or false and why.
         /// </summary>
-        private async ValueTask<int> ReturnMoveAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<Task<EquipResult>> request)
+        private ValueTask<int> ReturnMoveAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<Task<EquipResult>> request)
         {
-            await script.PaceAsync().ConfigureAwait(false);
-
-            try
+            return DoAsync(context, ActionKind.ItemRequest, async () =>
             {
-                return Return(context, await WaitAtMostAsync(timeout, token => request().WaitAsync(token)).ConfigureAwait(false));
-            }
-            catch (OperationCanceledException) when (!script.IsCutShort)
-            {
-                return context.Return(false, "timed out");
-            }
+                try
+                {
+                    return Return(context, await WaitAtMostAsync(timeout, token => request().WaitAsync(token)).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (!script.IsCutShort)
+                {
+                    return context.Return(false, "timed out");
+                }
+            });
         }
 
         private static int Return(LuaFunctionExecutionContext context, EquipResult result)
@@ -2366,7 +2486,7 @@ namespace Mag_ACClient.Core.Scripting
                     return context.Return(true);
 
                 case InventoryOutcome.Busy:
-                    return context.Return(false, "busy: the server hasn't answered the last item request yet");
+                    return context.Return(false, OneItemAtATime);
 
                 case InventoryOutcome.Declined:
                     return context.Return(false, result.Message);
@@ -2389,7 +2509,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "container.open", NearbyContainers, "no container nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
-            return await ReturnUseAsync(context, timeout, token => client.Container.OpenAsync(id, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Container.OpenAsync(id, token)).ConfigureAwait(false);
         }
 
         private ValueTask<int> ContainerCurrent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -2441,7 +2561,7 @@ namespace Mag_ACClient.Core.Scripting
             if (client.Container.OpenId == 0)
                 return context.Return(true);
 
-            return await ReturnUseAsync(context, timeout, token => client.Container.CloseAsync(token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Container.CloseAsync(token)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2657,7 +2777,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "vendor.open", () => NearbyOf(ObjectClass.Vendor), "no vendor nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
-            return await ReturnUseAsync(context, timeout, token => client.Shop.OpenAsync(id, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Shop.OpenAsync(id, token)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2711,7 +2831,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "vendor.buy", ShopObjects, "nothing in the shop", out var id, out var problem))
                 return context.Return(false, client.Shop.VendorId == 0 ? "No shop is open" : problem);
 
-            return await ReturnUseAsync(context, timeout, token => client.Shop.BuyAsync(new[] { new ItemProfile(amount, id) }, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Shop.BuyAsync(new[] { new ItemProfile(amount, id) }, token), ActionKind.ItemRequest).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2730,10 +2850,10 @@ namespace Mag_ACClient.Core.Scripting
                 if (ids.Count != 1)
                     throw Bad(context, 0, "vendor.sell", "one item, for an amount of it");
 
-                return await ReturnUseAsync(context, timeout, token => client.Shop.SellPartAsync(ids[0], part, token)).ConfigureAwait(false);
+                return await ReturnActionAsync(context, timeout, token => client.Shop.SellPartAsync(ids[0], part, token), ActionKind.ItemRequest).ConfigureAwait(false);
             }
 
-            return await ReturnUseAsync(context, timeout, token => client.Shop.SellAsync(ids, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Shop.SellAsync(ids, token), ActionKind.ItemRequest).ConfigureAwait(false);
         }
 
         private ValueTask<int> VendorClose(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -3225,6 +3345,12 @@ namespace Mag_ACClient.Core.Scripting
                     throw Bad(context, 1, "combat.attack", "chase as true or false");
             }
 
+            if (WhyNotNow(ActionKind.Other) is string busy)
+            {
+                await script.PaceAsync().ConfigureAwait(false);
+                return context.Return([false, busy, 0, 0]);
+            }
+
             if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
                 return context.Return([false, refusal, 0, 0]);
 
@@ -3238,6 +3364,7 @@ namespace Mag_ACClient.Core.Scripting
             var blows = 0;
             var misses = 0;
             var vain = 0;
+            var isFirst = true;
 
             while (true)
             {
@@ -3251,6 +3378,19 @@ namespace Mag_ACClient.Core.Scripting
                 }
 
                 await script.PaceAsync().ConfigureAwait(false);
+
+                // A fight that is going on isn't given up for a stone or a potion that another piece of the script uses between two blows.
+                while (!isFirst && WhyNotNow(ActionKind.Other) != null)
+                    await script.WaitOutOfTurnAsync(async token =>
+                    {
+                        await Task.Delay(busyCheck, timeProvider, token).ConfigureAwait(false);
+                        return true;
+                    }).ConfigureAwait(false);
+
+                if (WhyNotNow(ActionKind.Other) is string busyNow)
+                    return context.Return([false, busyNow, 0, 0]);
+
+                isFirst = false;
 
                 var (result, why) = await AttackOnceAsync(id, height, (float)power, chases, timeout).ConfigureAwait(false);
                 blows += result.Blows;
@@ -3286,7 +3426,7 @@ namespace Mag_ACClient.Core.Scripting
                     {
                         var result = await script.WaitOutOfTurnAsync(token => attack.WaitAsync(TimeSpan.FromSeconds(timeout), timeProvider, token)).ConfigureAwait(false);
 
-                        return (result, result.Outcome == AttackOutcome.Busy ? "busy: the last attack isn't over yet" : null);
+                        return (result, result.Outcome == AttackOutcome.Busy ? TooBusy : null);
                     }
                     catch (TimeoutException)
                     {
@@ -3428,6 +3568,10 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "travel.portal", () => NearbyOf(ObjectClass.Portal), "no portal nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
+            // It may be a long way to it, with time for something else.
+            if (WhyNotNow(ActionKind.Use) is string refusal)
+                return await RefuseAsync(context, refusal).ConfigureAwait(false);
+
             return await ReturnUseAsync(context, timeout, token => client.Travel.GoThroughAsync(id, timeout, token)).ConfigureAwait(false);
         }
 
@@ -3442,13 +3586,13 @@ namespace Mag_ACClient.Core.Scripting
             var name = Text(context, 0, "travel.recall");
 
             if (recallPlaces.TryGetValue(name, out var place))
-                return await ReturnUseAsync(context, timeout, token => client.Travel.RecallAsync(place, token)).ConfigureAwait(false);
+                return await ReturnActionAsync(context, timeout, token => client.Travel.RecallAsync(place, token), ActionKind.Other).ConfigureAwait(false);
 
             var recall = client.Recalls.GetAll().Find(one => one.Place == null && ObjectSearch.FitsPattern(one.Name, name));
             if (recall == null)
                 return context.Return(false, $"the character has no recall called '{name}', and it is none of {string.Join(", ", recallPlaces.Keys)}");
 
-            return await ReturnUseAsync(context, timeout, token => client.Recalls.UseAsync(recall, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Recalls.UseAsync(recall, token), ActionKind.Other).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -3581,7 +3725,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "trade.open", () => NearbyOf(ObjectClass.Player), "no player nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
-            return await ReturnUseAsync(context, timeout, token => client.ItemUse.OpenTradeAsync(id, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.ItemUse.OpenTradeAsync(id, token)).ConfigureAwait(false);
         }
 
         /// <summary>

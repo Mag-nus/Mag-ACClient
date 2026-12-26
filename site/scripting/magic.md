@@ -43,7 +43,7 @@ if bolt then cast(bolt, monster) else print(why) end
 - Otherwise it returns `false` and why: the server's reason (`"YourSpellFizzled"`, `"YouDontHaveEnoughManaToCast"`, `"YoureTooBusy"`), `"timed out"`, or what the retail client says when it won't ask the server:
   - a spell the character doesn't know, or doesn't have one of each component for. With the school's focus, or the augmentation for it, those are the scarabs and prismatic tapers;
   - no target for a spell that needs one, or one it can't be cast on.
-- Right after taking something from a corpse the server is busy for up to about 2 s, while the character stands up: `"YoureTooBusy"`. Try again, as `hunt.lua` does.
+- **`"YoureTooBusy"`** is also the answer while the character [is at something else](index.md#when-two-things-compete), and for up to about 2 s after it took something from a corpse, while it stands up. Try again, as `hunt.lua` does.
 - A target given for a spell on oneself, or for one without a target, is ignored, as in the retail client.
 - A character that is walking stops first, as in the retail client.
 - `cast` takes the [dat files](../getting-started.md#the-dat-files), which have the spells. `cast_wand` doesn't.

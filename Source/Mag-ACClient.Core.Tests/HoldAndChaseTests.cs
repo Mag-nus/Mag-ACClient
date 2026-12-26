@@ -25,6 +25,7 @@ namespace Mag_ACClient.Core.Tests
     public class HoldAndChaseTests
     {
         private const uint Character = TestWorld.Character;
+        private const uint Gem = 0x80000022;
         private const uint Olthoi = 0x70000040;
 
         private const MovementParams Moves = MovementParams.CanWalk | MovementParams.CanRun | MovementParams.CanCharge | MovementParams.MoveTowards | MovementParams.UseSpheres |
@@ -192,6 +193,59 @@ namespace Mag_ACClient.Core.Tests
                 script.Stop();
                 await script.Completion.WaitAsync(timeout);
                 CollectionAssert.AreEqual(new[] { "true\tActionCancelled\t2\t0", "cancelled", "true\tActionCancelled\t1\t0" }, Printed(log), string.Join("\n", Printed(log)));
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AChase_WaitsForWhatIsUsedBetweenTwoBlows()
+        {
+            if (DatFiles.Physics == null)
+                Assert.Inconclusive("The dat files weren't found.");
+
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
+                await PlaceCreatureAsync(server, client, new Vector3(84, 10.1f, 94.005f), sequence: 1);
+                await server.SendAsync(TestMessages.ItemCreate(Gem, "Gem", Character), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Gem), "the gem");
+
+                var log = new NamedLog();
+                var script = Start(client, log, @"
+                    command_delay(0)
+                    on('chat', function(line) if line.kind == 'speech' then print('use', use('Gem')) end end)
+                    combat.mode('melee')
+                    print(combat.attack(world.nearest('monster'), { power = 0, chase = true }))");
+
+                // The first blow is over, and the attack goes on by itself. That is when the retail client lets its player use something.
+                await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout);
+                await server.SendAsync(TestMessages.BlowLanded(Character, stamp++, "Olthoi Soldier", 10));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.AttackDone, writer => writer.Write(0u)));
+                await WorldScript.WaitForAsync(() => !client.Combat.IsAttackInProgress, "the first blow to be over");
+                await server.SendAsync(TestMessages.Speech("heal", "Friend", 0x50000099));
+                await server.ReceiveActionAsync(GameActionType.Use).WaitAsync(timeout);
+
+                // The server ends the attack meanwhile. The next one goes out only once the gem is used.
+                await EndAttackAsync(server);
+                var next = server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack);
+                await Task.Delay(500);
+                Assert.IsFalse(next.IsCompleted);
+                await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.UseDone, writer => writer.Write(0u)));
+                await next.WaitAsync(timeout);
+
+                await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.UpdateHealth, writer =>
+                {
+                    writer.Write(Olthoi);
+                    writer.Write(0f);
+                }));
+                await EndAttackAsync(server);
+
+                await WorldScript.WaitForAsync(() => Printed(log).Length == 2, "the fight to be over");
+                script.Stop();
+                await script.Completion.WaitAsync(timeout);
+                CollectionAssert.AreEqual(new[] { "use\ttrue", "true\tActionCancelled\t1\t0" }, Printed(log), string.Join("\n", Printed(log)));
                 await client.DisposeAsync();
             }
         }

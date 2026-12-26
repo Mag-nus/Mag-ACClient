@@ -140,7 +140,7 @@ namespace Mag_ACClient.Core.Tests
                 StringAssert.Contains(printed[15], "amount as a whole number from 1 expected");
                 StringAssert.Contains(printed[16], "amount as a whole number from 1 expected");
                 Assert.AreEqual("false\ttimed out", printed[17]);
-                Assert.AreEqual("false\tbusy: the server hasn't answered the last item request yet", printed[18]);
+                Assert.AreEqual("false\tYou can only move or use one item at a time", printed[18]);
 
                 await client.DisposeAsync();
             }

@@ -57,12 +57,41 @@ New to Lua? [Lua in one page](lua.md) is enough to read and change the examples 
 - **From the top, in order.** A call that has to wait, such as `sleep` or anything that asks the server, pauses the script until it is done. Nothing else is held up, however many sessions there are.
 - **Events come to handlers.** `on("chat", function(message) ... end)` asks to be told. A handler runs while the rest of the script is waiting, or after it has reached its end.
 - **One piece at a time.** A handler never runs in the middle of other code, only while that code waits. Events and timers are handled one after another, in the order they came.
+- **The character does one thing at a time.** What a second piece asks for meanwhile [is refused](#when-two-things-compete).
 - **What it sends is spaced out.** Everything a script sends the server, such as chat, item requests and attacks, goes out at least the command delay after the one before, so a list of commands isn't sent in one burst.
 - **It ends** when it reaches its end with no handlers or timers left, when it calls `logout()`, when it is stopped, or on an error. With handlers or timers it stays.
 - **An error stops it**, and the log names the file and line: `walk.lua:12: attempt to index a nil value`. The character stays in the world. In the CLI a session that ends with a failed script makes the exit code 1.
 - **A script that runs away is stopped,** with the file and line in the log: one whose code runs for 10 s without a wait, or that holds more than about 100 MB. `pcall` doesn't catch that. In a long calculation, a `sleep(0)` now and then is a wait.
 - **`pcall`** runs a function and catches its error, for a script that would rather carry on.
 - Each script has a Lua state of its own and can't reach another session's, except through [`team`](multiboxing.md#together).
+
+## When two things compete
+
+One piece of a script picks something up, and at that moment another one attacks. What the character is doing goes on, and the second is refused at once: nothing is sent for it. What the player does with the client's keys counts too.
+
+| While the character is | asking it to | gives |
+|---|---|---|
+| moving an item, buying or selling | move or use an item, buy or sell | `false, "You can only move or use one item at a time"` |
+| | attack, cast or recall | `false, "YoureTooBusy"` |
+| using something, casting or recalling | do any of these | `false, "YoureTooBusy"` |
+| attacking | move or use an item | `false, "You cannot move or use an item while attacking"` |
+| | attack | `false, "YoureTooBusy"` |
+
+- These are the retail client's words, and `YoureTooBusy` is ACE's name for the server's "You're too busy!".
+- **Wait a moment and ask again,** if it still matters:
+
+```lua
+-- Drinks a potion as soon as the character is free, or gives up after 5 seconds.
+for try = 1, 10 do
+    local ok, why = use("Health Elixir")
+    if ok or why == "timed out" then break end
+    sleep(0.5)
+end
+```
+
+- **A fight leaves room.** Between the blows of an attack that repeats, items can be used and moved.
+- **So does what takes many steps:** `container.take_all`, `inventory.wear`, `unlock`, `corpse.recover`, `travel.portal` and `travel.to`. Something else can come between two of them.
+- **Moving isn't refused,** as in the retail client: `movement.go_to` and the others end what the character is doing.
 
 ## What a function gives back
 

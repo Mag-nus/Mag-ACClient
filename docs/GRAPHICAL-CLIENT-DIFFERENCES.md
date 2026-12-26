@@ -38,7 +38,7 @@ A blank cell means that the client has nothing of the kind.
 | Server silent | Closed after 140 s | The same | Given up after 40 s |
 | Player idle | | | Logged off after 20 minutes, unless it is an administrator |
 | On quitting | Leaves the world first | Leaves the world first | Log off leaves the world; closing the window closes the connection at once |
-| Lua scripts | `--script` and a console command, also at the character list; scripts of a team talk to each other | `--script` and `/script`, also at the character list | One at a time, in the world only, started through the live bridge |
+| Lua scripts | `--script` and a console command, also at the character list; scripts of a team talk to each other | `--script` and `/script`, also at the character list | The same engine as of the branch's last merge. One at a time, in the world only, started through the live bridge |
 | Mods | | | .NET mods, with Harmony |
 | Control from outside | | | `--live-bridge` and `--ui-script`, for tests |
 | Command line | `ClientArguments` in Core | `ClientArguments` in Core | A parser of its own |
@@ -125,6 +125,7 @@ The last two are not in the branch's `ACE-ISSUES.md`, so a new copy from ACE wou
 ## Only in the graphical client
 
 - **Mods:** a folder for each in `Mods/`, with `Meta.json`. They run inside the client and reach the game, the screen and the sound.
+  - They are a second way to automate a character, beside the scripts. A mod uses, moves, casts and attacks through calls of its own to Core (`Mods/Api/ModGameFacades.cs`), so what the script engine refuses or waits for doesn't hold for it.
 - **Live bridge:** `--live-bridge <port>` takes JSON commands on this computer only: read the state, press keys, take a screenshot, run a script. `--ui-script` plays a file of steps, in a format of its own.
 - **Without a server:** it shows a place from the dat files, for checking the drawing.
 - **Command line:** it has no `--script`, `--log-level`, `--version` or `--dats none`. It alone has `--password-file`, `--data-dir` and the options for mods and pictures.
@@ -133,9 +134,9 @@ The last two are not in the branch's `ACE-ISSUES.md`, so a new copy from ACE wou
 
 ## Not merged yet
 
-These differ only because the branch doesn't have `main`'s last 15 commits.
+These differ only because the branch doesn't have `main`'s last 27 commits.
 
-- **Only on `main`:** corpses, crafting, quests, resting, routes through portals, loot profiles, attacks that hold their ground, and the scripts' events, files and character list.
+- **Only on `main`:** corpses, crafting, quests, resting, routes through portals, loot profiles, attacks that hold their ground, friends, squelches and titles, running an allegiance, and the scripts' events, files, limits and character list.
 - **Written on both sides**, and to be made one:
 
   | Job | `main` | Branch |

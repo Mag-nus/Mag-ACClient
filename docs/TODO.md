@@ -85,6 +85,10 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: events for hits, misses, what moves, changes, opens or is selected, and the character's properties, and what goes with them (`world.select`, `character.property`, `server.*`). Run against an ACE server (2026-12-25).
 - [x] Scripts: files (`file.*`), and Virindi Tank's loot profiles (`loot.load`). Run against an ACE server (2026-12-25).
 - [x] Scripts: starting at the character list, and going through the account's characters (`account.*`). Run against an ACE server (2026-12-25).
+- [x] Scripts: competing actions are refused, as by the retail client and the server ("You're too busy!"). Run against an ACE server (2026-12-26).
+- [ ] Scripts: a buff bot in `scripts/`, which casts the buffs that a player asks for in a tell, and says what it can cast.
+- [ ] Scripts: a trade bot, which trades what it has at prices from a list, and turns down any other offer.
+- [ ] Scripts: a portal bot, which summons the portal that a player asks for in a tell. It says where its ties lead.
 - [ ] Scripts: check a loot profile's color rules against Virindi Tank itself.
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
 - [ ] Milestone 5 in the plan: the remaining commands.
@@ -97,6 +101,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] The mouse, colors in `tui.json`, a filter for the nearby list, and keys to wield an item or move it between packs.
 - [x] Scripting, with the CLI: `--script`, and `/script` on the input line.
 - [ ] `/mt` lines on the input line, over the script functions.
+- [ ] RynthSuite's plugins, without their windows: see [RynthSuite](#rynthsuite).
 
 ## Entering the world
 
@@ -154,9 +159,22 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Spellcasting (`GameClient.Spellcasting`).
 - [x] The spells a wand casts when it is used.
 
+## RynthSuite
+
+[RynthSuite](https://github.com/tombohar/RynthSuite) (MIT) has plugins for fighting, buffing, looting, navigation and maps. They run in [RynthCore](https://aelrynth.com/git/rynth/RynthCore) (MIT), which has RynthHost for clients other than the retail one: a program of its own that a client connects to on the same computer, over a protocol called RynthLink. Read in its source, not tried. RynthHost is experimental, and runs on 64-bit Windows only.
+
+- [ ] Core: speak RynthLink, once for all clients. `RynthLinkClient.cs` in RynthCore is the client's side, and needs nothing but .NET.
+  - To RynthHost: every message from the server, where the character is, the server's time, the actions and the selection of the player, and the typed lines that are its plugins'.
+  - From it: actions to send, movement keys, a selection, and lines for the chat. An action goes through Core's own calls, so it is refused while the character is busy (`ActionStatus.Busy`), and nothing that retail wouldn't send goes out.
+- [ ] Terminal client: connect to it, with the plugins' commands on the input line (`/ra start`) and their lines in the chat. Leaving out the capability `ui` leaves out the windows.
+- [ ] Graphical client: the same, and then the plugins' windows (`ui`, drawn by RynthHost and sent as triangles) and what they draw in the world (`draw3d`).
+
 ## The graphical client
 
 Its work is tracked on the `graphical-client` branch. What it needs in the shared code:
 
+- [ ] Merge `main` into the branch: its script engine is an older copy of the same one, 27 commits behind.
+- [ ] A way for its player to run a script, with Core's `Script` as in the other clients: also at the character list, and in a team. Now only the live bridge starts one.
+- [ ] Its mods act through the same rule for competing actions as scripts. Now they call Core directly.
 - [ ] Restore a deleted character: retail's list has it (`0xF7D9`), and Core has no call for it yet.
 - [ ] Texture decoding to raw pixels, without `System.Drawing`, so the graphical client runs on Linux, and possibly web and mobile. Keep the `Bitmap` export for ACE's tools; make the change in ACE.

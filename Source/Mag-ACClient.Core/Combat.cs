@@ -165,6 +165,18 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether an attack has been asked for that hasn't been sent, as its power bar is still filling.
+        /// </summary>
+        public bool IsAttackCharging
+        {
+            get
+            {
+                lock (gate)
+                    return pending != null && !pending.IsSent;
+            }
+        }
+
+        /// <summary>
         /// Whether an attack has been sent that the server hasn't yet said is done, which is when the retail client moves and uses no item.
         /// For a character that repeats its attacks that is only until the first blow is over, though the attack goes on.
         /// retail: ACCWeenieObject::attackInProgress

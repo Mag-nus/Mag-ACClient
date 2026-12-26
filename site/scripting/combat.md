@@ -41,6 +41,7 @@ end
 - **Peace mode is for recovering.** On an ACE server health and stamina come back twice as fast in it as in any combat mode, as long as the character doesn't run. Mana comes back at the same rate in both.
   - Idle is: no attack or spell going on, and for that many seconds none that ended, no blow or spell that hit, missed or was resisted, and no change of mode.
   - It is for the character and not for one script, and lasts until it leaves the world. `combat.mode("peace")` is left as it is: only a weapon that was put away for idling is drawn again by itself. That takes 2 s.
+- **An attack doesn't break off what the character is doing.** While it picks something up, uses something or casts, the answer is `false, "YoureTooBusy"`. See [When two things compete](index.md#when-two-things-compete).
 - A character not set to repeat strikes one blow, and the attack is over when the server says so.
 - **In melee the character stops and the attack goes out `power` seconds later,** the time the retail client's power bar takes to get there. With a weapon in each hand the bar takes 0.8 of that. A `power` of 0 goes out at once. `combat.cancel()` or another combat mode before then means that nothing is sent.
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. 2 s is enough. In missile mode there is no need to wait.

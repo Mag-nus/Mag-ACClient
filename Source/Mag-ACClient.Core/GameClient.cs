@@ -82,7 +82,7 @@ namespace Mag_ACClient.Core
             Squelches = new Squelches(Session);
             Titles = new Titles(Session, options.Physics?.Titles);
             Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
-            Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world);
+            Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world, this.timeProvider);
             Salvaging = new Salvaging(Session, Objects, Character, Trade, this.timeProvider);
             Advancement = new Advancement(Session, Character, options.Physics?.Experience, options.Physics?.Skills);
             Motion = new Motion(world);

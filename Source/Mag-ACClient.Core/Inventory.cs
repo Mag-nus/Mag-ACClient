@@ -37,15 +37,20 @@ namespace Mag_ACClient.Core
         // How long after a split the retail client takes a stack it is told of for the new one. retail: ACCWeenieObject::splitTime
         private static readonly TimeSpan longestSplit = TimeSpan.FromSeconds(10);
 
+        // How long a request can keep the character busy: ACE has it walk to an item for up to 15 s, and then it bends down.
+        private static readonly TimeSpan longestRequest = TimeSpan.FromSeconds(20);
+
         private readonly ClientSession session;
         private readonly ObjectTable objects;
         private readonly CharacterState character;
         private readonly Combat combat;
         private readonly Trade trade;
         private readonly CharacterWorld world;
+        private readonly TimeProvider timeProvider;
         private readonly Lock gate = new Lock();
 
         private uint pendingItem;
+        private long pendingSince;
         private TaskCompletionSource<InventoryResult> pending;
 
         // The last error the server reported while the request was waiting for its answer.
@@ -57,7 +62,7 @@ namespace Mag_ACClient.Core
         private TaskCompletionSource<uint> splitStack;
 
         /// <param name="world">The character's place in the world, or null for a client without physics.</param>
-        internal Inventory(ClientSession session, ObjectTable objects, CharacterState character, Combat combat, Trade trade, CharacterWorld world)
+        internal Inventory(ClientSession session, ObjectTable objects, CharacterState character, Combat combat, Trade trade, CharacterWorld world, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
@@ -65,6 +70,7 @@ namespace Mag_ACClient.Core
             this.combat = combat;
             this.trade = trade;
             this.world = world;
+            this.timeProvider = timeProvider;
         }
 
         /// <summary>
@@ -76,6 +82,19 @@ namespace Mag_ACClient.Core
             {
                 lock (gate)
                     return pending != null;
+            }
+        }
+
+        /// <summary>
+        /// Whether the character may still be busy with a request. One whose answer never came doesn't count for ever, though it still stands in the
+        /// way of the next request.
+        /// </summary>
+        public bool IsBusy
+        {
+            get
+            {
+                lock (gate)
+                    return pending != null && timeProvider.GetElapsedTime(pendingSince) < longestRequest;
             }
         }
 
@@ -646,6 +665,7 @@ namespace Mag_ACClient.Core
 
                 pending = new TaskCompletionSource<InventoryResult>(async);
                 pendingItem = objectId;
+                pendingSince = timeProvider.GetTimestamp();
                 reportedError = WeenieError.None;
                 return pending;
             }

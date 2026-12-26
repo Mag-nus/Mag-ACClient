@@ -30,7 +30,7 @@ What the character carries and wears, using it, and giving it away.
 | `inventory.outfit()` | What is worn and wielded, as a list to keep: `id`, `name`, and `hand = "left"` for a weapon in the left hand |
 | `inventory.wear(outfit, options)` | Changes into such a list: takes off everything else, and puts on what isn't on yet. `options` may have `timeout`: 120 s if not given |
 
-- The server answers one item request at a time. A second one sent before the answer returns `false, "busy..."`.
+- **One item at a time:** until the server has answered, another request returns `false, "You can only move or use one item at a time"`. See [When two things compete](index.md#when-two-things-compete).
 - **What is picked up goes where the retail client puts it:** on a stack of the same thing with room for all of it, or else in the main pack, or else in the first side pack with room. When all are full nothing is sent, and the answer is `false, "First is completely full!"`, with the character's name.
   - Where more than one stack or side pack would do, the client may choose another than retail: it doesn't keep the order of the slots.
 - **`equip` does what a double-click does in the retail client:**

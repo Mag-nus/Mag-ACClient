@@ -106,6 +106,7 @@ namespace Mag_ACClient.Core.Tests
                 }, printed, string.Join("\n", printed));
 
                 // It has its sword back in hand and its mode after each. A gem is used as it stands.
+                await WorldScript.WaitForAsync(() => done.Count == 29, "the last change of mode to arrive");
                 CollectionAssert.AreEqual(new[]
                 {
                     "mode Melee",

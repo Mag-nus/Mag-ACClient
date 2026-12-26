@@ -77,8 +77,9 @@ namespace Mag_ACClient.Core.Tests
                 await server.SendAsync(TestMessages.ConfirmationRequest(Character, 6, ConfirmationType.CraftInteraction, 0x14, Certain));
 
                 // Only the two get an answer from the script. The rest go to whoever runs it.
-                Assert.AreEqual("ConfirmationResponse 05000000" + "10000000" + "01000000", await NextActionAsync(server));
-                Assert.AreEqual("ConfirmationResponse 05000000" + "14000000" + "01000000", await NextActionAsync(server));
+                // Each yes waits half a second by itself, and these were asked for at the same moment, so either may be first.
+                CollectionAssert.AreEquivalent(new[] { "ConfirmationResponse 05000000" + "10000000" + "01000000", "ConfirmationResponse 05000000" + "14000000" + "01000000" },
+                    new[] { await NextActionAsync(server), await NextActionAsync(server) });
                 CollectionAssert.AreEqual(new uint[] { 0x11, 0x12, 0x13 }, left.Select(request => request.ContextId).ToArray());
 
                 await script.DisposeAsync();

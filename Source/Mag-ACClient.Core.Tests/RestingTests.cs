@@ -179,6 +179,7 @@ namespace Mag_ACClient.Core.Tests
                 var script = Start(client, log, @"
                     command_delay(0)
                     combat.mode('melee')
+                    print('ready')
                     wait_for('chat')
                     print(rest('sit'), combat.mode(), character.posture())
                     combat.attack(12345)
@@ -186,6 +187,7 @@ namespace Mag_ACClient.Core.Tests
 
                 Assert.AreEqual("02000000", await ReceiveModeAsync(server));
                 await SendMotionAsync(server, Sword);
+                await WorldScript.WaitForAsync(() => log.Entries.Any(entry => entry.EndsWith("ready")), "the script to listen");
                 await server.SendAsync(TestMessages.Speech("go", "Friend", 0x50000099));
 
                 // It sits down only once the server has put the weapon away.
@@ -198,7 +200,7 @@ namespace Mag_ACClient.Core.Tests
 
                 Assert.AreEqual("02000000", await ReceiveModeAsync(server));
                 var printed = await FinishAsync(script, log);
-                CollectionAssert.AreEqual(new[] { "true\tpeace\tsit", "melee" }, printed, string.Join("\n", printed));
+                CollectionAssert.AreEqual(new[] { "ready", "true\tpeace\tsit", "melee" }, printed, string.Join("\n", printed));
                 await client.DisposeAsync();
             }
         }
