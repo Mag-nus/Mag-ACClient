@@ -520,6 +520,10 @@ namespace Mag_ACClient.UI
                     var mr = Math.Min(Math.Max(0, MarginRight), Math.Max(0, Bounds.Width - ml));
                     var availW = Math.Max(0, Bounds.Width - ml - mr);
                     var availH = Math.Max(0, Bounds.Height - mt - mb);
+                    // measured before wrapping: Measure reuses the list of lines that WrapLinesIntoScratch returns
+                    var widthToCaret = TextOneLine && CaretIndex > 0
+                        ? font.Measure(Text.Substring(0, Math.Min(CaretIndex, Text.Length)), int.MaxValue, oneLine: true).Width
+                        : 0;
                     var wrappedLines = font.WrapLinesIntoScratch(Text, availW, TextOneLine);
                     var (_, th) = font.MeasureWrappedLines(wrappedLines);
 
@@ -549,10 +553,7 @@ namespace Mag_ACClient.UI
                             TextScrollOffsetX = 0;
                         else
                         {
-                            var clampedCaret = CaretIndex >= 0 ? Math.Clamp(CaretIndex, 0, Text.Length) : Text.Length;
-                            var caretPx = clampedCaret > 0
-                                ? font.Measure(Text.Substring(0, clampedCaret), int.MaxValue, oneLine: true).Width
-                                : 0;
+                            var caretPx = CaretIndex >= 0 ? widthToCaret : totalW;
                             var viewW = Math.Max(1, availW - 2);
                             var curScrollX = Math.Clamp(TextScrollOffsetX, 0, maxScrollX);
                             if (caretPx < curScrollX)

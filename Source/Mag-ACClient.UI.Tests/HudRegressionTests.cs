@@ -991,10 +991,17 @@ namespace Mag_ACClient.UI.Tests
             hud.ChatFocused = true;
             foreach (var ch in new string('W', 120))
                 hud.HandleChar(ch);
-            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var caretAtEnd = new UiDrawList();
+            hud.BuildDrawList(caretAtEnd, MockTexSize, null, _ => 1u);
             var chatInput = hud.FindElement(0x10000016u);
             Assert.IsNotNull(chatInput);
             Assert.IsTrue(chatInput.TextScrollOffsetX > 0, "Long single-line chat input must scroll horizontally to follow caret.");
+
+            for (var i = 0; i < 5; i++)
+                hud.HandleChatKey(ChatEditKey.Left);
+            var caretMoved = new UiDrawList();
+            hud.BuildDrawList(caretMoved, MockTexSize, null, _ => 1u);
+            Assert.AreEqual(caretAtEnd.Quads.Count, caretMoved.Quads.Count, "The text right of the caret must still be drawn.");
         }
 
         [TestMethod]
