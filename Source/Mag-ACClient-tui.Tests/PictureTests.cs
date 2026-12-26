@@ -52,7 +52,7 @@ namespace Mag_ACClient.Tui.Tests
                 await PictureWorld.ServeEntryAsync(server, PictureWorld.Alice, "Alice", 26, 142, 178, 96);
                 await terminal.WaitForAsync("Drudge Skulker");
 
-                Type(app, "a");
+                Type(app, "e");
                 await PictureWorld.ServeExaminationAsync(server, PictureWorld.Alice, 2);
                 await terminal.WaitForAsync(" Object Appraisal ");
 

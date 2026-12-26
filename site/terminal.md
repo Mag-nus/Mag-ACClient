@@ -47,8 +47,8 @@ Nearby things have a letter for their kind: `P` player, `M` monster, `N` NPC, `V
 | Tab, Shift+Tab | The next window, or the one before |
 | Up, Down, PgUp, PgDn, Home, End | Move the cursor, or scroll |
 | 1 to 5 | The dashboard's tabs. In the chat window, 1 to 3 are its views |
-| A | Examines what the cursor is on |
-| P, D | Picks up an item nearby. Drops one that is carried |
+| E | Examines what the cursor is on |
+| F, D | Picks up an item nearby. Drops one that is carried |
 | Up, Down on the input line | What you typed before |
 | Ctrl+Q | Asks whether to leave |
 

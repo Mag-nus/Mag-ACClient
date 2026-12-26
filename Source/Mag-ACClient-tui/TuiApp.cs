@@ -805,16 +805,17 @@ namespace Mag_ACClient.Tui
             if (DashboardWindow.Selected(rows, model.Cursor) is not ObjectRow row || row.Id == 0)
                 return;
 
-            // The keys the footer offers for this row, and no others.
+            // The keys the footer offers for this row, and no others. They are those of the retail client's keymap, 0x14000000 in the portal dat, which
+            // has none for dropping something.
             var verbs = DashboardWindow.GetVerbs(model.Tab, row);
 
             switch (char.ToUpperInvariant(key.KeyChar))
             {
-                case 'A' when verbs.Contains("[A]"):
+                case 'E' when verbs.Contains("[E]"):
                     Examine(row);
                     break;
 
-                case 'P' when verbs.Contains("[P]"):
+                case 'F' when verbs.Contains("[F]"):
                     MoveItem(row, "pick up", inventory => inventory.PickUpAsync(row.Id));
                     break;
 

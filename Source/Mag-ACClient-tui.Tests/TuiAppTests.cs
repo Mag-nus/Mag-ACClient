@@ -163,13 +163,13 @@ namespace Mag_ACClient.Tui.Tests
                 var sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1);
                 await server.SendAsync(TestMessages.ObjectCreate(Drudge, WorldScript.Here, new Vector3(4, 5, 1), Quaternion.Identity, sequences, name: "Drudge Skulker"), GameMessageGroup.SmartboxQueue);
                 await terminal.WaitForAsync("> [P] Drudge Skulker  [5.0m]");
-                StringAssert.Contains(terminal.Text, "[A]ssess");
+                StringAssert.Contains(terminal.Text, "[E]xamine");
                 StringAssert.Contains(terminal.Text, "Nothing examined.");
 
                 // Where the character stands, in the status window.
                 StringAssert.Contains(terminal.Text, "42.1N, 33.3E > 000° N");
 
-                Type(app, "a");
+                Type(app, "e");
                 var asked = await server.ReceiveActionAsync(GameActionType.IdentifyObject).WaitAsync(timeout);
                 Assert.AreEqual("40000080", Convert.ToHexString(asked.Data.AsSpan(12)));
                 await terminal.WaitForAsync("Awaiting appraisal details...");

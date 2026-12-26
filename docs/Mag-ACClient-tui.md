@@ -88,8 +88,8 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 | Esc | Leaves the input line. Elsewhere it forgets the object that was examined |
 | Up, Down, PgUp, PgDn, Home, End | Move the dashboard's cursor, or scroll the chat or context window |
 | 1 to 5 | The dashboard's tabs, when it has the keyboard. In chat, 1 to 3 are its views |
-| A | Examines the row the cursor is on |
-| P, D | Picks up an item nearby; drops one that is carried |
+| E | Examines the row the cursor is on |
+| F, D | Picks up an item nearby; drops one that is carried. E and F are the retail client's keys (keymap `0x14000000` in the portal dat), which has none for dropping |
 | Up, Down on the input line | Lines sent before |
 | Ctrl+Q, Ctrl+D, Ctrl+C | Asks whether to leave |
 

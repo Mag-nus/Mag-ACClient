@@ -143,7 +143,7 @@ namespace Mag_ACClient.Tui.Tests
             StringAssert.StartsWith(buffer.GetRow(0), "╔ [1] Near | [2] Inv | [3] Char ═");
             StringAssert.StartsWith(buffer.GetRow(1), "║> [I] Thing 1         [1.5m]");
             StringAssert.StartsWith(buffer.GetRow(5), "║  [I] Thing 5         [7.5m]");
-            StringAssert.StartsWith(buffer.GetRow(7), "║ [A]ssess ");
+            StringAssert.StartsWith(buffer.GetRow(7), "║ [E]xamine ");
             StringAssert.StartsWith(buffer.GetRow(8), "╚ [4] Spells | [5] Equip ═");
 
             // The row under the cursor has the selection's background, and the tab that is showing is bold.
@@ -158,11 +158,11 @@ namespace Mag_ACClient.Tui.Tests
             DashboardWindow.Draw(buffer, area, frame, true, model);
             StringAssert.StartsWith(buffer.GetRow(1), "║  [I] Thing 8 ");
             StringAssert.StartsWith(buffer.GetRow(5), "║> [I] Thing 12 ");
-            StringAssert.StartsWith(buffer.GetRow(7), "║ [A]ssess   [P]ick Up");
+            StringAssert.StartsWith(buffer.GetRow(7), "║ [E]xamine   [F] Pick Up");
 
             // A tab of text has no keys, and something in a side pack is set in under it.
             Assert.AreEqual(string.Empty, DashboardWindow.GetVerbs(DashboardTab.Character, ObjectRow.Plain("Level 5")));
-            Assert.AreEqual("[A]ssess   [D]rop", DashboardWindow.GetVerbs(DashboardTab.Inventory, rows[0]));
+            Assert.AreEqual("[E]xamine   [D]rop", DashboardWindow.GetVerbs(DashboardTab.Inventory, rows[0]));
 
             model.Tab = DashboardTab.Inventory;
             model.World = new WorldSnapshot { Inventory = new[] { new ObjectRow(1, "Pack", 'C', Color.White), new ObjectRow(2, "Arrow (x40)", 'I', Color.White, null, 1) } };

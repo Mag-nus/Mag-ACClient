@@ -55,7 +55,7 @@ namespace Mag_ACClient.Tui.Tests
             // The nearest object, if there is one.
             if (!terminal.Text.Contains("Nothing nearby."))
             {
-                app.PostKey(new ConsoleKeyInfo('a', ConsoleKey.A, false, false, false));
+                app.PostKey(new ConsoleKeyInfo('e', ConsoleKey.E, false, false, false));
                 await terminal.WaitForAsync(screen => screen.Contains(" Object Appraisal ") && !screen.Contains("Awaiting appraisal details..."), "an appraisal");
                 Show("The nearest object, examined", terminal.Text);
             }

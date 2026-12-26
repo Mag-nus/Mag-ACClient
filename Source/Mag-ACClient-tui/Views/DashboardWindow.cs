@@ -60,13 +60,13 @@ namespace Mag_ACClient.Tui.Views
             switch (tab)
             {
                 case DashboardTab.Near:
-                    return row.Value.CanPickUp ? "[A]ssess   [P]ick Up" : "[A]ssess";
+                    return row.Value.CanPickUp ? "[E]xamine   [F] Pick Up" : "[E]xamine";
 
                 case DashboardTab.Inventory:
-                    return "[A]ssess   [D]rop";
+                    return "[E]xamine   [D]rop";
 
                 case DashboardTab.Equipment:
-                    return "[A]ssess";
+                    return "[E]xamine";
 
                 default:
                     return string.Empty;
