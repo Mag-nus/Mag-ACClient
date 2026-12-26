@@ -256,6 +256,16 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.IsTrue(motion.SweepViewer(dPivot, dSought, Quaternion.Identity, 0.3f, out var dRealized, out var dCell));
             Assert.IsTrue(dRealized.X < dSought.X - 5f, "Dungeon wall must stop viewer sweep well short of 40 m.");
             Assert.IsTrue((dCell & 0xFFFFu) >= 0x0100u);
+
+            // Map view sweeps 450 m from the Sanctum Residential Halls: the ceiling stops it.
+            var hallsPos = new WorldPosition(0x53610226u, new Vector3(100.045f, -120.213f, 0.005f), Quaternion.Identity);
+            SendBoth(table, world, new GameMessageUpdatePosition(Character, hallsPos, null, null, IsGrounded: true, InstanceSequence: 1, PositionSequence: 3, TeleportSequence: 3, ForcePositionSequence: 1));
+            clock.Advance(0.05);
+            motion.Tick();
+
+            var mapPivot = new Vector3(0x53 * 192f + 100.045f, 0x61 * 192f - 120.213f, 1.505f);
+            Assert.IsTrue(motion.SweepViewer(mapPivot, mapPivot + new Vector3(0f, -112f, 450f), Quaternion.Identity, 0.3f, out var mapRealized, out var mapCell));
+            Assert.IsTrue(mapRealized.Z > 2f && mapRealized.Z < 30f, $"Ceiling must stop the map view sweep, got Z {mapRealized.Z:F1} Y {mapRealized.Y - mapPivot.Y:F1} in cell {mapCell:X8}.");
         }
 
         [TestMethod]

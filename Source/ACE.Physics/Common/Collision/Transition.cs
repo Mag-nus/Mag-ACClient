@@ -582,7 +582,8 @@ namespace ACE.Physics.Common
 
             CalcNumSteps(out var offset, out var offsetPerStep, out var numSteps);
 
-            if (numSteps > MaxSteps && !ObjectInfo.Object.IsSightObj)
+            // retail has no step limit, and the camera's map view takes about 1500
+            if (numSteps > MaxSteps && !ObjectInfo.Object.IsSightObj && (ObjectInfo.State & ObjectInfoState.IsViewer) == 0)
                 return false;
 
             if ((ObjectInfo.State & ObjectInfoState.FreeRotate) != 0)
