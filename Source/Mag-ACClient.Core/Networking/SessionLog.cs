@@ -23,6 +23,9 @@ namespace Mag_ACClient.Core.Networking
         [LoggerMessage(EventId = 104, Level = LogLevel.Warning, Message = "The server wants to patch the dat files, which this client can't do")]
         public static partial void PatchOffered(ILogger logger);
 
+        [LoggerMessage(EventId = 118, Level = LogLevel.Information, Message = "The server offers a dat file patch")]
+        public static partial void DatPatchStarting(ILogger logger);
+
         [LoggerMessage(EventId = 105, Level = LogLevel.Debug, Message = "Answered the dat check")]
         public static partial void DatCheckAnswered(ILogger logger);
 

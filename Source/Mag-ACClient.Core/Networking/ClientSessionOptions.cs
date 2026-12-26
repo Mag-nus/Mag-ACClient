@@ -18,6 +18,11 @@ namespace Mag_ACClient.Core.Networking
         public DatIterations Dats { get; init; } = DatIterations.EndOfRetail;
 
         /// <summary>
+        /// The host handles the server's DDD messages and writes the patch into the dats.
+        /// </summary>
+        public bool PatchesDats { get; init; }
+
+        /// <summary>
         /// The least time, after the character's description arrives, before the client reports that it has finished entering the world.
         /// Retail reports it when its portal animation ends, 4 to 7 seconds after the world is ready.
         /// Like retail, the client then still waits for everything the character carries to arrive.

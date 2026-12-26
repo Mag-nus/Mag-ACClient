@@ -673,7 +673,10 @@ namespace Mag_ACClient.Core.Networking
                     break;
 
                 case GameMessageOpcode.DDD_BeginDDD:
-                    SessionLog.PatchOffered(logger);
+                    if (options.PatchesDats)
+                        SessionLog.DatPatchStarting(logger);
+                    else
+                        SessionLog.PatchOffered(logger);
                     break;
 
                 case GameMessageOpcode.CharacterEnterWorldServerReady:

@@ -85,6 +85,7 @@ namespace Mag_ACClient
                         LocalPort = localPort
                     },
                     Dats = dats,
+                    PatchesDats = true,
                     LoginCompleteDelay = TimeSpan.FromSeconds(1.5),
                     ManualLoginCompleteNotification = true
                 },
