@@ -102,6 +102,19 @@ namespace Mag_ACClient.Assets
         public Vector3 PlaneNormal;
         public float PlaneD;
         public Vector3 Center;
+        /// <summary>Null for a shell part with only one level of detail.</summary>
+        public BuildingShellDegrades Shell;
+    }
+
+    /// <summary>
+    /// The levels of detail of the shell part an opening is in. Retail takes the openings from the level it draws, so a distant one without any shows no interior.
+    /// </summary>
+    public sealed class BuildingShellDegrades
+    {
+        public DegradeBand[] Bands;
+        public HashSet<uint> GfxWithOpenings;
+        public Vector3 SortCenter;
+        public float ScaleZ;
     }
 
     /// <summary>

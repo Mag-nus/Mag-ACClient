@@ -345,6 +345,10 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsNotNull(dungeonHutBuildings);
             Assert.AreEqual(6, dungeonHutBuildings.Portals.Count);
             Assert.AreEqual(20, dungeonHutBuildings.Cells.Count);
+
+            // A house whose distant levels of detail have a painted door and no openings.
+            var house = builder.BuildBlockBuildings(0xB2, 0xB3).Portals.First(p => p.Shell?.Bands[0].GfxId == 0x0100222F);
+            CollectionAssert.AreEquivalent(new[] { 0x0100222Fu }, house.Shell.GfxWithOpenings.ToArray());
         }
 
         [TestMethod]

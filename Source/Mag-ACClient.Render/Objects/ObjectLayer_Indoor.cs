@@ -173,6 +173,13 @@ namespace Mag_ACClient.Render
                     var (portal, vao, _, count) = block.Portals[pi];
                     if (skipCells != null && skipCells.Contains(portal.OtherCellId))
                         continue;
+                    if (portal.Shell is { } shell)
+                    {
+                        var shellSortCenter = eye + (shell.SortCenter - viewerInBlock);
+                        var (band, _) = SelectDegradeBand(shell.Bands, shellSortCenter, shellSortCenter, eye, shell.ScaleZ, byLandCell: false);
+                        if (!shell.GfxWithOpenings.Contains(band.GfxId))
+                            continue;
+                    }
 
                     var dist = Vector3.Dot(viewerInBlock, portal.PlaneNormal) + portal.PlaneD;
                     var outsideDist = portal.OutgoingFromPositiveSide ? dist : -dist;

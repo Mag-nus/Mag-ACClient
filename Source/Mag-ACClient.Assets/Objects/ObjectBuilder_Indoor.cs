@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using ACE.DatLoader;
@@ -327,6 +328,21 @@ namespace Mag_ACClient.Assets
                 if (portalPolys == null || portalPolys.Count == 0)
                     continue;
 
+                BuildingShellDegrades shell = null;
+                var bands = GetDegradeBands(gfxId);
+                if (bands != null && bands.Length > 1)
+                {
+                    var sortCenter = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId).SortCenter * scale;
+                    shell = new BuildingShellDegrades
+                    {
+                        Bands = bands,
+                        GfxWithOpenings = bands.Where(band => band.GfxId != 0 && CollectPortalPolyEntries(DatManager.PortalDat.ReadFromDat<GfxObj>(band.GfxId).DrawingBSP?.RootNode) != null)
+                            .Select(band => band.GfxId).ToHashSet(),
+                        SortCenter = Vector3.Transform(Vector3.Transform(sortCenter, partOrientation) + partOrigin, building.Frame.Orientation) + building.Frame.Origin + blockOrigin,
+                        ScaleZ = scale.Z
+                    };
+                }
+
                 foreach (var entry in portalPolys)
                 {
                     if (entry.PortalIndex < 0 || entry.PortalIndex >= building.Portals.Count)
@@ -369,7 +385,8 @@ namespace Mag_ACClient.Assets
                         WorldVertices = verts,
                         PlaneNormal = normal,
                         PlaneD = d,
-                        Center = center
+                        Center = center,
+                        Shell = shell
                     });
                 }
             }
