@@ -20,7 +20,7 @@ namespace Mag_ACClient.UI
         private static readonly string[] Passing = { "mouseOver", "pressed", "hovered", "tooltipOwner", "focused", "drag", "resizing", "shown", "hudRepeat", "Anchor" };
         private static readonly Dictionary<uint, string> StateWords = CollectStateWords();
 
-        public static List<string> Describe(HudController hud)
+        public static List<string> Describe(HudController hud, bool inPortalSpace = false)
         {
             var byElement = new Dictionary<UiElement, string>();
             var byId = new Dictionary<uint, string>();
@@ -35,7 +35,7 @@ namespace Mag_ACClient.UI
                 if (dialog.Host.RootElement is UiElement dialogRoot)
                     Write(dialogRoot, dialogRoot, dialog, 1, false, dialogRoot.Bounds);
             }
-            lines.Insert(0, Status(hud, byElement));
+            lines.Insert(0, Status(hud, byElement, inPortalSpace));
             return lines;
 
             void Write(UiElement element, UiElement root, HudDialog owner, int depth, bool inButton, UiRect clip)
@@ -143,12 +143,14 @@ namespace Mag_ACClient.UI
         }
 
         // what a player takes in at a glance: the lamps, the stance and what is selected
-        private static string Status(HudController hud, Dictionary<UiElement, string> byElement)
+        private static string Status(HudController hud, Dictionary<UiElement, string> byElement, bool inPortalSpace)
         {
             var named = byElement.Where(p => UiAutomation.IsEffectivelyVisible(p.Key)).OrderBy(p => p.Key.Bounds.X).ToList();
             var lamps = named.Where(p => p.Value.EndsWith("Lamp", StringComparison.Ordinal) && p.Key.StateId != UiElement.StateDisabled)
                 .Select(p => StateName(p.Key.StateId, p.Value) is var state && state != "lit" ? state : $"{p.Value[..^4]} lit");
             var parts = new List<string> { string.Join(", ", lamps) };
+            if (inPortalSpace)
+                parts.Insert(0, "in portal space");
             if (named.FirstOrDefault(p => p.Value.StartsWith("stance", StringComparison.Ordinal)).Value is string stance)
                 parts.Add($"stance {stance["stance".Length..].ToLowerInvariant()}");
             if (hud.SelectionName is { Text.Length: > 0 } selected && UiAutomation.IsEffectivelyVisible(selected))

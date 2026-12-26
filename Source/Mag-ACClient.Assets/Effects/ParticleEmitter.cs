@@ -66,6 +66,7 @@ namespace Mag_ACClient.Assets
         public IReadOnlyList<ParticleInstance> Particles => particles;
         public bool IsFinished => stopped && particles.Count == 0;
         private bool IsPersistent => info.TotalParticles == 0 && info.TotalSeconds == 0.0;
+        public bool IsEndless => IsPersistent && !stopped;
 
         public ParticleEmitter(ParticleEmitterInfo info, uint emitterId = 0, int partIndex = -1, Vector3 localOffset = default, Func<double> nextRandom = null)
         {

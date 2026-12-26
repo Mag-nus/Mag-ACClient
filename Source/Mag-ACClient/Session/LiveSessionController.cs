@@ -489,6 +489,10 @@ namespace Mag_ACClient
             }
 
             ctx.SyncAnimatedObjects(bridge.CopyRootObjects(rootObjectsScratch));
+            // after SyncBridge, which starts the materialise script of a player no longer hidden
+            if (IsArriving && !inPortalSpace && teleportAnim.State == TeleportAnimState.Off
+                && player?.State.HasFlag(PhysicsState.Hidden) != true && attachedPlayerVisual?.HasPassingEffects != true)
+                IsArriving = false;
             SyncLiveSky(ctx, force: false);
             SyncHudState(ctx, allObjects, player, ctx.ElapsedSeconds);
             UpdateTargetIndicator(ctx);

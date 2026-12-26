@@ -180,6 +180,9 @@ namespace Mag_ACClient.Assets
 
         public void DestroyParticles() => scriptRunner?.ClearEmitters();
 
+        /// <summary>Whether a script, a fade or the particles they left are still playing out.</summary>
+        public bool HasPassingEffects => Sequencer.Hooks.IsFading || scriptRunner?.IsPlayingOut == true;
+
         /// <summary>
         /// Replaces the object's ObjDesc appearance and recomputes resolved parts, texture maps, and the composited palette.
         /// </summary>

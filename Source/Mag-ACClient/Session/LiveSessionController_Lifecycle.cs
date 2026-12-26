@@ -76,6 +76,7 @@ namespace Mag_ACClient
             logoffFadeStarted = false;
             logoffFadeStartAt = 0.0;
             inPortalSpace = false;
+            IsArriving = false;
             portalWorldWaitSeconds = 0.0;
             maxPortalWorldWaitSeconds = 0.0;
             earlyStreamStarted = false;

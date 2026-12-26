@@ -200,7 +200,7 @@ namespace Mag_ACClient
                             width = w,
                             height = h,
                             frame = ctx.RenderFrameCount,
-                            portal = ctx.InPortalSpace,
+                            portal = InPortal(ctx),
                             pendingLoad = ctx.HasPendingWorldLoad
                         });
                         return false;
@@ -252,7 +252,7 @@ namespace Mag_ACClient
                             cmd.Response = ErrorJson("describe needs the in-world HUD");
                         else
                         {
-                            var lines = UiOutline.Describe(outlined);
+                            var lines = UiOutline.Describe(outlined, InPortal(ctx));
                             var told = GetBool(root, "changes", false) ? UiOutline.Changes(lastOutline, lines) : lines;
                             lastOutline = lines;
                             cmd.Response = JsonSerializer.Serialize(new { ok = true, lines = told });

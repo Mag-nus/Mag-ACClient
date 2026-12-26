@@ -154,6 +154,8 @@ namespace Mag_ACClient.Assets
             PartDiffuse.Clear();
         }
 
+        public bool IsFading => translucencyRamps.Count > 0;
+
         public void Advance(float dt)
         {
             Scale.Advance(dt);

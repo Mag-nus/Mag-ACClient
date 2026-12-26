@@ -30,6 +30,11 @@ namespace Mag_ACClient
         private readonly List<double> portalFrameTimesMs = new List<double>();
         private readonly TeleportAnim teleportAnim = new TeleportAnim(1);
         private bool inPortalSpace;
+
+        /// <summary>
+        /// From portal space until the character has materialised, which to the player is still the same teleport.
+        /// </summary>
+        public bool IsArriving { get; private set; }
         private bool entryPortalCompleted;
         private bool logoffFadeStarted;
         private double logoffFadeStartAt;
@@ -87,6 +92,7 @@ namespace Mag_ACClient
 
             var wasPortalVisible = inPortalSpace;
             inPortalSpace = teleportAnim.PortalSpaceVisible;
+            IsArriving |= inPortalSpace;
             if (inPortalSpace != wasPortalVisible)
             {
                 ModRuntimeBridge.NotifyPortalModeChanged(inPortalSpace);

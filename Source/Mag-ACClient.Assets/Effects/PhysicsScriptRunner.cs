@@ -37,6 +37,9 @@ namespace Mag_ACClient.Assets
         public bool IsActive => scripts.Count > 0 || delayedCalls.Count > 0 || emitters.Count > 0;
 
         public void ClearEmitters() => emitters.Clear();
+
+        /// <summary>Whether something that ends by itself is still playing: an emitter that runs until it is told to stop doesn't count.</summary>
+        public bool IsPlayingOut => scripts.Count > 0 || emitters.Any(emitter => !emitter.IsEndless);
         /// <summary>Wave and volume (null for a plain SoundHook).</summary>
         public Action<uint, float?> SoundTriggered { get; set; }
         public Action<Sound> SoundTableTriggered { get; set; }

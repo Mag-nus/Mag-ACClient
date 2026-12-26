@@ -209,14 +209,18 @@ namespace Mag_ACClient
             return true;
         }
 
+        // the tunnel, and then the character materialising
+        private bool InPortal(GameWindowContext ctx) => ctx.InPortalSpace || getLive?.Invoke()?.IsArriving == true;
+
         /// <summary>
         /// Answers once what is named has happened, or the time is up. The request has one of: chat (a new line with the text),
         /// text (an element shown with the text), object or gone (a name among what is nearby), selected, cell (the start of the
-        /// character's cell, once out of portal space) and phase.
+        /// character's cell, once out of portal space), phase and portal (in, out, or exit: seen in portal space and then out, for a
+        /// teleport that hasn't begun yet).
         /// </summary>
         private bool WaitFor(PendingCommand cmd, GameWindowContext ctx, JsonElement root)
         {
-            var kinds = new[] { "chat", "text", "object", "gone", "selected", "cell", "phase" };
+            var kinds = new[] { "chat", "text", "object", "gone", "selected", "cell", "phase", "portal" };
             var kind = kinds.FirstOrDefault(candidate => GetString(root, candidate) != null);
             if (kind == null)
             {
@@ -225,23 +229,35 @@ namespace Mag_ACClient
             }
 
             var wanted = GetString(root, kind);
+            if (kind == "portal" && wanted is not ("in" or "out" or "exit"))
+            {
+                cmd.Response = ErrorJson("portal is in, out or exit");
+                return false;
+            }
+
             var radius = GetFloat(root, "radius", 30);
             var start = ctx.ElapsedSeconds;
             var deadline = start + Math.Clamp(GetFloat(root, "timeout", 15), 0, 60);
             bool Has(string text) => text != null && text.Contains(wanted, StringComparison.OrdinalIgnoreCase);
             var chatBefore = kind == "chat" ? chatMark.Count(Has) : 0;
 
+            var seenInPortal = false;
+
             cmd.Poll = window =>
             {
                 var live = getLive();
+                var inPortal = InPortal(window);
+                seenInPortal |= inPortal;
                 var met = kind switch
                 {
                     "chat" => ChatLines(window).Count(Has) > chatBefore,
                     "text" => ShowsText(window.ActiveScreen?.RootElement, Has),
                     "object" or "gone" => live?.DescribeNearby(window, radius, wanted, 0) is List<object> found && (found.Count > 0) == (kind == "object"),
                     "selected" => Has(live?.SelectedName),
-                    "cell" => !window.InPortalSpace && !window.HasPendingWorldLoad && live?.BodyPlace is WorldPosition place
+                    "cell" => !inPortal && !window.HasPendingWorldLoad && live?.BodyPlace is WorldPosition place
                         && place.Cell.ToString("X8").StartsWith(wanted, StringComparison.OrdinalIgnoreCase),
+                    "portal" => wanted == "in" ? inPortal : !inPortal && !window.HasPendingWorldLoad
+                        && (wanted == "exit" ? seenInPortal : getPhaseName() == "InWorld"),
                     _ => Has(getPhaseName())
                 };
 
