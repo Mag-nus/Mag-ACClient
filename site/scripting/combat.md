@@ -25,7 +25,7 @@ Attacks in melee and with missiles. Spells are on [a page of their own](magic.md
 - **The character stays where it is.** It turns to the creature and strikes at what is within reach, which is 4 m on an ACE server (its `StickyDistance`). It doesn't go after one that is further off, or out of sight: that is `false, "The target is out of reach"`. When a creature walks out of reach during a fight, the attack is over. Against one that shoots from further off, a character with a melee weapon has to chase or leave.
   - The retail client's character is drawn up to its target with each blow, and runs to one out of reach. With this it does neither, which is the client's own doing. The server isn't told of it: it only hears that the character stands where it stood.
   - Drawing a weapon or putting it away can still move it a little, as in the retail client: 40 cm with a sword, there and back.
-- **With `chase = true`** it goes to the creature, around walls and through doors as `movement.go_to` does, and again each time the creature moves off, until one of the two is dead. Its blows draw it up to the creature. It takes the [dat files](../getting-started.md#the-dat-files).
+- **With `chase = true`** it goes to the creature, around walls and through doors as `movement.go_to` does, and again each time the creature moves off, until one of the two is dead, `combat.cancel()`, or three attacks in a row that strike nothing. Its blows draw it up to the creature. It takes the [dat files](../getting-started.md#the-dat-files).
 
 ```lua
 combat.mode("melee")

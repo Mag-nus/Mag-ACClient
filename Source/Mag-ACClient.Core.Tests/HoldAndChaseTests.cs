@@ -87,7 +87,7 @@ namespace Mag_ACClient.Core.Tests
 
                 await server.ReceiveActionAsync(GameActionType.CancelAttack).WaitAsync(timeout);
                 await EndAttackAsync(server);
-                Assert.AreEqual(new AttackResult(AttackOutcome.Done, WeenieError.ActionCancelled, 0, 0, 0, "The target is out of reach"), await striking.WaitAsync(timeout));
+                Assert.AreEqual(new AttackResult(AttackOutcome.Done, WeenieError.ActionCancelled, 0, 0, 0, "The target is out of reach") { IsCancelled = true }, await striking.WaitAsync(timeout));
 
                 await Task.Delay(500);
                 Assert.IsFalse(client.Motion.IsMoving);
@@ -128,6 +128,11 @@ namespace Mag_ACClient.Core.Tests
                 await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout);
                 Assert.IsFalse(client.Combat.IsOutOfReach(Olthoi));
                 await server.SendAsync(TestMessages.BlowLanded(Character, stamp++, "Olthoi Soldier", 10));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.UpdateHealth, writer =>
+                {
+                    writer.Write(Olthoi);
+                    writer.Write(0f);
+                }));
                 await EndAttackAsync(server);
 
                 await script.Completion.WaitAsync(timeout);
@@ -137,6 +142,56 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual("false\tThe target is out of reach\t0\t0", printed[0]);
                 Assert.AreEqual("true\tActionCancelled\t2\t0", printed[1]);
                 StringAssert.Contains(printed[2], "chase as true or false");
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AChase_GoesOnWheneverTheServerEndsTheAttack_UntilNothingComesOfIt_OrItIsCancelled()
+        {
+            if (DatFiles.Physics == null)
+                Assert.Inconclusive("The dat files weren't found.");
+
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+                await TestWorld.StandOnTheLandAsync(server, client);
+                await PlaceCreatureAsync(server, client, new Vector3(84, 10.1f, 94.005f), sequence: 1);
+
+                var log = new NamedLog();
+                var script = Start(client, log, @"
+                    command_delay(0)
+                    on('chat', function(line) if line.kind == 'speech' then combat.cancel() print('cancelled') end end)
+                    local target = world.nearest('monster')
+                    combat.mode('melee')
+                    print(combat.attack(target, { power = 0, chase = true }))
+                    print(combat.attack(target, { power = 0, chase = true }))");
+
+                // The creature is still within reach as the client sees it. The server thinks otherwise twice, and then three attacks do nothing.
+                for (var attack = 0; attack < 5; attack++)
+                {
+                    await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout);
+                    Assert.IsFalse(client.Combat.IsOutOfReach(Olthoi));
+
+                    if (attack < 2)
+                        await server.SendAsync(TestMessages.BlowLanded(Character, stamp++, "Olthoi Soldier", 10));
+
+                    await EndAttackAsync(server);
+                }
+
+                // An attack that the script calls off isn't taken up again.
+                await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout);
+                await server.SendAsync(TestMessages.BlowLanded(Character, stamp++, "Olthoi Soldier", 10));
+                await server.SendAsync(TestMessages.Speech("stop", "Friend", 0x50000099));
+                await WorldScript.WaitForAsync(() => Printed(log).Contains("cancelled"), "the script to call the attack off");
+                await EndAttackAsync(server);
+
+                // The script has a handler, so it stays when it is through.
+                await WorldScript.WaitForAsync(() => Printed(log).Length == 3, "the second attack to be over");
+                script.Stop();
+                await script.Completion.WaitAsync(timeout);
+                CollectionAssert.AreEqual(new[] { "true\tActionCancelled\t2\t0", "cancelled", "true\tActionCancelled\t1\t0" }, Printed(log), string.Join("\n", Printed(log)));
                 await client.DisposeAsync();
             }
         }

@@ -63,7 +63,7 @@ namespace Mag_ACClient.Core.Tests
 
                 var striking = client.Combat.AttackAsync(Olthoi, power: 0.3f);
                 client.Combat.CancelAttack();
-                Assert.AreEqual(AttackResult.Declined("The attack was cancelled before it was sent."), await striking.WaitAsync(timeout));
+                Assert.AreEqual(AttackResult.Declined("The attack was cancelled before it was sent.") with { IsCancelled = true }, await striking.WaitAsync(timeout));
 
                 striking = client.Combat.AttackAsync(Olthoi, power: 0.3f);
                 Assert.IsNull(client.Combat.SetMode(CombatMode.NonCombat));

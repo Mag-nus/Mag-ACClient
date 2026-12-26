@@ -66,10 +66,10 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: sitting, crouching and lying down, and resting until recovered (`rest`, `character.posture`). Run against an ACE server (2026-12-25).
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
-- [ ] Run the macros against an ACE server: a tinker, `LogOutOnDeath.lua`, an item low on mana. `AutoTradeAccept.lua` ran there on 2026-12-24.
+- [x] Run the macros against an ACE server (2026-12-24, 2026-12-25).
 - [x] Scripts: `give` and `cast`.
 - [x] Run `give` and `cast` against an ACE server (2026-12-24).
-- [ ] Run against an ACE server: `give` of part of a stack that is taken and to a player, `follow`.
+- [x] Run against an ACE server: `give` of part of a stack and to a player, `follow`, a fellowship and an allegiance of three, a chase (2026-12-25).
 - [x] Scripts: corpses and chests, the `kill` event, the most each vital can be, enchantments and their time left, and `scripts/hunting/hunt.lua`.
 - [x] Run against an ACE server: looting a corpse and a chest, `character.time_left`, and `scripts/hunting/hunt.lua` (2026-12-24).
 - [ ] Run against an ACE server: a corpse the character may not loot.

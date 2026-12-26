@@ -18,6 +18,11 @@ namespace Mag_ACClient.Core
     public readonly record struct AttackResult(AttackOutcome Outcome, WeenieError Error, int Blows, int Hits, int Misses, string Message)
     {
         /// <summary>
+        /// Whether the character's side called the attack off, and not the server.
+        /// </summary>
+        public bool IsCancelled { get; init; }
+
+        /// <summary>
         /// An attack that isn't sent.
         /// </summary>
         internal static AttackResult Declined(string message)

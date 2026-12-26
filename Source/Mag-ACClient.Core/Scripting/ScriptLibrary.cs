@@ -50,6 +50,9 @@ namespace Mag_ACClient.Core.Scripting
         // How long an attack may go on with no blow reported before the script takes it to be over, unless the script says.
         private const double DefaultAttackTimeout = 20;
 
+        // How many attacks of a chase in a row may end without a blow: the creature may walk off just as the server begins one.
+        private const int MostVainAttacks = 3;
+
         // A server ends a cancelled attack with the shot or the blow that is under way: on ACE that takes up to about two seconds.
         private static readonly TimeSpan attackEndTimeout = TimeSpan.FromSeconds(3);
 
@@ -3113,7 +3116,7 @@ namespace Mag_ACClient.Core.Scripting
         /// It returns whether a blow was struck, the server's last word, how many blows the server reported on, landed or evaded, and how many
         /// missiles hit something else.
         /// In melee the character stays where it is, unless the options have it chase: then it goes to the creature first, and again when that moves
-        /// off.
+        /// off, until one of the two is dead.
         /// The timeout is how long the attack may go on with no blow reported: a fight that is going on is left to go on.
         /// </summary>
         private async ValueTask<int> CombatAttack(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -3159,6 +3162,7 @@ namespace Mag_ACClient.Core.Scripting
 
             var blows = 0;
             var misses = 0;
+            var vain = 0;
 
             while (true)
             {
@@ -3177,9 +3181,13 @@ namespace Mag_ACClient.Core.Scripting
                 blows += result.Blows;
                 misses += result.Misses;
 
-                // The server ends the attack on a creature that has moved off, and then the character goes after it.
-                var goesOn = chases && result.Blows > 0 && why == null && client.Combat.RepeatsAttacks && client.Combat.SelectedHealth != 0
-                    && client.Combat.IsOutOfReach(id);
+                vain = result.Blows > 0 ? 0 : vain + 1;
+
+                // ACE ends the attack when the creature is out of reach or behind something at the end of a swing, by its own measure.
+                // So whatever the client makes of the distance, the character goes on, unless the attack was called off or nothing comes of it.
+                var goesOn = chases && why == null && result.Outcome == AttackOutcome.Done && !result.IsCancelled && vain < MostVainAttacks
+                    && client.Combat.Mode == CombatMode.Melee && client.Combat.RepeatsAttacks && client.Combat.SelectedHealth != 0
+                    && client.Objects.TryGet(id, out _);
 
                 if (!goesOn)
                     return context.Return([blows > 0, why ?? result.Message ?? result.Error.ToString(), blows, misses]);

@@ -64,7 +64,6 @@ The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI ru
   - **Casts that came off:** on the character by name and by number, on an item carried and one worn, a bolt that killed a golem, and a ring without a target. The reasons for those that didn't came back: a fizzle, no portal to summon, and "too busy" for a second cast while the first went on to succeed. A character that was turning sent its stop right before the cast.
   - **Gives:** an item that an NPC takes, and three that NPCs refused, with the reason.
   - **Without a focus:** the client declined Flame Bolt VI until the last of the account's own three tapers was in the pack, and the server then took the cast. Shock Wave V takes one taper twice: with one, the client asked and the server declined with `"YouDontHaveAllTheComponents"`. Flame Bolt I came off; the two higher ones fizzled, the character being untrained.
-  - **Not tried there:** part of a stack that is taken, and a give to a player.
   - **On the way:** `go_to` went through a closed door that had stopped the server's own walk, and some 40 m toward a golem in 10 s.
 - **Looting and hunting against an ACE server, 2026-12-24,** one account, four minutes in the training academy:
   - **`hunt.lua`, with only its settings changed:** it cast two spells with the wand and took up the sword again, killed 45 golems, healed once with a kit (100 to 296 of 296, the health having been lowered with a server command), and cast the spells again when they had less time left than the setting.
@@ -90,7 +89,7 @@ The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI ru
   - **Trades:** opened with `trade.open` and by using the player, beside them and from 35 m away, where the server walked the character over in 3.7 s. Four went through, one of them with a player who ran `AutoTradeAccept.lua`. 94 things were offered one after another: ACE refused the 14 attuned ones, each with its line, and the client a sack whose contents were offered already.
   - **What ends or stops one:** declined, reset, closed by either side, by the client a second after the other walked off, and by the server at a combat mode. Refused with a weapon drawn, and to a player who ignores trades.
   - **Fellowships:** created, joined, declined, refused by a player who ignores them, opened and closed, led by the other, dismissed from both sides, quit by the leader, and disbanded. With `watch` the other's stamina came as they jumped.
-  - **Not tried there:** a third member, an invitation nobody answers, a trade into a full pack, and an item that a player may have only one of.
+  - **Not tried there:** an invitation nobody answers, a trade into a full pack, and an item that a player may have only one of.
 - **Traveling against an ACE server, 2026-12-24,** two new characters, Holtburg and the Town Network:
   - **Recalls:** to the lifestone and the marketplace, 21 to 22 s each. Refused in the training academy, without a house or an allegiance, to the arenas for a character that isn't a player killer, while another was under way, and after a jump and a walk of 30 m.
   - **Portals:** from 86 m away in 19 s, and from 26 m on the other side in 14 s.
@@ -107,7 +106,7 @@ The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI ru
   - **Chasing:** from 5 and 12 m off it went up to the drudge and fought there.
   - **Peace when idle:** 3 to 5 s after the last blow, and the weapon out again for the next attack. In 26 s stamina went up by 9 in melee mode and by 15 in peace mode.
   - **`hunt.lua`,** as it is and with `CHASE = true`. A drudge that threw things from 5 m killed the character that held its ground.
-  - **Not tried there:** going after a creature that runs away in the middle of a fight, with a bow or as a mage, and a player killer, whose place ACE works out for itself.
+  - **Not tried there:** following a creature that runs away, with a bow or as a mage, and a player killer, whose place ACE works out for itself.
 - **Resting on FrostfACE, 2026-12-25,** two new characters in Holtburg:
   - **Recovery:** in 25 s stamina went up by 15 standing, 30 crouching, 38 sitting and 45 lying down, and mana by 5 in each.
   - **Attacked** by a drudge while lying down: on its feet within 0.2 s of the blow.
@@ -128,7 +127,7 @@ The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI ru
   - **Sworn** from 8 m away in 4.3 s, with the walk, and beside each other within 0.1 s. Broken by the vassal, by the patron, and with a patron who had logged out, each within 0.1 s.
   - **Refused:** declined, ignored by the option, busy with another offer, and not answered, which ACE says after 30 s. By the client: a door, a second patron, and the character's own vassal.
   - **A patron who logged out** was still `online` until `refresh`.
-  - **Not tried there:** more than two members, a full patron, a locked allegiance and a ban.
+  - **Not tried there:** a full patron, a locked allegiance and a ban.
 - **Books and contracts on FrostfACE,** on 2026-12-25: a letter read in the pack; five contracts that a server command gave, two of them abandoned. FrostfACE has `/myquests` off, so **`quest.list` hasn't run against a server** beyond being told so. A book that stands in the world hasn't been tried.
 - **Books and contracts against retail captures:** in 819 captures all 169 books that were opened and all 20,394 messages about contracts are read. In 158 the list of pages came before the answer to the use, and in 11 after it. None had the pages' text.
 - **A house on FrostfACE,** on 2026-12-25, an apartment that a new character got with a server command and gave up again:
@@ -141,7 +140,13 @@ The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI ru
   - **Recovered:** from the lifestone at Holtburg on foot, two corpses in one go: six things in 24 s, and a breastplate that went back on. In a room indoors, two things in 2 s.
   - **Not walked to:** the corpse in Holtburg from a lifestone indoors, refused at once.
   - **Permissions:** refused with the option off, given, taken back, given again, and one for somebody who isn't there. The friend took all three things from the corpse.
-- **Not run against a server:** a corpse the character may not loot, a tinker, and three of the macros.
+- **Three characters and the macros on FrostfACE,** on 2026-12-25, with new characters:
+  - **A fellowship of three:** made, led by another member, one put out by its leader and not by a member, and ended. **An allegiance of three tiers:** what each of them is told of it, a vassal sent away with the vassal's own, and a patron left.
+  - **Gifts to a player:** 10 of a stack, the rest of it, and a refusal by a player whose option `AllowGive` is off: `_IsNotAcceptingGiftsRightNow`.
+  - **`follow`:** two characters behind a third on a round of some 150 m between Holtburg's houses, 2 to 5 m behind at each stop.
+  - **A chase:** a Drudge Skulker ran after another character through the town, and one `combat.attack` with `chase` went after it for 16 s and struck 9 blows until it was dead. Before, the attack ended each time the server found the creature out of reach while the client had it within 4 m.
+  - **The macros:** `AutoPercentConfirmation.lua` left tinkers at 12 and 92 percent alone and said yes at 100; `AutoRecharge.lua` filled a bracelet from a stone at the server's warning; `LogOutOnDeath.lua` ended the session at a death.
+- **Not run against a server:** a corpse the character may not loot.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **Melee and wands on FrostfACE,** on 2026-12-25, with two new characters that were deleted afterwards:
@@ -228,7 +233,7 @@ The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI ru
 
 **Not done:**
 
-- **A try of `follow` and the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
+- **A try of the other paths of `go_to` against a server**, and then fights further off than 4 m in the load test.
 - Listing what is in a pack that is sold: its player may drop a full one on the shop.
 - Locking a fellowship, which the retail client's window has no button for.
 - What the retail client's `@allegiance` commands do: officers, bans, the message of the day, the name, the lock and the chat room. An event for a member who comes or goes.

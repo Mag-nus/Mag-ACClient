@@ -117,7 +117,10 @@ namespace Mag_ACClient.Core
                 if (Reason != WeenieError.None && (error == WeenieError.None || error == WeenieError.ActionCancelled))
                     error = Reason;
 
-                Request.TrySetResult(new AttackResult(AttackOutcome.Done, error, Hits + Evaded, Hits, Misses, IsOutOfReach ? OutOfReach : null));
+                Request.TrySetResult(new AttackResult(AttackOutcome.Done, error, Hits + Evaded, Hits, Misses, IsOutOfReach ? OutOfReach : null)
+                {
+                    IsCancelled = IsCancelled,
+                });
             }
         }
 
@@ -321,8 +324,9 @@ namespace Mag_ACClient.Core
                 if (newMode == mode)
                     return null;
 
+                // With nothing wielded the retail client does nothing and says nothing. Whoever asks here is told.
                 if (!IsCompatible(newMode, out var weapon))
-                    return $"You can't enter {Describe(newMode)} mode while wielding the {weapon}";
+                    return $"You can't enter {Describe(newMode)} mode " + (weapon == null ? "with no weapon for it" : $"while wielding the {weapon}");
 
                 if (session.IsTeleporting)
                     return "You can't enter combat mode while in portal space";
@@ -408,7 +412,7 @@ namespace Mag_ACClient.Core
             }
 
             session.SendAction(new GameActionCancelAttack());
-            unsent?.Request.TrySetResult(AttackResult.Declined("The attack was cancelled before it was sent."));
+            unsent?.Request.TrySetResult(AttackResult.Declined("The attack was cancelled before it was sent.") with { IsCancelled = true });
         }
 
         /// <summary>
