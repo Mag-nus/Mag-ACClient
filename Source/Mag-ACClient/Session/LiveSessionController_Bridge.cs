@@ -188,6 +188,8 @@ namespace Mag_ACClient
                     distance = MathF.Round(distance, 2),
                     bearing = Math.Round(BearingTo(known.Id) ?? 0, 1),
                     screen = shown ? new[] { (int)point.X, (int)point.Y } : null,
+                    // Doors and chests are On when open; anything without that motion says nothing.
+                    open = known.Motion?.State.ForwardCommand switch { MotionCommand.On => true, MotionCommand.Off => false, _ => (bool?)null },
                     // What a click there would reach instead, such as the character standing in front.
                     covered = shown && PickAt(ctx, (int)point.X, (int)point.Y) is uint hit && hit != known.Id
                         ? hit == 0 ? "nothing" : client.Objects.TryGet(hit, out var front) ? front.Name : "?"
