@@ -902,8 +902,10 @@ namespace Mag_ACClient.UI
                 {
                     filterRow.AuthoredY = (filters.Children.Count - 1) * filterRow.AuthoredHeight;
                     filters.ResizeAuthored(filters.AuthoredWidth, filters.Children.Count * filterRow.AuthoredHeight);
+                    var list = filters;
+                    // retail: UIOption_CheckboxBitfield64::Refresh, checked with any of the row's types on
                     BindOptionCheckbox(box, OptionText(option.Token, option.Label), OptionText(option.Token + "_Desc", null),
-                        () => (Options.PendingChatFilters[option.WindowIndex] & option.ChannelMask) == option.ChannelMask,
+                        () => (Options.PendingChatFilters[option.WindowIndex] & option.ChannelMask) != 0,
                         value =>
                         {
                             var current = Options.PendingChatFilters[option.WindowIndex];
@@ -911,6 +913,15 @@ namespace Mag_ACClient.UI
                             Options.ChatDirty = true;
                             SyncChatOptionsToManager();
                         }, chatOptionSyncs);
+                    // and its lamp shows whether that is all of them or only some; blended, where retail's opaque copy leaves a square around it
+                    var lamp = box.Children.Count > 0 ? box.Children[0] : null;
+                    chatOptionSyncs.Add(() =>
+                    {
+                        var on = Options.PendingChatFilters[option.WindowIndex] & option.ChannelMask;
+                        var image = list.GameDataId(on == option.ChannelMask ? ChatFilterAllImageProperty : ChatFilterSomeImageProperty);
+                        if (on != 0 && image != 0)
+                            lamp?.SetStateImage(UiElement.StateSelected, image, 2u);
+                    });
                 }
             }
             AddOptionRow(listEl, DividerTemplate);
@@ -1111,6 +1122,8 @@ namespace Mag_ACClient.UI
         private const uint OptionsCharListId = 0x100001FAu;
         private const uint OptionsConfigListId = 0x10000200u;
         private const uint OptionsChatListId = 0x1000050Du;
+        private const uint ChatFilterAllImageProperty = 0x10000082u;
+        private const uint ChatFilterSomeImageProperty = 0x10000083u;
         private const uint OptionsApplyBtnId = 0x100001FCu;
         private const uint OptionsResetBtnId = 0x100001FDu;
         private const uint OptionsDefaultBtnId = 0x100001FEu;

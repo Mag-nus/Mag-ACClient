@@ -387,6 +387,7 @@ namespace Mag_ACClient.UI
             HorizontalScrollbarId = 0;
             TooltipTextId = 0;
             GameElementIds = null;
+            GameDataIds = null;
             ActionKeyCellIds = null;
             RowTemplates = null;
             BoardPieceTextures = null;
@@ -608,6 +609,8 @@ namespace Mag_ACClient.UI
                     (target.GameIntegers ??= new Dictionary<uint, int>())[id] = property.ValueInt;
                 else if (property.PropertyType == BasePropertyType.Enum)
                     (target.GameElementIds ??= new Dictionary<uint, uint>())[id] = property.ValueEnum;
+                else if (property.PropertyType == BasePropertyType.DataFile)
+                    (target.GameDataIds ??= new Dictionary<uint, uint>())[id] = property.ValueDataFile;
             }
 
             if (state.Properties.TryGetValue(0x4Au, out var pTipText))
@@ -906,6 +909,9 @@ namespace Mag_ACClient.UI
             if (sv.GameElementIds != null)
                 foreach (var (id, value) in sv.GameElementIds)
                     (GameElementIds ??= new Dictionary<uint, uint>())[id] = value;
+            if (sv.GameDataIds != null)
+                foreach (var (id, value) in sv.GameDataIds)
+                    (GameDataIds ??= new Dictionary<uint, uint>())[id] = value;
             if (sv.ActionKeyCellIds != null)
                 ActionKeyCellIds = sv.ActionKeyCellIds;
             if (sv.RowTemplates != null)

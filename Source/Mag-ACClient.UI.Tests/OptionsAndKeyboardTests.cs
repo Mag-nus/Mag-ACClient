@@ -238,6 +238,45 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(-(list.Children.Sum(row => row.AuthoredHeight) / list.Children.Count), list.Children[0].AuthoredY);
         }
 
+        // retail: UIOption_CheckboxBitfield64, a row covering several chat types has a lamp for some of them being on
+        [TestMethod]
+        public void HudController_ChatFilterRow_ShowsSomeAllAndNoneOfItsTypes()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.Options.LoadPreferences(new ClientPreferencesStore());
+            hud.SelectTab(HudPanelTab.Options);
+            hud.SelectOptionsSubPage(0x1000050Cu);
+            void Sync()
+            {
+                hud.Layout(1280, 720);
+                hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => null);
+            }
+            Sync();
+
+            // chat window 1, whose Area Speech row covers two types
+            var filters = hud.FindElement(0x1000050Du).Children.Where(row => row.GameDataId(0x10000082u) != 0).ElementAt(1);
+            var box = filters.Children.Select(row => row.FindById(0x10000219u)).First(b => b.Text.StartsWith("Area"));
+            var lamp = box.Children[0];
+
+            hud.Options.PendingChatFilters[1] = 0x1000ul;
+            Sync();
+            Assert.AreEqual(UiElement.StateSelected, box.StateId);
+            Assert.AreEqual(0x06004D19u, lamp.ImageTextureId);
+            Assert.AreEqual(2u, lamp.ImageDrawMode);
+
+            hud.Options.PendingChatFilters[1] = 0x1004ul;
+            Sync();
+            Assert.AreEqual(0x06004D17u, lamp.ImageTextureId);
+
+            box.Clicked(box);
+            Sync();
+            Assert.AreEqual(0ul, hud.Options.PendingChatFilters[1]);
+            Assert.AreEqual(0x06004D15u, lamp.ImageTextureId);
+        }
+
         [TestMethod]
         public void HudKeyboardState_RebindsResolveActionsWithModifiersAndHolds()
         {

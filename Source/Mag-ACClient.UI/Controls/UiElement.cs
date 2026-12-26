@@ -147,6 +147,7 @@ namespace Mag_ACClient.UI
             public uint? HorizontalScrollbarId;
             public uint? TooltipTextId;
             public Dictionary<uint, uint> GameElementIds;
+            public Dictionary<uint, uint> GameDataIds;
             public uint[] ActionKeyCellIds;
             public (uint LayoutId, uint ElementId)[] RowTemplates;
             public uint[] BoardPieceTextures;
@@ -295,6 +296,11 @@ namespace Mag_ACClient.UI
         /// </summary>
         public Dictionary<uint, uint> GameElementIds { get; private set; }
         public uint[] ActionKeyCellIds { get; private set; }
+        /// <summary>
+        /// The dat files the game's screens name in their own properties (ids from 0x10000000), by property.
+        /// </summary>
+        public Dictionary<uint, uint> GameDataIds { get; private set; }
+        public uint GameDataId(uint property) => GameDataIds != null && GameDataIds.TryGetValue(property, out var id) ? id : 0u;
         public (uint LayoutId, uint ElementId)[] RowTemplates { get; private set; }
         public uint[] BoardPieceTextures { get; private set; }
 
@@ -355,6 +361,18 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// Retail UIElement::SetState (0x00464E70): an undefined state becomes state 0, the base description. A state without an image keeps the one shown.
         /// </summary>
+        // retail: UIElement::SetMediaImageForState
+        public void SetStateImage(uint stateId, uint textureId, uint drawMode)
+        {
+            if (!stateVisuals.TryGetValue(stateId, out var visual))
+                return;
+            if (visual.Media is [{ Type: MediaType.Image } current] && current.File == textureId && current.DrawMode == drawMode)
+                return;
+            visual.Media = new List<MediaDesc> { new MediaDesc { Type = MediaType.Image, File = textureId, DrawMode = drawMode } };
+            if (StateId == stateId)
+                StartMedia(visual.Media);
+        }
+
         public void SetState(uint stateId)
         {
             stateVisuals.TryGetValue(StateId, out var previous);
