@@ -26,6 +26,22 @@ namespace Mag_ACClient.Core.Tests
 
         private static readonly TimeSpan timeout = TimeSpan.FromSeconds(10);
 
+        // retail: ClientCommunicationSystem::HandleFailureEvent puts its sentence around the name the server sends
+        [TestMethod]
+        [DataRow(0x4F7u, "Bob fails to affect you because you are not a player killer!")]
+        [DataRow(0x4F8u, "Bob fails to affect you because you are not the same sort of player killer as Bob!")]
+        [DataRow(0x4F9u, "Bob fails to affect you across a house boundary!")]
+        [DataRow(0x50Bu, "Bob is now an open fellowship; anyone may recruit new members.")]
+        [DataRow(0x50Cu, "Bob is now a closed fellowship.")]
+        [DataRow(0x50Du, "Bob is now the leader of this fellowship.")]
+        [DataRow(0x517u, "Bob is not close enough to your level.")]
+        [DataRow(0x518u, "This fellowship is locked; Bob cannot be recruited into the fellowship.")]
+        public void AFailureWithAName_ReadsAsRetailsSentence(uint code, string expected)
+        {
+            Assert.IsTrue(FailureMessages.TryGet(code, "Bob", out _, out var text));
+            Assert.AreEqual(expected, text);
+        }
+
         [TestMethod]
         public void EveryKindOfText_ReadsAsAChatMessage()
         {
