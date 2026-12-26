@@ -1443,6 +1443,8 @@ void main()
             PortalDatCache: ACE.DatLoader.DatManager.PortalDat?.FileCache.Count ?? 0,
             CellDatCache: ACE.DatLoader.DatManager.CellDat?.FileCache.Count ?? 0);
 
+        internal uint CursorTextureId => lastCursorTextureId;
+
         internal void SetCursor(uint textureId, int hotspotX, int hotspotY)
         {
             if (textureId == lastCursorTextureId && hotspotX == lastCursorHotspotX && hotspotY == lastCursorHotspotY)

@@ -203,6 +203,8 @@ namespace Mag_ACClient.Render
         public void ApplyPreferences(ClientPreferencesStore prefs) =>
             viewer.ApplyPreferences(prefs);
 
+        public uint CursorTextureId => viewer.CursorTextureId;
+
         public void SetCursor(uint textureId, int hotspotX, int hotspotY) =>
             viewer.SetCursor(textureId, hotspotX, hotspotY);
 

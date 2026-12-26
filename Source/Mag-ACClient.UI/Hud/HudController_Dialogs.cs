@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
@@ -17,6 +18,8 @@ namespace Mag_ACClient.UI
 
         public bool HasActiveConfirmation => dialogs.Top != null;
         public string ActiveConfirmationText => dialogs.Top?.Request.Text;
+        public IEnumerable<HudConfirmationRequest> OpenDialogs => dialogs.Open.Select(d => d.Request);
+        internal IReadOnlyList<HudDialog> DialogWindows => dialogs.Open;
         private RetailDialogHost ActiveTextPrompt => dialogs.Top?.Request.IsTextPrompt == true ? dialogs.Top.Host : null;
 
         private DialogManager CreateDialogManager(bool loadRetailLayouts) => new DialogManager(loadRetailLayouts)

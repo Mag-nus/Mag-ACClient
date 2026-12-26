@@ -75,6 +75,7 @@ namespace Mag_ACClient.UI
 
         // The pick list of a ConfirmMenu dialog, null without the retail layout.
         public UiElement Menu => menuEl;
+        public UiElement RootElement => activeRoot;
         public Action MenuPressed { get; set; }
 
         public RetailDialogHost(bool loadRetailLayouts = true)

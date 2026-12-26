@@ -42,6 +42,8 @@ namespace Mag_ACClient
         private Thread acceptThread;
         private volatile bool running;
         private PendingCommand activeCommand;
+        // what the last describe saw, for one asking what changed since
+        private List<string> lastOutline = new List<string>();
 
         public LiveBridgeServer(int port, Func<string> getPhaseName = null, Func<LiveSessionController> getLive = null)
         {
@@ -241,6 +243,20 @@ namespace Mag_ACClient
                             return false;
                         }
                         cmd.Response = JsonSerializer.Serialize(new { ok = true, ui = uiObj });
+                        return false;
+                    }
+
+                    case "describe":
+                    {
+                        if (ctx.ActiveScreen is not HudController outlined)
+                            cmd.Response = ErrorJson("describe needs the in-world HUD");
+                        else
+                        {
+                            var lines = UiOutline.Describe(outlined);
+                            var told = GetBool(root, "changes", false) ? UiOutline.Changes(lastOutline, lines) : lines;
+                            lastOutline = lines;
+                            cmd.Response = JsonSerializer.Serialize(new { ok = true, lines = told });
+                        }
                         return false;
                     }
 
@@ -597,6 +613,8 @@ namespace Mag_ACClient
             var sky = ctx.CurrentSky;
             var phase = getPhaseName();
 
+            var hud = ctx.ActiveScreen as HudController;
+
             return new
             {
                 ok = true,
@@ -604,6 +622,9 @@ namespace Mag_ACClient
                 phase,
                 inWorld = phase == "InWorld",
                 game = getLive?.Invoke()?.DescribeGame(),
+                tooltip = hud?.ActiveTooltipText,
+                cursor = $"{ctx.CursorTextureId:X8}",
+                dialogs = hud?.OpenDialogs.Select(d => new { type = d.Type.ToString(), modal = d.Modal, text = d.Text }),
                 camera = new
                 {
                     cell = $"{cell:X8}",

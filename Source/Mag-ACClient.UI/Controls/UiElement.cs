@@ -149,6 +149,7 @@ namespace Mag_ACClient.UI
 
         private List<UiElement> drawOrderScratch;
         private bool isItemSlotEmpty;
+        internal bool IsItemSlotEmpty => isItemSlotEmpty;
 
         // retail: UIElementManager::CreateElementRecursiveFromFullDesc creates children from a hash table of this many buckets
         private uint childBucketCount;

@@ -21,7 +21,7 @@ namespace Mag_ACClient
         // Commands that only look. Any other one can cause chat, so lines are counted anew before it.
         private static readonly HashSet<string> looking = new HashSet<string>
         {
-            "ping", "screenshot", "dump_ui", "dump_state", "chat_log", "hittest", "wait_frames", "wait_for", "status", "nearby", "net_log", "pick", "script_status"
+            "ping", "screenshot", "dump_ui", "dump_state", "chat_log", "hittest", "wait_frames", "wait_for", "status", "nearby", "net_log", "pick", "script_status", "describe"
         };
 
         private List<string> chatMark = new List<string>();

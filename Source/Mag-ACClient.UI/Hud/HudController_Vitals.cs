@@ -10,6 +10,8 @@ namespace Mag_ACClient.UI
         private const uint SideBySideVitalsRootId = 0x100006D5u;
         private const uint HpMeterId = 0x100000E6u;
         private const uint StamMeterId = 0x100000ECu;
+        private const uint VitalsStateNumbers = 0x10000006u;
+        private const uint VitalsStateIcons = 0x10000007u;
         private const uint ManaMeterId = 0x100000EEu;
         private const uint MeterFillId = 0x2u;
         private const uint HpTextId = 0x100000EBu;
@@ -49,9 +51,6 @@ namespace Mag_ACClient.UI
         /// </summary>
         private void ToggleVitalsDisplayState(UiElement hit)
         {
-            const uint NumbersState = 0x10000006u;
-            const uint IconsState = 0x10000007u;
-
             var window = hit == null ? null
                 : vitalsPanel != null && UiAutomation.IsDescendantOrSelf(hit, vitalsPanel) ? vitalsPanel
                 : sideVitalsPanel != null && UiAutomation.IsDescendantOrSelf(hit, sideVitalsPanel) ? sideVitalsPanel
@@ -59,7 +58,7 @@ namespace Mag_ACClient.UI
             if (window == null)
                 return;
 
-            var next = window.StateId == NumbersState ? IconsState : NumbersState;
+            var next = window.StateId == VitalsStateNumbers ? VitalsStateIcons : VitalsStateNumbers;
             if (window.HasState(next))
                 window.SetState(next);
         }

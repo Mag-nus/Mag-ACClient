@@ -117,6 +117,8 @@ namespace Mag_ACClient.UI
             return el != null;
         }
 
+        public static bool IsInteractive(UiElement el) => el.Clicked != null || el.Type == 1u || el.HasPressedState;
+
         public static bool IsDescendantOrSelf(UiElement candidate, UiElement ancestor)
         {
             for (var cur = candidate; cur != null; cur = cur.Parent)
@@ -259,7 +261,7 @@ namespace Mag_ACClient.UI
             if (!el.Visible || !el.Enabled)
                 return;
 
-            if (el.Clicked != null || el.Type == 1u || el.HasPressedState)
+            if (IsInteractive(el))
                 result.Add(el);
 
             for (var i = 0; i < el.Children.Count; i++)
