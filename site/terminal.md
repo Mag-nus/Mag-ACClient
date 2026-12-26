@@ -30,7 +30,7 @@ It takes the [headless client's arguments](headless.md#all-arguments), without t
 | Vitals | Health, stamina, mana and level |
 | Status | Where the character is: map coordinates outdoors, the cell indoors, and the heading |
 | Dashboard | Five tabs: what is nearby, what is carried, the character, spells, what is worn |
-| Chat | Three views: everything, chat only, and the client's log |
+| Chat | Three views: everything, chat only, and the client's log. What the character has squelched isn't shown |
 | Context | What the server tells of the object last examined |
 | Target bar | The account, the character and the server, and the object last examined with its health |
 | Input | The line you type |

@@ -77,6 +77,10 @@ namespace Mag_ACClient.Core
             Trade = new Trade(Session, Objects, world, this.timeProvider);
             Fellowship = new Fellowship(Session, Objects, Character);
             Allegiance = new Allegiance(Session, Objects, Character);
+            AllegianceCommands = new AllegianceCommands(Session);
+            Friends = new Friends(Session);
+            Squelches = new Squelches(Session);
+            Titles = new Titles(Session, options.Physics?.Titles);
             Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
             Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world);
             Salvaging = new Salvaging(Session, Objects, Character, Trade, this.timeProvider);
@@ -244,6 +248,26 @@ namespace Mag_ACClient.Core
         /// The allegiance the character is in.
         /// </summary>
         public Allegiance Allegiance { get; }
+
+        /// <summary>
+        /// Runs the allegiance, for those who have the rank for it.
+        /// </summary>
+        public AllegianceCommands AllegianceCommands { get; }
+
+        /// <summary>
+        /// The character's friends list.
+        /// </summary>
+        public Friends Friends { get; }
+
+        /// <summary>
+        /// Whom and what the character doesn't want to hear.
+        /// </summary>
+        public Squelches Squelches { get; }
+
+        /// <summary>
+        /// The titles the character has earned.
+        /// </summary>
+        public Titles Titles { get; }
 
         /// <summary>
         /// Takes the character through portals and recalls it.
@@ -510,6 +534,10 @@ namespace Mag_ACClient.Core
             Trade.Process(message);
             Fellowship.Process(message);
             Allegiance.Process(message);
+            AllegianceCommands.Process(message);
+            Friends.Process(message);
+            Squelches.Process(message);
+            Titles.Process(message);
             Travel.Process(message);
             Navigator.Process(message);
             Locks.Process(message);
@@ -614,6 +642,10 @@ namespace Mag_ACClient.Core
             Trade.Reset();
             Fellowship.Reset();
             Allegiance.Reset();
+            AllegianceCommands.Reset();
+            Friends.Reset();
+            Squelches.Reset();
+            Titles.Reset();
             Travel.Reset();
             Recalls.Reset();
             Crafting.Reset();

@@ -13,7 +13,7 @@ You need:
 
 ## The dat files
 
-The clients read two of the game's files: `client_portal.dat` and `client_cell_1.dat`. They belong to the game, so they don't come with the client. Take them from your own copy of it.
+The clients read two of the game's files: `client_portal.dat` and `client_cell_1.dat`. They belong to the game, so they don't come with the client. Take them from your own copy of it. A third, `client_local_English.dat`, is only for the names of titles.
 
 Say where they are with `--dats <folder>`, or put them in a folder called `Dats` beside the built program.
 

@@ -29,6 +29,7 @@ namespace Mag_ACClient.Core.Scripting
     /// </summary>
     public sealed class Script : IAsyncDisposable
     {
+        public const string AllegianceEvent = "allegiance";
         public const string AppearEvent = "appear";
         public const string AppraiseEvent = "appraise";
         public const string AvoidEvent = "avoid";
@@ -38,6 +39,7 @@ namespace Mag_ACClient.Core.Scripting
         public const string ConfirmationEvent = "confirmation";
         public const string DeathEvent = "death";
         public const string FellowshipEvent = "fellowship";
+        public const string FriendEvent = "friend";
         public const string HitEvent = "hit";
         public const string HurtEvent = "hurt";
         public const string KillEvent = "kill";
@@ -52,13 +54,15 @@ namespace Mag_ACClient.Core.Scripting
         public const string SelectEvent = "select";
         public const string TeamEvent = "team";
         public const string TeleportEvent = "teleport";
+        public const string TitleEvent = "title";
         public const string TradeEvent = "trade";
         public const string UpdateEvent = "update";
 
         internal static readonly string[] EventNames =
         {
-            AppearEvent, AppraiseEvent, AvoidEvent, ChangeEvent, ChatEvent, CloseEvent, ConfirmationEvent, DeathEvent, FellowshipEvent, HitEvent, HurtEvent, KillEvent,
-            LeaveEvent, LoginEvent, LogoutEvent, MissEvent, MoveEvent, OpenEvent, PortalEvent, PropertyEvent, SelectEvent, TeamEvent, TeleportEvent, TradeEvent, UpdateEvent,
+            AllegianceEvent, AppearEvent, AppraiseEvent, AvoidEvent, ChangeEvent, ChatEvent, CloseEvent, ConfirmationEvent, DeathEvent, FellowshipEvent,
+            FriendEvent, HitEvent, HurtEvent, KillEvent, LeaveEvent, LoginEvent, LogoutEvent, MissEvent, MoveEvent, OpenEvent, PortalEvent, PropertyEvent,
+            SelectEvent, TeamEvent, TeleportEvent, TitleEvent, TradeEvent, UpdateEvent,
         };
 
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
@@ -276,6 +280,9 @@ namespace Mag_ACClient.Core.Scripting
             client.Objects.Changed += OnObjectChanged;
             client.Character.Changed += OnCharacterChanged;
             client.Fellowship.Changed += OnFellowshipChanged;
+            client.Allegiance.Changed += OnAllegianceChanged;
+            client.Friends.Changed += OnFriendChanged;
+            client.Titles.Changed += OnTitleChanged;
             client.Session.TeleportStarted += OnTeleportStarted;
             client.Travel.Arrived += OnArrived;
             client.Appraised += OnAppraised;
@@ -294,6 +301,9 @@ namespace Mag_ACClient.Core.Scripting
             client.Objects.Changed -= OnObjectChanged;
             client.Character.Changed -= OnCharacterChanged;
             client.Fellowship.Changed -= OnFellowshipChanged;
+            client.Allegiance.Changed -= OnAllegianceChanged;
+            client.Friends.Changed -= OnFriendChanged;
+            client.Titles.Changed -= OnTitleChanged;
             client.Session.TeleportStarted -= OnTeleportStarted;
             client.Travel.Arrived -= OnArrived;
             client.Appraised -= OnAppraised;
@@ -358,7 +368,9 @@ namespace Mag_ACClient.Core.Scripting
 
             if (Hears(ChatEvent) && ChatMessage.TryRead(message, out var chat))
             {
-                Raise(ChatEvent, ScriptValues.FromChat(chat));
+                if (!client.Squelches.Hides(chat))
+                    Raise(ChatEvent, ScriptValues.FromChat(chat));
+
                 return false;
             }
 
@@ -448,6 +460,24 @@ namespace Mag_ACClient.Core.Scripting
 
             if (Hears(eventName))
                 Raise(eventName, ScriptValues.FromCharacterChange(change, client));
+        }
+
+        private void OnAllegianceChanged(AllegianceChange change)
+        {
+            if (Hears(AllegianceEvent))
+                Raise(AllegianceEvent, ScriptValues.FromAllegianceChange(change));
+        }
+
+        private void OnFriendChanged(FriendChange change)
+        {
+            if (Hears(FriendEvent))
+                Raise(FriendEvent, ScriptValues.FromFriendChange(change));
+        }
+
+        private void OnTitleChanged(TitleChange change)
+        {
+            if (Hears(TitleEvent))
+                Raise(TitleEvent, ScriptValues.FromTitleChange(change));
         }
 
         private void OnFellowshipChanged(FellowshipChange change)

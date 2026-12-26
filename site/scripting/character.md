@@ -71,6 +71,15 @@ end
 - Both return `true`, or `false` and why: `"That takes 4459 experience, and the character has 100 to spend"`, `"Item Enchantment isn't trained"`, or `"timed out"`. They wait 10 s at most, or as `{ timeout = 30 }` after the other arguments says.
 - They take the [dat files](../getting-started.md#the-dat-files), which have the costs. Specializing a skill isn't something the retail client asks for: that is done in the world, at a temple.
 
+## Titles
+
+| Function | Does |
+|---|---|
+| `title.list()` | The titles the character has: `id`, `name`, and `shown` for the one under its name |
+| `title.show(title)` | Shows another of them, by name or ID: `title.show("Warrior")`. Returns `true`, or `false` and why |
+
+- `client_local_English.dat`, beside the other [dat files](../getting-started.md#the-dat-files), has the titles' names. Without it they are ACE's names for them, which are mostly the same.
+
 ## Resting
 
 | Function | Does |

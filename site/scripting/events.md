@@ -25,15 +25,17 @@ if kill then print(kill.text) end
 
 | Event | The handler gets |
 |---|---|
+| `allegiance` | `kind`, `id` and `name`. `online` or `offline`: a member of the allegiance has logged in or out. `joined` or `left`: the character has a new patron or vassal, or has one no longer |
 | `appear` | The thing that has come into view, as an [object](world.md#what-an-object-holds) with its `kind`, `name` and `distance`: a player walks up, a monster is born, an item is dropped |
 | `appraise` | What `appraise` returns, and `name`: the server has told about something that a script or the player examined |
 | `avoid` | The character avoided an attack. `kind`: `evaded` for a blow or a shot, `resisted` for a spell. `attacker`: its name |
 | `change` | `kind`, `before` and `now`: something about the character, or how many it has of an `item`. See [its kinds](#the-kinds-of-change) |
-| `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel`, `room` or `error` (ACE's name for a numbered error, such as `YoureTooBusy`) when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error`. `type`: the retail client's kind of line, which decides its color, by ACE's name, such as `Magic` or `Combat` |
+| `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel`, `room` or `error` (ACE's name for a numbered error, such as `YoureTooBusy`) when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error`. `type`: the retail client's kind of line, which decides its color, by ACE's name, such as `Magic` or `Combat`. What the character has [squelched](players.md#squelching) doesn't come |
 | `close` | The corpse, chest or vendor whose window has closed, as an object |
 | `confirmation` | `kind` and `text`: one of the server's yes-or-no questions. `kind` is `Fellowship`, `SwearAllegiance`, `AlterSkill`, `AlterAttribute`, `CraftInteraction`, `Augmentation` or `Yes_No`. Return `true` for yes and `false` for no. Return nothing to leave the question alone. |
 | `death` | `text`: the line the server sends a character that has died, such as "Frozen Wight Sorcerer's attack stops you cold!" |
 | `fellowship` | `kind`, `fellowship` (its name), and `player` and `player_id`: somebody, the character too, came into the character's fellowship or left it, or leads it now |
+| `friend` | `kind`, `id`, `name` and `online`: somebody on the friends list has logged in or out (`online`, `offline`), or was put on it or taken off (`added`, `removed`) |
 | `hit` | The character has hurt something. `target` (its name), `target_id` when that is what is selected, `damage`, and `critical`. A blow or a shot has `damage_type`, and `part`, the damage as a part of the target's health from 0 to 1; a spell has `spell`. A blow that kills is only a `kill` |
 | `hurt` | An attack has hurt the character. `attacker` (its name), `damage`, `critical`, and `health`, what is left. A blow or a shot has `damage_type` and `part`, such as `Slash` and `Head`; a spell has `spell`, its name, also one that drains health |
 | `kill` | The character killed something. `text`: the server's line for it, which has the creature's name in it. `creature` and `creature_id`, when it was the one the character last attacked or cast on |
@@ -47,6 +49,7 @@ if kill then print(kill.text) end
 | `select` | The object that is selected now, or `nil` when none is |
 | `team` | `from`, `from_id` and `script`: whose script sent the character's script a message, with `team.say` or `team.tell`. `message`: what it sent. `to_all`: whether it went to the whole team |
 | `teleport` | `position`, as `character.position()` has it. The character has arrived somewhere: through a portal, by a recall or a spell, after its death, or because somebody else took it there |
+| `title` | `id` and `name` of a title the character has gotten (`new`), or has chosen to show (`shown`) |
 | `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player |
 | `update` | A thing that the client knows is different: its name, value, uses, stack or wielder, for one, or a door that has opened (`open`) or a chest that is locked now (`locked`). The object as it is now |
 

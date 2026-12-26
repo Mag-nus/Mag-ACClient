@@ -490,6 +490,9 @@ namespace Mag_ACClient.Tui
 
             if (ChatMessage.TryRead(message, out var chat))
             {
+                if (client.Squelches.Hides(chat))
+                    return;
+
                 model.AddLine(ChatText.From(chat, client.Session.CharacterId));
 
                 if (chat.Kind == ChatKind.Popup)

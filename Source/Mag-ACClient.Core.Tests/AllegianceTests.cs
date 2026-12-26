@@ -78,7 +78,7 @@ namespace Mag_ACClient.Core.Tests
                     print(allegiance.swear('Bob*'))
                     print(allegiance.swear('Bob*'))
                     local now = allegiance.current()
-                    print(now.name, now.size, now.locked, now.monarch, now.monarch_id, now.patron, now.patron_id, now.rank, now.vassals, now.followers)
+                    print(now.name, now.size, now.monarch, now.monarch_id, now.patron, now.patron_id, now.rank, now.vassals, now.followers)
                     show()
                     print(allegiance.swear('Carol'))
                     print(allegiance.break_patron({ timeout = 5 }))
@@ -142,7 +142,7 @@ namespace Mag_ACClient.Core.Tests
                     "false\tYou can't swear allegiance to yourself",
                     "true",
                     "false\tYou have already sworn allegiance to Bob the Brave",
-                    "The good people\t3218\ttrue\tMona\t1342177348\tBob the Brave\t1342177314\t1\t2\t2",
+                    "The good people\t3218\tMona\t1342177348\tBob the Brave\t1342177314\t1\t2\t2",
                     "1342177348\tMona\tnil\t3\tfalse\ttrue\tfalse\tfalse\tnil",
                     "1342177314\tBob the Brave\t30\t2\ttrue\tfalse\ttrue\tfalse\t1",
                     "1342177281\tFirst\t30\t1\ttrue\tfalse\tfalse\tfalse\t0",
@@ -311,7 +311,6 @@ namespace Mag_ACClient.Core.Tests
                 Motd = string.Empty,
                 MotdSetBy = string.Empty,
                 AllegianceName = monarch == null ? string.Empty : "The good people",
-                IsLocked = monarch != null,
                 Monarch = monarch,
                 Records = records.Select(record => new AllegianceRecord(record.Parent, record.Data)).ToArray(),
             };

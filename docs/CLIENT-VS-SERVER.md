@@ -46,6 +46,8 @@ ACE's rewritten libraries have one type for each packet, message and physics obj
 | Trading | `Trade` | `Player_Trade.cs` | The client keeps the whole trade as the retail client does, because accepting sends it back, and closes it when the two are too far apart. ACE goes by its own `ItemsInTradeWindow`. |
 | The fellowship | `Fellowship`, over the library's `GameEventFellowshipFullUpdate` and `Fellow` | `Entity/Fellowship.cs`, `Player_Fellowship.cs` | ACE decides who is in it and shares out the experience. The client keeps what it was told, and asks for nothing that the retail client's window has no button for at that moment. |
 | The allegiance | `Allegiance`, over the library's `GameEventAllegianceUpdate` and `AllegianceData` | `WorldObjects/Allegiance.cs`, `AllegianceNode`, `Player_Allegiance.cs` | ACE holds the whole tree. The client knows the monarch, the patron, itself and its vassals, as it was told, and asks for nothing that the retail client's panel has no button for at that moment. |
+| Running an allegiance | `AllegianceCommands` | `Player_Allegiance.cs` | ACE checks the office and changes the allegiance. The client asks, and reads what came of it from ACE's lines. |
+| Friends, squelches, titles | `Friends`, `Squelches`, `Titles`, `TitleNames`, over the library's `FriendData`, `SquelchList` and `CharacterTitle` | `Player_Character.cs`, `SquelchManager`, `SquelchDB` | ACE keeps the lists, and leaves out the tells of the squelched. The client leaves out the rest, as the retail client does. A title's name comes from the dat files. |
 
 ## Different on purpose
 

@@ -391,7 +391,57 @@ namespace Mag_ACClient.Core.Scripting
             allegiance["swear"] = World("allegiance.swear", AllegianceSwear);
             allegiance["break_patron"] = World("allegiance.break_patron", (context, _) => AllegianceRequest(context, "allegiance.break_patron", client.Allegiance.BreakFromPatronAsync));
             allegiance["break_vassal"] = World("allegiance.break_vassal", AllegianceBreakVassal);
+            allegiance["set_name"] = World("allegiance.set_name", (context, _) => PlayerRequest(context, "allegiance.set_name", client.AllegianceCommands.SetNameAsync));
+            allegiance["motd"] = World("allegiance.motd", (context, _) => AllegianceAsked(context, "allegiance.motd", client.AllegianceCommands.GetMotdAsync,
+                answer => answer.Result, answer => context.Return(answer.Text, answer.SetBy)));
+            allegiance["set_motd"] = World("allegiance.set_motd", (context, _) => PlayerRequest(context, "allegiance.set_motd", client.AllegianceCommands.SetMotdAsync));
+            allegiance["clear"] = World("allegiance.clear", AllegianceClear);
+            allegiance["officers"] = World("allegiance.officers",
+                (context, _) => AllegianceListed(context, "allegiance.officers", client.AllegianceCommands.GetOfficersAsync, line => ScriptValues.FromOfficer(line)));
+            allegiance["set_officer"] = World("allegiance.set_officer", AllegianceSetOfficer);
+            allegiance["remove_officer"] = World("allegiance.remove_officer",
+                (context, _) => PlayerRequest(context, "allegiance.remove_officer", client.AllegianceCommands.RemoveOfficerAsync));
+            allegiance["officer_titles"] = World("allegiance.officer_titles",
+                (context, _) => AllegianceListed(context, "allegiance.officer_titles", client.AllegianceCommands.GetOfficerTitlesAsync, line => ScriptValues.GetOfficerTitle(line)));
+            allegiance["set_officer_title"] = World("allegiance.set_officer_title", AllegianceSetOfficerTitle);
+            allegiance["locked"] = World("allegiance.locked", (context, _) => AllegianceAsked(context, "allegiance.locked", client.AllegianceCommands.IsLockedAsync,
+                answer => answer.Result, answer => context.Return(answer.IsLocked)));
+            allegiance["lock"] = World("allegiance.lock", (context, _) => AllegianceRequest(context, "allegiance.lock", token => client.AllegianceCommands.SetLockedAsync(true, token)));
+            allegiance["unlock"] = World("allegiance.unlock", (context, _) => AllegianceRequest(context, "allegiance.unlock", token => client.AllegianceCommands.SetLockedAsync(false, token)));
+            allegiance["approved"] = World("allegiance.approved", (context, _) => AllegianceListed(context, "allegiance.approved", client.AllegianceCommands.GetApprovedAsync, line => line));
+            allegiance["approve"] = World("allegiance.approve", (context, _) => PlayerRequest(context, "allegiance.approve", client.AllegianceCommands.ApproveAsync));
+            allegiance["bans"] = World("allegiance.bans", (context, _) => AllegianceListed(context, "allegiance.bans", client.AllegianceCommands.GetBansAsync, line => line));
+            allegiance["ban"] = World("allegiance.ban", (context, _) => PlayerRequest(context, "allegiance.ban", client.AllegianceCommands.BanAsync));
+            allegiance["unban"] = World("allegiance.unban", (context, _) => PlayerRequest(context, "allegiance.unban", client.AllegianceCommands.UnbanAsync));
+            allegiance["boot"] = World("allegiance.boot", AllegianceBoot);
+            allegiance["chat_kick"] = World("allegiance.chat_kick", AllegianceChatKick);
+            allegiance["chat_gag"] = World("allegiance.chat_gag",
+                (context, _) => PlayerRequest(context, "allegiance.chat_gag", (name, token) => client.AllegianceCommands.SetGaggedAsync(name, true, token)));
+            allegiance["chat_ungag"] = World("allegiance.chat_ungag",
+                (context, _) => PlayerRequest(context, "allegiance.chat_ungag", (name, token) => client.AllegianceCommands.SetGaggedAsync(name, false, token)));
             globals["allegiance"] = allegiance;
+
+            var friend = new LuaTable();
+            friend["list"] = World("friend.list", (context, _) => Done(context.Return(ScriptValues.FromObjects(client.Friends.All, one => ScriptValues.FromFriend(one)))));
+            friend["add"] = World("friend.add", (context, _) => PlayerRequest(context, "friend.add", client.Friends.AddAsync));
+            friend["remove"] = World("friend.remove", (context, _) => PlayerRequest(context, "friend.remove", client.Friends.RemoveAsync));
+            friend["clear"] = World("friend.clear", FriendClear);
+            globals["friend"] = friend;
+
+            var squelch = new LuaTable();
+            squelch["list"] = World("squelch.list",
+                (context, _) => Done(context.Return(ScriptValues.FromObjects(client.Squelches.Characters, one => ScriptValues.FromSquelched(one)))));
+            squelch["add"] = World("squelch.add", (context, _) => SquelchPlayer(context, "squelch.add", true));
+            squelch["remove"] = World("squelch.remove", (context, _) => SquelchPlayer(context, "squelch.remove", false));
+            squelch["hidden"] = World("squelch.hidden", (context, _) => Done(context.Return(ScriptValues.FromSquelchedTypes(client.Squelches.Everyone))));
+            squelch["hide"] = World("squelch.hide", (context, _) => SquelchType(context, "squelch.hide", true));
+            squelch["show"] = World("squelch.show", (context, _) => SquelchType(context, "squelch.show", false));
+            globals["squelch"] = squelch;
+
+            var title = new LuaTable();
+            title["list"] = World("title.list", TitleList);
+            title["show"] = World("title.show", TitleShow);
+            globals["title"] = title;
 
             var account = new LuaTable();
             account["name"] = new LuaFunction("account.name", (context, _) => Done(context.Return(client.Session.AccountName ?? string.Empty)));
@@ -3766,6 +3816,234 @@ namespace Mag_ACClient.Core.Scripting
         private ValueTask<int> AllegianceRequest(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<UseResult>> request)
         {
             return ReturnUseAsync(context, Timeout(context, 0, function, DefaultUseTimeout), request);
+        }
+
+        /// <summary>
+        /// allegiance.clear(what, options) takes away the allegiance's name, its message of the day, its officers, their titles or the list of approved
+        /// vassals: "name", "motd", "officers", "officer_titles" or "approved".
+        /// </summary>
+        private ValueTask<int> AllegianceClear(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            Func<CancellationToken, Task<UseResult>> request = Text(context, 0, "allegiance.clear").ToLowerInvariant() switch
+            {
+                "name" => client.AllegianceCommands.ClearNameAsync,
+                "motd" => client.AllegianceCommands.ClearMotdAsync,
+                "officers" => client.AllegianceCommands.ClearOfficersAsync,
+                "officer_titles" => client.AllegianceCommands.ClearOfficerTitlesAsync,
+                "approved" => client.AllegianceCommands.ClearApprovedAsync,
+                _ => throw Bad(context, 0, "allegiance.clear", "'name', 'motd', 'officers', 'officer_titles' or 'approved'"),
+            };
+
+            return ReturnUseAsync(context, Timeout(context, 1, "allegiance.clear", DefaultUseTimeout), request);
+        }
+
+        /// <summary>
+        /// allegiance.set_officer(name, level, options) makes a member an officer, of level 1, 2 or 3.
+        /// </summary>
+        private ValueTask<int> AllegianceSetOfficer(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "allegiance.set_officer");
+            var level = OfficerLevel(context, 1, "allegiance.set_officer");
+
+            return ReturnUseAsync(context, Timeout(context, 2, "allegiance.set_officer", DefaultUseTimeout),
+                token => client.AllegianceCommands.SetOfficerAsync(name, level, token));
+        }
+
+        /// <summary>
+        /// allegiance.set_officer_title(level, title, options) names a level of officers.
+        /// </summary>
+        private ValueTask<int> AllegianceSetOfficerTitle(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var level = OfficerLevel(context, 0, "allegiance.set_officer_title");
+            var title = Text(context, 1, "allegiance.set_officer_title");
+
+            return ReturnUseAsync(context, Timeout(context, 2, "allegiance.set_officer_title", DefaultUseTimeout),
+                token => client.AllegianceCommands.SetOfficerTitleAsync(level, title, token));
+        }
+
+        private static uint OfficerLevel(LuaFunctionExecutionContext context, int index, string function)
+        {
+            if (context.HasArgument(index) && WholeNumber(context.GetArgument(index)) is int level
+                && level >= AllegianceCommands.LowestOfficer && level <= AllegianceCommands.HighestOfficer)
+                return (uint)level;
+
+            throw Bad(context, index, function, "an officer's level, 1, 2 or 3");
+        }
+
+        /// <summary>
+        /// allegiance.boot(name, options) puts a member out of the allegiance, and with account = true all characters of the member's account.
+        /// </summary>
+        private ValueTask<int> AllegianceBoot(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "allegiance.boot");
+            var wholeAccount = Options(context, 1, "allegiance.boot") is LuaTable options && options["account"].ToBoolean();
+
+            return ReturnUseAsync(context, Timeout(context, 1, "allegiance.boot", DefaultUseTimeout),
+                token => client.AllegianceCommands.BootAsync(name, wholeAccount, token));
+        }
+
+        /// <summary>
+        /// allegiance.chat_kick(name, reason, options) puts a member out of the allegiance's chat for a time.
+        /// </summary>
+        private ValueTask<int> AllegianceChatKick(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "allegiance.chat_kick");
+            var reason = context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil ? Text(context, 1, "allegiance.chat_kick") : null;
+
+            return ReturnUseAsync(context, Timeout(context, 2, "allegiance.chat_kick", DefaultUseTimeout),
+                token => client.AllegianceCommands.KickFromChatAsync(name, reason, token));
+        }
+
+        /// <summary>
+        /// Asks for a list, and returns it, or nil and why the server didn't give it.
+        /// </summary>
+        private ValueTask<int> AllegianceListed(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<AllegianceList>> request,
+            Func<string, LuaValue> convert)
+        {
+            return AllegianceAsked(context, function, request, answer => answer.Result, answer =>
+            {
+                var table = new LuaTable();
+
+                for (var i = 0; i < answer.Lines.Count; i++)
+                    table[i + 1] = convert(answer.Lines[i]);
+
+                return context.Return(table);
+            });
+        }
+
+        /// <summary>
+        /// Asks the server something about the allegiance, and returns the answer, or nil and why there is none.
+        /// </summary>
+        private async ValueTask<int> AllegianceAsked<T>(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<T>> request,
+            Func<T, UseResult> getResult, Func<T, int> returnAnswer)
+        {
+            var timeout = Timeout(context, 0, function, DefaultUseTimeout);
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var answer = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
+                var result = getResult(answer);
+
+                return result.Succeeded ? returnAnswer(answer) : context.Return(LuaValue.Nil, result.Message ?? Describe(result.Error));
+            }
+            catch (OperationCanceledException) when (!script.IsCutShort)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        // ---------------------------------------------------------------- friends, squelches and titles
+
+        /// <summary>
+        /// Asks for something that takes a player's name, or one other text, and options.
+        /// </summary>
+        private ValueTask<int> PlayerRequest(LuaFunctionExecutionContext context, string function, Func<string, CancellationToken, Task<UseResult>> request)
+        {
+            var name = Text(context, 0, function);
+            return ReturnUseAsync(context, Timeout(context, 1, function, DefaultUseTimeout), token => request(name, token));
+        }
+
+        /// <summary>
+        /// friend.clear() takes everyone off the friends list.
+        /// </summary>
+        private async ValueTask<int> FriendClear(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+            client.Friends.Clear();
+            return context.Return(true);
+        }
+
+        /// <summary>
+        /// squelch.add(name, options) keeps the character from hearing a player, and squelch.remove(name, options) ends that.
+        /// With type = "Speech" it is only for that kind of text, and with account = true for every character of the player's account.
+        /// </summary>
+        private ValueTask<int> SquelchPlayer(LuaFunctionExecutionContext context, string function, bool isSquelched)
+        {
+            var name = Text(context, 0, function);
+            var options = Options(context, 1, function);
+            var timeout = Timeout(context, 1, function, DefaultUseTimeout);
+            var type = options == null || options["type"].Type == LuaValueType.Nil ? ChatMessageType.AllChannels
+                : SquelchedType(options["type"]) ?? throw Bad(context, 1, function, SquelchedTypes("type as one of "));
+
+            if (options == null || !options["account"].ToBoolean())
+                return ReturnUseAsync(context, timeout, token => client.Squelches.SetCharacterAsync(name, type, isSquelched, token));
+
+            if (type != ChatMessageType.AllChannels)
+                throw Bad(context, 1, function, "account or type and not both: an account is squelched for every type");
+
+            return ReturnUseAsync(context, timeout, token => client.Squelches.SetAccountAsync(name, isSquelched, token));
+        }
+
+        /// <summary>
+        /// squelch.hide(type, options) leaves out a kind of text whoever it is from, and squelch.show(type, options) ends that.
+        /// </summary>
+        private ValueTask<int> SquelchType(LuaFunctionExecutionContext context, string function, bool isHidden)
+        {
+            var type = (context.HasArgument(0) ? SquelchedType(context.GetArgument(0)) : null) ?? throw Bad(context, 0, function, SquelchedTypes("one of "));
+            return ReturnUseAsync(context, Timeout(context, 1, function, DefaultUseTimeout), token => client.Squelches.SetEveryoneAsync(type, isHidden, token));
+        }
+
+        /// <summary>
+        /// A kind of text by ACE's name for it, which chat events have, or by the retail client's: "CombatEnemy" or "combat_enemy".
+        /// </summary>
+        private static ChatMessageType? SquelchedType(LuaValue value)
+        {
+            if (!value.TryRead<string>(out var name))
+                return null;
+
+            name = name.Replace("_", string.Empty);
+
+            foreach (var type in Squelches.Types)
+            {
+                if (string.Equals(type.ToString(), name, StringComparison.OrdinalIgnoreCase))
+                    return type;
+            }
+
+            return null;
+        }
+
+        private static string SquelchedTypes(string before)
+        {
+            return $"{before}'{string.Join("', '", Squelches.Types)}'";
+        }
+
+        /// <summary>
+        /// title.list() lists the character's titles in order of name, each with whether it is the one shown.
+        /// </summary>
+        private ValueTask<int> TitleList(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var shown = client.Titles.Shown;
+            var titles = client.Titles.All.Select(id => (Id: id, Name: client.Titles.GetName(id)))
+                .OrderBy(title => title.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+            return Done(context.Return(ScriptValues.FromObjects(titles, title => ScriptValues.FromTitle(title.Id, title.Name, title.Id == shown))));
+        }
+
+        /// <summary>
+        /// title.show(title, options) shows one of the character's titles, by its name or its number.
+        /// </summary>
+        private async ValueTask<int> TitleShow(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "title.show", DefaultUseTimeout);
+            uint id;
+
+            if (context.HasArgument(0) && WholeNumber(context.GetArgument(0)) is int number)
+            {
+                id = (uint)number;
+            }
+            else
+            {
+                var name = Text(context, 0, "title.show");
+                var fitting = client.Titles.All.Where(one => ObjectSearch.FitsPattern(client.Titles.GetName(one), name)).ToList();
+
+                if (fitting.Count == 0)
+                    return context.Return(false, $"the character has no title '{name}'");
+
+                id = fitting[0];
+            }
+
+            return await ReturnUseAsync(context, timeout, token => client.Titles.ShowAsync(id, token)).ConfigureAwait(false);
         }
 
         // ---------------------------------------------------------------- what outlasts the script, and what the program's scripts share

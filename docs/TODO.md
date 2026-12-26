@@ -147,6 +147,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: salvage (`GameClient.Salvaging`).
 - [x] Character: raise attributes, vitals and skills, train skills (`GameClient.Advancement`), and skills with the enchantments on them (`SkillRules`).
 - [x] Allegiances: swear, break with the patron or a vassal, and list the members (`GameClient.Allegiance`).
+- [x] Running an allegiance: its name, message, officers, lock, bans and chat room (`GameClient.AllegianceCommands`), and the friends list, squelches and titles (`Friends`, `Squelches`, `Titles`). Run against an ACE server (2026-12-25).
+- [ ] The retail client's typed commands for these (`@allegiance`, `@friends`, `@squelch`, `@filter`) in the TUI's input line and `chat.send`.
 - [x] Combat: melee and missile attacks (`GameClient.Combat`).
 - [x] Combat: before a melee attack, stop the character and wait until it is ready and the power bar has filled, as the retail client does and as our missile attacks do.
 - [x] Spellcasting (`GameClient.Spellcasting`).

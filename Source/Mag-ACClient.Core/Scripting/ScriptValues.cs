@@ -941,6 +941,100 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
+        public static LuaTable FromAllegianceChange(in AllegianceChange change)
+        {
+            var table = new LuaTable();
+            table["kind"] = change.Kind.ToString().ToLowerInvariant();
+            table["id"] = change.MemberId;
+
+            if (change.Name != null)
+                table["name"] = change.Name;
+
+            return table;
+        }
+
+        /// <summary>
+        /// An officer from the server's list, where a line is "Bob (Speaker)". A title may have parentheses of its own, and a name can't.
+        /// </summary>
+        public static LuaTable FromOfficer(string line)
+        {
+            var bracket = line.IndexOf(" (", StringComparison.Ordinal);
+            var isWhole = bracket > 0 && line.EndsWith(')');
+
+            var table = new LuaTable();
+            table["name"] = isWhole ? line.Substring(0, bracket) : line;
+            table["title"] = isWhole ? line.Substring(bracket + 2, line.Length - bracket - 3) : string.Empty;
+            return table;
+        }
+
+        /// <summary>
+        /// The name of a level of officers from the server's list, where a line is "1. Speaker".
+        /// </summary>
+        public static string GetOfficerTitle(string line)
+        {
+            var dot = line.IndexOf(". ", StringComparison.Ordinal);
+            return dot < 0 ? line : line.Substring(dot + 2);
+        }
+
+        public static LuaTable FromFriend(in FriendData friend)
+        {
+            var table = new LuaTable();
+            table["id"] = friend.Id;
+            table["name"] = friend.Name ?? string.Empty;
+            table["online"] = friend.IsOnline;
+            return table;
+        }
+
+        public static LuaTable FromFriendChange(in FriendChange change)
+        {
+            var table = FromFriend(change.Friend);
+            table["kind"] = change.Kind.ToString().ToLowerInvariant();
+            return table;
+        }
+
+        /// <summary>
+        /// Somebody the character has squelched, with the kinds of text by the names that chat events have for them.
+        /// </summary>
+        public static LuaTable FromSquelched(in SquelchedCharacter squelched)
+        {
+            var table = new LuaTable();
+            table["id"] = squelched.CharacterId;
+            table["name"] = squelched.Info.Name ?? string.Empty;
+            table["account"] = squelched.Info.IsAccount;
+            table["types"] = FromSquelchedTypes(squelched.Info);
+            return table;
+        }
+
+        public static LuaTable FromSquelchedTypes(in SquelchInfo info)
+        {
+            var table = new LuaTable();
+            var count = 0;
+
+            foreach (var type in Squelches.Types)
+            {
+                if (Squelches.Has(info, type))
+                    table[++count] = type.ToString();
+            }
+
+            return table;
+        }
+
+        public static LuaTable FromTitle(uint titleId, string name, bool isShown)
+        {
+            var table = new LuaTable();
+            table["id"] = titleId;
+            table["name"] = name;
+            table["shown"] = isShown;
+            return table;
+        }
+
+        public static LuaTable FromTitleChange(in TitleChange change)
+        {
+            var table = FromTitle(change.TitleId, change.Name, change.IsShown);
+            table["new"] = change.IsNew;
+            return table;
+        }
+
         /// <summary>
         /// Sets an object's ID under the name with "_id" after it, and under the name itself what the object is called, if the client knows it.
         /// </summary>
@@ -968,7 +1062,6 @@ namespace Mag_ACClient.Core.Scripting
             var table = new LuaTable();
             table["name"] = hierarchy.AllegianceName ?? string.Empty;
             table["size"] = allegiance.Profile.TotalMembers;
-            table["locked"] = hierarchy.IsLocked;
             table["monarch"] = monarch.Name ?? string.Empty;
             table["monarch_id"] = monarch.CharacterId;
             table["rank"] = allegiance.Rank;

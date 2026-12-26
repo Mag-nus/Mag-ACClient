@@ -48,6 +48,10 @@ namespace Mag_ACClient.Core
         private readonly List<Request> pending = new List<Request>();
 
         private GameEventAllegianceUpdate? current;
+
+        // Whether the server has told of the allegiance in this stay, be it that there is none.
+        private bool isTold;
+
         private bool isPanelOpen;
 
         internal Allegiance(ClientSession session, ObjectTable objects, CharacterState character)
@@ -56,6 +60,11 @@ namespace Mag_ACClient.Core
             this.objects = objects;
             character.InstanceIdChanged += OnInstanceIdChanged;
         }
+
+        /// <summary>
+        /// Raised on the thread that takes the server's messages.
+        /// </summary>
+        public event Action<AllegianceChange> Changed;
 
         /// <summary>
         /// The allegiance as the server last told of it, or null when the character is in none. It doesn't change afterwards.
@@ -221,6 +230,8 @@ namespace Mag_ACClient.Core
         {
             if (message.TryReadEvent(out GameEventAllegianceUpdate update))
                 OnUpdate(update);
+            else if (message.TryReadEvent(out GameEventAllegianceLoginNotification login))
+                OnLogin(login);
             else if (message.TryReadEvent(out GameEventWeenieError error))
                 OnError(error.Error);
             else if (message.TryReadEvent(out GameEventWeenieErrorWithString errorWithText))
@@ -240,6 +251,7 @@ namespace Mag_ACClient.Core
             lock (gate)
             {
                 current = null;
+                isTold = false;
                 isPanelOpen = false;
                 abandoned = pending.ToArray();
                 pending.Clear();
@@ -254,14 +266,61 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void OnUpdate(in GameEventAllegianceUpdate update)
         {
+            var before = Members;
+            bool isFirst;
+
             lock (gate)
+            {
+                isFirst = !isTold;
+                isTold = true;
                 current = update.Profile.Hierarchy.Monarch == null ? null : update;
+            }
 
             foreach (var request in GetPending())
             {
                 if (request.IsDone())
                     request.Answer.TrySetResult(UseResult.Done);
             }
+
+            if (isFirst || Changed == null)
+                return;
+
+            var after = Members;
+            RaiseMissing(AllegianceChangeKind.Left, before, after);
+            RaiseMissing(AllegianceChangeKind.Joined, after, before);
+        }
+
+        /// <summary>
+        /// Raises a change for each of the first members who isn't one of the second. The character itself isn't told of.
+        /// </summary>
+        private void RaiseMissing(AllegianceChangeKind kind, IReadOnlyList<AllegianceData> members, IReadOnlyList<AllegianceData> others)
+        {
+            foreach (var member in members)
+            {
+                var isAmongOthers = false;
+
+                foreach (var other in others)
+                    isAmongOthers |= other.CharacterId == member.CharacterId;
+
+                if (!isAmongOthers && member.CharacterId != objects.PlayerId)
+                    Changed?.Invoke(new AllegianceChange(kind, member.CharacterId, member.Name));
+            }
+        }
+
+        /// <summary>
+        /// retail: gmAllegianceUI::RecvNotice_AllegianceLogin, which tells its player only of a member whose name it knows.
+        /// </summary>
+        private void OnLogin(in GameEventAllegianceLoginNotification login)
+        {
+            string name = null;
+
+            foreach (var member in Members)
+            {
+                if (member.CharacterId == login.PlayerId)
+                    name = member.Name;
+            }
+
+            Changed?.Invoke(new AllegianceChange(login.IsLoggedIn ? AllegianceChangeKind.Online : AllegianceChangeKind.Offline, login.PlayerId, name));
         }
 
         /// <summary>

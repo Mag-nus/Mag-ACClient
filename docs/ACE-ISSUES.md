@@ -233,6 +233,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** ACE has a character with 850 run 1.4 times as fast as the retail client moves it. How ACE's checks of a player's movement take that isn't traced.
 - **Fix and ease:** trivial: compare with `==`. Not fixed in this repo's copy: the fix is to come from ACE.
 
+## 39. Showing a title gives it to the character
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, not run.
+- **ACE:** `Player.HandleActionSetTitle` (`Player_Character.cs`) passes the number to `AddTitle(title, true)`, which adds a title the character doesn't have before it shows it.
+- **Retail:** the client offers only the titles the character has. What its server did with another number isn't known.
+- **Impact:** a client that sends any title's number has the title for good. Ours refuses before it sends.
+- **Fix and ease:** easy: ignore a title that isn't among the character's.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
