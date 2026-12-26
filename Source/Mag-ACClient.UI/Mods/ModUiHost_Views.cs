@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -135,6 +136,8 @@ namespace Mag_ACClient.UI
             view.DatFontId = view.Element.FontId;
             views.Add(control, view);
             viewsByElement.Add(view.List ?? view.Element, view);
+            if (view.Header != null)
+                viewsByElement.Add(view.Header, view);
             return view;
         }
 
@@ -288,6 +291,8 @@ namespace Mag_ACClient.UI
 
             ArrangeBar(screen);
             ArrangePopup(screen);
+            // before the layout, which places the rows where they are scrolled to
+            popup?.Dropdown.Sync(lastMouseX, lastMouseY);
             root.Layout(screen, viewportWidth, viewportHeight);
         }
 
@@ -335,15 +340,15 @@ namespace Mag_ACClient.UI
             if (!BuildWindow(win))
                 return;
 
-            ClampWindowToViewport(win);
+            var shown = ShownRect(win);
             var element = win.Element;
             var content = win.ContentElement;
             content.Children.Clear();
             element.LeftEdge = element.TopEdge = 1;
             element.RightEdge = element.BottomEdge = 0;
-            element.AuthoredX = win.X;
-            element.AuthoredY = win.Y;
-            element.ResizeAuthored(win.Width, win.Height);
+            element.AuthoredX = shown.X;
+            element.AuthoredY = shown.Y;
+            element.ResizeAuthored(shown.Width, shown.Height);
             element.SurfaceOpacity = ReferenceEquals(activeWindow, win) ? win.ActiveOpacity : win.InactiveOpacity;
             foreach (var part in element.Children)
             {
@@ -356,7 +361,7 @@ namespace Mag_ACClient.UI
             win.CloseElement.Visible = win.Closable;
             root.AddChild(element);
 
-            var rect = new UiRect(win.X + content.AuthoredX, win.Y + content.AuthoredY, content.AuthoredWidth, content.AuthoredHeight);
+            var rect = new UiRect(shown.X + content.AuthoredX, shown.Y + content.AuthoredY, content.AuthoredWidth, content.AuthoredHeight);
             Arrange(win.Content, rect, content, rect);
         }
 
@@ -676,6 +681,7 @@ namespace Mag_ACClient.UI
 
             element.ResizeAuthored(width, element.AuthoredHeight);
             var x = ListCellInset;
+            var cutOff = false;
             for (var c = 0; c < columns; c++)
             {
                 var kind = KindOf(list, c);
@@ -698,6 +704,7 @@ namespace Mag_ACClient.UI
                     part.TextOneLine = true;
                     part.HorizontalJustification = 2u;
                     part.VerticalJustification = 1u;
+                    cutOff |= FontOf(part.FontId)?.Measure(cell.Text, int.MaxValue, oneLine: true).Width > part.AuthoredWidth;
                     continue;
                 }
 
@@ -710,6 +717,8 @@ namespace Mag_ACClient.UI
                     part.Visible = part.ImageTextureId != 0;
                 }
             }
+            // only the row under the mouse is read, and this runs for every row each frame
+            element.TooltipText = cutOff && element.Bounds.Contains(lastMouseX, lastMouseY) ? string.Join("  |  ", row.Cells.Select(cell => cell?.Text).Where(text => !string.IsNullOrEmpty(text))) : null;
         }
 
         private static ModListColumnKind KindOf(ModListView list, int column) =>
@@ -848,12 +857,13 @@ namespace Mag_ACClient.UI
             SyncBarLooks(hovered);
             if (popup != null)
             {
-                foreach (var (row, enabled, selected) in popup.Rows)
-                    row.SyncButtonState(enabled, UiAutomation.IsDescendantOrSelf(hovered, row), pressed: false, selected);
-                var (up, down) = popup.Scrollbar.GetScrollbarButtons();
-                SetPartState(up, repeatElement == up);
-                SetPartState(down, repeatElement == down);
-                SetPartState(popup.Scrollbar.ScrollbarThumb, scrollbarDrag.IsActive && pressedScrollView == null);
+                if (popup.Dropdown.Scrollbar is { } popupBar)
+                {
+                    var (up, down) = popupBar.GetScrollbarButtons();
+                    SetPartState(up, repeatElement == up);
+                    SetPartState(down, repeatElement == down);
+                    SetPartState(popupBar.ScrollbarThumb, scrollbarDrag.IsActive && pressedScrollView == null);
+                }
             }
 
             void SetPartState(UiElement part, bool pressed)

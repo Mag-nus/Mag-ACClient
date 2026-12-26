@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -35,6 +38,38 @@ namespace Mag_ACClient.UI.Tests
 
             [ModSetting("Label", "Custom label", "General")]
             public string Label { get; set; } = "Hello";
+        }
+
+        [TestMethod]
+        public void Confirm_TakesAllInputAndAsksOneQuestionAtATime()
+        {
+            LoadDats();
+            var host = new ModUiHost(enablePersistence: false);
+            var answers = new List<string>();
+            host.ShowConfirm("mod.a", "First?", yes => answers.Add($"first {yes}"));
+            host.ShowConfirm("mod.b", "Second?", yes => answers.Add($"second {yes}"));
+            host.ShowConfirm("mod.a", "Third?", yes => answers.Add($"third {yes}"));
+
+            void Click(string label)
+            {
+                host.BuildDrawList(new UiDrawList(), TextureSize, null, 1280, 720, ClientPhase.InWorld);
+                var lines = UiOutline.Describe(null, mods: host);
+                var at = lines.Select(line => Regex.Match(line, $"\"{label}\".* @(\\d+),(\\d+) .* button$")).FirstOrDefault(m => m.Success);
+                Assert.IsNotNull(at, string.Join('\n', lines));
+                var (x, y) = (int.Parse(at.Groups[1].Value) + 2, int.Parse(at.Groups[2].Value) + 2);
+                Assert.IsTrue(host.HandleMouseDown(x, y, ModMouseButton.Left, ModKeyModifiers.None));
+                Assert.IsTrue(host.HandleMouseUp(x, y, ModMouseButton.Left, ModKeyModifiers.None));
+            }
+
+            host.BuildDrawList(new UiDrawList(), TextureSize, null, 1280, 720, ClientPhase.InWorld);
+            Assert.IsTrue(host.Covers(1, 1));
+            Assert.IsTrue(UiOutline.Describe(null, mods: host).Exists(line => line == "modDialog \"First?\""));
+            Click("Yes");
+            host.UnregisterAllForMod("mod.b");
+            Click("No");
+
+            CollectionAssert.AreEqual(new[] { "first True", "third False" }, answers);
+            Assert.IsTrue(host.IsDormant);
         }
 
         [TestMethod]

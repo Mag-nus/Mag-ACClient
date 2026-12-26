@@ -177,7 +177,7 @@ namespace Mag_ACClient.UI
             if (targetStackSliderEl == null || SelectedItemStackCount < 2 || targetStackSliderEl.Bounds.Width <= 0)
                 return;
 
-            var frac = GetSliderFraction(targetStackSliderEl);
+            var frac = sliderDrag.Fraction(targetStackSliderEl, lastMouseX, lastMouseY);
             SelectedStackSplitAmount = Math.Min(1 + (int)(frac * SelectedItemStackCount), SelectedItemStackCount);
         }
 
@@ -322,7 +322,7 @@ namespace Mag_ACClient.UI
             {
                 BlurTextInputs();
                 draggingStackSlider = true;
-                if (!BeginSliderDrag(targetStackSliderEl, x, y))
+                if (!sliderDrag.Press(targetStackSliderEl, x, y))
                     UpdateStackSplitFromSlider();
                 return true;
             }

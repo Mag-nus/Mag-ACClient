@@ -18,8 +18,7 @@ namespace Mag_ACClient.UI
         private int dragOffsetX;
         private int dragOffsetY;
         private ModSlider draggingSlider;
-        private int sliderGrabOffset;
-        private float sliderStartFraction;
+        private readonly SliderDrag sliderDrag = new SliderDrag();
         private ModCanvas capturedCanvas;
         // a button held down outside the mod interface, whose drag is the game's
         private bool pressedOutside;
@@ -73,7 +72,7 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>Whether the point is on the mod interface as it was last laid out.</summary>
-        public bool Covers(int x, int y) => CanHandleMouse && HitTestViews(x, y) != null;
+        public bool Covers(int x, int y) => CanHandleMouse && (confirm.IsOpen || HitTestViews(x, y) != null);
 
         private bool IsOverlayFrame(UiElement element)
         {
@@ -96,11 +95,8 @@ namespace Mag_ACClient.UI
             lastMouseX = x;
             lastMouseY = y;
             lastMods = mods;
-            if (!CanHandleMouse)
-                return false;
-
             mouseHeld = true;
-            var taken = Press(x, y, button, mods);
+            var taken = CanHandleMouse && Press(x, y, button, mods);
             pressedOutside = !taken;
             return taken;
         }
@@ -109,12 +105,19 @@ namespace Mag_ACClient.UI
         {
             var left = button == ModMouseButton.Left;
 
+            if (confirm.IsOpen)
+            {
+                if (left)
+                    confirm.HandleMouseDown(x, y);
+                return true;
+            }
+
             ArrangeViews();
             var hit = HitTestViews(x, y);
 
             if (popup != null)
             {
-                if (hit != null && UiAutomation.IsDescendantOrSelf(hit, popup.Element))
+                if (hit != null && UiAutomation.IsDescendantOrSelf(hit, popup.Dropdown.Popup))
                 {
                     if (left && !TryPressScrollbar(hit, x, y))
                         PressControl(hit, x, y, button, mods);
@@ -227,11 +230,16 @@ namespace Mag_ACClient.UI
                         return true;
                     case ModSlider slider:
                         if (left && IsEnabled(slider))
-                            PressSlider(view, slider, x);
+                            PressSlider(view, slider, x, y);
                         return true;
                     case ModListView list:
                         if (left && IsEnabled(list))
-                            ClickList(view, list, x, y);
+                        {
+                            if (cur == view.Header)
+                                list.RaiseHeaderClicked(ColumnAt(list, x - view.Header.Bounds.X - ListCellInset));
+                            else
+                                ClickList(view, list, x, y);
+                        }
                         return true;
                 }
 
@@ -251,31 +259,17 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        private void PressSlider(ModView view, ModSlider slider, int x)
+        private void PressSlider(ModView view, ModSlider slider, int x, int y)
         {
-            var thumb = view.Slider.ScrollbarThumb;
-            var onThumb = thumb != null && x >= thumb.Bounds.X && x < thumb.Bounds.Right;
-            sliderGrabOffset = onThumb ? x - thumb.Bounds.X : (thumb?.Bounds.Width ?? 0) / 2;
-            sliderStartFraction = -1f;
             draggingSlider = slider;
-            if (onThumb)
-                sliderStartFraction = slider.Max > slider.Min ? (slider.Value - slider.Min) / (slider.Max - slider.Min) : 0f;
-            else
-                DragSlider(x, lastMouseY);
+            if (!sliderDrag.Press(view.Slider, x, y))
+                DragSlider(x, y);
         }
 
-        // retail: UIElement_Scrollbar::PointToPosition, and back to the start when a dragged thumb is left by over 100 pixels
         private void DragSlider(int x, int y)
         {
-            if (!views.TryGetValue(draggingSlider, out var view))
-                return;
-
-            var track = view.Slider;
-            var last = track.Bounds.Width - (track.ScrollbarThumb?.Bounds.Width ?? 0) - 1;
-            var fraction = sliderStartFraction >= 0f && Math.Abs(y - track.Bounds.Y) > 100
-                ? sliderStartFraction
-                : last <= 0 ? 0f : Math.Clamp(x - track.Bounds.X - sliderGrabOffset, 0, last) / (float)last;
-            draggingSlider.Value = draggingSlider.Min + (draggingSlider.Max - draggingSlider.Min) * fraction;
+            if (views.TryGetValue(draggingSlider, out var view))
+                draggingSlider.Value = draggingSlider.Min + (draggingSlider.Max - draggingSlider.Min) * sliderDrag.Fraction(view.Slider, x, y);
         }
 
         private void ClickList(ModView view, ModListView list, int x, int y)
@@ -285,17 +279,7 @@ namespace Mag_ACClient.UI
                 return;
 
             list.SelectedIndex = row;
-            var column = 0;
-            var cellX = view.List.Bounds.X + ListCellInset;
-            for (var c = 0; c < list.Columns.Count; c++)
-            {
-                if (x >= cellX && x < cellX + list.Columns[c].Width)
-                {
-                    column = c;
-                    break;
-                }
-                cellX += list.Columns[c].Width;
-            }
+            var column = ColumnAt(list, x - view.List.Bounds.X - ListCellInset);
 
             // the selection's handler may have refilled the list
             if (row >= list.Rows.Count)
@@ -307,6 +291,19 @@ namespace Mag_ACClient.UI
                 list.RaiseCellCheckboxChanged(row, column, cell.Checked);
             }
             list.RaiseCellClicked(row, column);
+        }
+
+        // the last column takes the rest of the row, and the first what is left of it
+        private static int ColumnAt(ModListView list, int offset)
+        {
+            var right = 0;
+            for (var c = 0; c < list.Columns.Count; c++)
+            {
+                right += list.Columns[c].Width;
+                if (offset < right || c == list.Columns.Count - 1)
+                    return c;
+            }
+            return 0;
         }
 
         public bool HandleMouseUp(int x, int y, ModMouseButton button, ModKeyModifiers mods)
@@ -321,6 +318,10 @@ namespace Mag_ACClient.UI
 
             var outside = pressedOutside;
             pressedOutside = false;
+            // whatever was held when the dialog opened is let go of below as well
+            var onConfirm = confirm.IsOpen && !outside;
+            if (onConfirm && button == ModMouseButton.Left)
+                confirm.HandleMouseUp(x, y);
 
             if (button == ModMouseButton.Left)
                 selectingTextBox = null;
@@ -384,7 +385,7 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            return false;
+            return onConfirm;
         }
 
         private void EndScrollbarPress()
@@ -413,6 +414,12 @@ namespace Mag_ACClient.UI
             if (!CanHandleMouse)
                 return false;
 
+            if (confirm.IsOpen && !pressedOutside)
+            {
+                confirm.HandleMouseMove(x, y);
+                return true;
+            }
+
             if (movingBar)
             {
                 if (windowManager.TryDrag(x, y, viewportWidth, viewportHeight, (mods & ModKeyModifiers.Shift) != 0))
@@ -440,12 +447,17 @@ namespace Mag_ACClient.UI
             if (movingWindow is { Element: { } element } win)
             {
                 var snap = (mods & ModKeyModifiers.Shift) != 0;
-                if (windowManager.TryDrag(x, y, viewportWidth, viewportHeight, snap) || windowManager.TryResize(x, y, viewportWidth, viewportHeight, snap))
+                var dragged = windowManager.TryDrag(x, y, viewportWidth, viewportHeight, snap);
+                if (dragged || windowManager.TryResize(x, y, viewportWidth, viewportHeight, snap))
                 {
                     win.X = element.AuthoredX;
                     win.Y = element.AuthoredY;
-                    win.Width = element.AuthoredWidth;
-                    win.Height = element.AuthoredHeight;
+                    // a move keeps the size of a window shown smaller than it is
+                    if (!dragged)
+                    {
+                        win.Width = element.AuthoredWidth;
+                        win.Height = element.AuthoredHeight;
+                    }
                     ArrangeViews();
                 }
                 return true;
@@ -496,6 +508,8 @@ namespace Mag_ACClient.UI
             lastMods = mods;
             if (IsDormant || delta == 0)
                 return false;
+            if (confirm.IsOpen)
+                return true;
 
             ArrangeViews();
             var hit = HitTestViews(x, y);

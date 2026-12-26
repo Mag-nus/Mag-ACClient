@@ -548,8 +548,8 @@ namespace Mag_ACClient.Mods
             if (viewerOptions == null || ModsDisabled)
                 return;
 
-            viewerOptions.OnModMouseDown = (x, y, btn, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleMouseDown(x, y, btn, mods));
-            viewerOptions.OnModMouseUp = (x, y, btn, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleMouseUp(x, y, btn, mods));
+            viewerOptions.OnModMouseDown = (x, y, btn, mods) => GuardUiInput(() => UiHost.HandleMouseDown(x, y, btn, mods));
+            viewerOptions.OnModMouseUp = (x, y, btn, mods) => GuardUiInput(() => UiHost.HandleMouseUp(x, y, btn, mods));
             viewerOptions.OnModMouseMove = (x, y, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleMouseMove(x, y, mods));
             viewerOptions.OnModScroll = (x, y, delta, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleScroll(x, y, delta, mods));
             viewerOptions.IsOverModUi = (x, y) => !UiHost.IsDormant && UiHost.Covers(x, y);
@@ -632,6 +632,9 @@ namespace Mag_ACClient.Mods
 
         public static void DispatchFrameUpdate(double dt, ClientPhase phase, GameWindowContext ctx, HudController hud, GameClient client)
         {
+            // a question asked of one character is not the next one's to answer
+            if (CurrentPhase == ClientPhase.InWorld && phase != ClientPhase.InWorld)
+                uiHost?.DropConfirms();
             CurrentPhase = phase;
             if (ctx != null)
                 ModRuntimeBridge.BindWindowContext(ctx);

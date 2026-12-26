@@ -356,6 +356,7 @@ namespace Mag_ACClient.Mods.UI
             }
         }
         public event Action<int> SelectionChanged;
+        public event Action<int> HeaderClicked;
         public event Action<int, int> CellClicked;
         public event Action<int, int, bool> CellCheckboxChanged;
 
@@ -365,6 +366,7 @@ namespace Mag_ACClient.Mods.UI
             Height = 160;
         }
 
+        internal void RaiseHeaderClicked(int col) => HeaderClicked?.Invoke(col);
         internal void RaiseCellClicked(int row, int col) => CellClicked?.Invoke(row, col);
         internal void RaiseCellCheckboxChanged(int row, int col, bool val) => CellCheckboxChanged?.Invoke(row, col, val);
     }
@@ -519,6 +521,11 @@ namespace Mag_ACClient.Mods.UI
         IModWindow CreateWindow(ModWindowOptions options);
         IModHudOverlay CreateHudOverlay(ModHudOverlayOptions options);
         void ShowContextMenu(int screenX, int screenY, IReadOnlyList<ModContextMenuItem> items);
+        /// <summary>
+        /// Asks the player a yes or no question in the game's dialog, which takes all mouse input until answered.
+        /// Questions wait for each other, and a mod's are dropped unanswered when it unloads.
+        /// </summary>
+        void ShowConfirm(string text, Action<bool> answered);
         IDisposable RegisterSettingsObject(object settingsInstance, Action onChanged = null);
         IDisposable RegisterCustomSettingsPanel(Func<ModControl> createView);
         IReadOnlyList<ModSettingsHostInfo> GetRegisteredSettingsHosts();

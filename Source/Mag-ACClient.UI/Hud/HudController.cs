@@ -70,8 +70,7 @@ namespace Mag_ACClient.UI
         // The dat's 3D view element, which shows the world's tooltips.
         private UiElement worldViewEl;
         private double hudElapsedSeconds;
-        private int sliderGrabOffset;
-        private float sliderStartFraction = -1f;
+        private readonly SliderDrag sliderDrag = new SliderDrag();
         private HudItemDragPayload? activeItemDrag;
         private uint selectedItemObjectId;
 

@@ -89,7 +89,7 @@ namespace Mag_ACClient.UI
             if (combatDesiredPowerEl == null || combatDesiredPowerEl.Bounds.Width <= 0)
                 return;
 
-            var frac = GetSliderFraction(combatDesiredPowerEl);
+            var frac = sliderDrag.Fraction(combatDesiredPowerEl, lastMouseX, lastMouseY);
             if (MathF.Abs(frac - DesiredAttackPower) > 0.001f)
             {
                 DesiredAttackPower = frac;
@@ -322,7 +322,7 @@ namespace Mag_ACClient.UI
                 if (combatDesiredPowerEl != null && combatDesiredPowerEl.Visible && combatDesiredPowerEl.Bounds.Contains(x, y))
                 {
                     draggingPowerSlider = true;
-                    if (!BeginSliderDrag(combatDesiredPowerEl, x, y))
+                    if (!sliderDrag.Press(combatDesiredPowerEl, x, y))
                         UpdateDesiredPowerFromSlider();
                     return true;
                 }

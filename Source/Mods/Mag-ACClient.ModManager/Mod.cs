@@ -36,6 +36,13 @@ namespace Mag_ACClient.ModManagerMod
         // Profiles tab
         private ModLabel profileSummaryLabel;
         private ModListView profileListView;
+        private readonly List<ModInfo> profileMods = new List<ModInfo>();
+        private readonly List<ModButton> profileButtons = new List<ModButton>();
+        private ModButton reloadOneButton;
+        private ModButton resetScopeButton;
+        private ModButton clearFaultsButton;
+        private (int Column, bool Descending) modSort = (-1, false);
+        private (int Column, bool Descending) profileSort = (-1, false);
 
         // Settings tab
         private ModListView settingsModList;
@@ -156,10 +163,15 @@ namespace Mag_ACClient.ModManagerMod
             var split = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, FillHeight = true, Padding = 0, Spacing = 6 });
 
             modListView = split.Add(new ModListView { Width = 346, FillHeight = true });
-            modListView.Columns.Add(new ModListColumn { Title = "On", Width = 28, Kind = ModListColumnKind.Checkbox });
-            modListView.Columns.Add(new ModListColumn { Title = "Name", Width = 116, Kind = ModListColumnKind.Text });
+            modListView.Columns.Add(new ModListColumn { Title = "On", Width = 36, Kind = ModListColumnKind.Checkbox });
+            modListView.Columns.Add(new ModListColumn { Title = "Name", Width = 108, Kind = ModListColumnKind.Text });
             modListView.Columns.Add(new ModListColumn { Title = "Type", Width = 54, Kind = ModListColumnKind.Text });
             modListView.Columns.Add(new ModListColumn { Title = "Status", Width = 126, Kind = ModListColumnKind.Text });
+            modListView.HeaderClicked += column =>
+            {
+                modSort = SortBy(modListView, modSort, column);
+                RefreshModList();
+            };
             modListView.SelectionChanged += idx =>
             {
                 selectedModId = idx >= 0 && idx < filteredMods.Count ? filteredMods[idx].Manifest.EffectiveId : string.Empty;
@@ -196,8 +208,8 @@ namespace Mag_ACClient.ModManagerMod
             detailFaults = detailScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.White, Wrap = true, FillWidth = true });
 
             var actionRow = details.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Padding = 0, Spacing = 6 });
-            var reloadOneBtn = actionRow.Add(new ModButton { Text = "Reload", Width = 66 });
-            reloadOneBtn.Clicked += () =>
+            reloadOneButton = actionRow.Add(new ModButton { Text = "Reload", Width = 66 });
+            reloadOneButton.Clicked += () =>
             {
                 if (!string.IsNullOrEmpty(selectedModId))
                 {
@@ -207,8 +219,8 @@ namespace Mag_ACClient.ModManagerMod
                         RefreshAll();
                 }
             };
-            var clearOverrideBtn = actionRow.Add(new ModButton { Text = "Reset Scope", Width = 86 });
-            clearOverrideBtn.Clicked += () =>
+            resetScopeButton = actionRow.Add(new ModButton { Text = "Reset Scope", Width = 86 });
+            resetScopeButton.Clicked += () =>
             {
                 if (!string.IsNullOrEmpty(selectedModId))
                 {
@@ -216,8 +228,8 @@ namespace Mag_ACClient.ModManagerMod
                     RefreshAll();
                 }
             };
-            var clearFaultsBtn = actionRow.Add(new ModButton { Text = "Clear Faults", Width = 84 });
-            clearFaultsBtn.Clicked += () =>
+            clearFaultsButton = actionRow.Add(new ModButton { Text = "Clear Faults", Width = 84 });
+            clearFaultsButton.Clicked += () =>
             {
                 if (!string.IsNullOrEmpty(selectedModId))
                 {
@@ -256,6 +268,13 @@ namespace Mag_ACClient.ModManagerMod
             enableCharBtn.Clicked += () => ApplyProfileAction(ctx, ModProfileScope.Character, true);
             var disableCharBtn = row.Add(new ModButton { Text = "Disable on Char", Width = 116 });
             disableCharBtn.Clicked += () => ApplyProfileAction(ctx, ModProfileScope.Character, false);
+            profileButtons.AddRange(new[] { enableServerBtn, disableServerBtn, enableCharBtn, disableCharBtn });
+            profileListView.SelectionChanged += _ => SyncProfileButtons();
+            profileListView.HeaderClicked += column =>
+            {
+                profileSort = SortBy(profileListView, profileSort, column);
+                RefreshProfilesTab();
+            };
 
             return panel;
         }
@@ -338,11 +357,10 @@ namespace Mag_ACClient.ModManagerMod
 
         private void ApplyProfileAction(IModContext ctx, ModProfileScope scope, bool enable)
         {
-            var mods = ctx.Host.GetMods();
             var idx = profileListView.SelectedIndex;
-            if (idx < 0 || idx >= mods.Count)
+            if (idx < 0 || idx >= profileMods.Count)
                 return;
-            var id = mods[idx].Manifest.EffectiveId;
+            var id = profileMods[idx].Manifest.EffectiveId;
             if (enable)
                 ctx.Host.EnableMod(id, scope);
             else
@@ -373,9 +391,8 @@ namespace Mag_ACClient.ModManagerMod
             modListView.Rows.Clear();
 
             var restoreIdx = -1;
-            for (var i = 0; i < all.Count; i++)
+            foreach (var m in Sorted(all, modSort, ModListKeys))
             {
-                var m = all[i];
                 if (!string.IsNullOrEmpty(query)
                     && !m.Manifest.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
                     && !m.Manifest.EffectiveId.Contains(query, StringComparison.OrdinalIgnoreCase))
@@ -401,7 +418,7 @@ namespace Mag_ACClient.ModManagerMod
                 row.Cells.Add(ModListCell.FromCheck(m.IsEnabledInProfile));
                 row.Cells.Add(ModListCell.FromText(m.Manifest.DisplayName));
                 row.Cells.Add(ModListCell.FromText(m.Manifest.Category.ToString(), ModColor.Gray));
-                row.Cells.Add(ModListCell.FromText(m.Status.ToString(), GetStatusColor(m.Status)));
+                row.Cells.Add(ModListCell.FromText(StatusName(m.Status), GetStatusColor(m.Status)));
                 modListView.Rows.Add(row);
             }
 
@@ -418,6 +435,8 @@ namespace Mag_ACClient.ModManagerMod
 
             var info = !string.IsNullOrEmpty(selectedModId) ? Context.Host.GetMod(selectedModId) : null;
             faultsHeader.Visible = info?.RecentFaults.Count > 0;
+            reloadOneButton.Enabled = resetScopeButton.Enabled = info != null;
+            clearFaultsButton.Enabled = faultsHeader.Visible;
             detailFaults.Text = info == null ? string.Empty : string.Join("\n", info.RecentFaults.Select(f => $"{f.Source}: {f.Message}"));
 
             if (info == null)
@@ -433,7 +452,7 @@ namespace Mag_ACClient.ModManagerMod
             var m = info.Manifest;
             detailTitle.Text = $"{m.DisplayName} v{m.Version}{(info.IsProtected ? " [Protected]" : string.Empty)}";
             detailMeta.Text = $"Id: {m.EffectiveId}\nAuthor: {(string.IsNullOrWhiteSpace(m.Author) ? "Unknown" : m.Author)}  |  Patches: {info.HarmonyPatchCount}";
-            detailStatus.Text = string.IsNullOrWhiteSpace(info.StatusDetail) ? $"Status: {info.Status}" : $"Status: {info.Status} — {info.StatusDetail}";
+            detailStatus.Text = string.IsNullOrWhiteSpace(info.StatusDetail) ? $"Status: {StatusName(info.Status)}" : $"Status: {StatusName(info.Status)} — {info.StatusDetail}";
             detailStatus.Color = GetStatusColor(info.Status);
 
             var depText = m.Dependencies != null && m.Dependencies.Count > 0
@@ -454,18 +473,23 @@ namespace Mag_ACClient.ModManagerMod
             var ch = string.IsNullOrWhiteSpace(Context.Host.ActiveCharacterKey) ? "(pregame)" : Context.Host.ActiveCharacterKey;
             profileSummaryLabel.Text = $"Server: {srv}   |   Character: {ch}";
 
-            var mods = Context.Host.GetMods();
+            // the selection stays on its mod, not on its row
+            var selected = profileListView.SelectedIndex;
+            var selectedId = selected >= 0 && selected < profileMods.Count ? profileMods[selected].Manifest.EffectiveId : null;
+            profileMods.Clear();
+            profileMods.AddRange(Sorted(Context.Host.GetMods(), profileSort, ProfileListKeys));
             profileListView.Rows.Clear();
-            for (var i = 0; i < mods.Count; i++)
+            foreach (var m in profileMods)
             {
-                var m = mods[i];
                 var row = new ModListRow { Tag = m };
                 row.Cells.Add(ModListCell.FromText(m.Manifest.DisplayName));
                 row.Cells.Add(ModListCell.FromText(m.Manifest.Category.ToString(), ModColor.Gray));
                 row.Cells.Add(ModListCell.FromText(m.IsEnabledInProfile ? "Enabled" : "Disabled", m.IsEnabledInProfile ? ModColor.Green : ModColor.Gray));
-                row.Cells.Add(ModListCell.FromText(m.Status.ToString(), GetStatusColor(m.Status)));
+                row.Cells.Add(ModListCell.FromText(StatusName(m.Status), GetStatusColor(m.Status)));
                 profileListView.Rows.Add(row);
             }
+            profileListView.SelectedIndex = profileMods.FindIndex(m => string.Equals(m.Manifest.EffectiveId, selectedId, StringComparison.OrdinalIgnoreCase));
+            SyncProfileButtons();
         }
 
         private void RefreshSettingsTab()
@@ -515,6 +539,50 @@ namespace Mag_ACClient.ModManagerMod
                 barEntriesList.Rows.Add(row);
             }
         }
+
+        private void SyncProfileButtons()
+        {
+            var selected = profileListView.SelectedIndex >= 0 && profileListView.SelectedIndex < profileListView.Rows.Count;
+            foreach (var button in profileButtons)
+                button.Enabled = selected;
+        }
+
+        // A click on the sorted column turns it round; the titles show which one it is.
+        private static (int Column, bool Descending) SortBy(ModListView list, (int Column, bool Descending) sort, int column)
+        {
+            var next = (Column: column, Descending: sort.Column == column && !sort.Descending);
+            for (var c = 0; c < list.Columns.Count; c++)
+            {
+                var title = list.Columns[c].Title;
+                if (title.EndsWith(" ^") || title.EndsWith(" v"))
+                    title = title[..^2];
+                list.Columns[c].Title = c != column ? title : title + (next.Descending ? " v" : " ^");
+            }
+            return next;
+        }
+
+        // a sort key for each column of its list
+        private static readonly Func<ModInfo, string>[] ModListKeys = { EnabledKey, NameKey, CategoryKey, StatusKey };
+        private static readonly Func<ModInfo, string>[] ProfileListKeys = { NameKey, CategoryKey, EnabledKey, StatusKey };
+
+        private static string NameKey(ModInfo m) => m.Manifest.DisplayName;
+        private static string CategoryKey(ModInfo m) => m.Manifest.Category.ToString();
+        private static string EnabledKey(ModInfo m) => m.IsEnabledInProfile ? "Enabled" : "Disabled";
+        private static string StatusKey(ModInfo m) => StatusName(m.Status);
+
+        private static IEnumerable<ModInfo> Sorted(IReadOnlyList<ModInfo> mods, (int Column, bool Descending) sort, Func<ModInfo, string>[] keys)
+        {
+            if (sort.Column < 0)
+                return mods;
+
+            return sort.Descending
+                ? mods.OrderByDescending(keys[sort.Column], StringComparer.OrdinalIgnoreCase)
+                : mods.OrderBy(keys[sort.Column], StringComparer.OrdinalIgnoreCase);
+        }
+
+        // "MissingDependency" reads as "Missing dependency"
+        private static string StatusName(ModStatus status) =>
+            string.Concat(status.ToString().Select((c, i) => i > 0 && char.IsUpper(c) ? " " + char.ToLowerInvariant(c) : c.ToString()));
 
         private static ModColor GetStatusColor(ModStatus status) => status switch
         {

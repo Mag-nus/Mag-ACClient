@@ -28,6 +28,7 @@ namespace Mag_ACClient.UI
             if (hud != null)
                 CollectNames(hud, byElement, byId);
             var modRoot = mods?.OutlineRoot;
+            var modDialog = mods?.OutlineDialogRoot;
             if (modRoot != null)
             {
                 foreach (var (element, name) in mods.OutlineNames())
@@ -51,6 +52,11 @@ namespace Mag_ACClient.UI
             }
             if (modRoot != null)
                 Write(modRoot, modRoot, null, 0, false, modRoot.Bounds);
+            if (modDialog != null)
+            {
+                lines.Add($"modDialog {Quote(mods.OutlineDialogText)}");
+                Write(modDialog, modDialog, null, 1, false, modDialog.Bounds);
+            }
             if (hud != null)
                 lines.Insert(0, Status(hud, byElement, inPortalSpace));
             return lines;
@@ -113,8 +119,8 @@ namespace Mag_ACClient.UI
                 {
                     var (x, y) = (bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
                     // the mod interface is over the HUD and its dialogs
-                    var reached = root == modRoot
-                        ? root.HitTest(x, y) is { } hit && UiAutomation.IsDescendantOrSelf(hit, element)
+                    var reached = root == modRoot || root == modDialog
+                        ? (root == modDialog || modDialog == null) && root.HitTest(x, y) is { } hit && UiAutomation.IsDescendantOrSelf(hit, element)
                         : hud.PressReaches(element, root, owner, x, y) && mods?.Covers(x, y) != true;
                     head += !UiAutomation.IsEffectivelyEnabled(element) ? " button (disabled)" : reached ? " button" : " button (covered)";
                 }

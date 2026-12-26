@@ -364,7 +364,7 @@ namespace Mag_ACClient.UI
             }
             if (draggedOptionSlider != null)
             {
-                optionSliders[draggedOptionSlider](GetSliderFraction(draggedOptionSlider));
+                optionSliders[draggedOptionSlider](sliderDrag.Fraction(draggedOptionSlider, lastMouseX, lastMouseY));
                 return;
             }
             if (draggingBarberShade)
@@ -557,28 +557,6 @@ namespace Mag_ACClient.UI
                 if (cur.Type == type)
                     return cur;
             return null;
-        }
-
-        /// <summary>
-        /// Starts a drag of a slider without arrows. Returns whether the thumb was taken, which moves nothing by itself.
-        /// </summary>
-        private bool BeginSliderDrag(UiElement slider, int x, int y)
-        {
-            var thumb = slider.ScrollbarThumb;
-            var onThumb = thumb != null && thumb.Bounds.Contains(x, y);
-            sliderGrabOffset = onThumb ? x - thumb.Bounds.X : (thumb?.Bounds.Width ?? 0) / 2;
-            sliderStartFraction = onThumb ? GetSliderFraction(slider) : -1f;
-            return onThumb;
-        }
-
-        // retail: UIElement_Scrollbar::PointToPosition, and back to the start when a dragged thumb is left by over 100 pixels
-        private float GetSliderFraction(UiElement slider)
-        {
-            if (sliderStartFraction >= 0f && Math.Abs(lastMouseY - slider.Bounds.Y) > 100)
-                return sliderStartFraction;
-
-            var last = slider.Bounds.Width - (slider.ScrollbarThumb?.Bounds.Width ?? 0) - 1;
-            return last <= 0 ? 0f : Math.Clamp(lastMouseX - slider.Bounds.X - sliderGrabOffset, 0, last) / (float)last;
         }
 
         private bool TryBeginHudScrollbarInteraction(UiElement hit, int x, int y)

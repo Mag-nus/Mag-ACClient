@@ -14,7 +14,6 @@ namespace Mag_ACClient.UI
         private const uint LogoutLampId = 0x100000FAu;
         private const uint BuffsLampId = 0x100000F5u;
         private const uint LampHighlightId = 0x100000F2u;
-        private const uint SlotBackingTextureId = 0x060012B3u;
         private const uint LockedFrameFirstTextureId = 0x060074BFu;
         private const uint LockedFrameLastTextureId = 0x060074C6u;
         private const int BarSlotSize = 20;
@@ -27,6 +26,7 @@ namespace Mag_ACClient.UI
         // weak: a slot's handler holds its entry, which must stay collectible once its mod is unloaded
         private readonly ConditionalWeakTable<ManagedBarEntry, UiElement> barSlots = new ConditionalWeakTable<ManagedBarEntry, UiElement>();
         private UiElement barElement;
+        private UiElement barBackground;
         private UiElement modsButton;
         private bool movingBar;
 
@@ -161,6 +161,16 @@ namespace Mag_ACClient.UI
                     && (child.ImageTextureId < LockedFrameFirstTextureId || child.ImageTextureId > LockedFrameLastTextureId));
                 barElement.MinWidth = barElement.MinHeight = barElement.MaxWidth = barElement.MaxHeight = 0;
                 barElement.Visible = true;
+
+                // what is behind a chat window's log
+                barBackground = Load((ChatWindowsLayoutId, ChatWindowId))?.FindById(ChatWindowContentId);
+                if (barBackground != null)
+                {
+                    barBackground.Children.Clear();
+                    barBackground.MouseVisible = false;
+                    barBackground.MinWidth = barBackground.MinHeight = barBackground.MaxWidth = barBackground.MaxHeight = 0;
+                    barElement.AddChild(Unplaced(barBackground));
+                }
             }
 
             var horizontal = savedLayout.BarOrientation == ModBarOrientation.Horizontal;
@@ -174,7 +184,13 @@ namespace Mag_ACClient.UI
             Put(root, barElement, screen, rect);
             barElement.SurfaceOpacity = savedLayout.BarOpacity;
             foreach (var part in barElement.Children)
-                part.ApplyFloatyLockState(IsLayoutLocked);
+                if (part != barBackground)
+                    part.ApplyFloatyLockState(IsLayoutLocked);
+            if (barBackground != null)
+            {
+                barBackground.AuthoredX = barBackground.AuthoredY = BarPadding;
+                barBackground.ResizeAuthored(width - BarPadding * 2, height - BarPadding * 2);
+            }
 
             for (var i = 0; i < shownBarEntries.Count; i++)
             {
@@ -202,7 +218,7 @@ namespace Mag_ACClient.UI
 
                 // a button by its press sounds, which shows the entry's icon instead of the logout lamp's picture
                 slot.Children.Clear();
-                slot.ImageTextureId = SlotBackingTextureId;
+                slot.ImageTextureId = 0;
                 slot.HasPressedState = true;
                 slot.Clicked = _ => entry.OnClick?.Invoke();
 
@@ -221,6 +237,12 @@ namespace Mag_ACClient.UI
             slot.TooltipText = entry.Tooltip;
             var picture = slot.Children[0];
             picture.ImageTextureId = entry.EffectiveIconTextureId;
+            // a smaller icon keeps its size, in the middle of the button
+            var size = picture.ImageTextureId != 0 && activeTextureSize != null ? activeTextureSize(picture.ImageTextureId) : default;
+            picture.AuthoredWidth = size.Width > 0 ? Math.Min(size.Width, BarSlotSize) : BarSlotSize;
+            picture.AuthoredHeight = size.Height > 0 ? Math.Min(size.Height, BarSlotSize) : BarSlotSize;
+            picture.AuthoredX = (BarSlotSize - picture.AuthoredWidth) / 2;
+            picture.AuthoredY = (BarSlotSize - picture.AuthoredHeight) / 2;
             // an entry without an icon shows its initial
             picture.Text = picture.ImageTextureId == 0 && !string.IsNullOrEmpty(entry.Title) ? entry.Title[..1] : null;
             return slot;

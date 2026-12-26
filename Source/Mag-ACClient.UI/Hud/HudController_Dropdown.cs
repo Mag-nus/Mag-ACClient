@@ -5,31 +5,6 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        // The book's rows show the author themselves and the page in this child.
-        private const uint MenuRowLabelId = 0x10000479u;
-        private const int DropdownZLevel = -100000;
-
-        private readonly record struct DropdownEntry(string Label, string SecondaryLabel, int Tag, bool Selected, bool Disabled = false);
-
-        private sealed class ActiveDropdownState
-        {
-            public UiElement Anchor;
-            // A dialog's pick list, whose popup is over the dialog.
-            public bool AboveDialogs;
-            public List<DropdownEntry> Entries;
-            public Action<int> OnSelected;
-
-            public UiElement Popup;
-            public UiElement List;
-            public UiElement Scrollbar;
-            public int RowHeight;
-            public int Columns;
-            public int RowsPerColumn;
-            public readonly ScrollState Scroll = new ScrollState();
-
-            public int GetLine(int index) => List.ListFillsRowsFirst ? index / Columns : index % RowsPerColumn;
-        }
-
         private ActiveDropdownState activeDropdown;
         public bool HasOpenDropdown => activeDropdown != null;
 
@@ -40,69 +15,25 @@ namespace Mag_ACClient.UI
             if (dropdown.Entries.Count == 0)
                 return;
 
-            var menu = dropdown.Anchor;
-            var popup = UiElement.FromLayoutElement(menu.MenuPopupLayoutId, menu.MenuPopupElementId);
-            var list = popup?.FindById(menu.MenuListId);
-            if (list == null)
+            var built = dropdown.Build(tag =>
+            {
+                CloseDropdown();
+                dropdown.OnSelected(tag);
+            });
+            if (!built)
                 return;
 
-            var rows = new List<UiElement>(dropdown.Entries.Count);
-            foreach (var entry in dropdown.Entries)
-            {
-                var row = UiElement.FromLayoutElement(menu.MenuRowTemplateLayoutId, menu.MenuRowTemplateId);
-                if (row == null)
-                    return;
-
-                var label = row.FindById(MenuRowLabelId);
-                if (label != null)
-                    row.Text = entry.SecondaryLabel;
-                (label ?? row).Text = entry.Label;
-                row.Clicked = _ =>
-                {
-                    if (entry.Disabled)
-                        return;
-
-                    CloseDropdown();
-                    dropdown.OnSelected(entry.Tag);
-                };
-                rows.Add(row);
-            }
-
-            var columns = Math.Clamp(list.ItemListColumns, 1, rows.Count);
-            dropdown.Popup = popup;
-            dropdown.List = list;
-            dropdown.RowHeight = rows[0].AuthoredHeight;
-            dropdown.Columns = columns;
-            dropdown.RowsPerColumn = (rows.Count + columns - 1) / columns;
-            var contentHeight = dropdown.RowsPerColumn * dropdown.RowHeight;
-            popup.ResizeAuthored(
-                popup.AuthoredWidth - list.AuthoredWidth + columns * rows[0].AuthoredWidth,
-                popup.AuthoredHeight - list.AuthoredHeight + contentHeight);
-            list.ClipChildren = true;
-            for (var i = 0; i < rows.Count; i++)
-            {
-                rows[i].AuthoredX = (list.ListFillsRowsFirst ? i % columns : i / dropdown.RowsPerColumn) * rows[i].AuthoredWidth;
-                rows[i].LeftEdge = rows[i].TopEdge = rows[i].RightEdge = rows[i].BottomEdge = 0;
-                list.AddChild(rows[i]);
-            }
-
-            dropdown.Scroll.Measure(contentHeight, dropdown.RowHeight, list.AuthoredHeight);
-            dropdown.Scrollbar = popup.Children.Find(c => c.Type == UiElement.ScrollbarElementType);
-
+            var menu = dropdown.Anchor;
+            var popup = dropdown.Popup;
             var anchorRect = menu.Bounds;
             popup.AuthoredX = menu.MenuCentersPopup ? anchorRect.X - (popup.AuthoredWidth - anchorRect.Width) / 2 : anchorRect.X;
             popup.AuthoredY = menu.MenuOpensUpward ? anchorRect.Y - popup.AuthoredHeight : anchorRect.Bottom - 1;
-            popup.LeftEdge = popup.TopEdge = popup.RightEdge = popup.BottomEdge = 0;
-            popup.ZLevel = DropdownZLevel;
-            popup.MouseVisible = true;
-            popup.Scrolled = (_, delta) => dropdown.Scroll.StepBy(-delta);
             root.AddChild(popup);
 
             activeDropdown = dropdown;
             if (dropdown.Anchor.HasState(UiElement.StateSelected))
                 dropdown.Anchor.SetState(UiElement.StateSelected);
-            var selected = dropdown.Entries.FindIndex(e => e.Selected);
-            dropdown.Scroll.Show(dropdown.GetLine(selected) * dropdown.RowHeight, dropdown.RowHeight);
+            dropdown.ShowSelected();
             SyncDropdown();
             Layout(viewportWidth, viewportHeight);
         }
@@ -119,21 +50,7 @@ namespace Mag_ACClient.UI
                 dropdown.Anchor.SetState(UiElement.StateNormal);
         }
 
-        private void SyncDropdown()
-        {
-            if (activeDropdown == null)
-                return;
-
-            var list = activeDropdown.List;
-            for (var i = 0; i < list.Children.Count; i++)
-            {
-                var row = list.Children[i];
-                row.AuthoredY = activeDropdown.GetLine(i) * activeDropdown.RowHeight - activeDropdown.Scroll.Offset;
-                var hovered = list.Bounds.Contains(lastMouseX, lastMouseY) && row.Bounds.Contains(lastMouseX, lastMouseY);
-                row.SyncButtonState(!activeDropdown.Entries[i].Disabled, hovered, pressed: false, activeDropdown.Entries[i].Selected);
-            }
-            activeDropdown.Scrollbar?.SyncScrollbar(activeDropdown.Scroll);
-        }
+        private void SyncDropdown() => activeDropdown?.Sync(lastMouseX, lastMouseY);
 
         private void HandleDropdownMouseDown(int x, int y)
         {

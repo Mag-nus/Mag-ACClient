@@ -1553,6 +1553,9 @@ namespace Mag_ACClient.Mods
             public void ShowContextMenu(int screenX, int screenY, IReadOnlyList<ModContextMenuItem> items) =>
                 ModManager.UiHost.ShowContextMenu(screenX, screenY, items);
 
+            public void ShowConfirm(string text, Action<bool> answered) =>
+                ModManager.UiHost.ShowConfirm(ctx.Manifest.EffectiveId, text, answered);
+
             public IDisposable RegisterSettingsObject(object settingsInstance, Action onChanged = null)
             {
                 var token = ModManager.UiHost.RegisterSettingsHost(

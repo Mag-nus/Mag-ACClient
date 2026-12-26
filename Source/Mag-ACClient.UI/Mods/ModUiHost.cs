@@ -297,6 +297,7 @@ namespace Mag_ACClient.UI
         private int viewportHeight = 720;
         private ClientPhase currentPhase = ClientPhase.Pregame;
         private Func<uint, UiFont> activeFontResolver;
+        private Func<uint, (int Width, int Height)> activeTextureSize;
 
         /// <summary>
         /// Bound to retail <see cref="HudController.LockUi"/> in-world so the single Radar UI Lock button locks/unlocks
@@ -334,6 +335,7 @@ namespace Mag_ACClient.UI
 
         public ModUiHost(string layoutFilePath = null, bool enablePersistence = true)
         {
+            confirm.UiSoundTriggered = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
             windowManager = new HudWindowManager(root);
             persistLayout = enablePersistence;
             layoutPath = layoutFilePath ?? Path.Combine(ClientPaths.UserDataDirectory, LayoutFileName);
@@ -343,7 +345,7 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// True when no mod has registered any window, overlay, bar entry, or popup — guarantees zero overhead for pure EoR.
         /// </summary>
-        public bool IsDormant => windows.Count == 0 && overlays.Count == 0 && barEntries.Count == 0 && popup == null;
+        public bool IsDormant => windows.Count == 0 && overlays.Count == 0 && barEntries.Count == 0 && popup == null && confirms.Count == 0;
 
         public bool HasTextInputFocus => !IsDormant && focusedTextBox != null && focusedTextBox.Visible && focusedTextBox.Enabled;
 
@@ -447,8 +449,9 @@ namespace Mag_ACClient.UI
 
             settingsHosts.RemoveAll(s => string.Equals(s.ModId, modId, StringComparison.OrdinalIgnoreCase));
             // a context menu's entries can be the mod's, and nothing lays the screen out again once no mod UI is left
-            this.root.Children.Remove(popup?.Element);
+            this.root.Children.Remove(popup?.Dropdown.Popup);
             popup = null;
+            DropConfirms(modId);
         }
 
         public void BuildDrawList(
@@ -499,11 +502,12 @@ namespace Mag_ACClient.UI
             }
 
             activeFontResolver = ResolveFont;
+            activeTextureSize = getTextureSize;
             UpdateRepeat();
             var screenClip = new UiRect(0, 0, vpWidth, vpHeight);
 
             ArrangeViews();
-            var hovered = HitTestViews(lastMouseX, lastMouseY);
+            var hovered = confirm.IsOpen ? null : HitTestViews(lastMouseX, lastMouseY);
             SyncLooks(hovered);
             root.EmitDraws(list, getTextureSize ?? (_ => (0, 0)), ResolveFont, screenClip);
             activeTooltip = null;
@@ -511,6 +515,7 @@ namespace Mag_ACClient.UI
                 if (cur.TooltipEnabled && !string.IsNullOrEmpty(cur.EffectiveTooltipText))
                     activeTooltip = cur.EffectiveTooltipText;
 
+            confirm.Draw(list, vpWidth, vpHeight, getTextureSize ?? (_ => (0, 0)), ResolveFont, screenClip);
             DrawTooltip(list, getTextureSize, ResolveFont, screenClip);
         }
 
@@ -597,14 +602,15 @@ namespace Mag_ACClient.UI
             DropElements(ov.Element);
         }
 
-        private void ClampWindowToViewport(ManagedWindow win)
+        // Where a window shows: kept on screen without moving it for the mod or the saved layout, as a smaller screen is left again.
+        private UiRect ShownRect(ManagedWindow win)
         {
             if (viewportWidth <= 0 || viewportHeight <= 0)
-                return;
-            win.Width = Math.Clamp(win.Width, win.MinWidth, Math.Max(win.MinWidth, viewportWidth - 8));
-            win.Height = Math.Clamp(win.Height, win.MinHeight, Math.Max(win.MinHeight, viewportHeight - 8));
-            win.X = Math.Clamp(win.X, 0, Math.Max(0, viewportWidth - win.Width));
-            win.Y = Math.Clamp(win.Y, 0, Math.Max(0, viewportHeight - win.Height));
+                return new UiRect(win.X, win.Y, win.Width, win.Height);
+
+            var width = Math.Clamp(win.Width, win.MinWidth, Math.Max(win.MinWidth, viewportWidth - 8));
+            var height = Math.Clamp(win.Height, win.MinHeight, Math.Max(win.MinHeight, viewportHeight - 8));
+            return new UiRect(Math.Clamp(win.X, 0, Math.Max(0, viewportWidth - width)), Math.Clamp(win.Y, 0, Math.Max(0, viewportHeight - height)), width, height);
         }
 
         private void ClampOverlayToViewport(ManagedHudOverlay ov)

@@ -1054,8 +1054,8 @@ namespace Mag_ACClient.UI
                 {
                     BlurTextInputs();
                     draggedOptionSlider = cur;
-                    if (!BeginSliderDrag(cur, x, y))
-                        set(GetSliderFraction(cur));
+                    if (!sliderDrag.Press(cur, x, y))
+                        set(sliderDrag.Fraction(cur, lastMouseX, lastMouseY));
                     return true;
                 }
             return false;

@@ -12,6 +12,11 @@ namespace Mag_ACClient.UI
         /// <summary>The element all mod UI hangs from, or null while none of it is drawn.</summary>
         internal UiElement OutlineRoot => IsDormant || currentPhase == ClientPhase.LoggingOut ? null : root;
 
+        /// <summary>The mod's question on screen, drawn over all mod UI, or null.</summary>
+        internal UiElement OutlineDialogRoot => OutlineRoot == null ? null : confirm.RootElement;
+
+        internal string OutlineDialogText => confirm.Message;
+
         /// <summary>What the text outline calls the mod elements: by the control's id, or else its kind.</summary>
         internal IEnumerable<(UiElement Element, string Name)> OutlineNames()
         {
@@ -21,7 +26,7 @@ namespace Mag_ACClient.UI
             foreach (var entry in shownBarEntries)
                 if (barSlots.TryGetValue(entry, out var slot))
                     yield return (slot, "modBarButton");
-            yield return (popup?.Element, "modPopup");
+            yield return (popup?.Dropdown.Popup, "modPopup");
             foreach (var overlay in overlays)
                 yield return (overlay.Element, "modOverlay");
             foreach (var win in windows)
