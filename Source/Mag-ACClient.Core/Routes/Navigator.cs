@@ -30,7 +30,11 @@ namespace Mag_ACClient.Core.Routes
             public RouteGoal Goal;
             public RouteOptions Options;
             public readonly HashSet<MappedPortal> Closed = new HashSet<MappedPortal>();
-            public readonly HashSet<RecallPlace> Refused = new HashSet<RecallPlace>();
+
+            /// <summary>
+            /// The names of the recalls that didn't work.
+            /// </summary>
+            public readonly HashSet<string> Refused = new HashSet<string>();
 
             /// <summary>
             /// What went wrong last, to tell when there is no other way.
@@ -43,9 +47,8 @@ namespace Mag_ACClient.Core.Routes
         private const string NoWayForIt = "The only way there that is known has a portal that asks for a quest or another level";
         private const string NoPhysics = "The client has no dat files to find the way with";
 
-        // How near to a portal the character goes before it looks for it, and how far from where it should be the portal can stand.
+        // How near to a portal the character goes before it looks for it.
         private const float NearPortal = 5f;
-        private const float PortalAside = 3f;
 
         // How near the corners of a way are gone to.
         private const float NearCorner = 4f;
@@ -65,7 +68,7 @@ namespace Mag_ACClient.Core.Routes
         private readonly CharacterState character;
         private readonly Motion motion;
         private readonly Travel travel;
-        private readonly Housing housing;
+        private readonly Recalls recalls;
         private readonly RouteMap map;
         private readonly TimeProvider timeProvider;
 
@@ -73,7 +76,7 @@ namespace Mag_ACClient.Core.Routes
         private volatile bool hasDied;
         private int arrivals;
 
-        internal Navigator(ClientSession session, ObjectTable objects, CharacterState character, Motion motion, Travel travel, Housing housing, RouteMap map,
+        internal Navigator(ClientSession session, ObjectTable objects, CharacterState character, Motion motion, Travel travel, Recalls recalls, RouteMap map,
             TimeProvider timeProvider)
         {
             this.session = session;
@@ -81,7 +84,7 @@ namespace Mag_ACClient.Core.Routes
             this.character = character;
             this.motion = motion;
             this.travel = travel;
-            this.housing = housing;
+            this.recalls = recalls;
             this.map = map;
             this.timeProvider = timeProvider;
 
@@ -146,10 +149,12 @@ namespace Mag_ACClient.Core.Routes
                 if (route == null)
                 {
                     // Nobody has told the client where the character's lifestone is. It may lead on from there.
-                    if (!trip.Options.UsesRecalls || travel.Lifestone != null || trip.Refused.Contains(RecallPlace.Lifestone))
+                    var lifestone = recalls.GetAll().Find(recall => recall.Place == RecallPlace.Lifestone);
+
+                    if (!trip.Options.UsesRecalls || lifestone.Position != null || trip.Refused.Contains(lifestone.Name))
                         return trip.Problem ?? UseResult.Refused(await WhyNoWayAsync(trip, cancellationToken).ConfigureAwait(false));
 
-                    await RecallAsync(trip, RecallPlace.Lifestone, cancellationToken).ConfigureAwait(false);
+                    await RecallAsync(trip, lifestone, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
@@ -183,7 +188,7 @@ namespace Mag_ACClient.Core.Routes
                 Level = asAnyone ? null : character.GetInt(PropertyInt.Level) ?? 1,
                 Speed = motion.RunSpeed,
                 UsesQuestPortals = asAnyone || trip.Options.UsesQuestPortals,
-                Recalls = trip.Options.UsesRecalls ? GetRecalls().Where(recall => !trip.Refused.Contains(recall.Place)).ToList() : new List<(RecallPlace Place, WorldPosition Position)>(),
+                Recalls = trip.Options.UsesRecalls ? recalls.GetAll().FindAll(recall => IsOfUse(recall, trip)) : new List<Recall>(),
                 Closed = trip.Closed,
             };
 
@@ -191,19 +196,9 @@ namespace Mag_ACClient.Core.Routes
             return Task.Run(() => map.Plan(request), cancellationToken);
         }
 
-        /// <summary>
-        /// The recalls whose end is known.
-        /// </summary>
-        private IEnumerable<(RecallPlace Place, WorldPosition Position)> GetRecalls()
+        private bool IsOfUse(Recall recall, Trip trip)
         {
-            if (RouteGoal.TryFind("Marketplace", out var marketplace))
-                yield return (RecallPlace.Marketplace, marketplace.Places[0]);
-
-            if (travel.Lifestone is WorldPosition lifestone)
-                yield return (RecallPlace.Lifestone, lifestone);
-
-            if (housing.Own is { } house && house.Position.IsInWorld)
-                yield return (RecallPlace.House, house.Position);
+            return recall.Position != null && !trip.Refused.Contains(recall.Name) && (trip.Options.UsesItemsUp || !recall.IsUsedUp) && recalls.IsReady(recall);
         }
 
         /// <summary>
@@ -293,14 +288,15 @@ namespace Mag_ACClient.Core.Routes
             return outcome;
         }
 
-        private async Task RecallAsync(Trip trip, RecallPlace place, CancellationToken cancellationToken)
+        private async Task RecallAsync(Trip trip, Recall recall, CancellationToken cancellationToken)
         {
-            var result = await travel.RecallAsync(place, cancellationToken).ConfigureAwait(false);
+            var result = await recalls.UseAsync(recall, cancellationToken).ConfigureAwait(false);
 
-            if (!result.Succeeded)
+            // A spell that fizzled is cast again, for as long as there is mana for it.
+            if (!result.Succeeded && result.Error != WeenieError.YourSpellFizzled)
             {
                 trip.Problem = result;
-                trip.Refused.Add(place);
+                trip.Refused.Add(recall.Name);
             }
         }
 
@@ -347,7 +343,7 @@ namespace Mag_ACClient.Core.Routes
             while (true)
             {
                 var found = objects.ToArray()
-                    .Where(known => (known.Weenie.ObjectFlags & ObjectDescriptionFlag.Portal) != 0 && IsAt(known.Position, portal.Position))
+                    .Where(known => (known.Weenie.ObjectFlags & ObjectDescriptionFlag.Portal) != 0 && PortalList.IsAt(known.Position, portal.Position))
                     .OrderByDescending(known => known.Name == portal.Name)
                     .FirstOrDefault();
 
@@ -356,12 +352,6 @@ namespace Mag_ACClient.Core.Routes
 
                 await Task.Delay(poll, timeProvider, cancellationToken).ConfigureAwait(false);
             }
-        }
-
-        private static bool IsAt(in WorldPosition position, in WorldPosition other)
-        {
-            return position.IsInWorld && Vector2.Distance(LandMap.ToMap(position), LandMap.ToMap(other)) <= PortalAside
-                && Math.Abs(position.Frame.Origin.Z - other.Frame.Origin.Z) <= PortalAside * 2;
         }
     }
 }

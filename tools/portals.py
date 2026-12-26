@@ -4,7 +4,8 @@
     python3 tools/portals.py ACE-World-Database-v0.9.296.sql.zip Source/Mag-ACClient.Core/Routes/portals.txt
 
 The database is at https://github.com/ACEmulator/ACE-World-16PY-Patches/releases (AGPL-3.0). Only portals that stand in the world by themselves are
-written: not those that something summons, nor a house's.
+written: not those that something summons, nor a house's. The spells are those that take the character to a place of their own, and that a player can have:
+from a scroll, or in a gem, a wand or the like.
 """
 import io
 import re
@@ -12,13 +13,15 @@ import sys
 import zipfile
 
 PORTAL = 7                                     # WeenieType.Portal
+SCROLL, CASTER, GEM = 34, 35, 38               # WeenieType
+SPELL = 28                                     # PropertyDataId.Spell
 DESTINATION = 2                                # PositionType.Destination
 MIN_LEVEL, MAX_LEVEL, RESTRICTIONS = 86, 87, 111   # PropertyInt.MinLevel, MaxLevel, PortalBitmask
 NAME, QUEST = 1, 37                            # PropertyString.Name, QuestRestriction
 
 VALUE = re.compile(r"'((?:[^'\\]|\\.|'')*)'|([^,()']+)")
-TABLES = ('landblock_instance', 'landblock_instance_link', 'points_of_interest', 'weenie', 'weenie_properties_position', 'weenie_properties_int',
-          'weenie_properties_string')
+TABLES = ('landblock_instance', 'landblock_instance_link', 'points_of_interest', 'spell', 'weenie', 'weenie_properties_d_i_d', 'weenie_properties_int',
+          'weenie_properties_position', 'weenie_properties_string')
 
 
 def split(line):
@@ -88,12 +91,17 @@ def main(source, target):
 
     places = [f"{name}|{place(*destinations[wcid])}" for _, name, wcid, _ in tables['points_of_interest'] if wcid in destinations]
 
+    owned = {row[3] for row in tables['weenie_properties_d_i_d'] if int(row[2]) == SPELL and kinds[row[1]][1] in (SCROLL, CASTER, GEM)}
+    recalls = [f"{int(row[0])}|{row[1]}|{place(*row[49:53])}" for row in tables['spell'] if row[0] in owned and row[49] not in ('NULL', '0')]
+
     with open(target, 'w', encoding='utf-8', newline='\n') as out:
         out.write(f"# From {re.sub(r'.*/', '', source)} (ACEmulator/ACE-World-16PY-Patches, AGPL-3.0), by tools/portals.py.\n")
         out.write("# A place: its name, and where it is.\n[places]\n" + '\n'.join(sorted(places)) + '\n')
         out.write("# A portal: its name, where it stands, where it leads, the lowest and the highest level it takes, its PortalBitmask, and the quest it asks for.\n")
         out.write("[portals]\n" + '\n'.join(sorted(lines)) + '\n')
-    print(f"{len(places)} places, {len(lines)} portals")
+        out.write("# A spell that takes the character somewhere: its number, its name, and where it leads.\n")
+        out.write("[recalls]\n" + '\n'.join(recalls) + '\n')
+    print(f"{len(places)} places, {len(lines)} portals, {len(recalls)} recalls")
 
 
 if __name__ == '__main__':

@@ -35,9 +35,9 @@ namespace Mag_ACClient.Core.Routes
         public bool UsesQuestPortals { get; init; }
 
         /// <summary>
-        /// The recalls that may be used, and where they lead.
+        /// The recalls that may be used. It has to be known where they lead.
         /// </summary>
-        public IReadOnlyList<(RecallPlace Place, WorldPosition Position)> Recalls { get; init; } = Array.Empty<(RecallPlace Place, WorldPosition Position)>();
+        public IReadOnlyList<Recall> Recalls { get; init; } = Array.Empty<Recall>();
 
         /// <summary>
         /// The portals that turned out not to be of use.

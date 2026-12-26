@@ -61,7 +61,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: reading books (`book.read`), contracts (`contract.list`, `contract.abandon`), and the quests that can be done again (`quest.list`). Books and contracts run against an ACE server (2026-12-25).
 - [ ] Run `quest.list` against an ACE server that has `quest_info_enabled` on.
 - [x] Scripts: a way planned over the whole map, with portals and recalls (`travel.to`). Run against an ACE server (2026-12-25).
-- [ ] Scripts: recall spells and items on such a way.
+- [x] Scripts: recall spells and items on such a way (`travel.recalls`). Run against an ACE server (2026-12-25).
 - [x] Scripts: attacks that hold the character's ground, with chasing as an option, and peace mode when idle.
 - [x] Scripts: sitting, crouching and lying down, and resting until recovered (`rest`, `character.posture`). Run against an ACE server (2026-12-25).
 - [x] Scripts: `use`, alone or on a target.

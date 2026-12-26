@@ -11,7 +11,7 @@ Attacks in melee and with missiles. Spells are on [a page of their own](magic.md
 | Function | Does |
 |---|---|
 | `combat.mode()` | The character's combat mode: `peace`, `melee`, `missile` or `magic` |
-| `combat.mode(name)` | Changes it. Returns `true`, or `false` and what the retail client says, such as "You can't enter missile mode while wielding the Mace" |
+| `combat.mode(name)` | Changes it, once the character has finished a change, a cast or a shot it is still busy with. Returns `true`, or `false` and what the retail client says, such as "You can't enter missile mode while wielding the Mace" |
 | `combat.attack(creature, options)` | Attacks from where the character stands, in melee or missile mode, and waits until the attack is over. Returns whether a blow was struck, the server's last word, how many blows the server reported on, landed or evaded, and how many missiles hit something else, such as a wall |
 | `combat.health()` | How much of its health the creature last attacked has left, from 0 to 1, or `nil` if the server hasn't said |
 | `combat.kills()` | How many times the server has told the character it killed something, since it entered the world. The `kill` event says when |

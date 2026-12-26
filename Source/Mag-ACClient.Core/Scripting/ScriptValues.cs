@@ -219,6 +219,32 @@ namespace Mag_ACClient.Core.Scripting
             return list;
         }
 
+        public static LuaTable FromRecall(Recall recall)
+        {
+            var table = new LuaTable();
+            table["name"] = GetName(recall);
+            table["kind"] = recall.Place != null ? "command" : recall.ItemId != 0 ? "item" : "spell";
+
+            if (recall.Position is WorldPosition position)
+                table["position"] = FromPosition(position);
+
+            if (recall.ItemId != 0)
+            {
+                table["id"] = recall.ItemId;
+                table["used_up"] = recall.IsUsedUp;
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// The name that travel.recall takes.
+        /// </summary>
+        private static string GetName(Recall recall)
+        {
+            return recall.Place != null ? recall.Name.ToLowerInvariant() : recall.Name;
+        }
+
         public static LuaTable FromRoute(Route route)
         {
             var steps = new LuaTable();
@@ -231,7 +257,7 @@ namespace Mag_ACClient.Core.Scripting
                 table["seconds"] = Math.Round(step.Seconds);
 
                 if (step.Name != null)
-                    table["name"] = step.Kind == RouteStepKind.Recall ? step.Name.ToLowerInvariant() : step.Name;
+                    table["name"] = step.Recall != null ? GetName(step.Recall) : step.Name;
 
                 if (step.Kind == RouteStepKind.Walk)
                     table["meters"] = Math.Round(step.Meters);

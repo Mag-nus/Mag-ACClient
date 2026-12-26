@@ -48,6 +48,11 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Raised when the character has got a spell off, with the spell and what it was cast on. A handler mustn't wait.
+        /// </summary>
+        internal event Action<uint, uint> CameOff;
+
+        /// <summary>
         /// What the dat files say about the spells, or null for a client without them.
         /// </summary>
         public SpellCatalog Spells { get; }
@@ -69,6 +74,32 @@ namespace Mag_ACClient.Core
             }
 
             return rules.FindBest(spellId, leastChance, mana ?? character.Mana?.Current ?? 0, session.AccountName, out problem);
+        }
+
+        /// <summary>
+        /// Why the retail client wouldn't cast a spell that needs no target, or null, whatever mode the character is in.
+        /// </summary>
+        internal string WhyNotCast(uint spellId)
+        {
+            return rules == null ? NoDatFiles : rules.WhyNotCast(spellId, 0, session.AccountName, out _);
+        }
+
+        /// <summary>
+        /// Why the character couldn't cast a spell that needs no target now, or null: it has to know it, and to have the mana and the components for it.
+        /// </summary>
+        /// <param name="leastChance">How likely it has to be to come off, from 0 to 1.</param>
+        internal string WhyNotReady(uint spellId, double leastChance)
+        {
+            var problem = WhyNotCast(spellId);
+            TryGetSpell(spellId, out var spell);
+
+            if (problem == null && rules.GetChance(spell) < leastChance)
+                problem = $"The character isn't good enough for {spell.Name}.";
+
+            if (problem == null && spell.BaseMana > (character.Mana?.Current ?? 0))
+                problem = $"The character hasn't enough mana for {spell.Name}.";
+
+            return problem;
         }
 
         /// <summary>
@@ -153,6 +184,7 @@ namespace Mag_ACClient.Core
             if (problem != null)
                 return Declined(problem);
 
+            await combat.WhenStanceIsShownAsync(cancellationToken).ConfigureAwait(false);
             world?.MaybeStopCompletely();
 
             return await WatchAsync(spellId, castOn, () => castOn != 0
@@ -196,6 +228,7 @@ namespace Mag_ACClient.Core
             if (targetId == 0 && UseRules.CanBeUsedOnSelf(caster))
                 targetId = session.CharacterId;
 
+            await combat.WhenStanceIsShownAsync(cancellationToken).ConfigureAwait(false);
             return await WatchAsync(caster.Weenie.SpellId ?? 0, targetId, () => itemUse.CastFromAsync(caster, targetId, cancellationToken)).ConfigureAwait(false);
         }
 
@@ -227,7 +260,12 @@ namespace Mag_ACClient.Core
 
             try
             {
-                return new CastResult(await cast().ConfigureAwait(false), effects.End(watched));
+                var result = new CastResult(await cast().ConfigureAwait(false), effects.End(watched));
+
+                if (result.Succeeded)
+                    CameOff?.Invoke(spellId, targetId);
+
+                return result;
             }
             finally
             {

@@ -107,7 +107,8 @@ namespace Mag_ACClient.Core
             Quests = new QuestLog(Chat, this.timeProvider);
             Housing = new Housing(Session, Objects, Inventory, ItemUse, Trade, this.timeProvider);
 
-            Navigator = new Navigator(Session, Objects, Character, Motion, Travel, Housing, options.Physics?.Routes, this.timeProvider);
+            Recalls = new Recalls(Objects, Character, Combat, Inventory, ItemUse, Spellcasting, Travel, Housing);
+            Navigator = new Navigator(Session, Objects, Character, Motion, Travel, Recalls, options.Physics?.Routes, this.timeProvider);
 
             if (world != null)
             {
@@ -248,6 +249,11 @@ namespace Mag_ACClient.Core
         /// Takes the character through portals and recalls it.
         /// </summary>
         public Travel Travel { get; }
+
+        /// <summary>
+        /// All the ways the character has to recall itself, by command, by spell and with an item.
+        /// </summary>
+        public Recalls Recalls { get; }
 
         /// <summary>
         /// The ways through the whole world, on foot, through portals and by recalls.
@@ -609,6 +615,7 @@ namespace Mag_ACClient.Core
             Fellowship.Reset();
             Allegiance.Reset();
             Travel.Reset();
+            Recalls.Reset();
             Crafting.Reset();
             Corpses.Reset();
             Books.Reset();

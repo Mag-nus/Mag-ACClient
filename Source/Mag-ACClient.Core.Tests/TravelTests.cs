@@ -69,7 +69,7 @@ namespace Mag_ACClient.Core.Tests
                     print(travel.recall('mansion'))
                     print(travel.recall('pk_arena'))
                     print(travel.recall('pkl_arena'))
-                    print(pcall(travel.recall, 'home'))
+                    print(travel.recall('home'))
                     sleep(0.1)
                     logout()");
 
@@ -112,7 +112,7 @@ namespace Mag_ACClient.Core.Tests
                     "false\tYouAreNotInAllegiance",
                     "false\tOnlyPKsMayUseCommand",
                     "false\tOnlyPKLiteMayUseCommand",
-                    "false\tbad argument #1 to 'travel.recall' (one of lifestone, marketplace, house, mansion, hometown, pk_arena, pkl_arena expected, got string)",
+                    "false\tthe character has no recall called 'home', and it is none of lifestone, marketplace, house, mansion, hometown, pk_arena, pkl_arena",
                 }, printed, string.Join("\n", printed));
                 Assert.AreEqual(1, log.Entries.Count(entry => entry == "[script] Warning: arrived in 00070143"), string.Join("\n", log.Entries));
 

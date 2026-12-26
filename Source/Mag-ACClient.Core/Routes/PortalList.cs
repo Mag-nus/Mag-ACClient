@@ -16,8 +16,17 @@ namespace Mag_ACClient.Core.Routes
     /// </summary>
     internal static class PortalList
     {
-        private static readonly Lazy<(List<MappedPortal> Portals, List<(string Name, WorldPosition Position)> Places)> read =
-            new Lazy<(List<MappedPortal> Portals, List<(string Name, WorldPosition Position)> Places)>(Read);
+        private sealed class Contents
+        {
+            public readonly List<MappedPortal> Portals = new List<MappedPortal>();
+            public readonly List<(string Name, WorldPosition Position)> Places = new List<(string Name, WorldPosition Position)>();
+            public readonly Dictionary<uint, WorldPosition> Recalls = new Dictionary<uint, WorldPosition>();
+        }
+
+        // How far from where it should be a portal can stand.
+        private const float Aside = 3f;
+
+        private static readonly Lazy<Contents> read = new Lazy<Contents>(Read);
 
         public static IReadOnlyList<MappedPortal> Portals => read.Value.Portals;
 
@@ -26,10 +35,31 @@ namespace Mag_ACClient.Core.Routes
         /// </summary>
         public static IReadOnlyList<(string Name, WorldPosition Position)> Places => read.Value.Places;
 
-        private static (List<MappedPortal> Portals, List<(string Name, WorldPosition Position)> Places) Read()
+        /// <summary>
+        /// Where the spells lead that take the character to a place of their own, by the spell's number.
+        /// </summary>
+        public static IReadOnlyDictionary<uint, WorldPosition> Recalls => read.Value.Recalls;
+
+        /// <summary>
+        /// The portal of the list that an object is, or null.
+        /// </summary>
+        public static MappedPortal FindAt(KnownObject portal)
         {
-            var portals = new List<MappedPortal>();
-            var places = new List<(string Name, WorldPosition Position)>();
+            return read.Value.Portals.Find(mapped => mapped.Name == portal.Name && IsAt(portal.Position, mapped.Position));
+        }
+
+        /// <summary>
+        /// Whether a portal stands where one of the list should.
+        /// </summary>
+        public static bool IsAt(in WorldPosition position, in WorldPosition other)
+        {
+            return position.IsInWorld && Vector2.Distance(LandMap.ToMap(position), LandMap.ToMap(other)) <= Aside
+                && Math.Abs(position.Frame.Origin.Z - other.Frame.Origin.Z) <= Aside * 2;
+        }
+
+        private static Contents Read()
+        {
+            var contents = new Contents();
             var section = string.Empty;
 
             using (var reader = new StreamReader(typeof(PortalList).Assembly.GetManifestResourceStream("Mag_ACClient.Core.Routes.portals.txt")))
@@ -48,10 +78,12 @@ namespace Mag_ACClient.Core.Routes
                     var fields = line.Split('|');
 
                     if (section == "[places]")
-                        places.Add((fields[0], ReadPosition(fields[1])));
+                        contents.Places.Add((fields[0], ReadPosition(fields[1])));
+                    else if (section == "[recalls]")
+                        contents.Recalls.Add(uint.Parse(fields[0], CultureInfo.InvariantCulture), ReadPosition(fields[2]));
                     else
                     {
-                        portals.Add(new MappedPortal
+                        contents.Portals.Add(new MappedPortal
                         {
                             Name = fields[0],
                             Position = ReadPosition(fields[1]),
@@ -65,7 +97,7 @@ namespace Mag_ACClient.Core.Routes
                 }
             }
 
-            return (portals, places);
+            return contents;
         }
 
         private static WorldPosition ReadPosition(string text)

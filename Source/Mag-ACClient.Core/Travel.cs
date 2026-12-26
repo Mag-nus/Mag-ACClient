@@ -97,6 +97,11 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Where the character is, or null when that isn't known.
+        /// </summary>
+        internal WorldPosition? Position => GetPosition();
+
+        /// <summary>
         /// Recalls the character, and waits until it has arrived.
         /// It has to stay where it is until the teleport, so it is stopped first.
         /// retail: ClientCommunicationSystem::DoLifestone, DoMarketplace, DoHouseRecall, DoMansionRecall and the others
@@ -152,7 +157,8 @@ namespace Mag_ACClient.Core
                         return UseResult.Declined($"The character didn't get to the {portal.Name}: {PursuitWording.Describe(outcome)}");
                 }
 
-                if (!journey.Begun.Task.IsCompleted && await UseAsync(portalId, journey, cancellationToken).ConfigureAwait(false) is UseResult refusal)
+                if (!journey.Begun.Task.IsCompleted && await BeginAsync(journey, token => itemUse.UseAsync(portalId, token), "The portal didn't take the character anywhere",
+                    cancellationToken).ConfigureAwait(false) is UseResult refusal)
                     return refusal;
 
                 return await FinishAsync(journey, cancellationToken).ConfigureAwait(false);
@@ -161,6 +167,35 @@ namespace Mag_ACClient.Core
             {
                 End(journey);
             }
+        }
+
+        /// <summary>
+        /// Does something that is to teleport the character, such as casting a spell, and waits until it has arrived.
+        /// </summary>
+        /// <param name="cancellationToken">Gives up waiting. The server may still teleport the character.</param>
+        internal async Task<UseResult> TeleportByAsync(Func<CancellationToken, Task<UseResult>> act, CancellationToken cancellationToken)
+        {
+            if (!TryBegin(isRecall: false, out var journey, out var problem))
+                return UseResult.Declined(problem);
+
+            try
+            {
+                return await BeginAsync(journey, act, "The character wasn't taken anywhere", cancellationToken).ConfigureAwait(false)
+                    ?? await FinishAsync(journey, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                End(journey);
+            }
+        }
+
+        /// <summary>
+        /// Notes that the character has just been taken to its lifestone.
+        /// </summary>
+        internal void NoteLifestone()
+        {
+            lock (gate)
+                lifestone = GetPosition();
         }
 
         /// <summary>
@@ -300,15 +335,15 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Uses a portal, and waits until the teleport begins. Returns null when it has, and otherwise why it doesn't.
+        /// Uses a portal or casts a spell, and waits until the teleport begins. Returns null when it has, and otherwise why it doesn't.
         /// The server's answer may come after that. <see cref="ItemUse"/> goes on waiting for it, so that the next use doesn't take it for its own.
         /// </summary>
-        private async Task<UseResult?> UseAsync(uint portalId, Journey journey, CancellationToken cancellationToken)
+        private async Task<UseResult?> BeginAsync(Journey journey, Func<CancellationToken, Task<UseResult>> act, string nothingHappened, CancellationToken cancellationToken)
         {
             // What was said while the character walked was about something else.
             journey.Refusal = null;
 
-            var use = itemUse.UseAsync(portalId, cancellationToken);
+            var use = act(cancellationToken);
             await Task.WhenAny(use, journey.Begun.Task).ConfigureAwait(false);
 
             if (journey.Begun.Task.IsCompleted)
@@ -328,7 +363,7 @@ namespace Mag_ACClient.Core
             }
             catch (TimeoutException)
             {
-                return journey.Refusal ?? UseResult.Refused("The portal didn't take the character anywhere");
+                return journey.Refusal ?? UseResult.Refused(nothingHappened);
             }
         }
 

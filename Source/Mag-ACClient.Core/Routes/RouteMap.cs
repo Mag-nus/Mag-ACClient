@@ -61,7 +61,9 @@ namespace Mag_ACClient.Core.Routes
         private const uint Land = 0;
 
         // From live runs: a recall's gesture takes 15 s and portal space 7. A portal takes a moment to walk into, and ACE wants 3.5 s between two.
+        // By a spell or an item it took 7 to 13.5 s, with the change of weapon.
         private const double RecallSeconds = 22;
+        private const double SpellSeconds = 12;
         private const double PortalSeconds = 10;
 
         private readonly LandMap land;
@@ -136,7 +138,7 @@ namespace Mag_ACClient.Core.Routes
             stops[0].Spot = SpotAt(request.From);
 
             for (var i = 0; i < request.Recalls.Count; i++)
-                stops[1 + i].Spot = SpotAt(request.Recalls[i].Position);
+                stops[1 + i].Spot = SpotAt(request.Recalls[i].Position.Value);
 
             for (var i = 0; i < known.Landings.Length; i++)
                 stops[first + i].Spot = known.Landings[i];
@@ -192,7 +194,7 @@ namespace Mag_ACClient.Core.Routes
 
             for (var i = 0; i < stops.Length; i++)
             {
-                stops[i].Seconds = i == 0 ? 0 : i < first ? RecallSeconds : double.PositiveInfinity;
+                stops[i].Seconds = i == 0 ? 0 : i < first ? GetSeconds(request.Recalls[i - 1]) : double.PositiveInfinity;
                 stops[i].Before = i > 0 && i < first ? 0 : -1;
                 stops[i].Portal = -1;
                 stops[i].IsDone = false;
@@ -297,6 +299,11 @@ namespace Mag_ACClient.Core.Routes
             return Math.Max(meters, from.DistanceTo(to));
         }
 
+        private static double GetSeconds(Recall recall)
+        {
+            return recall.Place != null ? RecallSeconds : SpellSeconds;
+        }
+
         private Route Describe(RouteRequest request, Places known, Stop[] stops, Spot[] goals, int last, int goal)
         {
             var steps = new List<RouteStep>();
@@ -311,7 +318,7 @@ namespace Mag_ACClient.Core.Routes
                 if (number < 0)
                 {
                     var recall = request.Recalls[at - 1];
-                    steps.Add(new RouteStep { Kind = RouteStepKind.Recall, Name = recall.Place.ToString(), Recall = recall.Place, Position = recall.Position, Seconds = RecallSeconds });
+                    steps.Add(new RouteStep { Kind = RouteStepKind.Recall, Name = recall.Name, Recall = recall, Position = recall.Position.Value, Seconds = GetSeconds(recall) });
                     continue;
                 }
 

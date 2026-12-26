@@ -6,6 +6,7 @@ using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity;
+using ACE.Entity.Enum;
 
 using Mag_ACClient.Core.Routes;
 using Mag_ACClient.Core.Tests.Helpers;
@@ -33,6 +34,19 @@ namespace Mag_ACClient.Core.Tests
             {
                 Assert.IsTrue((portal.Position.Cell & 0xFFFF) != 0 && (portal.Destination.Cell & 0xFFFF) != 0, portal.Name);
                 Assert.IsTrue(portal.MinLevel >= 0 && portal.MaxLevel >= 0, portal.Name);
+            }
+        }
+
+        [TestMethod]
+        public void TheRecallSpells_LeadSomewhere()
+        {
+            Assert.IsTrue(PortalList.Recalls.Count > 40, $"{PortalList.Recalls.Count} spells");
+
+            foreach (var (spellId, place) in PortalList.Recalls)
+            {
+                Assert.IsTrue(DatFiles.Physics.Spells.TryGet(spellId, out var spell), $"{spellId}");
+                Assert.IsTrue(spell.MetaSpellType is SpellType.PortalSending or SpellType.FellowPortalSending, $"{spell.Name}: {spell.MetaSpellType}");
+                Assert.IsTrue((place.Cell & 0xFFFF) != 0, spell.Name);
             }
         }
 
@@ -119,18 +133,22 @@ namespace Mag_ACClient.Core.Tests
         [TestMethod]
         public void ARecall_IsMadeWhenItIsQuicker()
         {
-            var marketplace = (RecallPlace.Marketplace, PlaceOf("Marketplace"));
+            var marketplace = new Recall("Marketplace", RecallPlace.Marketplace, 0, 0, false, PlaceOf("Marketplace"));
             var route = Plan(holtburg, "Marketplace", recalls: marketplace);
 
             Assert.AreEqual(1, route.Steps.Count);
             Assert.AreEqual(RouteStepKind.Recall, route.Steps[0].Kind);
-            Assert.AreEqual(RecallPlace.Marketplace, route.Steps[0].Recall);
+            Assert.AreEqual(RecallPlace.Marketplace, route.Steps[0].Recall.Place);
 
             // Out of a dungeon that no portal leads out of.
-            var lifestone = (RecallPlace.Lifestone, holtburg);
+            var lifestone = new Recall("Lifestone", RecallPlace.Lifestone, 0, 0, false, holtburg);
             route = Plan(academy, "Shoushi", recalls: lifestone);
             Assert.AreEqual(RouteStepKind.Recall, route.Steps[0].Kind);
             Assert.AreEqual("Portal to Shoushi", route.Steps[^1].Name);
+
+            // A spell takes less time than a command.
+            var spell = new Recall("A spell", null, 1, 0, false, holtburg);
+            Assert.AreEqual("A spell", Plan(academy, RouteGoal.At(holtburg, true), recalls: new[] { lifestone, spell }).Steps[0].Name);
         }
 
         [TestMethod]
@@ -167,14 +185,14 @@ namespace Mag_ACClient.Core.Tests
             return goal.Places[0];
         }
 
-        private static Route Plan(WorldPosition from, string to, int level = 50, bool usesQuestPortals = false, (RecallPlace Place, WorldPosition Position)? recalls = null)
+        private static Route Plan(WorldPosition from, string to, int level = 50, bool usesQuestPortals = false, Recall recalls = null)
         {
             Assert.IsTrue(RouteGoal.TryFind(to, out var goal), to);
-            return Plan(from, goal, level, usesQuestPortals, recalls);
+            return Plan(from, goal, level, usesQuestPortals, recalls != null ? new[] { recalls } : null);
         }
 
         private static Route Plan(WorldPosition from, RouteGoal goal, int level = 50, bool usesQuestPortals = false,
-            (RecallPlace Place, WorldPosition Position)? recalls = null, MappedPortal closed = null)
+            Recall[] recalls = null, MappedPortal closed = null)
         {
             return DatFiles.Physics.Routes.Plan(new RouteRequest
             {
@@ -184,7 +202,7 @@ namespace Mag_ACClient.Core.Tests
                 Level = level,
                 Speed = 8,
                 UsesQuestPortals = usesQuestPortals,
-                Recalls = recalls is { } recall ? new[] { recall } : Array.Empty<(RecallPlace Place, WorldPosition Position)>(),
+                Recalls = recalls ?? Array.Empty<Recall>(),
                 Closed = closed != null ? new HashSet<MappedPortal> { closed } : new HashSet<MappedPortal>(),
             });
         }

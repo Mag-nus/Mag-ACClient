@@ -4594,3 +4594,47 @@ Zaikhal Meeting Hall Portal|8090015D 58.581 29.705 126.005|01350126 30 -60 6|0|0
 Zaikhal Portal|981E0000 30.913 167.203 230|80900013 64.863 55.687 124.005|0|0|1|
 Zatara Portal|4AB80000 113.651 20.768 240.005|ABDE0024 113.43 84.347 14.852|0|0|1|
 Zin-Dai Portal|CA5D0000 43.951 77.804 10.993|B953002C 126.151 81.936 18.349|0|0|1|
+# A spell that takes the character somewhere: its number, its name, and where it leads.
+[recalls]
+2000|Portal Sending|02DF0375 2.16 -63.34 -5.9
+2001|Portal Sending|02DA0334 218.454 -388.76 0
+2002|Portal Sending|02D70247 30 -30 -42
+2023|Recall the Sanctuary|F4180104 36.9 48.7 169.8
+2358|Lyceum Recall|BC110014 49 73 240
+2477|Free Trip to the Aluvian Casino|A9B2001D 84 102 94
+2480|Free Trip to the Gharun'dim Casino|7E64001D 85 108 12
+2483|Free Trip to the Sho Casino|DB54001E 85 132 20
+2671|Portal to the Callous Heart|545D022E 270 -160 0.005
+2796|Citadel Surface|BBC70025 102.5 107 71.005
+2813|Mount Lethe Recall|14550032 165 28 150
+2936|Entrance to Tusker Island|F6820033 145.7 49.855 58.005
+2941|Ulgrim's Recall|1134001F 84.01 156.62 56.09
+2942|Free Ride to the Abandoned Mine|01C9022D 72.9 -30.2 0
+2943|Recall to the Singularity Caul|09040008 11.4 188.6 87.7
+2951|Gates of Knorr|63440113 10 -100 0.005
+2957|Seat of Knorr|64440144 90 -300 -23.995
+2977|Portal spell to a hidden place|536D0151 20 -250 -35.995
+2984|Lyceum of Kivik Lir|02720140 60 -150 0.005
+2989|Portal to the Bandit Hideout.|5E4C01A6 20 -60 0.005
+3238|Portal to Nanner Island|ED810029 128.804 15.063 -0.095
+3411|Portal spell to a Hidden Chamber|02810112 10 -10 0.005
+3865|Glenden Wood Recall|A0A40025 96.302 119.847 59.955
+3889|Inner Burial Chamber Portal Sending|00E20104 409.818 -444.339 -29.995
+3929|Rossu Morta Chapterhouse Recall|00800128 80 -10 0.005
+3930|Whispering Blade Chapterhouse Recall|00810128 80 -10 0.005
+4084|Bur Recall|009C0247 160 -70 -17.995
+4128|Call of the Mhoire Forge|482D0104 86.8 137.6 -14.795
+4198|Paradox-touched Olthoi Infested Area Recall|C4B60002 22.709 26.045 318.005
+4213|Colosseum Recall|00AF0118 40 -13.165 0.005
+4214|Return to the Keep|2B120029 120.64 1.55 48.005
+4247|Tanada Battle Burrows Portal Sending|00A601C8 80 -240 0.005
+4992|Direct Assassin Access|48230031 166.5 3 64.005
+5175|Facility Hub Recall|8A020212 58.639 -89.923 6.005
+5330|Gear Knight Invasion Area Camp Recall|21700031 145.507 14.367 178.005
+5541|Lost City of Neftet Recall|8763000E 40.457 129.281 8.01
+6147|Entrance to the Frozen Valley|7AE80002 18.433 30.168 120.006
+6321|Viridian Rise Recall|B3490013 67.3 64.3 56.372
+6322|Viridian Rise Great Tree Recall|B44A0039 191.8 11.6 117.988
+6325|Celestial Hand Stronghold Recall|E74D003F 187.488 164 32.005
+6326|Eldrytch Web Stronghold Recall|BDA00023 97.79 51.801 -0.095
+6327|Radiant Blood Stronghold Recall|808F0014 55.812 83.319 124.005

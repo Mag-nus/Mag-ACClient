@@ -13,7 +13,7 @@ namespace Mag_ACClient.Core.Routes
         public RouteStepKind Kind { get; init; }
 
         /// <summary>
-        /// The name of the portal, or of the one that is walked to. Null for a walk to the end.
+        /// The name of the portal or the recall, or of the portal that is walked to. Null for a walk to the end.
         /// </summary>
         public string Name { get; init; }
 
@@ -33,9 +33,9 @@ namespace Mag_ACClient.Core.Routes
         public double Seconds { get; init; }
 
         /// <summary>
-        /// Which recall it is, when it is one.
+        /// Which recall it is, or null when it isn't one.
         /// </summary>
-        public RecallPlace Recall { get; init; }
+        public Recall Recall { get; init; }
 
         /// <summary>
         /// The places to walk by one after the other, <see cref="Position"/> the last of them. The others don't say how high they are.

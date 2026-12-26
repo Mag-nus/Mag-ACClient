@@ -94,7 +94,8 @@ travel.to("Shoushi")                            -- anywhere, on foot, by portals
 | `travel.route(place, options)` | The way `travel.to` would take from here, without going: a list of steps, and `seconds`. `nil` and why when there is none |
 | `travel.places()` | The names of the towns and other places it knows |
 | `travel.portal(object, options)` | Goes to a portal and through it, and waits until the character has arrived. By name, it is the nearest such portal |
-| `travel.recall(place, options)` | Recalls the character, and waits until it has arrived: `"lifestone"`, `"marketplace"`, `"house"`, `"mansion"`, `"hometown"` (the allegiance's), `"pk_arena"` or `"pkl_arena"` |
+| `travel.recall(place, options)` | Recalls the character, and waits until it has arrived: `"lifestone"`, `"marketplace"`, `"house"`, `"mansion"`, `"hometown"` (the allegiance's), `"pk_arena"`, `"pkl_arena"`, or the name of a recall spell or item |
+| `travel.recalls()` | The recalls the character has: a list, each with `name`, `kind`, `position`, `id` and `used_up` |
 
 ```lua
 -- To a town, to a dungeon by its portal's name, and to a point on the map.
@@ -113,7 +114,8 @@ end
 - `options` may have:
   - `within`: how near is near enough, in meters. 5 if not given.
   - `timeout`: an hour for `to` if not given.
-  - `recalls = false`: only on foot and through portals. Otherwise it recalls the character when that is quicker, to the marketplace, its house or its lifestone.
+  - `recalls = false`: only on foot and through portals. Otherwise it recalls the character when that is quicker: to the marketplace, its house or its lifestone, by a recall spell it knows, or by an item it carries, such as a recall orb.
+  - `gems = true`: also by items that are used up, such as a portal gem.
   - `quest_portals = true`: tries portals that ask for a quest too. The client doesn't know which quests the character has done.
 - **A step** has `kind` (`"walk"`, `"portal"` or `"recall"`), `name`, `position`, where the character is after it, `seconds`, about how long it takes, and `meters` for a walk.
 - **It takes the quickest way, not the safest.** It doesn't fight or heal, and walks past whatever lives there. `travel.route` first, or `on("hurt", ...)`, is the script's part.
@@ -130,8 +132,28 @@ if not ok then print("didn't get there: " .. why) end
 travel.recall("lifestone")
 ```
 
+### Recall spells and items
+
+```lua
+for _, recall in ipairs(travel.recalls()) do
+    print(recall.kind, recall.name, recall.position and recall.position.coordinates)
+end
+
+travel.recall("Glenden Wood Recall")
+travel.recall("Primary Portal Recall")
+travel.recall("*Recall Orb")
+```
+
+- `kind` is `"command"`, `"spell"` or `"item"`. `position` is where it leads, or `nil` when the client doesn't know. `id` is the item's, and `used_up` says whether using it takes it away.
+- **For a spell the character needs a wand,** in hand or in its pack, and the skill, mana and components. A weapon is put away for it and taken back afterwards. A spell that fizzles returns `false, "YourSpellFizzled"`; `travel.to` tries again.
+- **What the character is tied to** the client only knows once it has cast the tie or used its recall since it logged in. Until then `travel.to` leaves out `Primary Portal Recall`, `Secondary Portal Recall` and `Lifestone Recall`. `travel.recall` takes them at any time.
+- A spell or an item takes 7 to 14 s, less than the 22 s of `"lifestone"` or `"marketplace"`.
+- When a call times out during the spell, the wand may stay in hand.
+
+### One at a time
+
 - `portal` and `recall` return `true` once the character stands on the other side and can move, or `false` and why. `options` may have `timeout`: 90 s for a portal, which the way to it takes from as well, and 45 s for a recall.
-- **A recall takes some 22 s:** 15 for the gesture and 7 in portal space. The character stops first, and peace mode comes with it.
+- **A recall by command takes some 22 s:** 15 for the gesture and 7 in portal space. The character stops first, and peace mode comes with it.
   - Walking doesn't move the character during the gesture, as in the retail client, but a jump breaks it off. When the character is then more than a few meters away, the recall fails with `"YouHaveMovedTooFar"`.
   - Other reasons are `"YoureTooBusy"`, `"YouMustOwnHouseToUseCommand"`, `"YouAreNotInAllegiance"`, `"YouHaveBeenInPKBattleTooRecently"`, and on ACE `"ExitTrainingAcademyToUseCommand"` for a character that hasn't left the academy.
   - A call that timed out doesn't stop the recall: the server may still teleport the character.

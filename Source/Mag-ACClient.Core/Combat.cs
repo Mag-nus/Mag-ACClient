@@ -33,6 +33,10 @@ namespace Mag_ACClient.Core
         // A draw or a reload takes a second or two. The retail client waits as long as its player holds the key.
         private static readonly TimeSpan mostUntilReady = TimeSpan.FromSeconds(10);
 
+        // How long a change of mode waits for the character to be ready for it, and for the server to show the character's new stance.
+        private static readonly TimeSpan mostUntilInPosition = TimeSpan.FromSeconds(3);
+        private static readonly TimeSpan mostUntilShown = TimeSpan.FromSeconds(1);
+
         // In the retail captures 99% of missiles were reported within 1.9 seconds of their launch.
         private static readonly TimeSpan mostInFlight = TimeSpan.FromSeconds(3);
 
@@ -50,6 +54,10 @@ namespace Mag_ACClient.Core
         private readonly Lock gate = new Lock();
 
         private CombatMode mode = CombatMode.NonCombat;
+
+        // When a change of mode was sent that the server hasn't shown the character's stance for yet.
+        private long? stanceAwaitedSince;
+
         private Attack pending;
         private bool awaitingDone;
         private bool repeating;
@@ -310,8 +318,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Changes the character's combat mode, and tells the server.
         /// Returns null, or what the retail client tells its player when it won't.
-        /// The retail client also puts the change off while its character is still moving into place.
-        /// This client doesn't animate, and sends at once.
+        /// It sends at once: <see cref="SetModeAsync"/> waits until the character is ready for it.
         /// retail: ClientCombatSystem::SetCombatMode
         /// </summary>
         public string SetMode(CombatMode newMode)
@@ -332,10 +339,65 @@ namespace Mag_ACClient.Core
                     return "You can't enter combat mode while in portal space";
 
                 mode = newMode;
+                stanceAwaitedSince = timeProvider.GetTimestamp();
             }
 
             session.SendAction(new GameActionChangeCombatMode(newMode));
             return null;
+        }
+
+        /// <summary>
+        /// Changes the character's combat mode once it stands ready: after another change, a cast or a shot it first moves into its stance.
+        /// ACE puts a change that comes sooner off, and breaks off a spell that has been begun meanwhile.
+        /// Returns null, or what the retail client tells its player when it won't.
+        /// retail: ClientCombatSystem::SetCombatMode, PlayerInReadyPosition, UseTime
+        /// </summary>
+        public async Task<string> SetModeAsync(CombatMode newMode, CancellationToken cancellationToken = default)
+        {
+            var began = timeProvider.GetTimestamp();
+
+            while (Mode != newMode && !IsInPosition() && timeProvider.GetElapsedTime(began) < mostUntilInPosition)
+                await Task.Delay(readinessPoll, timeProvider, cancellationToken).ConfigureAwait(false);
+
+            return SetMode(newMode);
+        }
+
+        /// <summary>
+        /// Waits until the server has shown the character in the stance of its mode, which it does at once when nothing holds the change up.
+        /// </summary>
+        internal async Task WhenStanceIsShownAsync(CancellationToken cancellationToken)
+        {
+            while (IsStanceAwaited())
+                await Task.Delay(readinessPoll, timeProvider, cancellationToken).ConfigureAwait(false);
+        }
+
+        private bool IsInPosition()
+        {
+            return !IsStanceAwaited() && (world == null || !world.Read(body => body.MotionsPending()));
+        }
+
+        private bool IsStanceAwaited()
+        {
+            lock (gate)
+                return stanceAwaitedSince is long since && timeProvider.GetElapsedTime(since) < mostUntilShown;
+        }
+
+        private void NoteStance(ArrivedMessage message)
+        {
+            lock (gate)
+            {
+                if (stanceAwaitedSince == null)
+                    return;
+            }
+
+            if (!message.TryRead(out GameMessageMovementEvent moved) || moved.ObjectId != objects.PlayerId)
+                return;
+
+            lock (gate)
+            {
+                if ((moved.Movement.CurrentStyle == MotionStance.NonCombat) == (mode == CombatMode.NonCombat))
+                    stanceAwaitedSince = null;
+            }
         }
 
         /// <summary>
@@ -476,6 +538,7 @@ namespace Mag_ACClient.Core
 
             if (message.Opcode == (uint)GameMessageOpcode.MovementEvent || message.Opcode == (uint)GameMessageOpcode.ServerMessage)
             {
+                NoteStance(message);
                 HoldGround(message);
                 FollowMissile(message);
                 return;
@@ -562,6 +625,9 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void Reset()
         {
+            lock (gate)
+                stanceAwaitedSince = null;
+
             AbandonAttack();
 
             lock (gate)

@@ -35,7 +35,7 @@ local bolt, why = magic.best("Flame Bolt")
 if bolt then cast(bolt, monster) else print(why) end
 ```
 
-- **The character has to be in magic mode,** with a wand in hand: `combat.mode("magic")`. Give it 2 s to draw the wand before the first cast.
+- **The character has to be in magic mode,** with a wand in hand: `combat.mode("magic")`. `cast` waits by itself until the character has drawn the wand.
 - `spell` is a name, a pattern with `*`, the spell's number, or a spell that `magic.best` or `character.spells()` gave. Several spells can have one name; one that the character knows comes first, and then the lowest number. So write enough of the name: `"Incantation of Will*"` is the one for others, and `"Incantation of Will*Self"` the one for oneself.
 - By name, the target is the first match the character carries, or else the nearest in the world. An item such as a piece of armor is a target too.
 - It waits for the server's answer, which comes when the gestures are done: 3 s for most spells, up to 14 s for some.

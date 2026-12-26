@@ -357,6 +357,7 @@ namespace Mag_ACClient.Core.Scripting
             travel["recall"] = World("travel.recall", TravelRecall);
             travel["to"] = World("travel.to", TravelTo);
             travel["route"] = World("travel.route", TravelRoute);
+            travel["recalls"] = World("travel.recalls", TravelRecalls);
             travel["places"] = World("travel.places", TravelPlaces);
             globals["travel"] = travel;
 
@@ -3104,7 +3105,7 @@ namespace Mag_ACClient.Core.Scripting
 
             await script.PaceAsync().ConfigureAwait(false);
 
-            var refusal = client.Combat.SetMode(wanted);
+            var refusal = await script.WaitOutOfTurnAsync(token => client.Combat.SetModeAsync(wanted, token)).ConfigureAwait(false);
             return ReturnUnless(context, refusal);
         }
 
@@ -3381,16 +3382,31 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// travel.recall(place, options) recalls the character, and waits until it has arrived.
+        /// travel.recall(name, options) recalls the character, and waits until it has arrived. The name is one of the retail client's places, or that of
+        /// a spell the character knows or an item it carries.
         /// </summary>
         private async ValueTask<int> TravelRecall(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var timeout = Timeout(context, 1, "travel.recall", DefaultRecallTimeout);
 
-            if (!recallPlaces.TryGetValue(Text(context, 0, "travel.recall"), out var place))
-                throw Bad(context, 0, "travel.recall", $"one of {string.Join(", ", recallPlaces.Keys)}");
+            var name = Text(context, 0, "travel.recall");
 
-            return await ReturnUseAsync(context, timeout, token => client.Travel.RecallAsync(place, token)).ConfigureAwait(false);
+            if (recallPlaces.TryGetValue(name, out var place))
+                return await ReturnUseAsync(context, timeout, token => client.Travel.RecallAsync(place, token)).ConfigureAwait(false);
+
+            var recall = client.Recalls.GetAll().Find(one => one.Place == null && ObjectSearch.FitsPattern(one.Name, name));
+            if (recall == null)
+                return context.Return(false, $"the character has no recall called '{name}', and it is none of {string.Join(", ", recallPlaces.Keys)}");
+
+            return await ReturnUseAsync(context, timeout, token => client.Recalls.UseAsync(recall, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// travel.recalls() lists the ways the character has to recall itself, and where each leads when that is known.
+        /// </summary>
+        private ValueTask<int> TravelRecalls(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(ScriptValues.FromObjects(client.Recalls.GetAll(), ScriptValues.FromRecall)));
         }
 
         /// <summary>
@@ -3483,6 +3499,7 @@ namespace Mag_ACClient.Core.Scripting
             var usual = new RouteOptions();
             var usesRecalls = usual.UsesRecalls;
             var usesQuestPortals = usual.UsesQuestPortals;
+            var usesItemsUp = usual.UsesItemsUp;
 
             if (options != null && options["recalls"].Type != LuaValueType.Nil && !options["recalls"].TryRead(out usesRecalls))
                 throw Bad(context, 1, function, "recalls as true or false");
@@ -3490,7 +3507,16 @@ namespace Mag_ACClient.Core.Scripting
             if (options != null && options["quest_portals"].Type != LuaValueType.Nil && !options["quest_portals"].TryRead(out usesQuestPortals))
                 throw Bad(context, 1, function, "quest_portals as true or false");
 
-            return new RouteOptions { Within = Within(context, options, function, usual.Within), UsesRecalls = usesRecalls, UsesQuestPortals = usesQuestPortals };
+            if (options != null && options["gems"].Type != LuaValueType.Nil && !options["gems"].TryRead(out usesItemsUp))
+                throw Bad(context, 1, function, "gems as true or false");
+
+            return new RouteOptions
+            {
+                Within = Within(context, options, function, usual.Within),
+                UsesRecalls = usesRecalls,
+                UsesItemsUp = usesItemsUp,
+                UsesQuestPortals = usesQuestPortals,
+            };
         }
 
         // ---------------------------------------------------------------- trading
