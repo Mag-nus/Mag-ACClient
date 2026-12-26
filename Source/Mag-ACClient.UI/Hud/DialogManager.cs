@@ -16,8 +16,9 @@ namespace Mag_ACClient.UI
         public void SetChoice(string choice)
         {
             Choice = choice;
-            if (Host.Menu != null)
-                Host.Menu.Text = choice;
+            // retail: UIElement_Menu::NewSelection, the layout names the child that shows the value
+            if (Host.Menu?.MenuDisplay is { } field)
+                field.Text = choice;
         }
     }
 
@@ -143,7 +144,8 @@ namespace Mag_ACClient.UI
             else if (request.Choices != null)
             {
                 dialog.Host.ShowConfirmMenu(request.Text, () => Respond(dialog, true), () => Respond(dialog, false));
-                dialog.SetChoice(request.InitialChoice ?? (request.Choices.Count > 0 ? request.Choices[0] : null));
+                // retail leaves the box blank when the current keymap has no file
+                dialog.SetChoice(request.InitialChoice);
                 dialog.Host.MenuPressed = () => MenuPressed?.Invoke(dialog);
             }
             else if (request.IsMessageOnly)

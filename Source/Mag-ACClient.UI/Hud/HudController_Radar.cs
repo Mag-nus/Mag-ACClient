@@ -13,11 +13,12 @@ namespace Mag_ACClient.UI
         private const uint RadarRootId = 0x100006D2u;
         private const uint RadarDiscId = 0x1000003Fu;
         private const uint RadarRadiusPropertyId = 0x1000002Du;
-        private const uint RadarCoordsId = 0x1000003Eu;
-        private const uint RadarNorthId = 0x10000040u;
-        private const uint RadarEastId = 0x10000041u;
-        private const uint RadarSouthId = 0x10000042u;
-        private const uint RadarWestId = 0x10000043u;
+        // retail: gmRadarUI::PostInit, the layout names each part
+        private const uint RadarNorthAttribute = 0x10000031u;
+        private const uint RadarSouthAttribute = 0x10000032u;
+        private const uint RadarEastAttribute = 0x10000033u;
+        private const uint RadarWestAttribute = 0x10000034u;
+        private const uint RadarCoordsAttribute = 0x10000036u;
         private const uint RadarLockBtnId = 0x10000619u;
         private const uint RadarLockStateLocked = 0x10000063u;
         private const uint RadarLockStateUnlocked = 0x10000064u;
@@ -209,11 +210,11 @@ namespace Mag_ACClient.UI
                 // retail: gmRadarUI::DrawChildren draws the blips over the radar's own elements
                 if (radarDiscEl != null)
                     radar.PostCustomDraw = DrawRadarBlips;
-                radarCoords = radar.FindById(RadarCoordsId);
-                radarNorthEl = radar.FindById(RadarNorthId);
-                radarEastEl = radar.FindById(RadarEastId);
-                radarSouthEl = radar.FindById(RadarSouthId);
-                radarWestEl = radar.FindById(RadarWestId);
+                radarCoords = radar.FindByGameAttribute(RadarCoordsAttribute);
+                radarNorthEl = radar.FindByGameAttribute(RadarNorthAttribute);
+                radarEastEl = radar.FindByGameAttribute(RadarEastAttribute);
+                radarSouthEl = radar.FindByGameAttribute(RadarSouthAttribute);
+                radarWestEl = radar.FindByGameAttribute(RadarWestAttribute);
                 if (radarNorthEl != null)
                 {
                     var discCx = radarDiscEl != null ? radarDiscEl.AuthoredX + radarDiscEl.AuthoredWidth * 0.5f : 60f;

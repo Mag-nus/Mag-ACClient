@@ -324,12 +324,12 @@ namespace Mag_ACClient.UI
                         LayoutChanged?.Invoke();
                     };
 
-                var scrollEl = panel.FindById(ChatScrollbarId);
+                var logEl = panel.FindById(ChatLogTextId) ?? panel;
+                var scrollEl = panel.ScrollbarOf(logEl);
                 floatingChatScrollEls[i] = scrollEl;
                 BindScroll(panel, scrollEl, Chat.Tabs[tabIdx].Scroll);
-                ShowScrollbar(panel, ChatScrollbarId);
+                ShowScrollbar(scrollEl);
 
-                var logEl = panel.FindById(ChatLogTextId) ?? panel;
                 logEl.ClipChildren = true;
                 logEl.CustomDraw = (el, list, clip) => DrawChatLogForTab(tabIdx, floatingChatScrollEls[idx], el, list, clip, recordTellLinks: true);
                 floatingChatLogEls[i] = logEl;
@@ -724,7 +724,6 @@ namespace Mag_ACClient.UI
 
         private const uint ChatRootId = 0x10000601u;
         private const uint ChatLogTextId = 0x10000011u;
-        private const uint ChatScrollbarId = 0x10000012u;
         private const uint ChatEntryId = 0x10000016u;
         private const uint ChatTargetMenuBtnId = 0x10000014u;
         private const uint ChatSendBtnId = 0x10000019u;
@@ -778,9 +777,8 @@ namespace Mag_ACClient.UI
 
         public bool StayInChatMode { get; set; }
 
-        private static void ShowScrollbar(UiElement parent, uint scrollbarId)
+        private static void ShowScrollbar(UiElement sb)
         {
-            var sb = parent.FindById(scrollbarId);
             if (sb == null)
                 return;
 
@@ -834,9 +832,9 @@ namespace Mag_ACClient.UI
                     if (lamp != null)
                         lamp.Clicked = _ => ToggleFloatingChatWindow(tabIdx);
                 }
-                ShowScrollbar(chat, ChatScrollbarId);
-                chatScrollEl = chat.FindById(ChatScrollbarId);
                 chatLogEl = chat.FindById(ChatLogTextId);
+                chatScrollEl = chat.ScrollbarOf(chatLogEl);
+                ShowScrollbar(chatScrollEl);
                 if (chatLogEl != null)
                 {
                     chatLogEl.ClipChildren = true;

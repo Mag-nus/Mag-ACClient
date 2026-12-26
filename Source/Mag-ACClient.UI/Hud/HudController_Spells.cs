@@ -778,10 +778,8 @@ namespace Mag_ACClient.UI
         // Retail Spellbook (0x100002AC), SpellComponent (0x10000464), and SpellcastingPanel (0x10000061 -> 0x100000A2) ElementIds.
         private const uint SpellbookListId = 0x10000295u;
 
-        private const uint SpellbookScrollId = 0x10000296u;
         private const uint SpellbookDeleteBtnId = 0x100002A5u;
         private const uint SpellComponentListId = 0x10000464u;
-        private const uint SpellComponentScrollId = 0x10000465u;
 
         private const uint SpellRowSelectedId = 0x10000342u;
         private const uint SpellRowIconId = 0x1000033Bu;
@@ -825,14 +823,7 @@ namespace Mag_ACClient.UI
         private const uint SpellcastingEndowmentUnderlayId = 0x10000452u;
         private const uint SpellcastingEndowmentOverlayId = 0x10000453u;
         private const uint SpellcastingEndowmentSelectedId = 0x10000454u;
-        private const uint SpellcastingSubMenuScrollId = 0x100000B5u;
         private const uint SpellcastingSubMenuListId = 0x100000B6u;
-
-        private static readonly uint[] SpellbarTabButtonIds =
-        {
-            0x100000A3u, 0x100000A4u, 0x100000A5u, 0x100000A6u,
-            0x100000A7u, 0x100000A8u, 0x100000A9u, 0x100005C2u
-        };
 
         private static readonly uint[] SpellbarTabPageIds =
         {
@@ -972,7 +963,7 @@ namespace Mag_ACClient.UI
                     spellbookListEl = spellbookPanelEl.FindById(SpellbookListId);
                     if (spellbookListEl != null)
                         spellbookListEl.ClipChildren = true;
-                    spellbookScrollEl = spellbookPanelEl.FindById(SpellbookScrollId);
+                    spellbookScrollEl = spellbookPanelEl.ScrollbarOf(spellbookListEl);
                     BindScroll(spellbookListEl, spellbookScrollEl, spellbookScroll);
                 }
 
@@ -980,7 +971,7 @@ namespace Mag_ACClient.UI
                 spellComponentListEl = magicPage.FindById(SpellComponentListId);
                 if (spellComponentListEl != null)
                     spellComponentListEl.ClipChildren = true;
-                spellComponentScrollEl = magicPage.FindById(SpellComponentScrollId);
+                spellComponentScrollEl = magicPage.ScrollbarOf(spellComponentListEl);
                 BindScroll(spellComponentListEl, spellComponentScrollEl, componentScroll);
             }
         }
@@ -1005,10 +996,11 @@ namespace Mag_ACClient.UI
                 spellcastingEndowmentEl.Clicked = _ => HandleEndowmentClick();
             }
 
-            for (var i = 0; i < SpellbarTabButtonIds.Length; i++)
+            for (var i = 0; i < SpellbarTabPageIds.Length; i++)
             {
                 var tabIdx = i;
-                var tabBtn = spellcastingPage.FindById(SpellbarTabButtonIds[i]) ?? comb.FindById(SpellbarTabButtonIds[i]);
+                var tabId = comb.TabOf(SpellbarTabPageIds[i]);
+                var tabBtn = spellcastingPage.FindById(tabId) ?? comb.FindById(tabId);
                 spellbarTabButtons[i] = tabBtn;
                 if (tabBtn != null)
                 {
@@ -1020,7 +1012,7 @@ namespace Mag_ACClient.UI
                 if (tabPage != null)
                 {
                     tabPage.Visible = i == ActiveSpellBarIndex;
-                    var scrollEl = tabPage.FindById(SpellcastingSubMenuScrollId);
+                    var scrollEl = tabPage.ScrollbarOf(tabPage.FindById(SpellcastingSubMenuListId));
                     spellbarTabScrolls[i] = scrollEl;
                     if (scrollEl != null)
                     {

@@ -116,7 +116,7 @@ namespace Mag_ACClient.UI
             if (questContractsPageEl != null)
             {
                 contractListEl = questContractsPageEl.FindById(ContractListId);
-                contractScrollEl = questContractsPageEl.FindById(ContractScrollId);
+                contractScrollEl = questContractsPageEl.ScrollbarOf(contractListEl);
                 contractStatusEl = questContractsPageEl.FindById(ContractStatusTextId);
                 contractContactEl = questContractsPageEl.FindById(ContractContactTextId);
                 contractContactLocEl = questContractsPageEl.FindById(ContractContactLocTextId);
@@ -148,7 +148,7 @@ namespace Mag_ACClient.UI
                 journalLabelEntryEl = questJournalPageEl.FindById(JournalLabelEntryId);
                 journalTitleEntryEl = questJournalPageEl.FindById(JournalTitleEntryId);
                 journalNotesEntryEl = questJournalPageEl.FindById(JournalNotesEntryId);
-                journalNotesScrollEl = questJournalPageEl.FindById(JournalNotesScrollId);
+                journalNotesScrollEl = questJournalPageEl.ScrollbarOf(journalNotesEntryEl);
                 BindScroll(journalNotesEntryEl, journalNotesScrollEl, journalNotesEntryEl?.TextScroll);
                 journalFirstBtnEl = questJournalPageEl.FindById(JournalFirstBtnId);
                 journalPageNumEl = questJournalPageEl.FindById(JournalPageNumLabelId);
@@ -205,7 +205,7 @@ namespace Mag_ACClient.UI
             if (questPageListPageEl != null)
             {
                 pageListBoxEl = questPageListPageEl.FindById(PageListBoxId);
-                pageListScrollEl = questPageListPageEl.FindById(PageListScrollId);
+                pageListScrollEl = questPageListPageEl.ScrollbarOf(pageListBoxEl);
                 pageListDeleteBtnEl = questPageListPageEl.FindById(PageListDeleteBtnId);
                 pageListSearchEntryEl = questPageListPageEl.FindById(PageListSearchEntryId);
                 var searchBtn = questPageListPageEl.FindById(PageListSearchBtnId);
@@ -483,7 +483,6 @@ namespace Mag_ACClient.UI
         private const uint PageListRowLabelId = 0x1000058Du;
 
         private const uint ContractListId = 0x100005CFu;
-        private const uint ContractScrollId = 0x100005D0u;
         private const uint ContractStatusTextId = 0x100005DFu;
         private const uint ContractContactTextId = 0x100005E0u;
         private const uint ContractContactLocTextId = 0x100005E1u;
@@ -497,7 +496,6 @@ namespace Mag_ACClient.UI
         private const uint JournalLabelEntryId = 0x10000569u;
         private const uint JournalTitleEntryId = 0x1000056Bu;
         private const uint JournalNotesEntryId = 0x1000056Du;
-        private const uint JournalNotesScrollId = 0x1000056Eu;
         private const uint JournalFirstBtnId = 0x1000056Fu;
         private const uint JournalPageNumLabelId = 0x10000570u;
         private const uint JournalLastBtnId = 0x10000571u;
@@ -516,7 +514,6 @@ namespace Mag_ACClient.UI
         private const uint PageListSortTimerBtnId = 0x10000581u;
         private const uint PageListSortLabelBtnId = 0x10000582u;
         private const uint PageListBoxId = 0x10000583u;
-        private const uint PageListScrollId = 0x10000584u;
         private const uint PageListDeleteBtnId = 0x10000585u;
         private const uint PageListSearchBtnId = 0x10000586u;
         private const uint PageListSearchEntryId = 0x10000587u;

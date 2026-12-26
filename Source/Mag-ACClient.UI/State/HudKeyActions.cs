@@ -232,7 +232,6 @@ namespace Mag_ACClient.UI
                 // the dat names only these two
                 "Ctrl" => UiElement.ResolveStringTableText(KeyNameTableId, 0x04CD833C, "Left Ctrl"),
                 "Alt" => UiElement.ResolveStringTableText(KeyNameTableId, 0x014152D5, "Left Alt"),
-                "Shift" => "Left Shift",
                 "RightCtrl" => "Right Ctrl",
                 "RightAlt" => "Right Alt",
                 "RightShift" => "Right Shift",

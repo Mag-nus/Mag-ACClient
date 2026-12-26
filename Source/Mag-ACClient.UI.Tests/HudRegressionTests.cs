@@ -559,6 +559,9 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void KeyboardBinds_TheOneAskingForMostHeldModifiersWins()
         {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
             var kb = new HudKeyboardState();
             Assert.IsTrue(kb.IsActionHeld("SidestepRight", k => k == "C" || k == "Ctrl"));
             Assert.IsTrue(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Ctrl"));

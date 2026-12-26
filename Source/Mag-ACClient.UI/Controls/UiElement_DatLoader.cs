@@ -384,6 +384,10 @@ namespace Mag_ACClient.UI
             PanelTabPairs = null;
             InputAction = 0;
             ScrollbarId = 0;
+            HorizontalScrollbarId = 0;
+            TooltipTextId = 0;
+            GameElementIds = null;
+            ActionKeyCellIds = null;
             RowTemplates = null;
             BoardPieceTextures = null;
 
@@ -597,8 +601,20 @@ namespace Mag_ACClient.UI
                 target.MaxTextLength = pMaxLength.ValueInt;
 
             foreach (var (id, property) in state.Properties)
-                if (id >= 0x10000000u && property.PropertyType == BasePropertyType.Integer)
+            {
+                if (id < 0x10000000u)
+                    continue;
+                if (property.PropertyType == BasePropertyType.Integer)
                     (target.GameIntegers ??= new Dictionary<uint, int>())[id] = property.ValueInt;
+                else if (property.PropertyType == BasePropertyType.Enum)
+                    (target.GameElementIds ??= new Dictionary<uint, uint>())[id] = property.ValueEnum;
+            }
+
+            if (state.Properties.TryGetValue(0x4Au, out var pTipText))
+                target.TooltipTextId = pTipText.ValueEnum;
+            // retail: UIOption_ActionKeyMap::PostInit, a keymap row lists its binding cells
+            if (state.Properties.TryGetValue(0x1000002Bu, out var pKeyCells) && pKeyCells.ValueArray != null)
+                target.ActionKeyCellIds = pKeyCells.ValueArray.Select(c => c.ValueEnum).ToArray();
 
             if (state.Properties.TryGetValue(0x1Bu, out var pColor))
             {
@@ -653,11 +669,13 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0xAu, out var pMenuRowLayout))
                 target.MenuRowTemplateLayoutId = pMenuRowLayout.ValueDataFile;
 
-            // 0x12 is the input action a button sends, 0x72 the scrollbar of a list or text, 0x64 a list's row templates (0x63 layout, 0x62 element).
+            // 0x12 is the input action a button sends, 0x72 and 0x71 the upright and level scrollbars of a list or text, 0x64 a list's row templates (0x63 layout, 0x62 element).
             if (state.Properties.TryGetValue(0x12u, out var pAction))
                 target.InputAction = pAction.ValueEnum;
             if (state.Properties.TryGetValue(0x72u, out var pScrollbar))
                 target.ScrollbarId = pScrollbar.ValueEnum;
+            if (state.Properties.TryGetValue(0x71u, out var pHorizontalScrollbar))
+                target.HorizontalScrollbarId = pHorizontalScrollbar.ValueEnum;
             if (state.Properties.TryGetValue(0x64u, out var pTemplates) && pTemplates.ValueArray != null)
                 target.RowTemplates = pTemplates.ValueArray
                     .Where(t => t.ValueStruct != null && t.ValueStruct.ContainsKey(0x63u) && t.ValueStruct.ContainsKey(0x62u))
@@ -881,6 +899,15 @@ namespace Mag_ACClient.UI
                 InputAction = sv.InputAction.Value;
             if (sv.ScrollbarId.HasValue)
                 ScrollbarId = sv.ScrollbarId.Value;
+            if (sv.HorizontalScrollbarId.HasValue)
+                HorizontalScrollbarId = sv.HorizontalScrollbarId.Value;
+            if (sv.TooltipTextId.HasValue)
+                TooltipTextId = sv.TooltipTextId.Value;
+            if (sv.GameElementIds != null)
+                foreach (var (id, value) in sv.GameElementIds)
+                    (GameElementIds ??= new Dictionary<uint, uint>())[id] = value;
+            if (sv.ActionKeyCellIds != null)
+                ActionKeyCellIds = sv.ActionKeyCellIds;
             if (sv.RowTemplates != null)
                 RowTemplates = sv.RowTemplates;
             if (sv.BoardPieceTextures != null)

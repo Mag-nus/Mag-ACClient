@@ -200,7 +200,7 @@ namespace Mag_ACClient.UI
             if (optionsCharPageEl != null)
             {
                 optionsCharListEl = optionsCharPageEl.FindById(OptionsCharListId);
-                optionsCharScrollEl = optionsCharPageEl.FindById(OptionsCharScrollId);
+                optionsCharScrollEl = optionsCharPageEl.ScrollbarOf(optionsCharListEl);
                 optionsCharApplyBtn = optionsCharPageEl.FindById(OptionsApplyBtnId);
                 optionsCharResetBtn = optionsCharPageEl.FindById(OptionsResetBtnId);
                 var defBtn = optionsCharPageEl.FindById(OptionsDefaultBtnId);
@@ -226,7 +226,7 @@ namespace Mag_ACClient.UI
             if (optionsChatPageEl != null)
             {
                 optionsChatListEl = optionsChatPageEl.FindById(OptionsChatListId);
-                optionsChatScrollEl = optionsChatPageEl.FindById(OptionsConfigScrollId);
+                optionsChatScrollEl = optionsChatPageEl.ScrollbarOf(optionsChatListEl);
                 optionsChatApplyBtn = optionsChatPageEl.FindById(OptionsApplyBtnId);
                 optionsChatResetBtn = optionsChatPageEl.FindById(OptionsResetBtnId);
                 var defBtn = optionsChatPageEl.FindById(OptionsDefaultBtnId);
@@ -258,7 +258,7 @@ namespace Mag_ACClient.UI
             if (optionsConfigPageEl != null)
             {
                 optionsConfigListEl = optionsConfigPageEl.FindById(OptionsConfigListId);
-                optionsConfigScrollEl = optionsConfigPageEl.FindById(OptionsConfigScrollId);
+                optionsConfigScrollEl = optionsConfigPageEl.ScrollbarOf(optionsConfigListEl);
                 optionsConfigApplyBtn = optionsConfigPageEl.FindById(OptionsApplyBtnId);
                 optionsConfigResetBtn = optionsConfigPageEl.FindById(OptionsResetBtnId);
                 var defBtn = optionsConfigPageEl.FindById(OptionsDefaultBtnId);
@@ -401,13 +401,14 @@ namespace Mag_ACClient.UI
 
         private void BindKeyboardModalElements(UiElement kb)
         {
-            keyboardFileLabelEl = kb.FindById(KeyboardFileLabelId);
+            var screen = kb.FindByType(UiElement.KeyboardElementType) ?? kb;
+            keyboardFileLabelEl = screen.FindByGameAttribute(KeyboardFileLabelAttribute);
             var pagesHost = kb.FindById(KeyboardPagesContainerId) ?? kb;
-            for (var i = 0; i < KeyboardCategoryTabs.Length; i++)
+            for (var i = 0; i < KeyboardCategoryPageIds.Length; i++)
             {
                 var catIdx = i;
-                var (tabId, pageId) = KeyboardCategoryTabs[i];
-                var tabEl = pagesHost.FindById(tabId);
+                var pageId = KeyboardCategoryPageIds[i];
+                var tabEl = pagesHost.FindById(kb.TabOf(pageId));
                 var pageEl = pagesHost.FindById(pageId);
                 keyboardTabBtns[i] = tabEl;
                 keyboardTabPages[i] = pageEl;
@@ -415,8 +416,8 @@ namespace Mag_ACClient.UI
                     tabEl.Clicked = _ => SelectKeyboardCategory(catIdx);
                 if (pageEl != null)
                 {
-                    var listEl = pageEl.FindById(KeyboardListId);
-                    var scrollEl = pageEl.FindById(KeyboardScrollId);
+                    var listEl = screen.FindByGameAttribute(KeyboardListAttribute, pageEl);
+                    var scrollEl = pageEl.ScrollbarOf(listEl);
                     keyboardListEls[i] = listEl;
                     keyboardListScrolls[i] = scrollEl;
                     if (listEl != null)
@@ -426,23 +427,23 @@ namespace Mag_ACClient.UI
             }
             SelectKeyboardCategory(0);
 
-            var loadBtn = kb.FindById(KeyboardLoadBtnId);
+            var loadBtn = screen.FindByGameAttribute(KeyboardLoadAttribute);
             if (loadBtn != null)
                 loadBtn.Clicked = _ => PromptLoadKeymap();
 
-            var saveBtn = kb.FindById(KeyboardSaveAsBtnId);
+            var saveBtn = screen.FindByGameAttribute(KeyboardSaveAsAttribute);
             if (saveBtn != null)
                 saveBtn.Clicked = _ => PromptSaveKeymapAs();
 
-            var defBtn = kb.FindById(KeyboardDefaultsBtnId);
+            var defBtn = screen.FindByGameAttribute(KeyboardDefaultsAttribute);
             if (defBtn != null)
                 defBtn.Clicked = _ => Keyboard.RestoreDefaults();
 
-            keyboardRevertBtn = kb.FindById(KeyboardRevertBtnId);
+            keyboardRevertBtn = screen.FindByGameAttribute(KeyboardRevertAttribute);
             if (keyboardRevertBtn != null)
                 keyboardRevertBtn.Clicked = _ => Keyboard.Revert();
 
-            var okBtn = kb.FindById(KeyboardOkBtnId);
+            var okBtn = screen.FindByGameAttribute(KeyboardOkAttribute);
             if (okBtn != null)
                 okBtn.Clicked = _ =>
                 {
@@ -455,7 +456,7 @@ namespace Mag_ACClient.UI
                     SetKeyboardModalOpen(false);
                 };
 
-            var cancelBtn = kb.FindById(KeyboardCancelBtnId);
+            var cancelBtn = screen.FindByGameAttribute(KeyboardCancelAttribute);
             if (cancelBtn != null)
                 cancelBtn.Clicked = _ =>
                 {
@@ -531,7 +532,7 @@ namespace Mag_ACClient.UI
         private void PromptSaveKeymapAs()
         {
             var dir = GetKeymapDirectory();
-            ShowLocalTextPrompt(KeymapString("ID_KeyMapSaveKeymap_Label", "Enter a name to save your customized keymap:"), Keyboard.KeymapFile, input =>
+            ShowLocalTextPrompt(KeymapString("ID_KeyMapSaveKeymap_Label", "Enter a name to save your customized keymap:"), string.Empty, input =>
             {
                 var fileName = HudKeyboardState.NormalizeKeymapFilename(input);
                 if (fileName == null)
@@ -565,6 +566,24 @@ namespace Mag_ACClient.UI
             KeyboardBindingsSaved?.Invoke();
         }
 
+        // retail writes its current keymap as it closes, so the file the preferences name is there to be picked from the Load list
+        public void WriteMissingKeymap()
+        {
+            if (string.IsNullOrWhiteSpace(PreferencesDirectory))
+                return;
+            var path = Keyboard.ResolveKeymapPath(PreferencesDirectory);
+            if (File.Exists(path))
+                return;
+            try
+            {
+                Keyboard.SaveToKeymapFile(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // a folder that can't be written to mustn't stop the client closing
+            }
+        }
+
         // Without a preferences directory the bindings last as long as the client runs.
         private void LoadKeyboardBindings(ClientPreferencesStore prefs)
         {
@@ -582,9 +601,9 @@ namespace Mag_ACClient.UI
 
         private void SelectKeyboardCategory(int catIndex)
         {
-            Keyboard.ActiveCategory = Math.Clamp(catIndex, 0, KeyboardCategoryTabs.Length - 1);
+            Keyboard.ActiveCategory = Math.Clamp(catIndex, 0, KeyboardCategoryPageIds.Length - 1);
             EndKeyCapture();
-            for (var i = 0; i < KeyboardCategoryTabs.Length; i++)
+            for (var i = 0; i < KeyboardCategoryPageIds.Length; i++)
             {
                 if (keyboardTabPages[i] != null)
                     keyboardTabPages[i].Visible = i == Keyboard.ActiveCategory;
@@ -775,9 +794,9 @@ namespace Mag_ACClient.UI
             if (entry == null)
                 return;
 
-            for (var s = 0; s < KeybindCellIds.Length; s++)
+            for (var s = 0; s < row.ActionKeyCellIds?.Length && s < entry.Binds.Length; s++)
             {
-                if (row.FindById(KeybindCellIds[s]) is not { } cell)
+                if (row.FindById(row.ActionKeyCellIds[s]) is not { } cell)
                     continue;
 
                 var slot = s;
@@ -1002,7 +1021,7 @@ namespace Mag_ACClient.UI
             };
             configOptionSyncs.Add(() =>
             {
-                SetChildText(menu, OptionMenuFieldId, ChoiceText(option, GetConfigChoice(Options.PendingPreferences, option.Key)));
+                SetChildText(menu, menu.MenuDisplayElementId, ChoiceText(option, GetConfigChoice(Options.PendingPreferences, option.Key)));
                 // the pointer leaving the menu puts it back to normal, with the arrow still to show it open
                 if (activeDropdown?.Anchor == menu)
                     arrow?.SetState(UiElement.StateSelected);
@@ -1067,7 +1086,6 @@ namespace Mag_ACClient.UI
         // and into the keyboard lists'
         private const int KeymapHeaderTemplate = 0;
         private const int KeymapRowTemplate = 1;
-        private static readonly uint[] KeybindCellIds = { 0x10000030u, 0x10000031u, 0x10000032u };
 
         private const uint OptionCheckboxId = 0x10000219u;
         private const uint OptionSliderLabelId = 0x1000021Bu;
@@ -1076,7 +1094,6 @@ namespace Mag_ACClient.UI
         private const uint OptionMaxLabelId = 0x1000021Fu;
         private const uint OptionMenuLabelId = 0x10000223u;
         private const uint OptionMenuId = 0x10000224u;
-        private const uint OptionMenuFieldId = 0x10000355u;
         private const uint OptionMenuArrowId = 0x10000356u;
 
         private const uint OptionsGameplayPageId = 0x10000212u;
@@ -1092,34 +1109,24 @@ namespace Mag_ACClient.UI
         private const uint OptionsUrgentBtnId = 0x10000206u;
         private const uint OptionsAbuseBtnId = 0x10000207u;
         private const uint OptionsCharListId = 0x100001FAu;
-        private const uint OptionsCharScrollId = 0x100001FBu;
         private const uint OptionsConfigListId = 0x10000200u;
-        private const uint OptionsConfigScrollId = 0x10000201u;
         private const uint OptionsChatListId = 0x1000050Du;
         private const uint OptionsApplyBtnId = 0x100001FCu;
         private const uint OptionsResetBtnId = 0x100001FDu;
         private const uint OptionsDefaultBtnId = 0x100001FEu;
         private const uint KeyboardRootId = 0x1000001Fu;
+        // retail: gmKeyboardUI::PostInit, the layout names each part
+        private const uint KeyboardListAttribute = 0x10000018u;
+        private const uint KeyboardOkAttribute = 0x10000019u;
+        private const uint KeyboardCancelAttribute = 0x1000001Au;
+        private const uint KeyboardDefaultsAttribute = 0x1000001Bu;
+        private const uint KeyboardRevertAttribute = 0x1000001Cu;
+        private const uint KeyboardFileLabelAttribute = 0x1000001Du;
+        private const uint KeyboardLoadAttribute = 0x1000001Eu;
+        private const uint KeyboardSaveAsAttribute = 0x1000001Fu;
         private const uint KeyboardPagesContainerId = 0x1000049Bu;
-        private const uint KeyboardListId = 0x10000025u;
-        private const uint KeyboardScrollId = 0x10000026u;
-        private const uint KeyboardLoadBtnId = 0x10000027u;
-        private const uint KeyboardFileLabelId = 0x10000028u;
-        private const uint KeyboardSaveAsBtnId = 0x10000029u;
-        private const uint KeyboardDefaultsBtnId = 0x1000002Au;
-        private const uint KeyboardRevertBtnId = 0x1000002Bu;
-        private const uint KeyboardOkBtnId = 0x1000002Cu;
-        private const uint KeyboardCancelBtnId = 0x1000002Du;
 
-        private static readonly (uint TabId, uint PageId)[] KeyboardCategoryTabs =
-        {
-            (0x1000049Cu, 0x1000049Du),
-            (0x1000049Eu, 0x1000049Fu),
-            (0x100004A0u, 0x100004A1u),
-            (0x100004A2u, 0x100004A3u),
-            (0x1000020Eu, 0x10000211u),
-            (0x100004A4u, 0x100004A5u)
-        };
+        private static readonly uint[] KeyboardCategoryPageIds = { 0x1000049Du, 0x1000049Fu, 0x100004A1u, 0x100004A3u, 0x10000211u, 0x100004A5u };
 
         // what brings each page's rows up to date with the pending options
         private readonly List<Action> charOptionSyncs = new List<Action>();

@@ -146,7 +146,8 @@ namespace Mag_ACClient.UI
             var first = true;
             foreach (var (mapId, bindings) in keymap.InputMaps)
             {
-                if (!mapNames.TryGetValue(mapId, out var mapName))
+                // retail's files have no empty blocks
+                if (bindings.Count == 0 || !mapNames.TryGetValue(mapId, out var mapName))
                     continue;
 
                 if (!first)

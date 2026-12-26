@@ -110,7 +110,7 @@ namespace Mag_ACClient.UI
             if (retailPages.TryGetValue(CharGenPage.Skills, out var sPair) && sPair.Page != null)
             {
                 skillsListEl = sPair.Page.FindById(SkillsListId);
-                skillsScrollEl = sPair.Page.FindById(SkillsScrollId);
+                skillsScrollEl = sPair.Page.ScrollbarOf(skillsListEl);
                 skillsCreditsValEl = sPair.Page.FindById(SkillsCreditsId)?.FindById(ProfStatValueId);
                 skillsInfoTitleEl = sPair.Page.FindById(SkillsInfoTitleId);
                 skillsInfoBodyEl = sPair.Page.FindById(SkillsInfoBodyId);
@@ -246,7 +246,7 @@ namespace Mag_ACClient.UI
             if (retailPages.TryGetValue(CharGenPage.Summary, out var sumPair) && sumPair.Page != null)
             {
                 summaryListEl = sumPair.Page.FindById(SummaryListId);
-                summaryScrollEl = sumPair.Page.FindById(SummaryScrollId);
+                summaryScrollEl = sumPair.Page.ScrollbarOf(summaryListEl);
                 summaryNameEl = sumPair.Page.FindById(SummaryNameInputId);
                 if (summaryNameEl != null)
                     summaryNameEl.MouseVisible = true;

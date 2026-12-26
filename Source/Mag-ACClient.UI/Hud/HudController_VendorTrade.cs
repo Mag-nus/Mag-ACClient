@@ -116,11 +116,11 @@ namespace Mag_ACClient.UI
             {
                 vendorStockListEl.ClipChildren = true;
             }
-            vendorStockScrollEl = page.FindById(VendorStockScrollId);
+            vendorStockScrollEl = page.ScrollbarOf(vendorStockListEl);
             BindScroll(vendorStockListEl, vendorStockScrollEl, vendorStockScroll);
 
             vendorCategoryMenuEl = page.FindById(VendorCategoryMenuId);
-            vendorCategoryLabelEl = vendorCategoryMenuEl?.FindById(VendorCategoryDisplayId);
+            vendorCategoryLabelEl = vendorCategoryMenuEl?.MenuDisplay;
             if (vendorCategoryMenuEl != null)
                 vendorCategoryMenuEl.Clicked = _ => ToggleVendorCategoryDropdown();
 
@@ -138,7 +138,7 @@ namespace Mag_ACClient.UI
             {
                 vendorBuyListEl.ClipChildren = true;
             }
-            vendorBuyScrollEl = page.FindById(VendorBuyScrollId);
+            vendorBuyScrollEl = page.ScrollbarOf(vendorBuyListEl);
             BindScroll(vendorBuyListEl, vendorBuyScrollEl, vendorBuyScroll);
             vendorBuyTotalEl = page.FindById(VendorBuyTotalId);
             vendorBuyPurseEl = page.FindById(VendorBuyPurseId);
@@ -157,7 +157,7 @@ namespace Mag_ACClient.UI
             {
                 vendorSellListEl.ClipChildren = true;
             }
-            vendorSellScrollEl = page.FindById(VendorSellScrollId);
+            vendorSellScrollEl = page.ScrollbarOf(vendorSellListEl);
             BindScroll(vendorSellListEl, vendorSellScrollEl, vendorSellScroll);
             vendorSellTotalEl = page.FindById(VendorSellTotalId);
             vendorSellPurseEl = page.FindById(VendorSellPurseId);
@@ -176,9 +176,9 @@ namespace Mag_ACClient.UI
         private void BindTradeElements(UiElement trade)
         {
             tradePartnerListEl = trade.FindById(TradePartnerListId);
-            BindScroll(tradePartnerListEl, trade.FindById(TradePartnerScrollId), tradePartnerScroll);
+            BindScroll(tradePartnerListEl, trade.ScrollbarOf(tradePartnerListEl), tradePartnerScroll);
             tradeSelfListEl = trade.FindById(TradeSelfListId);
-            BindScroll(tradeSelfListEl, trade.FindById(TradeSelfScrollId), tradeSelfScroll);
+            BindScroll(tradeSelfListEl, trade.ScrollbarOf(tradeSelfListEl), tradeSelfScroll);
 
             var acceptBtn = trade.FindById(TradeAcceptButtonId);
             if (acceptBtn != null)
@@ -464,8 +464,8 @@ namespace Mag_ACClient.UI
                 acceptBtn.SetState(Trade.TradeButtonState);
             tradePanel.FindById(TradePartnerIndicatorId)?.SetState(Trade.PartnerIndicatorState);
 
-            PopulateTradeSlots(tradePartnerListEl, tradePanel.FindById(TradePartnerScrollId), tradePartnerScroll, Trade.PartnerItems, isSelfList: false);
-            PopulateTradeSlots(tradeSelfListEl, tradePanel.FindById(TradeSelfScrollId), tradeSelfScroll, Trade.SelfItems, isSelfList: true);
+            PopulateTradeSlots(tradePartnerListEl, tradePanel.ScrollbarOf(tradePartnerListEl), tradePartnerScroll, Trade.PartnerItems, isSelfList: false);
+            PopulateTradeSlots(tradeSelfListEl, tradePanel.ScrollbarOf(tradeSelfListEl), tradeSelfScroll, Trade.SelfItems, isSelfList: true);
         }
 
         // retail: ID_SecureTrade_TotalItemsLabel
@@ -716,16 +716,13 @@ namespace Mag_ACClient.UI
         private const uint VendorTabSellingId = 0x100000BBu;
         private const uint VendorPageItemsId = 0x100000BCu;
         private const uint VendorStockListId = 0x100000BDu;
-        private const uint VendorStockScrollId = 0x100000BEu;
         private const uint VendorCategoryMenuId = 0x100000BFu;
-        private const uint VendorCategoryDisplayId = 0x1000034Du;
         private const uint VendorSelectedNameId = 0x100000C0u;
         private const uint VendorSelectedCostId = 0x100000C1u;
         private const uint VendorBuyNowBtnId = 0x100000C2u;
         private const uint VendorAddToBuyBtnId = 0x100000C3u;
         private const uint VendorPageBuyingId = 0x100000C4u;
         private const uint VendorBuyListId = 0x100000C5u;
-        private const uint VendorBuyScrollId = 0x100000C6u;
         private const uint VendorBuyTotalId = 0x100000C7u;
         private const uint VendorBuyPurseId = 0x100000C8u;
         private const uint VendorBuyItemBtnId = 0x100000C9u;
@@ -734,7 +731,6 @@ namespace Mag_ACClient.UI
         private const uint VendorBuyClearListBtnId = 0x100000CCu;
         private const uint VendorPageSellingId = 0x100000CDu;
         private const uint VendorSellListId = 0x100000CEu;
-        private const uint VendorSellScrollId = 0x100000CFu;
         private const uint VendorSellTotalId = 0x100000D0u;
         private const uint VendorSellPurseId = 0x100000D1u;
         private const uint VendorSellItemBtnId = 0x100000D2u;
@@ -750,11 +746,9 @@ namespace Mag_ACClient.UI
         private const uint TradePartnerIndicatorId = 0x1000007Fu;
         private const uint TradePartnerTotalId = 0x10000080u;
         private const uint TradePartnerListId = 0x10000081u;
-        private const uint TradePartnerScrollId = 0x10000082u;
         private const uint TradeAcceptButtonId = 0x10000086u;
         private const uint TradeSelfTotalId = 0x10000087u;
         private const uint TradeSelfListId = 0x10000088u;
-        private const uint TradeSelfScrollId = 0x10000089u;
         private const uint TradeClearAllId = 0x1000008Au;
         private const uint TradeCloseId = 0x1000008Bu;
 

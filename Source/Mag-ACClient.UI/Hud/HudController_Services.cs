@@ -58,7 +58,7 @@ namespace Mag_ACClient.UI
         private void BindSalvageElements(UiElement page)
         {
             salvageItemsListEl = page.FindById(SalvageItemsListId);
-            salvageScrollEl = page.FindById(SalvageScrollId);
+            salvageScrollEl = page.ScrollbarOf(salvageItemsListEl);
             salvageBtnEl = page.FindById(SalvageButtonId);
             var closeBtn = page.FindById(SalvageCloseBtnId);
 
@@ -181,20 +181,20 @@ namespace Mag_ACClient.UI
 
         private void BindSlumlordElements(UiElement page)
         {
-            slumlordBuyTabBtn = page.FindById(SlumlordBuyTabId);
-            slumlordMaintTabBtn = page.FindById(SlumlordMaintTabId);
+            slumlordBuyTabBtn = page.FindById(page.TabOf(SlumlordBuyPageId));
+            slumlordMaintTabBtn = page.FindById(page.TabOf(SlumlordMaintPageId));
             slumlordBuyPageEl = page.FindById(SlumlordBuyPageId);
             slumlordBuyReqEl = page.FindById(SlumlordBuyReqTextId);
             slumlordBuyOwnerEl = page.FindById(SlumlordBuyOwnerId);
             slumlordBuyBtnEl = page.FindById(SlumlordBuyBtnId);
             slumlordBuyListEl = page.FindById(SlumlordBuyListId);
-            slumlordBuyScrollEl = page.FindById(SlumlordBuyScrollId);
+            slumlordBuyScrollEl = page.ScrollbarOf(slumlordBuyListEl);
             slumlordMaintPageEl = page.FindById(SlumlordMaintPageId);
             slumlordMaintReqEl = page.FindById(SlumlordMaintReqTextId);
             slumlordMaintOwnerEl = page.FindById(SlumlordMaintOwnerId);
             slumlordMaintBtnEl = page.FindById(SlumlordMaintBtnId);
             slumlordMaintListEl = page.FindById(SlumlordMaintListId);
-            slumlordMaintScrollEl = page.FindById(SlumlordMaintScrollId);
+            slumlordMaintScrollEl = page.ScrollbarOf(slumlordMaintListEl);
             var closeBtn = page.FindById(SlumlordCloseBtnId);
 
             if (slumlordBuyTabBtn != null)
@@ -709,24 +709,19 @@ namespace Mag_ACClient.UI
 
         private const uint SalvagePageId = 0x1000005Eu;
         private const uint SalvageItemsListId = 0x10000074u;
-        private const uint SalvageScrollId = 0x10000075u;
         private const uint SalvageButtonId = 0x10000076u;
         private const uint SalvageCloseBtnId = 0x10000078u;
         private const uint SlumlordPageId = 0x10000060u;
-        private const uint SlumlordBuyTabId = 0x1000008Eu;
-        private const uint SlumlordMaintTabId = 0x1000008Fu;
         private const uint SlumlordBuyPageId = 0x10000090u;
         private const uint SlumlordBuyReqTextId = 0x10000091u;
         private const uint SlumlordBuyOwnerId = 0x10000093u;
         private const uint SlumlordBuyBtnId = 0x10000094u;
         private const uint SlumlordBuyListId = 0x10000095u;
-        private const uint SlumlordBuyScrollId = 0x10000096u;
         private const uint SlumlordMaintPageId = 0x10000097u;
         private const uint SlumlordMaintReqTextId = 0x10000098u;
         private const uint SlumlordMaintOwnerId = 0x1000009Au;
         private const uint SlumlordMaintBtnId = 0x1000009Bu;
         private const uint SlumlordMaintListId = 0x1000009Cu;
-        private const uint SlumlordMaintScrollId = 0x1000009Du;
         private const uint SlumlordCloseBtnId = 0x1000009Eu;
         private const uint BarberRootId = 0x10000598u;
         private const uint BarberColorWheelId = 0x1000059Cu;

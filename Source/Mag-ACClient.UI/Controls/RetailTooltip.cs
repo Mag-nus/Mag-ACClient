@@ -9,7 +9,6 @@ namespace Mag_ACClient.UI
     {
         public const uint LayoutTooltips = 0x21000041u;
         public const uint MapNoteRootId = 0x10000398u;
-        public const uint TextId = 0x10000396u;
 
         private const int MouseOffset = 32;
 
@@ -54,7 +53,7 @@ namespace Mag_ACClient.UI
         private UiElement Build(uint layoutId, Func<uint, UiFont> getFont)
         {
             var root = UiElement.FromLayoutElement(layoutId, rootId);
-            var textElement = root?.FindById(TextId);
+            var textElement = root != null && root.TooltipTextId != 0 ? root.FindById(root.TooltipTextId) : null;
             var font = textElement != null ? getFont(textElement.FontId) : null;
             if (font == null)
                 return null;

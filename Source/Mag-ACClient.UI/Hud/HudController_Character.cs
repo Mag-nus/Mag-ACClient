@@ -22,7 +22,7 @@ namespace Mag_ACClient.UI
             if (charAttrPageEl != null)
             {
                 charAttrListEl = charAttrPageEl.FindById(CharStatListId);
-                charAttrScrollEl = charAttrPageEl.FindById(CharStatScrollId);
+                charAttrScrollEl = charAttrPageEl.ScrollbarOf(charAttrListEl);
                 if (charAttrListEl != null)
                     charAttrListEl.ClipChildren = true;
                 BindScroll(charAttrListEl, charAttrScrollEl, charAttrScroll);
@@ -33,7 +33,7 @@ namespace Mag_ACClient.UI
             if (charSkillPageEl != null)
             {
                 charSkillListEl = charSkillPageEl.FindById(CharStatListId);
-                charSkillScrollEl = charSkillPageEl.FindById(CharStatScrollId);
+                charSkillScrollEl = charSkillPageEl.ScrollbarOf(charSkillListEl);
                 if (charSkillListEl != null)
                     charSkillListEl.ClipChildren = true;
                 BindScroll(charSkillListEl, charSkillScrollEl, charSkillScroll);
@@ -45,7 +45,7 @@ namespace Mag_ACClient.UI
             {
                 charCurrentTitleEl = charTitlePageEl.FindById(CharCurrentTitleId);
                 charTitleListEl = charTitlePageEl.FindById(CharTitleListId);
-                charTitleScrollEl = charTitlePageEl.FindById(CharTitleScrollId);
+                charTitleScrollEl = charTitlePageEl.ScrollbarOf(charTitleListEl);
                 charSetTitleBtn = charTitlePageEl.FindById(CharSetTitleBtnId);
                 if (charTitleListEl != null)
                     charTitleListEl.ClipChildren = true;
@@ -554,7 +554,6 @@ namespace Mag_ACClient.UI
         private const uint StatRowNameId = 0x1000012Au;
         private const uint StatRowValueId = 0x1000012Bu;
         private const uint TitleRowTextId = 0x10000537u;
-        private const uint CharStatScrollId = 0x1000023Eu;
         private const uint CharFooterDefaultContainerId = 0x10000240u;
         private const uint CharFooterBasicContainerId = 0x10000241u;
         private const uint CharFooterSkillContainerId = 0x10000247u;
@@ -571,11 +570,9 @@ namespace Mag_ACClient.UI
         private const uint CharFooterStateSkill = 0x10000013u;
         private const uint CharCurrentTitleId = 0x1000052Fu;
         private const uint CharTitleListId = 0x10000532u;
-        private const uint CharTitleScrollId = 0x10000533u;
         private const uint CharSetTitleBtnId = 0x10000535u;
         private const uint CharInfoTitleId = 0x100000FEu;
         private const uint CharInfoTextId = 0x1000011Du;
-        private const uint CharInfoScrollId = 0x1000011Eu;
 
         // kept as last laid out, so that a click finds the skill shown under it
         private readonly List<(int Template, HudSkillEntry Skill)> charSkillRows = new List<(int, HudSkillEntry)>();
@@ -629,7 +626,7 @@ namespace Mag_ACClient.UI
         {
             charInfoTitleEl = charInfoPage.FindById(CharInfoTitleId);
             charInfoTextEl = charInfoPage.FindById(CharInfoTextId);
-            charInfoScrollEl = charInfoPage.FindById(CharInfoScrollId);
+            charInfoScrollEl = charInfoPage.ScrollbarOf(charInfoTextEl);
             if (charInfoTextEl != null)
             {
                 charInfoTextEl.ClipChildren = true;

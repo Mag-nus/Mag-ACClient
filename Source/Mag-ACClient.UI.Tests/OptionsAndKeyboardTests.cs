@@ -439,6 +439,36 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void HudController_WritesAMissingKeymap_AndSavingItUnchangedKeepsItsText()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var tempDir = Path.Combine(Path.GetTempPath(), "magac-keymap-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                var hud = new HudController(loadRetailLayouts: false) { PreferencesDirectory = tempDir };
+                hud.ApplyPreferences(new ClientPreferencesStore { KeymapFile = "mine.keymap" });
+                var path = Path.Combine(tempDir, "mine.keymap");
+
+                hud.WriteMissingKeymap();
+                var first = File.ReadAllText(path);
+                Assert.IsFalse(first.Contains("CharacterOptionCommands"), "No block for a map with nothing bound.");
+
+                var kb = new HudKeyboardState();
+                Assert.IsTrue(kb.LoadFromKeymapFile(path));
+                kb.SaveToKeymapFile(path);
+                Assert.AreEqual(first, File.ReadAllText(path));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
         public void HudController_BindsMouseButtonsAsRetailDoes()
         {
             if (!RetailDats.TryLoad())
@@ -685,6 +715,14 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        [DataRow("zzone", "zzone.keymap")]
+        [DataRow("zztwo.keymap", "zztwo.keymap")]
+        [DataRow("zzthree.txt", "zzthree.txt.keymap")]
+        [DataRow("zzfive.", "zzfive..keymap")]
+        public void NormalizeKeymapFilename_AddsTheExtensionAsRetailDoes(string typed, string saved) =>
+            Assert.AreEqual(saved, HudKeyboardState.NormalizeKeymapFilename(typed));
+
+        [TestMethod]
         public void HudController_KeyboardModal_SaveAsAndLoadKeymapTextPrompts_RoundTrip()
         {
             if (!RetailDats.TryLoad())
@@ -703,13 +741,11 @@ namespace Mag_ACClient.UI.Tests
                 Assert.IsNotNull(moveForward);
                 moveForward.Binds[0] = "F2";
 
-                // Trigger Save As button, erase the initial file name via Backspace, type a >16-char filename, and press Enter.
+                // Trigger Save As button, type a >16-char filename into the empty box, and press Enter.
                 var saveAsBtn = hud.FindElement(0x10000029u);
                 Assert.IsNotNull(saveAsBtn);
                 saveAsBtn.Clicked?.Invoke(saveAsBtn);
                 Assert.IsTrue(hud.HasActiveConfirmation);
-                for (var i = 0; i < HudKeyboardState.DefaultKeymapFile.Length; i++)
-                    hud.HandleChar('\b');
                 foreach (var ch in "my_custom_long_profile")
                     hud.HandleChar(ch);
                 hud.HandleChar('\r');

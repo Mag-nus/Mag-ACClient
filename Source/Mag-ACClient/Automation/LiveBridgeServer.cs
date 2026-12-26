@@ -390,7 +390,14 @@ namespace Mag_ACClient
                         ctx.MoveAutomationMouse(x, y);
                         if (name != "mouse_move")
                         {
-                            var button = string.Equals(GetString(root, "button"), "right", StringComparison.OrdinalIgnoreCase) ? MouseButton.Right : MouseButton.Left;
+                            var button = GetString(root, "button")?.ToLowerInvariant() switch
+                            {
+                                "right" => MouseButton.Right,
+                                "middle" => MouseButton.Middle,
+                                "x1" => MouseButton.Button4,
+                                "x2" => MouseButton.Button5,
+                                _ => MouseButton.Left
+                            };
                             ctx.SetAutomationButton(button, name == "mouse_down");
                         }
                         cmd.Response = JsonSerializer.Serialize(new { ok = true, x, y });

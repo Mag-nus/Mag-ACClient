@@ -136,7 +136,6 @@ namespace Mag_ACClient.UI
 
         // Page 3 — Skills (0x21000048:0x100003F5).
         private const uint SkillsListId = 0x100003F7u;
-        private const uint SkillsScrollId = 0x100003F8u;
         private const uint SkillsCreditsId = 0x100003F9u;
         private const uint SkillsInfoTitleId = 0x100003FBu;
         private const uint SkillsInfoBodyId = 0x100003FCu;
@@ -196,7 +195,6 @@ namespace Mag_ACClient.UI
 
         // Page 6 — Summary (0x2100004B:0x100003FE).
         private const uint SummaryListId = 0x10000400u;
-        private const uint SummaryScrollId = 0x10000401u;
         private const uint SummaryLineTextId = 0x100002F9u;
         private const uint SummaryHeaderTextId = 0x100000FEu;
         private const uint SummaryLabelId = 0x100002FCu;

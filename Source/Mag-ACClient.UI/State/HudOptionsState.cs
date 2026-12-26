@@ -573,19 +573,28 @@ namespace Mag_ACClient.UI
             {
                 if (!result.InputMaps.TryGetValue(e.MapId, out var bindings))
                     result.InputMaps[e.MapId] = bindings = new List<KeyMapBinding>();
-                // the page's bindings go where those it showed were, ahead of the ones it didn't
-                var at = -1;
+                // each of the page's bindings takes the place of one it showed, so an unchanged keymap keeps its order
+                var places = new List<int>();
                 if (shown.TryGetValue((e.MapId, e.ActionId), out var keys))
-                {
-                    bool Shown(KeyMapBinding b) => b.Unknown == e.ActionId && keys.Exists(k => k.Bind == HudKeyActions.BindName(source, b));
-                    at = bindings.FindIndex(Shown);
-                    bindings.RemoveAll(Shown);
-                }
-                if (at < 0)
-                    at = bindings.Count;
+                    for (var i = 0; i < bindings.Count; i++)
+                        if (bindings[i].Unknown == e.ActionId && keys.Exists(k => k.Bind == HudKeyActions.BindName(source, bindings[i])))
+                            places.Add(i);
+
+                var used = 0;
+                var after = places.Count > 0 ? places[^1] + 1 : bindings.Count;
                 foreach (var bind in e.Binds)
-                    if (!string.IsNullOrEmpty(bind) && HudKeyActions.TryGetControl(result, bind, out var control))
-                        bindings.Insert(at++, HudKeyActions.NewBinding(control, e.ActionId));
+                {
+                    if (string.IsNullOrEmpty(bind) || !HudKeyActions.TryGetControl(result, bind, out var control))
+                        continue;
+
+                    var binding = HudKeyActions.NewBinding(control, e.ActionId);
+                    if (used < places.Count)
+                        bindings[places[used++]] = binding;
+                    else
+                        bindings.Insert(after++, binding);
+                }
+                for (var i = places.Count - 1; i >= used; i--)
+                    bindings.RemoveAt(places[i]);
             }
             return result;
         }

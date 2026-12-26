@@ -1177,15 +1177,12 @@ namespace Mag_ACClient.UI
         private const uint GroundContainerSubPacksId = 0x10000067u;
         private const uint GroundContainerCloseBtnId = 0x10000068u;
         private const uint GroundContainerItemGridId = 0x1000006Au;
-        private const uint GroundContainerScrollId = 0x1000006Bu;
 
         private const uint InventoryTitleId = 0x100001D3u;
         private const uint InventoryContentsTitleId = 0x100001C5u;
         private const uint InventoryItemGridId = 0x100001C6u;
-        private const uint InventoryGridScrollbarId = 0x100001C7u;
         private const uint InventoryTopContainerId = 0x100001C9u;
         private const uint InventorySidePacksId = 0x100001CAu;
-        private const uint InventoryPackScrollbarId = 0x100001CBu;
         private const uint InventoryBurdenTextId = 0x100001D8u;
         private const uint InventoryBurdenMeterId = 0x100001D9u;
         public const uint PaperdollViewportElementId = PaperdollViewportId;
@@ -1359,9 +1356,6 @@ namespace Mag_ACClient.UI
             foreach (var hiddenSlot in DefaultHiddenPaperDollSlots)
                 HideById(dockContent, hiddenSlot);
 
-            ShowScrollbar(dockContent, InventoryGridScrollbarId);
-            invGridScrollEl = dockContent.FindById(InventoryGridScrollbarId);
-
             invTitleEl = dockContent.FindById(InventoryTitleId);
             invContentsEl = dockContent.FindById(InventoryContentsTitleId);
             invBurdenTextEl = dockContent.FindById(InventoryBurdenTextId);
@@ -1369,10 +1363,12 @@ namespace Mag_ACClient.UI
             invTopContainerEl = dockContent.FindById(InventoryTopContainerId);
             invSidePacksEl = dockContent.FindById(InventorySidePacksId);
             invItemGridEl = dockContent.FindById(InventoryItemGridId);
+            invGridScrollEl = dockContent.ScrollbarOf(invItemGridEl);
+            ShowScrollbar(invGridScrollEl);
             if (invItemGridEl != null)
                 BindScroll(invItemGridEl, invGridScrollEl, invScroll);
-            ShowScrollbar(dockContent, InventoryPackScrollbarId);
-            invPackScrollEl = dockContent.FindById(InventoryPackScrollbarId);
+            invPackScrollEl = dockContent.ScrollbarOf(invSidePacksEl);
+            ShowScrollbar(invPackScrollEl);
             BindScroll(invSidePacksEl, invPackScrollEl, packScroll);
 
             paperdollPanelEl = dockContent.FindById(PaperdollPanelId) ?? dockContent;
@@ -1411,7 +1407,7 @@ namespace Mag_ACClient.UI
             groundTopEl = groundContainerPage.FindById(GroundContainerTopId);
             groundSubPacksEl = groundContainerPage.FindById(GroundContainerSubPacksId);
             groundItemsEl = groundContainerPage.FindById(GroundContainerItemGridId);
-            groundItemsScrollEl = groundContainerPage.FindById(GroundContainerScrollId);
+            groundItemsScrollEl = groundContainerPage.ScrollbarOf(groundItemsEl);
             BindScroll(groundItemsEl, groundItemsScrollEl, groundScroll);
             var groundCloseBtn = groundContainerPage.FindById(GroundContainerCloseBtnId);
             if (groundCloseBtn != null)

@@ -262,7 +262,7 @@ namespace Mag_ACClient.UI.Tests
             void Draw(string text, int x, int y) => tooltip.Draw(new UiDrawList(), owner, text, x, y, 800, 600, _ => (32, 32), GetFont, clip);
 
             Draw("Tip", 100, 100);
-            var text = tooltip.Root.FindById(RetailTooltip.TextId);
+            var text = tooltip.Root.FindById(tooltip.Root.TooltipTextId);
             var (width, height) = font.Measure("Tip");
             Assert.AreEqual(132, tooltip.Root.Bounds.X);
             Assert.AreEqual(132, tooltip.Root.Bounds.Y);
@@ -274,7 +274,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(132, tooltip.Root.Bounds.X);
 
             Draw(string.Join(" ", System.Linq.Enumerable.Repeat("words", 40)), 790, 590);
-            Assert.IsTrue(tooltip.Root.FindById(RetailTooltip.TextId).Bounds.Width <= 256);
+            Assert.IsTrue(tooltip.Root.FindById(tooltip.Root.TooltipTextId).Bounds.Width <= 256);
             Assert.AreEqual(800, tooltip.Root.Bounds.Right);
             Assert.AreEqual(600, tooltip.Root.Bounds.Bottom);
 

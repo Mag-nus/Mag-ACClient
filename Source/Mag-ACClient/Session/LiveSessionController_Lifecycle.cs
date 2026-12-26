@@ -63,6 +63,7 @@ namespace Mag_ACClient
                 WritePreferences();
                 if (hud.Journal.Dirty)
                     hud.Journal.SaveToFile();
+                hud.WriteMissingKeymap();
             }
             hud = null;
         }
@@ -152,6 +153,7 @@ namespace Mag_ACClient
         private void OnClosing()
         {
             WritePreferences();
+            hud?.WriteMissingKeymap();
             shutdownCts.Cancel();
             StopScript();
 

@@ -34,6 +34,7 @@ namespace Mag_ACClient.UI
         public const byte ResizeEdgeTop = 8;
         public const uint TextElementType = 12u;
         public const uint ItemListElementType = 0x10000031u;
+        public const uint KeyboardElementType = 0x1000000Eu;
         public const uint LayoutItemSlot = 0x21000037u;
         public const uint ItemSlotEmptyState = 0x1000001Cu;
         public const uint ItemSlotOccupiedState = 0x1000001Du;
@@ -143,6 +144,10 @@ namespace Mag_ACClient.UI
             public List<(uint TabId, uint PageId, bool DefaultOpen)> PanelTabPairs;
             public uint? InputAction;
             public uint? ScrollbarId;
+            public uint? HorizontalScrollbarId;
+            public uint? TooltipTextId;
+            public Dictionary<uint, uint> GameElementIds;
+            public uint[] ActionKeyCellIds;
             public (uint LayoutId, uint ElementId)[] RowTemplates;
             public uint[] BoardPieceTextures;
             public List<(uint TableOrWaveId, uint SoundType)> Sounds;
@@ -280,6 +285,16 @@ namespace Mag_ACClient.UI
         public List<(uint TabId, uint PageId, bool DefaultOpen)> PanelTabPairs { get; private set; }
         public uint InputAction { get; set; }
         public uint ScrollbarId { get; set; }
+        public uint HorizontalScrollbarId { get; set; }
+        /// <summary>
+        /// The child of a tooltip box that holds its text.
+        /// </summary>
+        public uint TooltipTextId { get; private set; }
+        /// <summary>
+        /// The children the game's screens name in their own properties (ids from 0x10000000), by property.
+        /// </summary>
+        public Dictionary<uint, uint> GameElementIds { get; private set; }
+        public uint[] ActionKeyCellIds { get; private set; }
         public (uint LayoutId, uint ElementId)[] RowTemplates { get; private set; }
         public uint[] BoardPieceTextures { get; private set; }
 
@@ -454,6 +469,47 @@ namespace Mag_ACClient.UI
                     return found;
             }
             return null;
+        }
+
+        public UiElement FindByType(uint type)
+        {
+            if (Type == type)
+                return this;
+            foreach (var child in Children)
+                if (child.FindByType(type) is { } found)
+                    return found;
+            return null;
+        }
+
+        private UiElement FindNamed(uint elementId) => elementId != 0 ? FindById(elementId) : null;
+
+        public UiElement MenuDisplay => FindNamed(MenuDisplayElementId);
+
+        /// <summary>
+        /// The scrollbar a list or text names, looked for under this element.
+        /// </summary>
+        public UiElement ScrollbarOf(UiElement scrollable) =>
+            scrollable == null ? null : FindNamed(scrollable.ScrollbarId != 0 ? scrollable.ScrollbarId : scrollable.HorizontalScrollbarId);
+
+        /// <summary>
+        /// The child this element's property names, looked for under <paramref name="within"/> or this element.
+        /// </summary>
+        public UiElement FindByGameAttribute(uint attribute, UiElement within = null) =>
+            GameElementIds != null && GameElementIds.TryGetValue(attribute, out var id) ? (within ?? this).FindNamed(id) : null;
+
+        /// <summary>
+        /// The tab button a panel here pairs with the page, or 0.
+        /// </summary>
+        public uint TabOf(uint pageId)
+        {
+            if (PanelTabPairs != null)
+                foreach (var pair in PanelTabPairs)
+                    if (pair.PageId == pageId)
+                        return pair.TabId;
+            foreach (var child in Children)
+                if (child.TabOf(pageId) is var tabId && tabId != 0)
+                    return tabId;
+            return 0;
         }
 
         /// <summary>

@@ -488,9 +488,6 @@ namespace Mag_ACClient.UI
         private const uint ExamineSpellPageId = 0x10000153u;
         private const uint ExamineIconId = 0x1000013Au;
         private const uint ExamineBodyTextId = 0x1000013Cu;
-        private const uint ExamineBodyScrollId = 0x1000013Du;
-        private const uint ExamineInscriptionScrollId = 0x1000046Eu;
-        private const uint ExamineSpellScrollId = 0x10000164u;
         private const uint ExamineInscriptionBoxId = 0x1000013Eu;
         private const uint ExamineSignatureId = 0x1000013Fu;
         private const uint ExamineInscriptionPlaceholderState = 0x10000050u;
@@ -517,11 +514,9 @@ namespace Mag_ACClient.UI
 
         private const uint BookTitleId = 0x1000010Fu;
         private const uint BookTextId = 0x10000111u;
-        private const uint BookScrollId = 0x1000048Au;
         private const uint BookPrevBtnId = 0x10000114u;
         private const uint BookNextBtnId = 0x10000115u;
         private const uint BookPageMenuId = 0x10000470u;
-        private const uint BookAuthorId = 0x10000473u;
         private const uint BookPageNumberId = 0x1000047Bu;
 
         private bool draggingExaminePortrait;
@@ -600,13 +595,13 @@ namespace Mag_ACClient.UI
             bookNextBtn = bookPage.FindById(BookNextBtnId);
             bookPageMenuEl = bookPage.FindById(BookPageMenuId);
             bookPageNumEl = bookPageMenuEl?.FindById(BookPageNumberId) ?? bookPage.FindById(BookPageNumberId);
-            bookAuthorEl = bookPageMenuEl?.FindById(BookAuthorId) ?? bookPage.FindById(BookAuthorId);
+            bookAuthorEl = bookPageMenuEl?.MenuDisplay;
             if (bookPageMenuEl != null)
                 bookPageMenuEl.Clicked = _ => ToggleBookPageDropdown();
             if (bookTextEl != null)
             {
                 bookTextEl.ClipChildren = true;
-                bookScrollEl = bookPage.FindById(BookScrollId);
+                bookScrollEl = bookPage.ScrollbarOf(bookTextEl);
                 BindScroll(bookTextEl, bookScrollEl, bookTextEl.TextScroll);
             }
             if (bookPrevBtn != null)
@@ -644,11 +639,11 @@ namespace Mag_ACClient.UI
                 examineBodyEl = examine.FindById(ExamineBodyTextId);
                 if (examineBodyEl != null)
                 {
-                    examineBodyScrollEl = examine.FindById(ExamineBodyScrollId);
+                    examineBodyScrollEl = examine.ScrollbarOf(examineBodyEl);
                     BindScroll(examineBodyEl, examineBodyScrollEl, examineBodyEl.TextScroll);
                 }
                 examineInscriptionEl = examine.FindById(ExamineInscriptionBoxId);
-                examineInscriptionScrollEl = examine.FindById(ExamineInscriptionScrollId);
+                examineInscriptionScrollEl = examine.ScrollbarOf(examineInscriptionEl);
                 BindScroll(examineInscriptionEl, examineInscriptionScrollEl, examineInscriptionEl?.TextScroll);
                 examineSignatureEl = examine.FindById(ExamineSignatureId);
 
@@ -686,7 +681,7 @@ namespace Mag_ACClient.UI
                     examineSpellTextEl = examineSpellPage.FindById(ExamineSpellTextId);
                     if (examineSpellTextEl != null)
                     {
-                        examineSpellScrollEl = examineSpellPage.FindById(ExamineSpellScrollId);
+                        examineSpellScrollEl = examineSpellPage.ScrollbarOf(examineSpellTextEl);
                         BindScroll(examineSpellTextEl, examineSpellScrollEl, examineSpellTextEl.TextScroll);
                     }
                     examineSpellFormulaEl = examineSpellPage.FindById(ExamineSpellFormulaListId);

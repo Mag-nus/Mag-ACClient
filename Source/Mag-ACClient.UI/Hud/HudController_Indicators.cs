@@ -27,7 +27,6 @@ namespace Mag_ACClient.UI
         private const uint PanelsBuffsSlotId = 0x10000184u;
         private const uint PanelsDebuffsSlotId = 0x10000185u;
         private const uint EffectsListBoxId = 0x10000123u;
-        private const uint EffectsListScrollId = 0x10000124u;
         private const uint EffectsInfoTextId = 0x10000126u;
         private const uint EffectRowIconId = 0x10000129u;
         private const uint EffectRowNameId = 0x1000012Au;
@@ -194,7 +193,7 @@ namespace Mag_ACClient.UI
             {
                 BindIndicatorPanelCloseButton(buffsPage);
                 buffsListEl = buffsPage.FindById(EffectsListBoxId);
-                buffsScrollEl = buffsPage.FindById(EffectsListScrollId);
+                buffsScrollEl = buffsPage.ScrollbarOf(buffsListEl);
                 buffsInfoEl = buffsPage.FindById(EffectsInfoTextId);
                 if (buffsListEl != null)
                 {
@@ -212,7 +211,7 @@ namespace Mag_ACClient.UI
             {
                 BindIndicatorPanelCloseButton(debuffsPage);
                 debuffsListEl = debuffsPage.FindById(EffectsListBoxId);
-                debuffsScrollEl = debuffsPage.FindById(EffectsListScrollId);
+                debuffsScrollEl = debuffsPage.ScrollbarOf(debuffsListEl);
                 debuffsInfoEl = debuffsPage.FindById(EffectsInfoTextId);
                 if (debuffsListEl != null)
                 {

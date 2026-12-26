@@ -21,7 +21,7 @@ namespace Mag_ACClient.UI
             if (socialAllegiancePageEl != null)
             {
                 allegVassalsListEl = socialAllegiancePageEl.FindById(AllegVassalsListId);
-                allegVassalsScrollEl = socialAllegiancePageEl.FindById(AllegVassalsScrollId);
+                allegVassalsScrollEl = socialAllegiancePageEl.ScrollbarOf(allegVassalsListEl);
                 allegIgnoreOptEl = socialAllegiancePageEl.FindById(AllegIgnoreOptId);
                 allegSwearBtn = socialAllegiancePageEl.FindById(AllegSwearBtnId);
                 allegBreakBtn = socialAllegiancePageEl.FindById(AllegBreakBtnId);
@@ -58,7 +58,7 @@ namespace Mag_ACClient.UI
                 fellowOptShareLootEl = socialFellowshipPageEl.FindById(FellowOptShareLootId);
                 fellowCreateBtn = socialFellowshipPageEl.FindById(FellowCreateBtnId);
                 fellowListEl = socialFellowshipPageEl.FindById(FellowListId);
-                fellowScrollEl = socialFellowshipPageEl.FindById(FellowScrollId);
+                fellowScrollEl = socialFellowshipPageEl.ScrollbarOf(fellowListEl);
                 fellowLeaderBtn = socialFellowshipPageEl.FindById(FellowLeaderBtnId);
                 fellowQuitBtn = socialFellowshipPageEl.FindById(FellowQuitBtnId);
                 fellowOpenBtn = socialFellowshipPageEl.FindById(FellowOpenBtnId);
@@ -137,7 +137,7 @@ namespace Mag_ACClient.UI
             if (socialFriendsPageEl != null)
             {
                 friendsListEl = socialFriendsPageEl.FindById(FriendsListId);
-                friendsScrollEl = socialFriendsPageEl.FindById(FriendsScrollId);
+                friendsScrollEl = socialFriendsPageEl.ScrollbarOf(friendsListEl);
                 friendsAppearOfflineEl = socialFriendsPageEl.FindById(FriendsAppearOfflineId);
                 friendsTellBtn = socialFriendsPageEl.FindById(FriendsTellBtnId);
                 friendsRemoveBtn = socialFriendsPageEl.FindById(FriendsRemoveBtnId);
@@ -173,7 +173,7 @@ namespace Mag_ACClient.UI
             if (socialSquelchPageEl != null)
             {
                 squelchListEl = socialSquelchPageEl.FindById(SquelchListId);
-                squelchScrollEl = socialSquelchPageEl.FindById(SquelchScrollId);
+                squelchScrollEl = socialSquelchPageEl.ScrollbarOf(squelchListEl);
                 squelchRemoveBtn = socialSquelchPageEl.FindById(SquelchRemoveBtnId);
                 squelchNameEntryEl = socialSquelchPageEl.FindById(SquelchNameEntryId);
                 squelchCharBtn = socialSquelchPageEl.FindById(SquelchCharBtnId);
@@ -655,7 +655,6 @@ namespace Mag_ACClient.UI
         private const uint AllegXpFrameId = 0x10000490u;
         private const uint AllegXpValId = 0x10000492u;
         private const uint AllegVassalsListId = 0x10000260u;
-        private const uint AllegVassalsScrollId = 0x10000261u;
         private const uint AllegIgnoreOptId = 0x10000262u;
         private const uint AllegSwearBtnId = 0x10000263u;
         private const uint AllegBreakBtnId = 0x10000264u;
@@ -670,7 +669,6 @@ namespace Mag_ACClient.UI
         private const uint FellowInFrameId = 0x10000275u;
         private const uint FellowTitleNameId = 0x10000276u;
         private const uint FellowListId = 0x10000279u;
-        private const uint FellowScrollId = 0x1000027Au;
         private const uint FellowLeaderBtnId = 0x1000027Bu;
         private const uint FellowQuitBtnId = 0x1000027Cu;
         private const uint FellowOpenBtnId = 0x1000027Du;
@@ -678,14 +676,12 @@ namespace Mag_ACClient.UI
         private const uint FellowDismissBtnId = 0x1000027Fu;
         private const uint FellowDisbandBtnId = 0x10000280u;
         private const uint FriendsListId = 0x10000517u;
-        private const uint FriendsScrollId = 0x10000518u;
         private const uint FriendsAppearOfflineId = 0x1000052Cu;
         private const uint FriendsTellBtnId = 0x10000516u;
         private const uint FriendsRemoveBtnId = 0x10000515u;
         private const uint FriendsNameEntryId = 0x1000051Bu;
         private const uint FriendsAddBtnId = 0x10000514u;
         private const uint SquelchListId = 0x1000053Eu;
-        private const uint SquelchScrollId = 0x10000543u;
         private const uint SquelchRemoveBtnId = 0x10000547u;
         private const uint SquelchNameEntryId = 0x10000540u;
         private const uint SquelchCharBtnId = 0x1000054Bu;
