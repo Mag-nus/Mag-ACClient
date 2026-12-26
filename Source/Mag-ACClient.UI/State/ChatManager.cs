@@ -32,6 +32,9 @@ namespace Mag_ACClient.UI
         // The characters in Lines, each line with its line end.
         public int CharCount { get; private set; }
 
+        // Every line ever added, the ones since cut or cleared too.
+        public int LinesAdded { get; private set; }
+
         // The height of each line drawn so far, in the font and width it was drawn with.
         private readonly List<int> lineHeights = new List<int>();
         private UiFont measuredFont;
@@ -71,6 +74,7 @@ namespace Mag_ACClient.UI
         {
             Lines.Add(entry);
             CharCount += entry.Text.Length + 1;
+            LinesAdded++;
         }
 
         public void RemoveFirstLine()

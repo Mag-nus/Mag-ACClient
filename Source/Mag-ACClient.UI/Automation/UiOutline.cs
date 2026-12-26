@@ -104,12 +104,13 @@ namespace Mag_ACClient.UI
 
         /// <summary>
         /// The lines of <paramref name="current"/> that <paramref name="previous"/> didn't have (+) and the reverse (-), each
-        /// with the window it is in. Where an element sits and how far off a radar blip is don't count as changes.
+        /// with the window it is in. Where an element sits and how far off a radar blip is don't count as changes, and the
+        /// chat is left to <see cref="Said"/>.
         /// </summary>
         public static List<string> Changes(IReadOnlyList<string> previous, IReadOnlyList<string> current)
         {
-            var before = Keyed(previous).ToList();
-            var after = Keyed(current).ToList();
+            var before = Keyed(previous.Where(line => !IsSaid(line)).ToList()).ToList();
+            var after = Keyed(current.Where(line => !IsSaid(line)).ToList()).ToList();
             var changes = Missing(before, after).Select(line => $"- {line}").ToList();
             changes.AddRange(Missing(after, before).Select(line => $"+ {line}"));
             return changes;
@@ -144,6 +145,31 @@ namespace Mag_ACClient.UI
                 }
             }
         }
+
+        /// <summary>
+        /// The messages a chat tab got after it had been given <paramref name="since"/> of them, those that scrolled off
+        /// unread too, a run of the same one as one line with its count.
+        /// </summary>
+        public static List<string> Said(ChatTab tab, int since)
+        {
+            var told = new List<string>();
+            var count = 0;
+            var last = string.Empty;
+            foreach (var line in tab.Lines.TakeLast(tab.LinesAdded - since))
+            {
+                var text = $"+ chatPanel: said \"{line.Text.Trim()}\"";
+                if (text == last)
+                    told[^1] = $"{text} x{++count}";
+                else
+                {
+                    told.Add(last = text);
+                    count = 1;
+                }
+            }
+            return told;
+        }
+
+        private static bool IsSaid(string line) => line.TrimStart().StartsWith("said \"", StringComparison.Ordinal);
 
         // what a player takes in at a glance: the lamps, the stance and what is selected
         private static string Status(HudController hud, Dictionary<UiElement, string> byElement, bool inPortalSpace)

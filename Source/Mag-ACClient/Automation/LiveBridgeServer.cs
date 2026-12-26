@@ -44,6 +44,7 @@ namespace Mag_ACClient
         private PendingCommand activeCommand;
         // what the last describe saw, for one asking what changed since
         private List<string> lastOutline = new List<string>();
+        private int lastChatLines;
 
         public LiveBridgeServer(int port, Func<string> getPhaseName = null, Func<LiveSessionController> getLive = null)
         {
@@ -253,8 +254,15 @@ namespace Mag_ACClient
                         else
                         {
                             var lines = UiOutline.Describe(outlined, InPortal(ctx));
-                            var told = GetBool(root, "changes", false) ? UiOutline.Changes(lastOutline, lines) : lines;
+                            var told = lines;
+                            var chat = outlined.Chat.Tabs[0];
+                            if (GetBool(root, "changes", false))
+                            {
+                                told = UiOutline.Changes(lastOutline, lines);
+                                told.AddRange(UiOutline.Said(chat, lastChatLines));
+                            }
                             lastOutline = lines;
+                            lastChatLines = chat.LinesAdded;
                             cmd.Response = JsonSerializer.Serialize(new { ok = true, lines = told });
                         }
                         return false;
