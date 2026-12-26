@@ -108,6 +108,13 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(string.Empty, hud.ChatInputText, "The main entry has its own history.");
             Type("in the main one");
             Assert.AreEqual(("in the main one", 0, false), sent);
+
+            hud.ChatFocused = true;
+            foreach (var c in "dropped")
+                hud.HandleChar(c);
+            hud.HandleChatKey(ChatEditKey.SelectAll);
+            Type("kept");
+            Assert.AreEqual("kept", sent.Line, "Typing replaces what Ctrl+A selected.");
         }
 
         [TestMethod]

@@ -77,6 +77,8 @@ namespace Mag_ACClient.Render
                 Key.Down => ChatEditKey.Down,
                 Key.PageUp => ChatEditKey.PageUp,
                 Key.PageDown => ChatEditKey.PageDown,
+                // not with AltGr, which arrives as Ctrl+Alt and types a character
+                Key.A when ctrl && !modifiers.HasFlag(ModKeyModifiers.Alt) => ChatEditKey.SelectAll,
                 _ => null
             };
 

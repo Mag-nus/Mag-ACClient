@@ -333,6 +333,9 @@ namespace Mag_ACClient.UI
                 case ChatEditKey.End or ChatEditKey.TextEnd:
                     editor.MoveCaret(editor.Length, extendSelection);
                     break;
+                case ChatEditKey.SelectAll:
+                    editor.SelectAll();
+                    break;
                 default:
                     return false;
             }

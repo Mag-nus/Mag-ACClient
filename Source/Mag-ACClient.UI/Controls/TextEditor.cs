@@ -19,7 +19,8 @@ namespace Mag_ACClient.UI
         Up,
         Down,
         PageUp,
-        PageDown
+        PageDown,
+        SelectAll
     }
 
     /// <summary>
