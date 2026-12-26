@@ -296,7 +296,7 @@ namespace Mag_ACClient.UI
             if (appraisal.Armor is not { } armor || !ints.TryGetValue(PropertyInt.ArmorLevel, out var level) || level <= 0)
                 return;
 
-            Add($"\nArmor Level: {level}", Tone(ArmorMask.ArmorLevel));
+            Add($"\nArmor Level: {AppraisalSystem.Commas(level)}", Tone(ArmorMask.ArmorLevel));
             foreach (var (name, vulnerability, modifier, mask) in new[]
             {
                 ("Slashing", "Your armor will rend and slash you if hit.", armor.Slashing, ArmorMask.SlashingProtection),
