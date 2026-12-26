@@ -1,10 +1,10 @@
 ---
-title: Several characters
+title: Multiboxing
 parent: Scripting
 nav_order: 17
 ---
 
-# Several characters
+# Multiboxing
 
 One script that goes through the characters of an account, or many scripts that work together.
 

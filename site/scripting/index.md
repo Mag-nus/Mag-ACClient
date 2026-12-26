@@ -45,7 +45,7 @@ New to Lua? [Lua in one page](lua.md) is enough to read and change the examples 
 | [Terminal](../terminal.md) | `--script <file>`. On the input line, `/script <file>`, `/script -stop`, and `/script` alone to see how it is doing |
 
 - A script starts when its character is in the world, and from the top again each time the character comes back after a lost connection.
-- **A script can also start at the character list,** and log in [the characters it wants](characters.md#one-after-another).
+- **A script can also start at the character list,** and log in [the characters it wants](multiboxing.md#one-after-another).
   - In the headless client, name no character: `--script` without `--character` or `--character-index`, or a line with an empty third field in the accounts file (`account,password,,script`).
   - In the terminal client, type `/` on the list, and then `script <file>`.
 - The file is read each time it starts, so giving the same file again reloads it.
@@ -62,7 +62,7 @@ New to Lua? [Lua in one page](lua.md) is enough to read and change the examples 
 - **An error stops it**, and the log names the file and line: `walk.lua:12: attempt to index a nil value`. The character stays in the world. In the CLI a session that ends with a failed script makes the exit code 1.
 - **A script that runs away is stopped,** with the file and line in the log: one whose code runs for 10 s without a wait, or that holds more than about 100 MB. `pcall` doesn't catch that. In a long calculation, a `sleep(0)` now and then is a wait.
 - **`pcall`** runs a function and catches its error, for a script that would rather carry on.
-- Each script has a Lua state of its own and can't reach another session's, except through [`team`](characters.md#together).
+- Each script has a Lua state of its own and can't reach another session's, except through [`team`](multiboxing.md#together).
 
 ## What a function gives back
 

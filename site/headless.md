@@ -19,7 +19,7 @@ nav_order: 5
 Mag-ACClient-cli --host play.example.com:9000 --account myaccount --password mypassword --character "My Character" --dats "C:\AC" --script hunt.lua
 ```
 
-With `--character` left out, the script starts at the character list, and [logs in the characters it wants](scripting/characters.md).
+With `--character` left out, the script starts at the character list, and [logs in the characters it wants](scripting/multiboxing.md).
 
 ## Many accounts
 

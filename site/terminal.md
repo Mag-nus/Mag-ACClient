@@ -68,7 +68,7 @@ These are the client's own:
 | `/logout` | Goes back to the character list |
 | `/quit` | Leaves |
 
-On the character list, `/` opens a line for them. A script started there can [go through your characters](scripting/characters.md).
+On the character list, `/` opens a line for them. A script started there can [go through your characters](scripting/multiboxing.md).
 
 The server's questions come up in a box: Enter accepts, Esc declines. A running script can answer them first.
 

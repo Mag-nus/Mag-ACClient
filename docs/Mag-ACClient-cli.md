@@ -237,7 +237,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 **A session's script**
 
 - A session runs one script at a time, in a Lua state of its own.
-- It starts with the script `--script` or the accounts file names, once the character is in the world. Without a character it starts at the character list ([the scripting guide](../site/scripting/characters.md)). `/script` changes it while the client runs.
+- It starts with the script `--script` or the accounts file names, once the character is in the world. Without a character it starts at the character list ([the scripting guide](../site/scripting/multiboxing.md)). `/script` changes it while the client runs.
 - A script that is replaced is stopped where it is, and the new one starts in a fresh state. The file is read again each time, so `/script` with the same file reloads it.
 - When a session logs in again after losing its connection, its script starts again from the top.
 - A script that calls `logout()` ends its session, which doesn't log in again.
