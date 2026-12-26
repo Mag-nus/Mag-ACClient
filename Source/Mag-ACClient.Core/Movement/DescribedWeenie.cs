@@ -1,4 +1,5 @@
 using System;
+using ACE.Entity.Enum.Properties;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages.Structures;
@@ -65,6 +66,25 @@ namespace Mag_ACClient.Core.Movement
         public void SetKillerStatus(PlayerKillerStatus status)
         {
             description = description with { ObjectFlags = CombatRules.WithKillerStatus(description.ObjectFlags, status) };
+        }
+
+        /// <summary>
+        /// The server has said anew whose house this is, or who the player's monarch is.
+        /// </summary>
+        public void SetInstanceId(PropertyInstanceId property, uint value)
+        {
+            if (property == PropertyInstanceId.HouseOwner)
+                description = description with { HouseOwnerId = value };
+            else if (property == PropertyInstanceId.Monarch)
+                description = description with { MonarchId = value };
+        }
+
+        /// <summary>
+        /// The server has said anew who may come into the house.
+        /// </summary>
+        public void SetHouseRestrictions(HouseRestrictions restrictions)
+        {
+            description = description with { HouseRestrictions = restrictions };
         }
 
         /// <summary>

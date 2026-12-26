@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
+using ACE.Networking.Common.Messages.GameEvents;
 
 using Microsoft.Extensions.Logging;
 
@@ -1254,9 +1255,17 @@ namespace Mag_ACClient.Core.Movement
                     break;
 
                 // Who holds what decides what goes with whom.
+                // retail: ACCWeenieObject::OnStatUpdated
+                case GameMessageOpcode.PublicUpdateInstanceId:
+                    if (message.TryRead(out GameMessagePublicUpdateInstanceId link) && objects.TryGetValue(link.ObjectId, out var linked))
+                        linked.Weenie.SetInstanceId(link.Property, link.Value);
+                    break;
+
                 case GameMessageOpcode.GameEvent:
                     if (ItemMove.TryRead(message, out var move) && objects.TryGetValue(move.ItemId, out var item))
                         item.HolderId = move.IsWielded ? characterId : move.ContainerId;
+                    else if (message.TryReadEvent(out GameEventHouseUpdateRestrictions barred) && objects.TryGetValue(barred.ObjectId, out var house))
+                        house.Weenie.SetHouseRestrictions(barred.Restrictions);
                     break;
             }
 

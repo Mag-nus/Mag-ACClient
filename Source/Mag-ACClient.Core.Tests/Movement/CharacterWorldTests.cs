@@ -4,6 +4,8 @@ using System.Linq;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
+using ACE.Entity.Enum.Properties;
+using ACE.Networking.Common.Messages.GameEvents;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -113,6 +115,25 @@ namespace Mag_ACClient.Core.Tests.Movement
 
             Assert.AreEqual(Character, refused);
             Assert.AreEqual(PlayScript.RestrictionEffectBlue, script);
+        }
+
+        [TestMethod]
+        public void AHouseBoughtAfterItAppeared_KeepsAStrangerOut()
+        {
+            Create(Other, start);
+            var objects = (System.Collections.IDictionary)typeof(CharacterWorld)
+                .GetField("objects", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .GetValue(world);
+            var entry = objects[Other];
+            var house = (DescribedWeenie)entry.GetType().GetField("Weenie").GetValue(entry);
+            var stranger = new DescribedWeenie(Character, default);
+            Assert.IsTrue(house.CanMoveInto(stranger));
+
+            Send(new GameMessagePublicUpdateInstanceId(1, Other, PropertyInstanceId.HouseOwner, Other));
+            var restrictions = new GameEventHouseUpdateRestrictions(1, Other, new HouseRestrictions(0, 0, Array.Empty<HouseGuest>()));
+            world.Process(new InboundMessage(GameMessageGroup.UIQueue, RecordingSender.WriteEvent(Character, 1, restrictions)));
+
+            Assert.IsFalse(house.CanMoveInto(stranger));
         }
 
         [TestMethod]
