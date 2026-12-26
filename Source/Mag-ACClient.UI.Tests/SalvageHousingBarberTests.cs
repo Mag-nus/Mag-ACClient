@@ -68,8 +68,8 @@ namespace Mag_ACClient.UI.Tests
             house.RentCosts.Add(new HudHousePaymentEntry(100_000, 50_000, 273u, "Pyreal", "Pyreals"));
 
             var ownedLines = house.BuildSummaryLines(1_700_000_000L);
-            Assert.AreEqual("The purchase price for this dwelling is:\n300000 Pyreals", ownedLines[0].Text);
-            Assert.AreEqual("Rent:\n50000/100000 Pyreals", ownedLines[1].Text);
+            Assert.AreEqual("The purchase price for this dwelling is:\n300,000 Pyreals", ownedLines[0].Text);
+            Assert.AreEqual("Rent:\n50,000/100,000 Pyreals", ownedLines[1].Text);
             Assert.IsTrue(ownedLines.Exists(l => l.Text == "Location: 42.1N, 33.8E"));
             Assert.IsTrue(ownedLines.Exists(l => l.ColorIndex == HudHouseLine.UnpaidColor && l.Text.Contains("for the last 30 day maintenance period.")));
             Assert.IsTrue(ownedLines.Exists(l => l.Text.StartsWith("You may buy another landscape house at ", StringComparison.Ordinal)));
@@ -107,7 +107,7 @@ namespace Mag_ACClient.UI.Tests
 
             slumlord.ActiveTab = 1;
             Assert.AreEqual("Owner: OtherPlayer", slumlord.FormatOwnerText());
-            Assert.AreEqual("0/100000 Pyreals", slumlord.FormatRequirementsText(buyTab: false));
+            Assert.AreEqual("0/100,000 Pyreals", slumlord.FormatRequirementsText(buyTab: false));
             Assert.IsFalse(slumlord.IsBuyEnabled());
             Assert.IsFalse(slumlord.IsRentEnabled());
             Assert.IsTrue(slumlord.TryStageItem(new HudItemEntry { ObjectId = 4u, WeenieClassId = 273u, StackCount = 25_000 }));

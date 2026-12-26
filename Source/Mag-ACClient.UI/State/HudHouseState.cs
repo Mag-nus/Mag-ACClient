@@ -17,10 +17,10 @@ namespace Mag_ACClient.UI
             : Name + (Name.EndsWith('s') || Name.EndsWith('x') ? "es" : "s");
 
         public string FormatRequired() =>
-            string.Create(CultureInfo.InvariantCulture, $"{Amount} {DisplayName(Amount)}");
+            string.Create(CultureInfo.InvariantCulture, $"{Amount:N0} {DisplayName(Amount)}");
 
         public string FormatProgress() =>
-            string.Create(CultureInfo.InvariantCulture, $"{Paid}/{Amount} {DisplayName(Amount)}");
+            string.Create(CultureInfo.InvariantCulture, $"{Paid:N0}/{Amount:N0} {DisplayName(Amount)}");
     }
 
     public readonly record struct HudHouseLine(string Text, int ColorIndex = 0)
