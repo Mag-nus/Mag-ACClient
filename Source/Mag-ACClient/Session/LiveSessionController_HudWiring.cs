@@ -1048,7 +1048,8 @@ namespace Mag_ACClient
                     InlineElementId: HudController.PaperdollViewportElementId,
                     MotionTableId: paperdollAnimId != 0 ? 0u : (player.Physics.MotionTableId ?? 0),
                     AnimationId: paperdollAnimId,
-                    AnimationFps: 0f));
+                    AnimationFps: 0f,
+                    StillFrame: 1));
             }
             else
                 ctx.SetInlineCharacterPreview(HudController.PaperdollViewportElementId, default);

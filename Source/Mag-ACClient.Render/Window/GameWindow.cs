@@ -1213,8 +1213,8 @@ void main()
                         character.Sequencer.Clear();
                         if (preview.AnimationFps <= 0f)
                         {
-                            // Retail gmPaperDollUI::RedressCreature freezes at frame 1, 0.0 FPS.
-                            var staticFrame = anim.PartFrames.Count > 1 ? 1 : 0;
+                            // retail: gmPaperDollUI::RedressCreature holds frame 1, gmCG3DView::StopAnimation frame 0
+                            var staticFrame = Math.Min(preview.StillFrame, anim.PartFrames.Count - 1);
                             character.Sequencer.Append(new AnimSequenceNode(preview.AnimationId, anim.PartFrames, anim.PosFrames, staticFrame, staticFrame, 0f, cyclic: false));
                         }
                         else

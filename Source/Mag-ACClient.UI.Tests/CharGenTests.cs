@@ -488,6 +488,7 @@ namespace Mag_ACClient.UI.Tests
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             var facePreview = ctrl.GetPreviewState();
             Assert.AreEqual(0f, facePreview.AnimationFps);
+            Assert.AreEqual(0, facePreview.StillFrame);
             Assert.AreNotEqual(0u, facePreview.AnimationId);
 
             var clothesTab = ctrl.FindElement(0x100003AAu);
