@@ -37,7 +37,7 @@ end
 - **One is open at a time.** Opening another closes the first. So does walking away from it, as in the retail client.
 - For a corpse out of reach the server walks the character over, in a straight line. From further off go there first: `movement.go_to(corpse, { within = 1.5 })`.
 - A corpse appears a while after the `kill` event, so a script looks for it again for some seconds. `scripts/hunting/hunt.lua` does.
-- A locked chest is unlocked first, with [`unlock`](items.md#using-things). A [house's](house.md) chests and hooks are opened like any other container.
+- A locked chest is unlocked first, with [`unlock`](items.md#using-things). A [house's](housing.md) chests and hooks are opened like any other container.
 
 ## Choosing by rules
 

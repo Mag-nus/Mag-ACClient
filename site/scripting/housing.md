@@ -1,10 +1,10 @@
 ---
-title: The house
+title: Housing
 parent: Scripting
 nav_order: 14
 ---
 
-# The house
+# Housing
 
 The character's house: its chests and hooks, its rent and its guests.
 
