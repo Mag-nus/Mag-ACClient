@@ -468,6 +468,13 @@ void main()
 
         internal IUiScreen ActiveScreen => options.Screen ?? options.Hud;
 
+        internal void TypeChar(char c)
+        {
+            if (options.OnModChar != null && options.OnModChar(c))
+                return;
+            ActiveScreen?.HandleChar(c);
+        }
+
         public GameWindow(GameWindowOptions options)
         {
             this.options = options;
@@ -828,12 +835,7 @@ void main()
                 }
                 foreach (var kb in input.Keyboards)
                 {
-                    kb.KeyChar += (_, c) =>
-                    {
-                        if (options.OnModChar != null && options.OnModChar(c))
-                            return;
-                        ActiveScreen?.HandleChar(c);
-                    };
+                    kb.KeyChar += (_, c) => TypeChar(c);
                     kb.KeyDown += (_, key, _) =>
                     {
                         LastInputSeconds = elapsedSeconds;

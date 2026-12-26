@@ -35,8 +35,9 @@ namespace Mag_ACClient.UI
 
         private sealed class SavedUiLayout
         {
-            public int BarX { get; set; } = 16;
-            public int BarY { get; set; } = 16;
+            // null until the bar is moved: it then sits at its default place
+            public int? BarX { get; set; }
+            public int? BarY { get; set; }
             public ModBarOrientation BarOrientation { get; set; } = ModBarOrientation.Horizontal;
             public ModBarGroupingMode BarGrouping { get; set; } = ModBarGroupingMode.InlineGrouped;
             public float BarOpacity { get; set; } = 0.94f;
@@ -336,17 +337,29 @@ namespace Mag_ACClient.UI
         private ModControl pressedControl;
         private ManagedWindow pressedCloseWindow;
         private ManagedWindow pressedHudWindow;
-        private ModListView draggingListViewScroll;
-        private ModScrollPanel draggingScrollPanel;
-        private int scrollDragGrabOffsetY;
-        private int scrollDragTrackTop;
-        private int scrollDragTravel;
-        private int scrollDragMaxOffset;
+        private const int ScrollStep = 24;
+        private readonly ConditionalWeakTable<ModControl, ModScrollbar> scrollbars = new ConditionalWeakTable<ModControl, ModScrollbar>();
+        private ModScrollbar pressedScrollbar;
         private ModComboBox openCombo;
         private UiRect openComboPopupRect;
         private List<ModContextMenuItem> activeContextMenu;
         private UiRect activeContextMenuRect;
         private string activeTooltip;
+
+        private const long TooltipLifetimeMs = 10000;
+        private readonly RetailTooltip tooltip = new RetailTooltip();
+        // the box the game's buttons use
+        private readonly UiElement tooltipOwner = new UiElement { TooltipLayoutId = RetailTooltip.LayoutTooltips, TooltipRootId = 0x10000487u };
+        private string pendingTooltip;
+        private long? tooltipShownAt;
+        private long mouseRestingSince;
+        private bool mouseHeld;
+
+        /// <summary>
+        /// The player's tooltip options.
+        /// </summary>
+        public double TooltipDelay { get; set; } = 0.25;
+        public bool ShowTooltips { get; set; } = true;
 
         private int lastMouseX;
         private int lastMouseY;
@@ -354,6 +367,7 @@ namespace Mag_ACClient.UI
         private int viewportHeight = 720;
         private ClientPhase currentPhase = ClientPhase.Pregame;
         private Func<uint, UiFont> activeFontResolver;
+        private Func<uint, (int Width, int Height)> activeTextureSize;
 
         /// <summary>
         /// Bound to retail <see cref="HudController.LockUi"/> in-world so the single Radar UI Lock button locks/unlocks
@@ -550,12 +564,15 @@ namespace Mag_ACClient.UI
         {
             viewportWidth = vpWidth;
             viewportHeight = vpHeight;
+            // The login portal space shows the mod interface, as the portal space of a later teleport does.
+            if (phase == ClientPhase.EnteringWorld)
+                phase = ClientPhase.InWorld;
             currentPhase = phase;
             if (IsDormant || list == null || vpWidth <= 0 || vpHeight <= 0)
                 return;
 
-            // Hide all mod chrome during portal-space transitions and logoff.
-            if (phase is ClientPhase.EnteringWorld or ClientPhase.LoggingOut)
+            // Hide all mod chrome during logoff.
+            if (phase == ClientPhase.LoggingOut)
                 return;
 
             ModAcTheme.BeginFrame(getTextureSize);
@@ -588,6 +605,8 @@ namespace Mag_ACClient.UI
 
             var defaultFont = ResolveFont(ModAcTheme.DefaultFontId);
             activeFontResolver = ResolveFont;
+            activeTextureSize = getTextureSize;
+            pressedScrollbar?.Update();
             var screenClip = new UiRect(0, 0, vpWidth, vpHeight);
             activeTooltip = null;
 
@@ -623,7 +642,7 @@ namespace Mag_ACClient.UI
             // 4. Popups (ComboBox dropdown, ContextMenu, Tooltip).
             DrawComboPopup(list, defaultFont, screenClip);
             DrawContextMenu(list, defaultFont, screenClip);
-            DrawTooltip(list, defaultFont, screenClip);
+            DrawTooltip(list, getTextureSize, ResolveFont, screenClip);
         }
 
         private void BringWindowToFront(ManagedWindow win)
@@ -661,10 +680,10 @@ namespace Mag_ACClient.UI
                 draggingSlider = null;
             if (IsControlWithin(capturedCanvas, root))
                 capturedCanvas = null;
-            if (IsControlWithin(draggingListViewScroll, root))
-                draggingListViewScroll = null;
-            if (IsControlWithin(draggingScrollPanel, root))
-                draggingScrollPanel = null;
+            if (IsControlWithin(pressedScrollbar?.Owner, root))
+                pressedScrollbar = null;
+            if (IsControlWithin(selectingTextBox, root))
+                selectingTextBox = null;
             if (IsControlWithin(openCombo, root))
                 openCombo = null;
         }

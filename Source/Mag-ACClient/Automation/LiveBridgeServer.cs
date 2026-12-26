@@ -426,9 +426,8 @@ namespace Mag_ACClient
                     case "text":
                     {
                         var text = GetString(root, "text") ?? string.Empty;
-                        var screen = ctx.ActiveScreen;
                         for (var i = 0; i < text.Length; i++)
-                            screen?.HandleChar(text[i]);
+                            ctx.TypeChar(text[i]);
                         cmd.Response = JsonSerializer.Serialize(new { ok = true, length = text.Length });
                         return false;
                     }
@@ -442,9 +441,8 @@ namespace Mag_ACClient
                             return false;
                         }
                         ctx.DispatchSpecialKey("Enter");
-                        var screen = ctx.ActiveScreen;
                         for (var i = 0; i < text.Length; i++)
-                            screen?.HandleChar(text[i]);
+                            ctx.TypeChar(text[i]);
                         ctx.DispatchSpecialKey("Enter");
                         cmd.Response = JsonSerializer.Serialize(new { ok = true });
                         return false;

@@ -151,9 +151,12 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(host.HandleMouseDown(20, 20, ModMouseButton.Left, ModKeyModifiers.None));
             Assert.AreEqual(100, clicks);
 
-            // EnteringWorld (portal space) hides both pregame Mods button and in-world bar.
+            // EnteringWorld (the login portal space) already shows the in-world bar; logoff hides it.
             list.Clear();
             host.BuildDrawList(list, null, null, 800, 600, ClientPhase.EnteringWorld);
+            Assert.IsTrue(list.Quads.Count > 0);
+            list.Clear();
+            host.BuildDrawList(list, null, null, 800, 600, ClientPhase.LoggingOut);
             Assert.AreEqual(0, list.Quads.Count);
 
             // In-world renders full VVS bar with custom icon texture id; FlyoutGrouped collapses GoArrow's 2 entries into 1 group button.
@@ -205,6 +208,9 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void UiLock_DropdownToggle_ScrollbarThumbDrag_AndButtonReleaseClick_WorkCleanly()
         {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
             var host = new ModUiHost(enablePersistence: false);
             var win = host.CreateWindow("mod.ux", new ModWindowOptions { WindowId = "main", Title = "UX", X = 100, Y = 80, Width = 300, Height = 200, Visible = true });
 
@@ -267,9 +273,9 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(host.HandleMouseUp(bx, by, ModMouseButton.Left, ModKeyModifiers.None));
             Assert.AreEqual(1, btnClicks);
 
-            // Scrollbar thumb drag smoothly updates ScrollOffset.
+            // The game's scrollbar: its thumb starts under the 16 pixel up arrow.
             var sbX = scroll.ComputedBounds.Right - 8;
-            var sbY = scroll.ComputedBounds.Y + 6;
+            var sbY = scroll.ComputedBounds.Y + 22;
             Assert.AreEqual(0, scroll.ScrollOffset);
             Assert.IsTrue(host.HandleMouseDown(sbX, sbY, ModMouseButton.Left, ModKeyModifiers.None));
             Assert.IsTrue(host.HandleMouseMove(sbX, sbY + 40, ModKeyModifiers.None));

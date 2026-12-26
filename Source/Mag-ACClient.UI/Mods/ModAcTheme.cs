@@ -7,7 +7,7 @@ namespace Mag_ACClient.UI
     /// Native Asheron's Call visual theme and chrome drawing helpers backed by retail End-of-Retail DAT textures
     /// (floaty window 8-slice frames <c>0x060074BF..74C6</c> / <c>0x06006129..612D</c>, dark glass scrim <c>0x06004CC2</c>,
     /// 3-slice push buttons <c>0x06004C94..4C9C</c>, 3-slice tabs <c>0x06005D92..5D97</c>, checkboxes <c>0x06004D15/4D17</c>,
-    /// sliders <c>0x06001285/1286</c>, scrollbars <c>0x06004C5F..4C6E</c>, inputs/dropdowns <c>0x060012B1..12B4</c>, and close buttons <c>0x06006215/6216</c>),
+    /// sliders <c>0x06001285/1286</c>, inputs/dropdowns <c>0x060012B1..12B4</c>, and close buttons <c>0x06006215/6216</c>),
     /// with automatic vector fallback for headless unit tests when DATs are unavailable.
     /// </summary>
     internal static class ModAcTheme
@@ -84,21 +84,6 @@ namespace Mag_ACClient.UI
         public const uint TexRowSelected = 0x060012B4u;
         public const uint TexDropdownClosed = 0x060012B1u;
         public const uint TexDropdownOpen = 0x060012B2u;
-
-        public const uint TexScrollTrack = 0x06004C5Fu;       // 16x32
-        public const uint TexScrollThumbTop = 0x06004C60u;    // 16x3
-        public const uint TexScrollThumbTopHover = 0x06004C61u;
-        public const uint TexScrollThumbTopPressed = 0x06004C62u;
-        public const uint TexScrollThumbMid = 0x06004C63u;    // 16x16
-        public const uint TexScrollThumbMidHover = 0x06004C64u;
-        public const uint TexScrollThumbMidPressed = 0x06004C65u;
-        public const uint TexScrollThumbBot = 0x06004C66u;    // 16x3
-        public const uint TexScrollThumbBotHover = 0x06004C67u;
-        public const uint TexScrollThumbBotPressed = 0x06004C68u;
-        public const uint TexScrollDown = 0x06004C69u;        // 16x16
-        public const uint TexScrollDownHover = 0x06004C6Au;
-        public const uint TexScrollUp = 0x06004C6Cu;          // 16x16
-        public const uint TexScrollUpHover = 0x06004C6Du;
 
         private static readonly Vector4 FullUv = new Vector4(0f, 0f, 1f, 1f);
 
@@ -357,71 +342,6 @@ namespace Mag_ACClient.UI
             DrawRecessedBox(list, boxRect, InputBg, clip, alpha, focused: isChecked);
             if (isChecked && boxRect.Width > 6 && boxRect.Height > 6)
                 list.AddSolid(new UiRect(boxRect.X + 3, boxRect.Y + 3, boxRect.Width - 6, boxRect.Height - 6), TextGold.WithAlpha(alpha), clip);
-        }
-
-        public static (UiRect UpArrow, UiRect DownArrow, UiRect InnerTrack, UiRect Thumb, int Travel) ComputeScrollbarGeometry(UiRect track, int offset, int maxOffset, int visibleSpan, int totalSpan)
-        {
-            var arrowH = UseRetailArt ? Math.Min(16, track.Height / 3) : 0;
-            var innerTop = track.Y + arrowH;
-            var innerH = Math.Max(0, track.Height - arrowH * 2);
-            var upRect = arrowH >= 8 ? new UiRect(track.X, track.Y, track.Width, arrowH) : default;
-            var downRect = arrowH >= 8 ? new UiRect(track.X, track.Bottom - arrowH, track.Width, arrowH) : default;
-            var innerRect = new UiRect(track.X, innerTop, track.Width, innerH);
-            if (maxOffset <= 0 || totalSpan <= 0 || innerH < 12)
-                return (upRect, downRect, innerRect, default, 0);
-
-            var thumbH = Math.Clamp((int)MathF.Round((float)visibleSpan / totalSpan * innerH), 18, innerH);
-            var travel = Math.Max(0, innerH - thumbH);
-            var thumbY = innerTop + (travel > 0 ? (int)MathF.Round((float)offset / maxOffset * travel) : 0);
-            var thumbRect = new UiRect(track.X, thumbY, track.Width, thumbH);
-            return (upRect, downRect, innerRect, thumbRect, travel);
-        }
-
-        public static void DrawScrollbar(UiDrawList list, UiRect track, int offset, int maxOffset, int visibleSpan, int totalSpan, UiRect clip, float alpha, int mouseX = -1, int mouseY = -1, bool draggingThumb = false)
-        {
-            // Match retail AC behavior: hide scrollbars when content fits without overflow.
-            if (track.IsEmpty || clip.IsEmpty || maxOffset <= 0 || totalSpan <= 0)
-                return;
-
-            var (upRect, downRect, innerRect, thumbRect, _) = ComputeScrollbarGeometry(track, offset, maxOffset, visibleSpan, totalSpan);
-
-            if (!UseRetailArt)
-            {
-                DrawRecessedBox(list, track, InputBg, clip, alpha);
-                if (!thumbRect.IsEmpty)
-                    DrawBevelPanel(list, new UiRect(thumbRect.X + 1, thumbRect.Y, Math.Max(4, thumbRect.Width - 2), thumbRect.Height), draggingThumb ? ButtonHover : ButtonNormal, clip, alpha, highlighted: draggingThumb);
-                return;
-            }
-
-            var tint = UiColor.White.WithAlpha(alpha);
-
-            // Tile 16x32 track texture 1:1 vertically so the retail chain links never stretch.
-            if (!innerRect.IsEmpty)
-                list.AddNativeTiled(TexScrollTrack, track.Width, 32, innerRect, tint, clip);
-
-            if (!upRect.IsEmpty)
-            {
-                var upTex = upRect.Contains(mouseX, mouseY) ? TexScrollUpHover : TexScrollUp;
-                list.AddImage(upTex, upRect, FullUv, tint, clip);
-            }
-            if (!downRect.IsEmpty)
-            {
-                var downTex = downRect.Contains(mouseX, mouseY) ? TexScrollDownHover : TexScrollDown;
-                list.AddImage(downTex, downRect, FullUv, tint, clip);
-            }
-
-            if (!thumbRect.IsEmpty)
-            {
-                var thumbHov = thumbRect.Contains(mouseX, mouseY);
-                var topTex = draggingThumb ? TexScrollThumbTopPressed : (thumbHov ? TexScrollThumbTopHover : TexScrollThumbTop);
-                var midTex = draggingThumb ? TexScrollThumbMidPressed : (thumbHov ? TexScrollThumbMidHover : TexScrollThumbMid);
-                var botTex = draggingThumb ? TexScrollThumbBotPressed : (thumbHov ? TexScrollThumbBotHover : TexScrollThumbBot);
-                var cap = Math.Min(3, thumbRect.Height / 3);
-                list.AddImage(topTex, new UiRect(thumbRect.X, thumbRect.Y, thumbRect.Width, cap), FullUv, tint, clip);
-                if (thumbRect.Height > cap * 2)
-                    list.AddNativeTiled(midTex, thumbRect.Width, 16, new UiRect(thumbRect.X, thumbRect.Y + cap, thumbRect.Width, thumbRect.Height - cap * 2), tint, clip);
-                list.AddImage(botTex, new UiRect(thumbRect.X, thumbRect.Bottom - cap, thumbRect.Width, cap), FullUv, tint, clip);
-            }
         }
 
         public static void DrawBarSlot(UiDrawList list, UiRect rect, uint iconTexId, int iconSize, UiRect clip, float alpha, bool hovered, bool active)

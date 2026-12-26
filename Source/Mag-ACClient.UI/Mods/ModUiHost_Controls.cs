@@ -99,6 +99,9 @@ namespace Mag_ACClient.UI
 
             var w = ctrl.FillWidth ? available.Width : (ctrl.Width > 0 ? Math.Min(ctrl.Width, available.Width) : available.Width);
             var h = ctrl.FillHeight ? available.Height : (ctrl.Height > 0 ? ctrl.Height : available.Height);
+            // a wrapped label grows to the height the panel measured for its text
+            if (ctrl is ModLabel { Wrap: true })
+                h = Math.Max(h, available.Height);
             ctrl.ComputedBounds = new ModRect(available.X, available.Y, Math.Max(0, w), Math.Max(0, h));
 
             if (ctrl is ModTabControl tabs)
@@ -380,8 +383,8 @@ namespace Mag_ACClient.UI
 
             if (maxScroll > 0)
             {
-                var track = new UiRect(rect.Right - ModAcTheme.ScrollbarWidth, rect.Y + 1, ModAcTheme.ScrollbarWidth - 1, Math.Max(0, rect.Height - 2));
-                ModAcTheme.DrawScrollbar(list, track, scroll.ScrollOffset, maxScroll, visibleH, scroll.ContentHeight, clip, alpha, lastMouseX, lastMouseY, ReferenceEquals(draggingScrollPanel, scroll));
+                var track = new UiRect(rect.Right - ModAcTheme.ScrollbarWidth, rect.Y + 1, ModAcTheme.ScrollbarWidth, Math.Max(0, rect.Height - 2));
+                ScrollbarFor(scroll)?.Draw(list, track, scroll.ScrollOffset, scroll.ContentHeight, ScrollStep, visibleH, activeTextureSize, activeFontResolver, clip);
             }
         }
 
@@ -394,24 +397,6 @@ namespace Mag_ACClient.UI
 
             var textCol = (cb.Enabled ? ModAcTheme.TextNormal : ModAcTheme.TextMuted).WithAlpha(alpha);
             ModAcTheme.DrawText(list, font, cb.Label, boxRect.Right + 6, rect.Y + 2, Math.Max(1, rect.Right - boxRect.Right - 6), textCol, clip);
-        }
-
-        private void DrawTextBox(UiDrawList list, UiFont font, ModTextBox box, UiRect rect, UiRect clip, float alpha)
-        {
-            var focused = ReferenceEquals(focusedTextBox, box);
-            ModAcTheme.DrawRecessedBox(list, rect, ModAcTheme.InputBg, clip, alpha, focused);
-            var textRect = new UiRect(rect.X + 5, rect.Y + 3, Math.Max(1, rect.Width - 10), Math.Max(1, rect.Height - 6)).Intersect(clip);
-            if (string.IsNullOrEmpty(box.Text) && !focused)
-            {
-                ModAcTheme.DrawText(list, font, box.Placeholder, textRect.X, textRect.Y, textRect.Width, ModAcTheme.TextMuted.WithAlpha(alpha), textRect, outlined: false);
-                return;
-            }
-
-            if (font != null)
-            {
-                var caret = focused ? Math.Clamp(box.CaretIndex, 0, box.Text.Length) : -1;
-                font.EmitText(list, box.Text, textRect.X, textRect.Y, textRect.Width, ModAcTheme.TextNormal.WithAlpha(alpha), null, textRect, oneLine: true, caretIndex: caret, caretVisible: focused);
-            }
         }
 
         private void DrawComboBox(UiDrawList list, UiFont font, ModComboBox combo, UiRect rect, UiRect clip, float alpha)
@@ -572,8 +557,11 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            var track = new UiRect(rect.Right - ModAcTheme.ScrollbarWidth, bodyRect.Y, ModAcTheme.ScrollbarWidth - 1, bodyRect.Height);
-            ModAcTheme.DrawScrollbar(list, track, lv.ScrollOffset, maxScroll, visibleRows, lv.Rows.Count, clip, alpha, lastMouseX, lastMouseY, ReferenceEquals(draggingListViewScroll, lv));
+            if (maxScroll > 0)
+            {
+                var track = new UiRect(rect.Right - ModAcTheme.ScrollbarWidth, bodyRect.Y, ModAcTheme.ScrollbarWidth, bodyRect.Height);
+                ScrollbarFor(lv)?.Draw(list, track, lv.ScrollOffset, lv.Rows.Count, 1, visibleRows, activeTextureSize, activeFontResolver, clip);
+            }
         }
 
         private void DrawComboPopup(UiDrawList list, UiFont font, UiRect clip)
@@ -640,27 +628,55 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private void DrawTooltip(UiDrawList list, UiFont font, UiRect clip)
+        private ModScrollbar ScrollbarFor(ModControl control)
         {
-            if (string.IsNullOrWhiteSpace(activeTooltip) || font == null)
+            if (!scrollbars.TryGetValue(control, out var scrollbar))
+            {
+                // weak like the table: the setter must not keep an unloaded mod's control alive
+                var target = new WeakReference<ModControl>(control);
+                scrollbar = ModScrollbar.Create(control, offset =>
+                {
+                    if (!target.TryGetTarget(out var owner))
+                        return;
+                    if (owner is ModScrollPanel panel)
+                        panel.ScrollOffset = offset;
+                    else
+                        ((ModListView)owner).ScrollOffset = offset;
+                });
+                if (scrollbar != null)
+                    scrollbars.Add(control, scrollbar);
+            }
+            return scrollbar;
+        }
+
+        // retail: a tooltip shows once the mouse has rested for the delay, and stays put while it is over the same thing
+        private void DrawTooltip(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip)
+        {
+            if (getTextureSize == null)
                 return;
 
-            var (tw, th) = font.Measure(activeTooltip, 260, oneLine: false);
-            var w = tw + 16;
-            var h = th + 12;
-            var x = Math.Clamp(lastMouseX + 14, 2, Math.Max(2, viewportWidth - w - 2));
-            var y = Math.Clamp(lastMouseY + 18, 2, Math.Max(2, viewportHeight - h - 2));
-            var rect = new UiRect(x, y, w, h);
-            ModAcTheme.DrawWindowFrame(list, rect, clip, 0.96f, unlocked: false, opaqueStone: true);
-            ModAcTheme.DrawText(list, font, activeTooltip, rect.X + 8, rect.Y + 6, 260, ModAcTheme.TextGold, clip, oneLine: false);
+            var text = ShowTooltips && !mouseHeld && !string.IsNullOrWhiteSpace(activeTooltip) ? activeTooltip : null;
+            var now = Environment.TickCount64;
+            if (text != pendingTooltip)
+            {
+                pendingTooltip = text;
+                tooltipShownAt = null;
+            }
+            if (text != null && tooltipShownAt == null && now - mouseRestingSince >= (long)(TooltipDelay * 1000))
+                tooltipShownAt = now;
+
+            var shown = tooltipShownAt is { } since && now - since <= TooltipLifetimeMs ? text : null;
+            tooltip.Draw(list, tooltipOwner, shown, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, getFont, clip);
         }
 
         public bool HandleMouseDown(int x, int y, ModMouseButton button, ModKeyModifiers mods)
         {
             lastMouseX = x;
             lastMouseY = y;
-            if (IsDormant || currentPhase is ClientPhase.EnteringWorld or ClientPhase.LoggingOut)
+            if (IsDormant || currentPhase == ClientPhase.LoggingOut)
                 return false;
+
+            mouseHeld = true;
 
             // 1. Active Context Menu.
             if (activeContextMenu != null)
@@ -799,8 +815,13 @@ namespace Mag_ACClient.UI
         {
             lastMouseX = x;
             lastMouseY = y;
-            if (IsDormant || currentPhase is ClientPhase.EnteringWorld or ClientPhase.LoggingOut)
+            mouseHeld = false;
+            mouseRestingSince = Environment.TickCount64;
+            if (IsDormant || currentPhase == ClientPhase.LoggingOut)
                 return false;
+
+            if (button == ModMouseButton.Left)
+                selectingTextBox = null;
 
             if (HandleModBarMouseUp(x, y, button))
                 return true;
@@ -815,14 +836,10 @@ namespace Mag_ACClient.UI
 
             if (button == ModMouseButton.Left)
             {
-                if (draggingListViewScroll != null)
+                if (pressedScrollbar != null)
                 {
-                    draggingListViewScroll = null;
-                    return true;
-                }
-                if (draggingScrollPanel != null)
-                {
-                    draggingScrollPanel = null;
+                    pressedScrollbar.Release();
+                    pressedScrollbar = null;
                     return true;
                 }
                 if (pressedCloseWindow != null)
@@ -893,31 +910,25 @@ namespace Mag_ACClient.UI
 
         public bool HandleMouseMove(int x, int y, ModKeyModifiers mods)
         {
+            if (x != lastMouseX || y != lastMouseY)
+                mouseRestingSince = Environment.TickCount64;
             lastMouseX = x;
             lastMouseY = y;
-            if (IsDormant || currentPhase is ClientPhase.EnteringWorld or ClientPhase.LoggingOut)
+            if (IsDormant || currentPhase == ClientPhase.LoggingOut)
                 return false;
 
             if (HandleModBarMouseMove(x, y))
                 return true;
 
-            if (draggingScrollPanel != null)
+            if (pressedScrollbar != null)
             {
-                if (scrollDragTravel > 0 && scrollDragMaxOffset > 0)
-                {
-                    var frac = Math.Clamp((y - scrollDragTrackTop - scrollDragGrabOffsetY) / (float)scrollDragTravel, 0f, 1f);
-                    draggingScrollPanel.ScrollOffset = (int)MathF.Round(frac * scrollDragMaxOffset);
-                }
+                pressedScrollbar.Move(x, y);
                 return true;
             }
 
-            if (draggingListViewScroll != null)
+            if (selectingTextBox != null)
             {
-                if (scrollDragTravel > 0 && scrollDragMaxOffset > 0)
-                {
-                    var frac = Math.Clamp((y - scrollDragTrackTop - scrollDragGrabOffsetY) / (float)scrollDragTravel, 0f, 1f);
-                    draggingListViewScroll.ScrollOffset = (int)MathF.Round(frac * scrollDragMaxOffset);
-                }
+                DragTextSelection(x);
                 return true;
             }
 
@@ -1022,27 +1033,9 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        public bool HandleChar(char c)
-        {
-            if (!HasTextInputFocus || focusedTextBox.ReadOnly)
-                return false;
-
-            if (char.IsControl(c))
-                return true;
-
-            var box = focusedTextBox;
-            var pos = Math.Clamp(box.CaretIndex, 0, box.Text.Length);
-            if (box.MaxLength > 0 && box.Text.Length >= box.MaxLength)
-                return true;
-
-            box.Text = box.Text.Insert(pos, c.ToString());
-            box.CaretIndex = Math.Min(box.Text.Length, pos + 1);
-            return true;
-        }
-
         public bool HandleKeyDown(string keyName, ModKeyModifiers mods)
         {
-            if (IsDormant || currentPhase is ClientPhase.EnteringWorld or ClientPhase.LoggingOut)
+            if (IsDormant || currentPhase == ClientPhase.LoggingOut)
                 return false;
 
             if (string.Equals(keyName, "Escape", StringComparison.OrdinalIgnoreCase))
@@ -1067,55 +1060,7 @@ namespace Mag_ACClient.UI
             if (!HasTextInputFocus)
                 return false;
 
-            var box = focusedTextBox;
-            var caret = Math.Clamp(box.CaretIndex, 0, box.Text.Length);
-
-            if ((mods & ModKeyModifiers.Control) != 0 && string.Equals(keyName, "V", StringComparison.OrdinalIgnoreCase) && !box.ReadOnly)
-            {
-                var clip = ClipboardGetter?.Invoke();
-                if (!string.IsNullOrEmpty(clip))
-                {
-                    box.Text = box.Text.Insert(caret, clip);
-                    box.CaretIndex = Math.Min(box.Text.Length, caret + clip.Length);
-                }
-                return true;
-            }
-            if ((mods & ModKeyModifiers.Control) != 0 && string.Equals(keyName, "C", StringComparison.OrdinalIgnoreCase))
-            {
-                ClipboardSetter?.Invoke(box.Text);
-                return true;
-            }
-
-            switch (keyName)
-            {
-                case "Enter":
-                    box.RaiseSubmitted();
-                    return true;
-                case "Backspace":
-                    if (!box.ReadOnly && caret > 0)
-                    {
-                        box.Text = box.Text.Remove(caret - 1, 1);
-                        box.CaretIndex = caret - 1;
-                    }
-                    return true;
-                case "Delete":
-                    if (!box.ReadOnly && caret < box.Text.Length)
-                        box.Text = box.Text.Remove(caret, 1);
-                    return true;
-                case "Left":
-                    box.CaretIndex = Math.Max(0, caret - 1);
-                    return true;
-                case "Right":
-                    box.CaretIndex = Math.Min(box.Text.Length, caret + 1);
-                    return true;
-                case "Home":
-                    box.CaretIndex = 0;
-                    return true;
-                case "End":
-                    box.CaretIndex = box.Text.Length;
-                    return true;
-            }
-
+            HandleTextBoxKey(focusedTextBox, keyName, mods);
             return true;
         }
 
@@ -1157,24 +1102,7 @@ namespace Mag_ACClient.UI
                         var maxScroll = Math.Max(0, scroll.ContentHeight - visibleH);
                         if (maxScroll > 0 && x >= scroll.ComputedBounds.Right - ModAcTheme.ScrollbarWidth)
                         {
-                            var track = new UiRect(scroll.ComputedBounds.Right - ModAcTheme.ScrollbarWidth, scroll.ComputedBounds.Y + 1, ModAcTheme.ScrollbarWidth - 1, Math.Max(0, scroll.ComputedBounds.Height - 2));
-                            var (upRect, downRect, innerRect, thumbRect, travel) = ModAcTheme.ComputeScrollbarGeometry(track, scroll.ScrollOffset, maxScroll, visibleH, scroll.ContentHeight);
-                            if (!upRect.IsEmpty && upRect.Contains(x, y))
-                                scroll.ScrollOffset = Math.Max(0, scroll.ScrollOffset - 24);
-                            else if (!downRect.IsEmpty && downRect.Contains(x, y))
-                                scroll.ScrollOffset = Math.Min(maxScroll, scroll.ScrollOffset + 24);
-                            else if (!thumbRect.IsEmpty && thumbRect.Contains(x, y))
-                            {
-                                draggingScrollPanel = scroll;
-                                scrollDragGrabOffsetY = y - thumbRect.Y;
-                                scrollDragTrackTop = innerRect.Y;
-                                scrollDragTravel = travel;
-                                scrollDragMaxOffset = maxScroll;
-                            }
-                            else if (!thumbRect.IsEmpty && y < thumbRect.Y)
-                                scroll.ScrollOffset = Math.Max(0, scroll.ScrollOffset - visibleH);
-                            else if (!thumbRect.IsEmpty && y >= thumbRect.Bottom)
-                                scroll.ScrollOffset = Math.Min(maxScroll, scroll.ScrollOffset + visibleH);
+                            PressScrollbar(scroll, x, y);
                             return true;
                         }
                     }
@@ -1206,10 +1134,7 @@ namespace Mag_ACClient.UI
 
                 case ModTextBox box:
                     if (button == ModMouseButton.Left)
-                    {
-                        focusedTextBox = box;
-                        box.CaretIndex = box.Text.Length;
-                    }
+                        PressTextBox(box, x, (mods & ModKeyModifiers.Shift) != 0);
                     return true;
 
                 case ModComboBox combo:
@@ -1252,24 +1177,7 @@ namespace Mag_ACClient.UI
             var maxScroll = Math.Max(0, lv.Rows.Count - visibleRows);
             if (maxScroll > 0 && x >= lv.ComputedBounds.Right - ModAcTheme.ScrollbarWidth)
             {
-                var track = new UiRect(lv.ComputedBounds.Right - ModAcTheme.ScrollbarWidth, bodyY, ModAcTheme.ScrollbarWidth - 1, bodyH);
-                var (upRect, downRect, innerRect, thumbRect, travel) = ModAcTheme.ComputeScrollbarGeometry(track, lv.ScrollOffset, maxScroll, visibleRows, lv.Rows.Count);
-                if (!upRect.IsEmpty && upRect.Contains(x, y))
-                    lv.ScrollOffset = Math.Max(0, lv.ScrollOffset - 1);
-                else if (!downRect.IsEmpty && downRect.Contains(x, y))
-                    lv.ScrollOffset = Math.Min(maxScroll, lv.ScrollOffset + 1);
-                else if (!thumbRect.IsEmpty && thumbRect.Contains(x, y))
-                {
-                    draggingListViewScroll = lv;
-                    scrollDragGrabOffsetY = y - thumbRect.Y;
-                    scrollDragTrackTop = innerRect.Y;
-                    scrollDragTravel = travel;
-                    scrollDragMaxOffset = maxScroll;
-                }
-                else if (!thumbRect.IsEmpty && y < thumbRect.Y)
-                    lv.ScrollOffset = Math.Max(0, lv.ScrollOffset - visibleRows);
-                else if (!thumbRect.IsEmpty && y >= thumbRect.Bottom)
-                    lv.ScrollOffset = Math.Min(maxScroll, lv.ScrollOffset + visibleRows);
+                PressScrollbar(lv, x, y);
                 return;
             }
 
@@ -1299,6 +1207,12 @@ namespace Mag_ACClient.UI
             lv.RaiseCellClicked(rowIdx, colIdx);
         }
 
+        private void PressScrollbar(ModControl control, int x, int y)
+        {
+            pressedScrollbar = ScrollbarFor(control);
+            pressedScrollbar?.Press(x, y);
+        }
+
         private bool HandleControlScroll(ModControl ctrl, int x, int y, int delta, ModKeyModifiers mods)
         {
             if (ctrl == null || !ctrl.Visible || !ctrl.ComputedBounds.Contains(x, y))
@@ -1315,7 +1229,7 @@ namespace Mag_ACClient.UI
 
                 if (panel is ModScrollPanel scroll)
                 {
-                    scroll.ScrollOffset = Math.Max(0, scroll.ScrollOffset - delta * 24);
+                    scroll.ScrollOffset = Math.Max(0, scroll.ScrollOffset - delta * ScrollStep);
                     return true;
                 }
                 return false;

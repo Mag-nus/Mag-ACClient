@@ -46,9 +46,14 @@ namespace Mag_ACClient.UI
             set { savedLayout.BarOpacity = Math.Clamp(value, 0.25f, 1f); SaveLayout(); }
         }
 
+        /// <summary>
+        /// Beside the indicator lamps panel.
+        /// </summary>
+        public (int X, int Y) DefaultBarPosition { get; set; } = (150, 0);
+
         public (int X, int Y) BarPosition
         {
-            get => (savedLayout.BarX, savedLayout.BarY);
+            get => (savedLayout.BarX ?? DefaultBarPosition.X, savedLayout.BarY ?? DefaultBarPosition.Y);
             set { savedLayout.BarX = value.X; savedLayout.BarY = value.Y; SaveLayout(); }
         }
 
@@ -95,8 +100,8 @@ namespace Mag_ACClient.UI
 
         public void ResetBarPosition()
         {
-            savedLayout.BarX = 16;
-            savedLayout.BarY = 16;
+            savedLayout.BarX = null;
+            savedLayout.BarY = null;
             SaveLayout();
         }
 
@@ -113,7 +118,7 @@ namespace Mag_ACClient.UI
             flyoutSlots.Clear();
             barBounds = default;
 
-            if (phase is ClientPhase.EnteringWorld or ClientPhase.LoggingOut)
+            if (phase == ClientPhase.LoggingOut)
             {
                 openFlyoutGroupId = null;
                 return;
@@ -175,9 +180,8 @@ namespace Mag_ACClient.UI
 
             var w = horiz ? mainLen : crossLen;
             var h = horiz ? crossLen : mainLen;
-            savedLayout.BarX = Math.Clamp(savedLayout.BarX, 0, Math.Max(0, viewportWidth - w));
-            savedLayout.BarY = Math.Clamp(savedLayout.BarY, 0, Math.Max(0, viewportHeight - h));
-            barBounds = new UiRect(savedLayout.BarX, savedLayout.BarY, w, h);
+            var (barX, barY) = BarPosition;
+            barBounds = new UiRect(Math.Clamp(barX, 0, Math.Max(0, viewportWidth - w)), Math.Clamp(barY, 0, Math.Max(0, viewportHeight - h)), w, h);
 
             // Retail LockUI border match: thinner locked border when UI is locked, thick draggable border when unlocked.
             ModAcTheme.DrawWindowFrame(list, barBounds, clip, alpha, unlocked: !barLocked);
@@ -359,8 +363,8 @@ namespace Mag_ACClient.UI
             if (button == ModMouseButton.Left && !IsBarLocked && currentPhase == ClientPhase.InWorld)
             {
                 draggingBar = true;
-                barDragOffX = x - savedLayout.BarX;
-                barDragOffY = y - savedLayout.BarY;
+                barDragOffX = x - barBounds.X;
+                barDragOffY = y - barBounds.Y;
                 return true;
             }
 

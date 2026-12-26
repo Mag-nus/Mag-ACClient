@@ -310,6 +310,13 @@ namespace Mag_ACClient
 
             var modPhase = GetModClientPhase();
             ModManager.UiHost.UiLocked = hud?.LockUi ?? false;
+            if (hud != null)
+            {
+                ModManager.UiHost.TooltipDelay = hud.DefaultTooltipDelay;
+                ModManager.UiHost.ShowTooltips = hud.ShowTooltips;
+                if (hud.IndicatorsBounds is { } lamps)
+                    ModManager.UiHost.DefaultBarPosition = (lamps.Right, lamps.Y);
+            }
             if ((phase == Phase.CharacterSelect || (phase == Phase.EnteringWorld && !enterSwitchedToPortal)) && pregame != null)
             {
                 var anchor = pregame.GetModsButtonBounds();

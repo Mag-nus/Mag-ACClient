@@ -155,11 +155,11 @@ namespace Mag_ACClient.ModManagerMod
 
             var split = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, FillHeight = true, Padding = 0, Spacing = 6 });
 
-            modListView = split.Add(new ModListView { Width = 315, FillHeight = true });
+            modListView = split.Add(new ModListView { Width = 330, FillHeight = true });
             modListView.Columns.Add(new ModListColumn { Title = "On", Width = 28, Kind = ModListColumnKind.Checkbox });
-            modListView.Columns.Add(new ModListColumn { Title = "Name", Width = 132, Kind = ModListColumnKind.Text });
-            modListView.Columns.Add(new ModListColumn { Title = "Type", Width = 58, Kind = ModListColumnKind.Text });
-            modListView.Columns.Add(new ModListColumn { Title = "Status", Width = 82, Kind = ModListColumnKind.Text });
+            modListView.Columns.Add(new ModListColumn { Title = "Name", Width = 116, Kind = ModListColumnKind.Text });
+            modListView.Columns.Add(new ModListColumn { Title = "Type", Width = 54, Kind = ModListColumnKind.Text });
+            modListView.Columns.Add(new ModListColumn { Title = "Status", Width = 126, Kind = ModListColumnKind.Text });
             modListView.SelectionChanged += idx =>
             {
                 selectedModId = idx >= 0 && idx < filteredMods.Count ? filteredMods[idx].Manifest.EffectiveId : string.Empty;

@@ -86,6 +86,9 @@ namespace Mag_ACClient.Render
         public bool DispatchSpecialKey(string keyName) =>
             viewer.DispatchSpecialKey(keyName);
 
+        public void TypeChar(char c) =>
+            viewer.TypeChar(c);
+
         public bool SetAutomationKey(string keyName, bool down) =>
             viewer.SetAutomationKey(keyName, down);
 

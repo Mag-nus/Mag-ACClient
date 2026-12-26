@@ -41,6 +41,11 @@ namespace Mag_ACClient.UI
         private readonly List<HudEnchantmentEntry> harmfulEnchantments = new List<HudEnchantmentEntry>();
 
         private UiElement indicatorsPanel;
+
+        /// <summary>
+        /// Where the indicator lamps panel is on screen, once laid out.
+        /// </summary>
+        public UiRect? IndicatorsBounds => indicatorsPanel is { Visible: true } panel && !panel.Bounds.IsEmpty ? panel.Bounds : null;
         private UiElement linkLampEl;
         private UiElement buffsLampEl;
         private UiElement debuffsLampEl;
