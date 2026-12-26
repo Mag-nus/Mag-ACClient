@@ -63,8 +63,9 @@ namespace Mag_ACClient.UI
                 var button = inButton ? element.Clicked != null : UiAutomation.IsInteractive(element);
                 var meter = element.Type == MeterType ? $"fill {Percent(element.FillFraction)}" : null;
                 var drawn = hud.DrawnLines(element).ToList();
+                var slider = hud.SliderPosition(element);
                 var says = !string.IsNullOrEmpty(element.Text) || !string.IsNullOrEmpty(tooltip) || button || meter != null
-                    || drawn.Count > 0 || state != null;
+                    || slider != null || drawn.Count > 0 || state != null;
 
                 var start = lines.Count;
                 foreach (var child in element.Children)
@@ -84,6 +85,8 @@ namespace Mag_ACClient.UI
                     head += $" [{state}]";
                 if (meter != null)
                     head += $" {meter}";
+                if (slider is float position)
+                    head += $" at {Percent(position)}";
                 var empty = element.Children.Count(IsEmptySlot);
                 if (empty > 0)
                     head += $" {empty} empty slots";

@@ -11,6 +11,17 @@ namespace Mag_ACClient.UI
         internal UiElement SelectionName => targetNameEl;
         internal UiElement SelectionHealth => targetHealthEl;
 
+        /// <summary>How far along its track a slider's thumb is, or null for what is no slider.</summary>
+        internal float? SliderPosition(UiElement element)
+        {
+            if (!(optionSliders.ContainsKey(element) || element == combatDesiredPowerEl || element == targetStackSliderEl)
+                || element.ScrollbarThumb is not { } thumb)
+                return null;
+
+            var track = element.Bounds.Width - thumb.Bounds.Width;
+            return track <= 0 ? 0f : Math.Clamp((thumb.Bounds.X - element.Bounds.X) / (float)track, 0f, 1f);
+        }
+
         /// <summary>Whether a press at this point gets to the element, which is in this dialog or, with none, in the HUD itself.</summary>
         internal bool PressReaches(UiElement element, UiElement root, HudDialog owner, int x, int y)
         {
