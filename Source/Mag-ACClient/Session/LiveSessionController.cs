@@ -323,8 +323,6 @@ namespace Mag_ACClient
                 ModManager.UiHost.ShowPregameModsButton = anchor.HasValue;
                 ModManager.UiHost.PregameModsButtonRect = anchor;
                 ModManager.UiHost.PregameModsButtonInteractive = !pregame.HasActiveModal;
-                ModManager.UiHost.PregameButtonFontId = pregame.ModsButtonFontId;
-                ModManager.UiHost.PregameButtonTextColor = pregame.ModsButtonTextColor;
             }
             else
             {

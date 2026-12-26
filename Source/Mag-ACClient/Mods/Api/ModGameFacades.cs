@@ -1587,12 +1587,6 @@ namespace Mag_ACClient.Mods
                 set => ModManager.UiHost.BarOrientation = value;
             }
 
-            public ModBarGroupingMode GroupingMode
-            {
-                get => ModManager.UiHost.BarGrouping;
-                set => ModManager.UiHost.BarGrouping = value;
-            }
-
             public float Opacity
             {
                 get => ModManager.UiHost.BarOpacity;

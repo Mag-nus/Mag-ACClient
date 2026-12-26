@@ -237,8 +237,6 @@ namespace Mag_ACClient.UI
         public int RemainingIntroFrames => introStates.Count;
         public bool IntroDone { get; private set; }
         public bool IsPlayingMovie => activeMovie != null;
-        public uint ModsButtonFontId => creditsBtnEl != null && creditsBtnEl.FontId != 0 ? creditsBtnEl.FontId : DefaultFontId;
-        public UiColor ModsButtonTextColor => creditsBtnEl != null ? creditsBtnEl.TextColor : new UiColor(255, 178, 25, 255);
 
         /// <summary>
         /// Returns screen-space bounds immediately to the left of the retail Character Select Credits button

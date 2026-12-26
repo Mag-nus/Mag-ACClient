@@ -17,6 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Mag-ACClient.UI.Tests\RetailDats.cs" Link="RetailDats.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Mag-ACClient\Mag-ACClient.csproj" />
     <ProjectReference Include="Fixture\SampleClientMod.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

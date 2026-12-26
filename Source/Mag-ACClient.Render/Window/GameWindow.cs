@@ -957,6 +957,9 @@ void main()
                 worldStreamer = new WorldStreamer(builder, objectBuilder);
         }
 
+        internal void PlayUiSound(uint tableOrWaveId, uint soundType) =>
+            audioTriggers?.PlayUiMediaSound(tableOrWaveId, soundType);
+
         private void EnsureUiLayerBound(IUiScreen screen)
         {
             if (uiLayer == null)

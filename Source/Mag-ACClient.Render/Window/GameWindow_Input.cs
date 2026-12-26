@@ -772,14 +772,17 @@ namespace Mag_ACClient.Render
                 options.Hud.ShiftHeld = (mods & ModKeyModifiers.Shift) != 0;
                 options.Hud.CurrentKeyModifiers = mods;
             }
-            if (options.OnModMouseMove != null && options.OnModMouseMove(mx, my, mods))
+            var isLooking = !inPortalSpace && (rightLookActive || mouseLookBinding != null);
+            var mouseOverModUi = !isLooking && options.OnModMouseMove != null && options.OnModMouseMove(mx, my, mods);
+            if (mouseOverModUi)
             {
+                // the screen under the mod interface drops its hover
+                ActiveScreen?.HandleMouseMove(-1, -1);
                 lastMouse = point;
                 return;
             }
             ActiveScreen?.HandleMouseMove(mx, my);
 
-            var isLooking = !inPortalSpace && (rightLookActive || mouseLookBinding != null);
             if (isLooking)
                 pendingLookDelta += point - lastMouse;
             if (leftMouseDown && leftWorldDragPending && !isLooking && Vector2.DistanceSquared(point, leftPressPos) >= 16f)
@@ -801,7 +804,8 @@ namespace Mag_ACClient.Render
 
             lastWorldHoverPickTime = elapsedSeconds;
             var (mx, my) = ToFramebufferPoint(lastMouse);
-            if (ActiveScreen == null || !ActiveScreen.ContainsPoint(mx, my))
+            // asked again here: a mod window can open or close under a still mouse
+            if (options.IsOverModUi?.Invoke(mx, my) != true && (ActiveScreen == null || !ActiveScreen.ContainsPoint(mx, my)))
             {
                 var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
                 options.OnWorldHover(rayOrigin, rayDir);

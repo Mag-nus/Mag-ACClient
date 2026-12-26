@@ -29,7 +29,9 @@ namespace Mag_ACClient.ModManagerMod
         private ModLabel detailStatus;
         private ModLabel detailDeps;
         private ModLabel detailDesc;
-        private ModListView faultsListView;
+        private ModScrollPanel detailScroll;
+        private ModSectionHeader faultsHeader;
+        private ModLabel detailFaults;
 
         // Profiles tab
         private ModLabel profileSummaryLabel;
@@ -42,7 +44,6 @@ namespace Mag_ACClient.ModManagerMod
 
         // Bar & Windows tab
         private ModComboBox barOrientationCombo;
-        private ModComboBox barGroupingCombo;
         private ModSlider barOpacitySlider;
         private ModListView barEntriesList;
         private readonly List<IModBarEntry> cachedBarEntries = new List<IModBarEntry>();
@@ -53,12 +54,12 @@ namespace Mag_ACClient.ModManagerMod
             {
                 WindowId = "modmanager",
                 Title = "Mod Manager",
-                X = 80,
+                X = 40,
                 Y = 60,
-                Width = 640,
-                Height = 440,
-                MinWidth = 480,
-                MinHeight = 320,
+                Width = 720,
+                Height = 480,
+                MinWidth = 640,
+                MinHeight = 360,
                 Visible = context.Host.SafeModeActive,
                 Resizable = true,
                 Draggable = true,
@@ -116,7 +117,6 @@ namespace Mag_ACClient.ModManagerMod
                 Text = "SAFE MODE ACTIVE: Previous startup crashed before first frame. Only CoreUI mods are running.",
                 Color = ModColor.Red,
                 FillWidth = true,
-                Height = 18,
                 Visible = ctx.Host.SafeModeActive
             });
 
@@ -133,29 +133,29 @@ namespace Mag_ACClient.ModManagerMod
         {
             var panel = new ModPanel { LayoutMode = ModLayoutMode.VerticalStack, FillWidth = true, FillHeight = true, Padding = 4, Spacing = 6 };
 
-            var topBar = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Height = 24, Padding = 0, Spacing = 6 });
-            searchBox = topBar.Add(new ModTextBox { Placeholder = "Search mods...", Width = 150, Height = 22 });
+            var topBar = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Padding = 0, Spacing = 6 });
+            searchBox = topBar.Add(new ModTextBox { Placeholder = "Search mods...", Width = 150 });
             searchBox.TextChanged += _ => RefreshModList();
 
-            filterCombo = topBar.Add(new ModComboBox { Width = 92, Height = 22 });
+            filterCombo = topBar.Add(new ModComboBox { Width = 92 });
             filterCombo.Items.AddRange(new[] { "All", "Active", "Server", "Utility", "Library", "Issues" });
             filterCombo.SelectedIndex = 0;
             filterCombo.SelectedIndexChanged += _ => RefreshModList();
 
-            scopeCombo = topBar.Add(new ModComboBox { Width = 92, Height = 22, Tooltip = "Profile scope updated when toggling mods" });
+            scopeCombo = topBar.Add(new ModComboBox { Width = 92, Tooltip = "Profile scope updated when toggling mods" });
             scopeCombo.Items.AddRange(new[] { "Global", "Server", "Character" });
             scopeCombo.SelectedIndex = 0;
             scopeCombo.SelectedIndexChanged += _ => RefreshModList();
 
-            var reloadBtn = topBar.Add(new ModButton { Text = "Reload All", Width = 80, Height = 22 });
+            var reloadBtn = topBar.Add(new ModButton { Text = "Reload All", Width = 80 });
             reloadBtn.Clicked += () => ctx.Host.ReloadAll();
 
-            var folderBtn = topBar.Add(new ModButton { Text = "Mods Dir", Width = 74, Height = 22 });
+            var folderBtn = topBar.Add(new ModButton { Text = "Mods Dir", Width = 74 });
             folderBtn.Clicked += () => OpenFolder(ctx.Host.ModsDirectory);
 
             var split = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, FillHeight = true, Padding = 0, Spacing = 6 });
 
-            modListView = split.Add(new ModListView { Width = 330, FillHeight = true });
+            modListView = split.Add(new ModListView { Width = 346, FillHeight = true });
             modListView.Columns.Add(new ModListColumn { Title = "On", Width = 28, Kind = ModListColumnKind.Checkbox });
             modListView.Columns.Add(new ModListColumn { Title = "Name", Width = 116, Kind = ModListColumnKind.Text });
             modListView.Columns.Add(new ModListColumn { Title = "Type", Width = 54, Kind = ModListColumnKind.Text });
@@ -163,6 +163,7 @@ namespace Mag_ACClient.ModManagerMod
             modListView.SelectionChanged += idx =>
             {
                 selectedModId = idx >= 0 && idx < filteredMods.Count ? filteredMods[idx].Manifest.EffectiveId : string.Empty;
+                detailScroll.ScrollOffset = 0;
                 RefreshModDetails();
             };
             modListView.CellCheckboxChanged += (rowIdx, _, isChecked) =>
@@ -183,17 +184,19 @@ namespace Mag_ACClient.ModManagerMod
                 RefreshAll();
             };
 
-            var details = split.Add(new ModPanel { LayoutMode = ModLayoutMode.VerticalStack, FillWidth = true, FillHeight = true, Padding = 6, Spacing = 5, BackgroundColor = new ModColor(14, 15, 19, 190), BorderColor = new ModColor(78, 62, 36, 255) });
-            detailTitle = details.Add(new ModLabel { Text = "Select a mod", Color = ModColor.Gold, FillWidth = true, Height = 20 });
+            var details = split.Add(new ModPanel { LayoutMode = ModLayoutMode.VerticalStack, FillWidth = true, FillHeight = true, Padding = 6, Spacing = 5 });
+            detailTitle = details.Add(new ModLabel { Text = "Select a mod", Color = ModColor.Gold, FillWidth = true });
 
-            var infoScroll = details.Add(new ModScrollPanel { LayoutMode = ModLayoutMode.VerticalStack, FillWidth = true, Height = 148, Padding = 2, Spacing = 4 });
-            detailMeta = infoScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.Gray, Wrap = true, FillWidth = true, Height = 20 });
-            detailStatus = infoScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.White, Wrap = true, FillWidth = true, Height = 20 });
-            detailDeps = infoScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.Cyan, Wrap = true, FillWidth = true, Height = 20 });
-            detailDesc = infoScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.White, Wrap = true, FillWidth = true, Height = 22 });
+            detailScroll = details.Add(new ModScrollPanel { LayoutMode = ModLayoutMode.VerticalStack, FillWidth = true, FillHeight = true, Padding = 2, Spacing = 4 });
+            detailMeta = detailScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.Gray, Wrap = true, FillWidth = true });
+            detailStatus = detailScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.White, Wrap = true, FillWidth = true });
+            detailDeps = detailScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.Cyan, Wrap = true, FillWidth = true });
+            detailDesc = detailScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.White, Wrap = true, FillWidth = true });
+            faultsHeader = detailScroll.Add(new ModSectionHeader { Text = "Fault Log", FillWidth = true, Visible = false });
+            detailFaults = detailScroll.Add(new ModLabel { Text = string.Empty, Color = ModColor.White, Wrap = true, FillWidth = true });
 
-            var actionRow = details.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Height = 24, Padding = 0, Spacing = 6 });
-            var reloadOneBtn = actionRow.Add(new ModButton { Text = "Reload", Width = 66, Height = 22 });
+            var actionRow = details.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Padding = 0, Spacing = 6 });
+            var reloadOneBtn = actionRow.Add(new ModButton { Text = "Reload", Width = 66 });
             reloadOneBtn.Clicked += () =>
             {
                 if (!string.IsNullOrEmpty(selectedModId))
@@ -204,7 +207,7 @@ namespace Mag_ACClient.ModManagerMod
                         RefreshAll();
                 }
             };
-            var clearOverrideBtn = actionRow.Add(new ModButton { Text = "Reset Scope", Width = 86, Height = 22 });
+            var clearOverrideBtn = actionRow.Add(new ModButton { Text = "Reset Scope", Width = 86 });
             clearOverrideBtn.Clicked += () =>
             {
                 if (!string.IsNullOrEmpty(selectedModId))
@@ -213,7 +216,7 @@ namespace Mag_ACClient.ModManagerMod
                     RefreshAll();
                 }
             };
-            var clearFaultsBtn = actionRow.Add(new ModButton { Text = "Clear Faults", Width = 84, Height = 22 });
+            var clearFaultsBtn = actionRow.Add(new ModButton { Text = "Clear Faults", Width = 84 });
             clearFaultsBtn.Clicked += () =>
             {
                 if (!string.IsNullOrEmpty(selectedModId))
@@ -223,25 +226,19 @@ namespace Mag_ACClient.ModManagerMod
                 }
             };
 
-            details.Add(new ModLabel { Text = "Fault Log", Color = ModColor.Gold, FillWidth = true, Height = 18 });
-            faultsListView = details.Add(new ModListView { FillWidth = true, FillHeight = true, RowHeight = 18 });
-            faultsListView.Columns.Add(new ModListColumn { Title = "Source", Width = 96, Kind = ModListColumnKind.Text });
-            faultsListView.Columns.Add(new ModListColumn { Title = "Error", Width = 175, Kind = ModListColumnKind.Text });
-
             return panel;
         }
 
         private ModControl BuildProfilesTab(IModContext ctx)
         {
             var panel = new ModPanel { LayoutMode = ModLayoutMode.VerticalStack, FillWidth = true, FillHeight = true, Padding = 6, Spacing = 6 };
-            profileSummaryLabel = panel.Add(new ModLabel { Text = string.Empty, Color = ModColor.Gold, FillWidth = true, Height = 20 });
+            profileSummaryLabel = panel.Add(new ModLabel { Text = string.Empty, Color = ModColor.Gold, FillWidth = true });
             panel.Add(new ModLabel
             {
                 Text = "Precedence: CLI flags > Character override > Server override > Global override > Meta.json DefaultEnabled.",
                 Color = ModColor.Gray,
                 Wrap = true,
-                FillWidth = true,
-                Height = 28
+                FillWidth = true
             });
 
             profileListView = panel.Add(new ModListView { FillWidth = true, FillHeight = true });
@@ -250,14 +247,14 @@ namespace Mag_ACClient.ModManagerMod
             profileListView.Columns.Add(new ModListColumn { Title = "Effective", Width = 80, Kind = ModListColumnKind.Text });
             profileListView.Columns.Add(new ModListColumn { Title = "Status", Width = 130, Kind = ModListColumnKind.Text });
 
-            var row = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Height = 24, Padding = 0, Spacing = 6 });
-            var enableServerBtn = row.Add(new ModButton { Text = "Enable on Server", Width = 120, Height = 22 });
+            var row = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Padding = 0, Spacing = 6 });
+            var enableServerBtn = row.Add(new ModButton { Text = "Enable on Server", Width = 120 });
             enableServerBtn.Clicked += () => ApplyProfileAction(ctx, ModProfileScope.Server, true);
-            var disableServerBtn = row.Add(new ModButton { Text = "Disable on Server", Width = 124, Height = 22 });
+            var disableServerBtn = row.Add(new ModButton { Text = "Disable on Server", Width = 124 });
             disableServerBtn.Clicked += () => ApplyProfileAction(ctx, ModProfileScope.Server, false);
-            var enableCharBtn = row.Add(new ModButton { Text = "Enable on Char", Width = 112, Height = 22 });
+            var enableCharBtn = row.Add(new ModButton { Text = "Enable on Char", Width = 112 });
             enableCharBtn.Clicked += () => ApplyProfileAction(ctx, ModProfileScope.Character, true);
-            var disableCharBtn = row.Add(new ModButton { Text = "Disable on Char", Width = 116, Height = 22 });
+            var disableCharBtn = row.Add(new ModButton { Text = "Disable on Char", Width = 116 });
             disableCharBtn.Clicked += () => ApplyProfileAction(ctx, ModProfileScope.Character, false);
 
             return panel;
@@ -284,9 +281,7 @@ namespace Mag_ACClient.ModManagerMod
                 LayoutMode = ModLayoutMode.VerticalStack,
                 FillWidth = true,
                 FillHeight = true,
-                Padding = 4,
-                BackgroundColor = new ModColor(18, 16, 13, 210),
-                BorderColor = new ModColor(78, 62, 36, 255)
+                Padding = 4
             });
             return split;
         }
@@ -295,9 +290,9 @@ namespace Mag_ACClient.ModManagerMod
         {
             var panel = new ModPanel { LayoutMode = ModLayoutMode.VerticalStack, FillWidth = true, FillHeight = true, Padding = 6, Spacing = 6 };
 
-            var optsRow = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Height = 24, Padding = 0, Spacing = 6 });
-            optsRow.Add(new ModLabel { Text = "Orientation:", Width = 80, Height = 22 });
-            barOrientationCombo = optsRow.Add(new ModComboBox { Width = 100, Height = 22 });
+            var optsRow = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Padding = 0, Spacing = 6 });
+            optsRow.Add(new ModLabel { Text = "Orientation:", Width = 80 });
+            barOrientationCombo = optsRow.Add(new ModComboBox { Width = 100 });
             barOrientationCombo.Items.AddRange(new[] { "Horizontal", "Vertical" });
             barOrientationCombo.SelectedIndexChanged += idx =>
             {
@@ -305,27 +300,18 @@ namespace Mag_ACClient.ModManagerMod
                     ctx.ModBar.Orientation = idx == 1 ? ModBarOrientation.Vertical : ModBarOrientation.Horizontal;
             };
 
-            optsRow.Add(new ModLabel { Text = "Grouping:", Width = 66, Height = 22 });
-            barGroupingCombo = optsRow.Add(new ModComboBox { Width = 112, Height = 22 });
-            barGroupingCombo.Items.AddRange(new[] { "Inline", "Flyout" });
-            barGroupingCombo.SelectedIndexChanged += idx =>
-            {
-                if (idx >= 0)
-                    ctx.ModBar.GroupingMode = idx == 1 ? ModBarGroupingMode.FlyoutGrouped : ModBarGroupingMode.InlineGrouped;
-            };
-
-            var sliderRow = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Height = 24, Padding = 0, Spacing = 8 });
-            sliderRow.Add(new ModLabel { Text = "Bar Opacity:", Width = 80, Height = 22 });
-            barOpacitySlider = sliderRow.Add(new ModSlider { Min = 25f, Max = 100f, Step = 5f, Width = 180, Height = 22, ValueFormat = "0" });
+            var sliderRow = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Padding = 0, Spacing = 8 });
+            sliderRow.Add(new ModLabel { Text = "Bar Opacity:", Width = 80 });
+            barOpacitySlider = sliderRow.Add(new ModSlider { Min = 25f, Max = 100f, Step = 5f, Width = 180, ValueFormat = "0" });
             barOpacitySlider.ValueChanged += v => ctx.ModBar.Opacity = v / 100f;
 
-            var btnRow = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Height = 24, Padding = 0, Spacing = 8 });
-            var resetBarBtn = btnRow.Add(new ModButton { Text = "Reset Bar Position", Width = 136, Height = 22 });
+            var btnRow = panel.Add(new ModPanel { LayoutMode = ModLayoutMode.HorizontalStack, FillWidth = true, Padding = 0, Spacing = 8 });
+            var resetBarBtn = btnRow.Add(new ModButton { Text = "Reset Bar Position", Width = 136 });
             resetBarBtn.Clicked += () => ctx.ModBar.ResetBarPosition();
-            var resetWinBtn = btnRow.Add(new ModButton { Text = "Reset All Window Positions", Width = 180, Height = 22 });
+            var resetWinBtn = btnRow.Add(new ModButton { Text = "Reset All Window Positions", Width = 200 });
             resetWinBtn.Clicked += () => ctx.Ui.ResetAllWindowPositions();
 
-            panel.Add(new ModLabel { Text = "Pinned Mod Bar Entries", Color = ModColor.Gold, FillWidth = true, Height = 18 });
+            panel.Add(new ModSectionHeader { Text = "Pinned Mod Bar Entries", FillWidth = true });
             barEntriesList = panel.Add(new ModListView { FillWidth = true, FillHeight = true });
             barEntriesList.Columns.Add(new ModListColumn { Title = "Pin", Width = 32, Kind = ModListColumnKind.Checkbox });
             barEntriesList.Columns.Add(new ModListColumn { Title = "Title", Width = 180, Kind = ModListColumnKind.Text });
@@ -431,7 +417,8 @@ namespace Mag_ACClient.ModManagerMod
                 return;
 
             var info = !string.IsNullOrEmpty(selectedModId) ? Context.Host.GetMod(selectedModId) : null;
-            faultsListView.Rows.Clear();
+            faultsHeader.Visible = info?.RecentFaults.Count > 0;
+            detailFaults.Text = info == null ? string.Empty : string.Join("\n", info.RecentFaults.Select(f => $"{f.Source}: {f.Message}"));
 
             if (info == null)
             {
@@ -456,15 +443,6 @@ namespace Mag_ACClient.ModManagerMod
                 depText += " | Conflicts: " + string.Join(", ", m.Conflicts);
             detailDeps.Text = depText;
             detailDesc.Text = string.IsNullOrWhiteSpace(m.Description) ? "No description." : m.Description;
-
-            for (var i = 0; i < info.RecentFaults.Count; i++)
-            {
-                var f = info.RecentFaults[i];
-                var r = new ModListRow();
-                r.Cells.Add(ModListCell.FromText(f.Source, ModColor.Red));
-                r.Cells.Add(ModListCell.FromText(f.Message, ModColor.White));
-                faultsListView.Rows.Add(r);
-            }
         }
 
         private void RefreshProfilesTab()
@@ -521,7 +499,6 @@ namespace Mag_ACClient.ModManagerMod
                 return;
 
             barOrientationCombo.SelectedIndex = Context.ModBar.Orientation == ModBarOrientation.Vertical ? 1 : 0;
-            barGroupingCombo.SelectedIndex = Context.ModBar.GroupingMode == ModBarGroupingMode.FlyoutGrouped ? 1 : 0;
             barOpacitySlider.Value = MathF.Round(Context.ModBar.Opacity * 100f);
 
             cachedBarEntries.Clear();

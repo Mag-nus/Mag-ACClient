@@ -20,22 +20,39 @@ namespace Mag_ACClient.UI
         private static readonly string[] Passing = { "mouseOver", "pressed", "hovered", "tooltipOwner", "focused", "drag", "resizing", "shown", "hudRepeat", "Anchor" };
         private static readonly Dictionary<uint, string> StateWords = CollectStateWords();
 
-        public static List<string> Describe(HudController hud, bool inPortalSpace = false)
+        /// <param name="hud">Null outside the world, where only the mod interface is described.</param>
+        public static List<string> Describe(HudController hud, bool inPortalSpace = false, ModUiHost mods = null)
         {
             var byElement = new Dictionary<UiElement, string>();
             var byId = new Dictionary<uint, string>();
-            CollectNames(hud, byElement, byId);
+            if (hud != null)
+                CollectNames(hud, byElement, byId);
+            var modRoot = mods?.OutlineRoot;
+            if (modRoot != null)
+            {
+                foreach (var (element, name) in mods.OutlineNames())
+                {
+                    if (element != null)
+                        byElement.TryAdd(element, name);
+                }
+            }
 
             var lines = new List<string>();
-            Write(hud.RootElement, hud.RootElement, null, 0, false, hud.RootElement.Bounds);
-            foreach (var dialog in hud.DialogWindows)
+            if (hud != null)
             {
-                var request = dialog.Request;
-                lines.Add($"dialog {request.Type}{(request.Modal ? " modal" : string.Empty)} {Quote(request.Text)}");
-                if (dialog.Host.RootElement is UiElement dialogRoot)
-                    Write(dialogRoot, dialogRoot, dialog, 1, false, dialogRoot.Bounds);
+                Write(hud.RootElement, hud.RootElement, null, 0, false, hud.RootElement.Bounds);
+                foreach (var dialog in hud.DialogWindows)
+                {
+                    var request = dialog.Request;
+                    lines.Add($"dialog {request.Type}{(request.Modal ? " modal" : string.Empty)} {Quote(request.Text)}");
+                    if (dialog.Host.RootElement is UiElement dialogRoot)
+                        Write(dialogRoot, dialogRoot, dialog, 1, false, dialogRoot.Bounds);
+                }
             }
-            lines.Insert(0, Status(hud, byElement, inPortalSpace));
+            if (modRoot != null)
+                Write(modRoot, modRoot, null, 0, false, modRoot.Bounds);
+            if (hud != null)
+                lines.Insert(0, Status(hud, byElement, inPortalSpace));
             return lines;
 
             void Write(UiElement element, UiElement root, HudDialog owner, int depth, bool inButton, UiRect clip)
@@ -62,8 +79,8 @@ namespace Mag_ACClient.UI
                 // a button's pictures have pressed states of their own
                 var button = inButton ? element.Clicked != null : UiAutomation.IsInteractive(element);
                 var meter = element.Type == MeterType ? $"fill {Percent(element.FillFraction)}" : null;
-                var drawn = hud.DrawnLines(element).ToList();
-                var slider = hud.SliderPosition(element);
+                var drawn = hud?.DrawnLines(element).ToList() ?? new List<string>();
+                var slider = hud?.SliderPosition(element) ?? mods?.SliderPosition(element);
                 var says = !string.IsNullOrEmpty(element.Text) || !string.IsNullOrEmpty(tooltip) || button || meter != null
                     || slider != null || drawn.Count > 0 || state != null;
 
@@ -95,7 +112,10 @@ namespace Mag_ACClient.UI
                 if (button)
                 {
                     var (x, y) = (bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
-                    var reached = hud.PressReaches(element, root, owner, x, y);
+                    // the mod interface is over the HUD and its dialogs
+                    var reached = root == modRoot
+                        ? root.HitTest(x, y) is { } hit && UiAutomation.IsDescendantOrSelf(hit, element)
+                        : hud.PressReaches(element, root, owner, x, y) && mods?.Covers(x, y) != true;
                     head += !UiAutomation.IsEffectivelyEnabled(element) ? " button (disabled)" : reached ? " button" : " button (covered)";
                 }
                 lines.Insert(start, head);

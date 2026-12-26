@@ -211,6 +211,9 @@ namespace Mag_ACClient.Render
         public void SetCursor(uint textureId, int hotspotX, int hotspotY) =>
             viewer.SetCursor(textureId, hotspotX, hotspotY);
 
+        public void PlayUiSound(uint tableOrWaveId, uint soundType) =>
+            viewer.PlayUiSound(tableOrWaveId, soundType);
+
         public RenderResourceSnapshot GetResourceSnapshot() =>
             viewer.GetResourceSnapshot();
 

@@ -240,6 +240,7 @@ namespace Mag_ACClient.Render
         public Func<int, int, ModMouseButton, ModKeyModifiers, bool> OnModMouseUp;
         public Func<int, int, ModKeyModifiers, bool> OnModMouseMove;
         public Func<int, int, int, ModKeyModifiers, bool> OnModScroll;
+        public Func<int, int, bool> IsOverModUi;
         public Func<char, bool> OnModChar;
         public Func<string, ModKeyModifiers, bool> OnModKeyDown;
         public Func<bool> IsModTextInputFocused;

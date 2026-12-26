@@ -47,7 +47,7 @@ namespace Mag_ACClient.UI
 
             foreach (var kv in byCategory)
             {
-                root.Add(new ModLabel { Text = kv.Key, Color = ModColor.Gold, FillWidth = true, Height = 20 });
+                root.Add(new ModSectionHeader { Text = kv.Key, FillWidth = true });
 
                 for (var i = 0; i < kv.Value.Count; i++)
                 {
@@ -87,12 +87,11 @@ namespace Mag_ACClient.UI
             {
                 LayoutMode = ModLayoutMode.HorizontalStack,
                 FillWidth = true,
-                Height = 24,
                 Padding = 0,
                 Spacing = 6,
                 Tooltip = attr.Description
             };
-            row.Add(new ModLabel { Text = attr.Label, Width = 150, Height = 22, Tooltip = attr.Description });
+            row.Add(new ModLabel { Text = attr.Label, Width = 150, Tooltip = attr.Description });
 
             if (t == typeof(int) || t == typeof(float) || t == typeof(double))
             {
@@ -105,7 +104,6 @@ namespace Mag_ACClient.UI
                     Value = val,
                     ValueFormat = t == typeof(int) ? "0" : "0.##",
                     FillWidth = true,
-                    Height = 22,
                     Tooltip = attr.Description
                 };
                 slider.ValueChanged += next =>
@@ -125,7 +123,7 @@ namespace Mag_ACClient.UI
             if (t.IsEnum)
             {
                 var names = Enum.GetNames(t);
-                var combo = new ModComboBox { FillWidth = true, Height = 22, Tooltip = attr.Description };
+                var combo = new ModComboBox { FillWidth = true, Tooltip = attr.Description };
                 for (var i = 0; i < names.Length; i++)
                     combo.Items.Add(names[i]);
                 var curName = current?.ToString() ?? string.Empty;
@@ -148,7 +146,6 @@ namespace Mag_ACClient.UI
                 {
                     Text = current as string ?? string.Empty,
                     FillWidth = true,
-                    Height = 22,
                     Tooltip = attr.Description
                 };
                 box.TextChanged += txt =>

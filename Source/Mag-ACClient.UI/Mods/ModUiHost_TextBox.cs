@@ -7,33 +7,9 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class ModUiHost
     {
-        private const int TextBoxInset = 5;
-
         private readonly TextEditor textEditor = new TextEditor();
         private ModTextBox editedBox;
         private ModTextBox selectingTextBox;
-
-        private void DrawTextBox(UiDrawList list, UiFont font, ModTextBox box, UiRect rect, UiRect clip, float alpha)
-        {
-            var focused = ReferenceEquals(focusedTextBox, box);
-            ModAcTheme.DrawRecessedBox(list, rect, ModAcTheme.InputBg, clip, alpha, focused);
-            var textRect = new UiRect(rect.X + TextBoxInset, rect.Y + 3, Math.Max(1, rect.Width - TextBoxInset * 2), Math.Max(1, rect.Height - 6)).Intersect(clip);
-            if (string.IsNullOrEmpty(box.Text) && !focused)
-            {
-                ModAcTheme.DrawText(list, font, box.Placeholder, textRect.X, textRect.Y, textRect.Width, ModAcTheme.TextMuted.WithAlpha(alpha), textRect, outlined: false);
-                return;
-            }
-
-            if (font == null)
-                return;
-
-            var selection = focused && ReferenceEquals(editedBox, box) && textEditor.Text == box.Text && textEditor.HasSelection
-                ? textEditor.SelectionRange
-                : (Start: -1, End: -1);
-            var caret = focused ? Math.Clamp(box.CaretIndex, 0, box.Text.Length) : -1;
-            font.EmitText(list, box.Text, textRect.X, textRect.Y, textRect.Width, ModAcTheme.TextNormal.WithAlpha(alpha), null, textRect, oneLine: true,
-                selectionStart: selection.Start, selectionEnd: selection.End, caretIndex: caret, caretVisible: focused);
-        }
 
         // The mod can change the box between two keys, which drops the selection.
         private TextEditor EditorFor(ModTextBox box)
@@ -55,36 +31,24 @@ namespace Mag_ACClient.UI
             box.CaretIndex = Math.Min(box.Text.Length, caret);
         }
 
-        private void PressTextBox(ModTextBox box, int x, bool extendSelection)
+        private void PressTextBox(ModView view, ModTextBox box, int x, int y, bool extendSelection)
         {
+            var index = view.Element.GetTextIndexAt(x, y);
+            // an empty box draws its placeholder
+            if (string.IsNullOrEmpty(box.Text))
+                index = 0;
             focusedTextBox = box;
             selectingTextBox = box;
-            EditorFor(box).MoveCaret(CaretIndexAt(box, x), extendSelection);
+            EditorFor(box).MoveCaret(index, extendSelection);
             CommitEdit(box);
         }
 
-        private void DragTextSelection(int x)
+        private void DragTextSelection(int x, int y)
         {
-            EditorFor(selectingTextBox).MoveCaret(CaretIndexAt(selectingTextBox, x), extendSelection: true);
+            if (!views.TryGetValue(selectingTextBox, out var view))
+                return;
+            EditorFor(selectingTextBox).MoveCaret(view.Element.GetTextIndexAt(x, y), extendSelection: true);
             CommitEdit(selectingTextBox);
-        }
-
-        private int CaretIndexAt(ModTextBox box, int x)
-        {
-            var font = activeFontResolver?.Invoke(ModAcTheme.DefaultFontId);
-            if (font == null)
-                return box.Text.Length;
-
-            var left = box.ComputedBounds.X + TextBoxInset;
-            var previous = 0;
-            for (var i = 1; i <= box.Text.Length; i++)
-            {
-                var width = font.Measure(box.Text.Substring(0, i), int.MaxValue, oneLine: true).Width;
-                if (x < left + (previous + width) / 2)
-                    return i - 1;
-                previous = width;
-            }
-            return box.Text.Length;
         }
 
         public bool HandleChar(char c)

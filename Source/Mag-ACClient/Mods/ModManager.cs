@@ -552,6 +552,7 @@ namespace Mag_ACClient.Mods
             viewerOptions.OnModMouseUp = (x, y, btn, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleMouseUp(x, y, btn, mods));
             viewerOptions.OnModMouseMove = (x, y, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleMouseMove(x, y, mods));
             viewerOptions.OnModScroll = (x, y, delta, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleScroll(x, y, delta, mods));
+            viewerOptions.IsOverModUi = (x, y) => !UiHost.IsDormant && UiHost.Covers(x, y);
             viewerOptions.OnModChar = c => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleChar(c));
             viewerOptions.IsModTextInputFocused = () => !UiHost.IsDormant && UiHost.HasTextInputFocus;
             viewerOptions.OnModKeyDown = (key, mods) =>
@@ -570,6 +571,7 @@ namespace Mag_ACClient.Mods
                     UiHost.ClipboardGetter ??= () => ModRuntimeBridge.WindowContext?.GetClipboardText() ?? string.Empty;
                     UiHost.ClipboardSetter ??= txt => ModRuntimeBridge.WindowContext?.SetClipboardText(txt);
                     UiHost.HandlerFaulted ??= ReportUiFault;
+                    UiHost.UiSoundTriggered ??= (tableOrWave, soundType) => ModRuntimeBridge.WindowContext?.PlayUiSound(tableOrWave, soundType);
                     try
                     {
                         UiHost.BuildDrawList(list, getTexSize, fontResolver, vw, vh, CurrentPhase);

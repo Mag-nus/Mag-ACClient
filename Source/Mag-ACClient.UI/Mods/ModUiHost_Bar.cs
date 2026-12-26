@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 using Mag_ACClient.Mods;
 using Mag_ACClient.Mods.UI;
@@ -8,36 +9,31 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class ModUiHost
     {
-        // Matched to the retail EoR Indicators bar (<INDI> 0x10000611: 30px tall = 5px 8-slice frame + flush 20x20 icon tiles + 5px frame).
-        private const int BarButtonSize = 20;
-        private const int BarIconSize = 20;
+        // The bar is the indicator lamps panel, with its lamps replaced by the mods' entries.
+        private const uint LampsPanelId = 0x10000611u;
+        private const uint LogoutLampId = 0x100000FAu;
+        private const uint BuffsLampId = 0x100000F5u;
+        private const uint LampHighlightId = 0x100000F2u;
+        private const uint SlotBackingTextureId = 0x060012B3u;
+        private const uint LockedFrameFirstTextureId = 0x060074BFu;
+        private const uint LockedFrameLastTextureId = 0x060074C6u;
+        private const int BarSlotSize = 20;
         private const int BarPadding = 5;
-        private const int BarSpacing = 0;
 
-        private readonly List<(UiRect Rect, ManagedBarEntry Entry, List<ManagedBarEntry> GroupEntries)> barButtonSlots = new List<(UiRect, ManagedBarEntry, List<ManagedBarEntry>)>();
-        private readonly List<ManagedBarEntry> visibleBarEntriesScratch = new List<ManagedBarEntry>();
-        private readonly List<(ManagedBarEntry Primary, List<ManagedBarEntry> Group)> groupedBarScratch = new List<(ManagedBarEntry, List<ManagedBarEntry>)>();
-        private readonly Dictionary<string, List<ManagedBarEntry>> barByGroupScratch = new Dictionary<string, List<ManagedBarEntry>>(StringComparer.OrdinalIgnoreCase);
-        private readonly List<string> barGroupOrderScratch = new List<string>();
-        private readonly List<List<ManagedBarEntry>> barGroupListPool = new List<List<ManagedBarEntry>>();
-        private UiRect barBounds;
-        private bool draggingBar;
-        private int barDragOffX;
-        private int barDragOffY;
-        private string openFlyoutGroupId;
-        private UiRect flyoutRect;
-        private readonly List<(UiRect Rect, ManagedBarEntry Entry)> flyoutSlots = new List<(UiRect, ManagedBarEntry)>();
+        // the Credits button of character select
+        private static readonly (uint Layout, uint Element) ModsButtonElement = (0x21000004u, 0x100003A3u);
+
+        private readonly List<ManagedBarEntry> shownBarEntries = new List<ManagedBarEntry>();
+        // weak: a slot's handler holds its entry, which must stay collectible once its mod is unloaded
+        private readonly ConditionalWeakTable<ManagedBarEntry, UiElement> barSlots = new ConditionalWeakTable<ManagedBarEntry, UiElement>();
+        private UiElement barElement;
+        private UiElement modsButton;
+        private bool movingBar;
 
         public ModBarOrientation BarOrientation
         {
             get => savedLayout.BarOrientation;
             set { savedLayout.BarOrientation = value; SaveLayout(); }
-        }
-
-        public ModBarGroupingMode BarGrouping
-        {
-            get => savedLayout.BarGrouping;
-            set { savedLayout.BarGrouping = value; SaveLayout(); }
         }
 
         public float BarOpacity
@@ -108,288 +104,136 @@ namespace Mag_ACClient.UI
         private void RemoveBarEntry(ManagedBarEntry entry)
         {
             barEntries.Remove(entry);
-            if (openFlyoutGroupId == entry.GroupId)
-                openFlyoutGroupId = null;
+            shownBarEntries.Remove(entry);
+            if (modsButton != null)
+                modsButton.Clicked = null;
+            barSlots.TryGetValue(entry, out var slot);
+            DropElements(slot);
         }
 
-        private void DrawModBar(UiDrawList list, Func<uint, UiFont> resolveFont, UiFont font, UiRect clip, ClientPhase phase)
+        // The bar in the world, and at character select one button for its first entry.
+        private void ArrangeBar(UiRect screen)
         {
-            barButtonSlots.Clear();
-            flyoutSlots.Clear();
-            barBounds = default;
+            shownBarEntries.Clear();
+            foreach (var entry in barEntries)
+                if (entry.PinnedToBar && (currentPhase == ClientPhase.InWorld || entry.ShowInPregame))
+                    shownBarEntries.Add(entry);
 
-            if (phase == ClientPhase.LoggingOut)
-            {
-                openFlyoutGroupId = null;
+            barElement?.Children.RemoveAll(child => child.ElementId == LogoutLampId);
+            if (shownBarEntries.Count == 0)
                 return;
-            }
 
-            var visibleEntries = visibleBarEntriesScratch;
-            visibleEntries.Clear();
-            for (var i = 0; i < barEntries.Count; i++)
-            {
-                var e = barEntries[i];
-                if (!e.PinnedToBar)
-                    continue;
-                if (phase != ClientPhase.InWorld && !e.ShowInPregame)
-                    continue;
-                visibleEntries.Add(e);
-            }
+            if (currentPhase == ClientPhase.Pregame)
+                ArrangeModsButton(screen, shownBarEntries[0]);
+            else
+                ArrangeModBar(screen);
+        }
 
-            if (visibleEntries.Count == 0)
-            {
-                openFlyoutGroupId = null;
+        private void ArrangeModsButton(UiRect screen, ManagedBarEntry first)
+        {
+            if (!ShowPregameModsButton)
                 return;
+
+            if (modsButton == null)
+            {
+                modsButton = Load(ModsButtonElement);
+                if (modsButton == null)
+                    return;
+                PassChildrenThrough(modsButton);
+                modsButton.Text = "MODS";
             }
 
-            // Character Select "MODS" button placed next to CREDITS matching its exact retail size and art.
-            if (phase == ClientPhase.Pregame)
+            modsButton.Clicked = _ => first.OnClick?.Invoke();
+            modsButton.MouseVisible = PregameModsButtonInteractive;
+            Put(root, modsButton, screen, PregameModsButtonRect ?? new UiRect(12, 12, modsButton.AuthoredWidth, modsButton.AuthoredHeight));
+        }
+
+        private void ArrangeModBar(UiRect screen)
+        {
+            if (barElement == null)
             {
-                if (!ShowPregameModsButton)
+                barElement = Load((ChatWindowsLayoutId, LampsPanelId));
+                if (barElement == null)
                     return;
 
-                var primary = visibleEntries[0];
-                if (PregameModsButtonRect.HasValue)
-                {
-                    var preRect = PregameModsButtonRect.Value;
-                    barBounds = preRect;
-                    barButtonSlots.Add((preRect, primary, visibleEntries));
-                    var hov = PregameModsButtonInteractive && preRect.Contains(lastMouseX, lastMouseY);
-                    var preFont = resolveFont?.Invoke(PregameButtonFontId) ?? font;
-                    ModAcTheme.DrawPregameButton(list, preFont, preRect, "MODS", PregameButtonTextColor, clip, hov, primary.IsActive);
-                }
-                else
-                {
-                    var preRect = new UiRect(12, 12, 68, 24);
-                    barBounds = preRect;
-                    barButtonSlots.Add((preRect, primary, visibleEntries));
-                    var hov = preRect.Contains(lastMouseX, lastMouseY);
-                    ModAcTheme.DrawButton(list, font, preRect, "Mods", primary.EffectiveIconTextureId, 16, clip, 0.95f, hov, false, primary.IsActive, true, true);
-                }
-                return;
+                // only the two frames stay: the drag bars of the unlocked one, and the locked one's pictures
+                barElement.Children.RemoveAll(child => child.Type != UiElement.DragbarElementType
+                    && (child.ImageTextureId < LockedFrameFirstTextureId || child.ImageTextureId > LockedFrameLastTextureId));
+                barElement.MinWidth = barElement.MinHeight = barElement.MaxWidth = barElement.MaxHeight = 0;
+                barElement.Visible = true;
             }
 
-            var grouped = BuildBarDisplayItems(visibleEntries);
-            var horiz = savedLayout.BarOrientation == ModBarOrientation.Horizontal;
-            var alpha = savedLayout.BarOpacity;
-            var barLocked = IsBarLocked;
-
-            var btnCount = grouped.Count;
-            var mainLen = BarPadding * 2 + btnCount * BarButtonSize + Math.Max(0, btnCount - 1) * BarSpacing;
-            var crossLen = BarPadding * 2 + BarButtonSize;
-
-            var w = horiz ? mainLen : crossLen;
-            var h = horiz ? crossLen : mainLen;
+            var horizontal = savedLayout.BarOrientation == ModBarOrientation.Horizontal;
+            var length = BarPadding * 2 + shownBarEntries.Count * BarSlotSize;
+            var across = BarPadding * 2 + BarSlotSize;
+            var width = horizontal ? length : across;
+            var height = horizontal ? across : length;
             var (barX, barY) = BarPosition;
-            barBounds = new UiRect(Math.Clamp(barX, 0, Math.Max(0, viewportWidth - w)), Math.Clamp(barY, 0, Math.Max(0, viewportHeight - h)), w, h);
+            var rect = new UiRect(Math.Clamp(barX, 0, Math.Max(0, screen.Width - width)), Math.Clamp(barY, 0, Math.Max(0, screen.Height - height)), width, height);
 
-            // Retail LockUI border match: thinner locked border when UI is locked, thick draggable border when unlocked.
-            ModAcTheme.DrawWindowFrame(list, barBounds, clip, alpha, unlocked: !barLocked);
+            Put(root, barElement, screen, rect);
+            barElement.SurfaceOpacity = savedLayout.BarOpacity;
+            foreach (var part in barElement.Children)
+                part.ApplyFloatyLockState(IsLayoutLocked);
 
-            var cursor = horiz ? barBounds.X + BarPadding : barBounds.Y + BarPadding;
-            string prevGroup = null;
-            for (var i = 0; i < grouped.Count; i++)
+            for (var i = 0; i < shownBarEntries.Count; i++)
             {
-                var (primary, groupList) = grouped[i];
-                var btnRect = horiz
-                    ? new UiRect(cursor, barBounds.Y + BarPadding, BarButtonSize, BarButtonSize)
-                    : new UiRect(barBounds.X + BarPadding, cursor, BarButtonSize, BarButtonSize);
+                if (SlotFor(shownBarEntries[i]) is not { } slot)
+                    return;
 
-                if (prevGroup != null && !string.Equals(prevGroup, primary.GroupId, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (horiz)
-                        list.AddSolid(new UiRect(btnRect.X - 1, btnRect.Y + 2, 1, btnRect.Height - 4), ModAcTheme.BorderGold.WithAlpha(alpha * 0.7f), clip);
-                    else
-                        list.AddSolid(new UiRect(btnRect.X + 2, btnRect.Y - 1, btnRect.Width - 4, 1), ModAcTheme.BorderGold.WithAlpha(alpha * 0.7f), clip);
-                }
-                prevGroup = primary.GroupId;
-
-                var anyActive = primary.IsActive;
-                if (groupList.Count > 1)
-                    for (var g = 0; g < groupList.Count; g++)
-                        if (groupList[g].IsActive)
-                            anyActive = true;
-
-                var hov = btnRect.Contains(lastMouseX, lastMouseY);
-                ModAcTheme.DrawBarSlot(list, btnRect, primary.EffectiveIconTextureId, BarIconSize, clip, alpha, hov, anyActive);
-
-                var badge = !string.IsNullOrEmpty(primary.BadgeText)
-                    ? primary.BadgeText
-                    : (groupList.Count > 1 ? groupList.Count.ToString() : string.Empty);
-                if (!string.IsNullOrEmpty(badge) && font != null)
-                {
-                    var badgeRect = new UiRect(btnRect.Right - 12, btnRect.Bottom - 11, 12, 11);
-                    list.AddSolid(badgeRect, ModAcTheme.TitleBgActive.WithAlpha(alpha), clip);
-                    ModAcTheme.DrawText(list, font, badge, badgeRect.X + 1, badgeRect.Y - 1, 12, ModAcTheme.TextGold, clip);
-                }
-
-                if (hov)
-                    activeTooltip = groupList.Count > 1 ? $"{primary.Title} ({groupList.Count} views)" : primary.Tooltip;
-
-                barButtonSlots.Add((btnRect, primary, groupList));
-                cursor += BarButtonSize + BarSpacing;
+                var offset = BarPadding + i * BarSlotSize;
+                slot.AuthoredX = horizontal ? offset : BarPadding;
+                slot.AuthoredY = horizontal ? BarPadding : offset;
+                barElement.AddChild(slot);
             }
-
-            if (!string.IsNullOrEmpty(openFlyoutGroupId))
-                DrawBarFlyout(list, font, clip, alpha);
         }
 
-        private void DrawBarFlyout(UiDrawList list, UiFont font, UiRect clip, float alpha)
+        private UiElement SlotFor(ManagedBarEntry entry)
         {
-            for (var i = 0; i < barButtonSlots.Count; i++)
+            if (!barSlots.TryGetValue(entry, out var slot))
             {
-                var (anchor, _, groupList) = barButtonSlots[i];
-                if (!string.Equals(groupList[0].GroupId, openFlyoutGroupId, StringComparison.OrdinalIgnoreCase) || groupList.Count <= 1)
-                    continue;
+                // the lamps come with the panel's base element, so they are taken from a panel of their own
+                var panel = Load((ChatWindowsLayoutId, LampsPanelId));
+                slot = panel?.FindById(LogoutLampId);
+                var highlight = panel?.FindById(BuffsLampId)?.FindById(LampHighlightId);
+                if (slot == null || highlight == null)
+                    return null;
+                Unplaced(slot);
 
-                const int ItemW = 168;
-                const int ItemH = 22;
-                var h = groupList.Count * ItemH + 12;
-                var fx = Math.Clamp(anchor.X, 2, Math.Max(2, viewportWidth - ItemW - 2));
-                var fy = anchor.Bottom + h <= viewportHeight ? anchor.Bottom + 2 : Math.Max(2, anchor.Y - h - 2);
-                flyoutRect = new UiRect(fx, fy, ItemW, h);
-                ModAcTheme.DrawWindowFrame(list, flyoutRect, clip, alpha, unlocked: false, opaqueStone: true);
+                // a button by its press sounds, which shows the entry's icon instead of the logout lamp's picture
+                slot.Children.Clear();
+                slot.ImageTextureId = SlotBackingTextureId;
+                slot.HasPressedState = true;
+                slot.Clicked = _ => entry.OnClick?.Invoke();
 
-                for (var j = 0; j < groupList.Count; j++)
-                {
-                    var e = groupList[j];
-                    var row = new UiRect(flyoutRect.X + 6, flyoutRect.Y + 6 + j * ItemH, ItemW - 12, ItemH);
-                    var hov = row.Contains(lastMouseX, lastMouseY);
-                    ModAcTheme.DrawButton(list, font, row, e.Title, e.EffectiveIconTextureId, 16, clip, alpha, hov, false, e.IsActive, false, true);
-                    flyoutSlots.Add((row, e));
-                }
-                return;
+                var icon = new UiElement { MouseVisible = false, AuthoredWidth = BarSlotSize, AuthoredHeight = BarSlotSize, HorizontalJustification = 1u, VerticalJustification = 1u };
+                Stretch(icon);
+                slot.AddChild(icon);
+
+                highlight.SetState(UiElement.StatePressed);
+                highlight.MouseVisible = false;
+                // over the icon
+                Unplaced(highlight).ZLevel = -1;
+                slot.AddChild(highlight);
+                barSlots.Add(entry, slot);
             }
-            openFlyoutGroupId = null;
+
+            slot.TooltipText = entry.Tooltip;
+            var picture = slot.Children[0];
+            picture.ImageTextureId = entry.EffectiveIconTextureId;
+            // an entry without an icon shows its initial
+            picture.Text = picture.ImageTextureId == 0 && !string.IsNullOrEmpty(entry.Title) ? entry.Title[..1] : null;
+            return slot;
         }
 
-        private List<(ManagedBarEntry Primary, List<ManagedBarEntry> Group)> BuildBarDisplayItems(List<ManagedBarEntry> visibleEntries)
+        private void SyncBarLooks(UiElement hovered)
         {
-            groupedBarScratch.Clear();
-            var poolIdx = 0;
-            List<ManagedBarEntry> RentGroupList()
-            {
-                if (poolIdx < barGroupListPool.Count)
-                {
-                    var reused = barGroupListPool[poolIdx++];
-                    reused.Clear();
-                    return reused;
-                }
-                var created = new List<ManagedBarEntry>();
-                barGroupListPool.Add(created);
-                poolIdx++;
-                return created;
-            }
+            foreach (var entry in shownBarEntries)
+                if (barSlots.TryGetValue(entry, out var slot))
+                    slot.Children[1].Visible = UiAutomation.IsDescendantOrSelf(hovered, slot) || pressedElement == slot;
 
-            if (savedLayout.BarGrouping == ModBarGroupingMode.InlineGrouped)
-            {
-                for (var i = 0; i < visibleEntries.Count; i++)
-                {
-                    var single = RentGroupList();
-                    single.Add(visibleEntries[i]);
-                    groupedBarScratch.Add((visibleEntries[i], single));
-                }
-                return groupedBarScratch;
-            }
-
-            barByGroupScratch.Clear();
-            barGroupOrderScratch.Clear();
-            for (var i = 0; i < visibleEntries.Count; i++)
-            {
-                var e = visibleEntries[i];
-                if (!barByGroupScratch.TryGetValue(e.GroupId, out var list))
-                {
-                    list = RentGroupList();
-                    barByGroupScratch[e.GroupId] = list;
-                    barGroupOrderScratch.Add(e.GroupId);
-                }
-                list.Add(e);
-            }
-
-            for (var i = 0; i < barGroupOrderScratch.Count; i++)
-            {
-                var grp = barByGroupScratch[barGroupOrderScratch[i]];
-                groupedBarScratch.Add((grp[0], grp));
-            }
-            return groupedBarScratch;
-        }
-
-        private bool HandleModBarMouseDown(int x, int y, ModMouseButton button, ModKeyModifiers mods)
-        {
-            if (!string.IsNullOrEmpty(openFlyoutGroupId) && flyoutRect.Contains(x, y))
-            {
-                if (button == ModMouseButton.Left)
-                {
-                    for (var i = 0; i < flyoutSlots.Count; i++)
-                        if (flyoutSlots[i].Rect.Contains(x, y))
-                        {
-                            flyoutSlots[i].Entry.OnClick?.Invoke();
-                            openFlyoutGroupId = null;
-                            return true;
-                        }
-                }
-                return true;
-            }
-
-            if (barBounds.IsEmpty || !barBounds.Contains(x, y))
-            {
-                openFlyoutGroupId = null;
-                return false;
-            }
-
-            if (currentPhase == ClientPhase.Pregame && !PregameModsButtonInteractive)
-                return false;
-
-            for (var i = 0; i < barButtonSlots.Count; i++)
-            {
-                var (rect, primary, groupList) = barButtonSlots[i];
-                if (!rect.Contains(x, y))
-                    continue;
-
-                if (button == ModMouseButton.Left)
-                {
-                    if (groupList.Count > 1 && currentPhase == ClientPhase.InWorld)
-                        openFlyoutGroupId = string.Equals(openFlyoutGroupId, primary.GroupId, StringComparison.OrdinalIgnoreCase) ? null : primary.GroupId;
-                    else
-                    {
-                        openFlyoutGroupId = null;
-                        primary.OnClick?.Invoke();
-                    }
-                    return true;
-                }
-            }
-
-            // Unlocked retail border drag: clicking the 5px frame edge moves the bar just like retail <INDI>.
-            if (button == ModMouseButton.Left && !IsBarLocked && currentPhase == ClientPhase.InWorld)
-            {
-                draggingBar = true;
-                barDragOffX = x - barBounds.X;
-                barDragOffY = y - barBounds.Y;
-                return true;
-            }
-
-            return true;
-        }
-
-        private bool HandleModBarMouseMove(int x, int y)
-        {
-            if (!draggingBar)
-                return false;
-
-            savedLayout.BarX = x - barDragOffX;
-            savedLayout.BarY = y - barDragOffY;
-            return true;
-        }
-
-        private bool HandleModBarMouseUp(int x, int y, ModMouseButton button)
-        {
-            if (button == ModMouseButton.Left && draggingBar)
-            {
-                draggingBar = false;
-                SaveLayout();
-                return true;
-            }
-            return false;
+            if (modsButton != null && shownBarEntries.Count > 0)
+                modsButton.SyncButtonState(true, UiAutomation.IsDescendantOrSelf(hovered, modsButton), pressedElement == modsButton);
         }
     }
 }

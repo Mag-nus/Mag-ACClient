@@ -5,6 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Mag_ACClient.Mods;
 using Mag_ACClient.UI;
+using Mag_ACClient.UI.Tests;
 
 namespace Mag_ACClient.Mods.Tests
 {
@@ -58,15 +59,20 @@ namespace Mag_ACClient.Mods.Tests
             Assert.IsFalse(ModManager.UiHost.IsDormant);
             Assert.AreEqual(1, ModManager.UiHost.GetBarEntries().Count);
 
-            // Clicking the pregame "Mods" button opens the Mod Manager window.
+            // the mod interface is drawn with dat elements
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            // Clicking the pregame MODS button opens the Mod Manager window.
             var drawList = new UiDrawList();
-            ModManager.UiHost.BuildDrawList(drawList, null, null, 800, 600, ClientPhase.Pregame);
+            ModManager.UiHost.BuildDrawList(drawList, _ => (16, 16), null, 800, 600, ClientPhase.Pregame);
             Assert.IsTrue(drawList.Quads.Count > 0);
-            Assert.IsTrue(ModManager.UiHost.HandleMouseDown(20, 20, ModMouseButton.Left, ModKeyModifiers.None));
+            Assert.IsTrue(ModManager.UiHost.HandleMouseDown(97, 61, ModMouseButton.Left, ModKeyModifiers.None));
+            Assert.IsTrue(ModManager.UiHost.HandleMouseUp(97, 61, ModMouseButton.Left, ModKeyModifiers.None));
 
             // Re-render in-world with Mod Manager open -> renders full window + tabs + VVS bar with 0 faults.
             drawList.Clear();
-            ModManager.UiHost.BuildDrawList(drawList, null, null, 1280, 720, ClientPhase.InWorld);
+            ModManager.UiHost.BuildDrawList(drawList, _ => (16, 16), null, 1280, 720, ClientPhase.InWorld);
             Assert.IsTrue(drawList.Quads.Count > 20);
             Assert.AreEqual(0, ModManager.Host.GetFaults("magac.modmanager").Count);
 

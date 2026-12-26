@@ -8,8 +8,7 @@ namespace Mag_ACClient.Mods.UI
     {
         Fixed,
         VerticalStack,
-        HorizontalStack,
-        Grid
+        HorizontalStack
     }
 
     public enum ModTextAlignment
@@ -30,12 +29,6 @@ namespace Mag_ACClient.Mods.UI
     {
         Horizontal,
         Vertical
-    }
-
-    public enum ModBarGroupingMode
-    {
-        InlineGrouped,
-        FlyoutGrouped
     }
 
     [AttributeUsage(AttributeTargets.Property)]
@@ -76,7 +69,6 @@ namespace Mag_ACClient.Mods.UI
         public int X { get; set; }
         public int Y { get; set; }
         public int Width { get; set; }
-        public int Height { get; set; }
         public bool FillWidth { get; set; }
         public bool FillHeight { get; set; }
         public bool Visible { get; set; } = true;
@@ -92,11 +84,9 @@ namespace Mag_ACClient.Mods.UI
         private readonly List<ModControl> children = new List<ModControl>();
 
         public ModLayoutMode LayoutMode { get; set; } = ModLayoutMode.Fixed;
+        public int Height { get; set; }
         public int Padding { get; set; } = 4;
         public int Spacing { get; set; } = 4;
-        public int GridColumns { get; set; } = 2;
-        public ModColor BackgroundColor { get; set; } = ModColor.Transparent;
-        public ModColor BorderColor { get; set; } = ModColor.Transparent;
         public IReadOnlyList<ModControl> Children => children;
 
         public T Add<T>(T child) where T : ModControl
@@ -148,7 +138,6 @@ namespace Mag_ACClient.Mods.UI
     {
         private readonly List<ModTabPage> pages = new List<ModTabPage>();
 
-        public int TabHeight { get; set; } = 25;
         public int SelectedIndex { get; set; }
         public IReadOnlyList<ModTabPage> Pages => pages;
         public ModTabPage SelectedPage => SelectedIndex >= 0 && SelectedIndex < pages.Count ? pages[SelectedIndex] : null;
@@ -176,15 +165,18 @@ namespace Mag_ACClient.Mods.UI
     {
         public string Text { get; set; } = string.Empty;
         public ModColor Color { get; set; } = new ModColor(238, 224, 186, 255);
-        public bool Outlined { get; set; } = true;
         public bool Wrap { get; set; }
         public ModTextAlignment Alignment { get; set; } = ModTextAlignment.Left;
         public uint FontId { get; set; }
+    }
 
-        public ModLabel()
-        {
-            Height = 18;
-        }
+    public sealed class ModSectionHeader : ModControl
+    {
+        public string Text { get; set; } = string.Empty;
+    }
+
+    public sealed class ModDivider : ModControl
+    {
     }
 
     public sealed class ModButton : ModControl
@@ -193,44 +185,14 @@ namespace Mag_ACClient.Mods.UI
         public uint IconTextureId { get; set; }
         public ModTextureHandle IconTexture { get; set; }
         public int IconSize { get; set; } = 16;
-        public bool IsPrimary { get; set; }
         public event Action Clicked;
 
         public ModButton()
         {
             Width = 84;
-            Height = 22;
         }
 
         internal void RaiseClick() => Clicked?.Invoke();
-    }
-
-    public sealed class ModToggleButton : ModControl
-    {
-        private bool isChecked;
-
-        public string Text { get; set; } = string.Empty;
-        public uint IconTextureId { get; set; }
-        public ModTextureHandle IconTexture { get; set; }
-        public int IconSize { get; set; } = 16;
-        public bool IsChecked
-        {
-            get => isChecked;
-            set
-            {
-                if (isChecked == value)
-                    return;
-                isChecked = value;
-                Toggled?.Invoke(isChecked);
-            }
-        }
-        public event Action<bool> Toggled;
-
-        public ModToggleButton()
-        {
-            Width = 84;
-            Height = 22;
-        }
     }
 
     public sealed class ModCheckbox : ModControl
@@ -250,11 +212,6 @@ namespace Mag_ACClient.Mods.UI
             }
         }
         public event Action<bool> CheckedChanged;
-
-        public ModCheckbox()
-        {
-            Height = 20;
-        }
     }
 
     public sealed class ModTextBox : ModControl
@@ -286,7 +243,6 @@ namespace Mag_ACClient.Mods.UI
         public ModTextBox()
         {
             Width = 140;
-            Height = 22;
         }
 
         internal void RaiseSubmitted() => Submitted?.Invoke(text);
@@ -316,7 +272,6 @@ namespace Mag_ACClient.Mods.UI
         public ModComboBox()
         {
             Width = 140;
-            Height = 22;
         }
     }
 
@@ -349,20 +304,6 @@ namespace Mag_ACClient.Mods.UI
         public ModSlider()
         {
             Width = 160;
-            Height = 20;
-        }
-    }
-
-    public sealed class ModProgressBar : ModControl
-    {
-        public float Value { get; set; }
-        public string Text { get; set; } = string.Empty;
-        public ModColor FillColor { get; set; } = new ModColor(168, 132, 56, 255);
-
-        public ModProgressBar()
-        {
-            Width = 160;
-            Height = 16;
         }
     }
 
@@ -397,9 +338,9 @@ namespace Mag_ACClient.Mods.UI
     {
         private int selectedIndex = -1;
 
+        public int Height { get; set; }
         public List<ModListColumn> Columns { get; } = new List<ModListColumn>();
         public List<ModListRow> Rows { get; } = new List<ModListRow>();
-        public int RowHeight { get; set; } = 20;
         public bool ShowHeader { get; set; } = true;
         public int ScrollOffset { get; set; }
         public int SelectedIndex
@@ -430,6 +371,7 @@ namespace Mag_ACClient.Mods.UI
 
     public sealed class ModCanvas : ModControl
     {
+        public int Height { get; set; }
         public string DynamicTooltip { get; set; }
         public event Action<IModCanvas2D> Draw;
         public event Action<int, int, ModMouseButton, ModKeyModifiers> MouseDown;
@@ -465,7 +407,6 @@ namespace Mag_ACClient.Mods.UI
         public bool Draggable { get; init; } = true;
         public bool Closable { get; init; } = true;
         public bool ShowInPregame { get; init; }
-        public bool KeepContentVisibleWhenClosed { get; init; }
         public float ActiveOpacity { get; init; } = 0.96f;
         public float InactiveOpacity { get; init; } = 0.88f;
         public bool AutoBindBarEntry { get; init; }
@@ -484,15 +425,12 @@ namespace Mag_ACClient.Mods.UI
         int Width { get; set; }
         int Height { get; set; }
         bool Visible { get; set; }
-        bool HudMode { get; set; }
-        bool KeepContentVisibleWhenClosed { get; set; }
         bool ShowInPregame { get; set; }
         float ActiveOpacity { get; set; }
         float InactiveOpacity { get; set; }
         ModControl Content { get; set; }
         IModBarEntry BarEntry { get; }
         event Action<bool> VisibleChanged;
-        event Action<bool> HudModeChanged;
         event Action<ModRect> BoundsChanged;
         void BringToFront();
         void ResetPosition();
@@ -539,7 +477,6 @@ namespace Mag_ACClient.Mods.UI
         public uint IconTextureId { get; init; }
         public ModTextureHandle IconTexture { get; init; }
         public bool IsActive { get; init; }
-        public string BadgeText { get; init; } = string.Empty;
         public int Order { get; init; }
         public bool ShowInPregame { get; init; }
         public Action OnClick { get; init; }
@@ -555,7 +492,6 @@ namespace Mag_ACClient.Mods.UI
         uint IconTextureId { get; set; }
         ModTextureHandle IconTexture { get; set; }
         bool IsActive { get; set; }
-        string BadgeText { get; set; }
         bool PinnedToBar { get; set; }
         bool ShowInPregame { get; set; }
     }
@@ -570,7 +506,6 @@ namespace Mag_ACClient.Mods.UI
     public interface IModBarService
     {
         ModBarOrientation Orientation { get; set; }
-        ModBarGroupingMode GroupingMode { get; set; }
         float Opacity { get; set; }
         (int X, int Y) BarPosition { get; set; }
         IModBarEntry RegisterEntry(ModBarEntryOptions options);

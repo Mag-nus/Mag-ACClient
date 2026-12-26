@@ -13,6 +13,8 @@ using System.Threading;
 
 using Silk.NET.Input;
 
+using Mag_ACClient.Mods;
+using Mag_ACClient.Mods.UI;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
 
@@ -249,20 +251,22 @@ namespace Mag_ACClient
 
                     case "describe":
                     {
-                        if (ctx.ActiveScreen is not HudController outlined)
-                            cmd.Response = ErrorJson("describe needs the in-world HUD");
+                        var outlined = ctx.ActiveScreen as HudController;
+                        if (outlined == null && ModManager.UiHost.IsDormant)
+                            cmd.Response = ErrorJson("describe needs the in-world HUD or mod UI");
                         else
                         {
-                            var lines = UiOutline.Describe(outlined, InPortal(ctx));
+                            var lines = UiOutline.Describe(outlined, InPortal(ctx), ModManager.UiHost);
                             var told = lines;
-                            var chat = outlined.Chat.Tabs[0];
+                            var chat = outlined?.Chat.Tabs[0];
                             if (GetBool(root, "changes", false))
                             {
                                 told = UiOutline.Changes(lastOutline, lines);
-                                told.AddRange(UiOutline.Said(chat, lastChatLines));
+                                if (chat != null)
+                                    told.AddRange(UiOutline.Said(chat, lastChatLines));
                             }
                             lastOutline = lines;
-                            lastChatLines = chat.LinesAdded;
+                            lastChatLines = chat?.LinesAdded ?? 0;
                             cmd.Response = JsonSerializer.Serialize(new { ok = true, lines = told });
                         }
                         return false;
@@ -333,7 +337,7 @@ namespace Mag_ACClient
                     {
                         var x = GetInt(root, "x", 0);
                         var y = GetInt(root, "y", 0);
-                        ctx.ActiveScreen?.HandleMouseMove(x, y);
+                        DispatchHover(ctx, x, y);
                         cmd.Response = JsonSerializer.Serialize(new { ok = true, x, y });
                         return false;
                     }
@@ -354,7 +358,7 @@ namespace Mag_ACClient
                         }
                         var cx = el.Bounds.X + el.Bounds.Width / 2 + GetInt(root, "dx", 0);
                         var cy = el.Bounds.Y + el.Bounds.Height / 2 + GetInt(root, "dy", 0);
-                        ctx.ActiveScreen?.HandleMouseMove(cx, cy);
+                        DispatchHover(ctx, cx, cy);
                         cmd.Response = JsonSerializer.Serialize(new { ok = true, id = $"{id:X8}", x = cx, y = cy, w = el.Bounds.Width, h = el.Bounds.Height });
                         return false;
                     }
@@ -482,8 +486,30 @@ namespace Mag_ACClient
             }
         }
 
+        // as the window does: the mod interface is over the screen
+        private static void DispatchHover(GameWindowContext ctx, int x, int y)
+        {
+            var onMods = ModManager.UiHost.HandleMouseMove(x, y, ModKeyModifiers.None);
+            ctx.ActiveScreen?.HandleMouseMove(onMods ? -1 : x, onMods ? -1 : y);
+        }
+
         private static void DispatchClick(GameWindowContext ctx, int x, int y, bool right, bool dbl)
         {
+            var mods = ModManager.UiHost;
+            var button = right ? ModMouseButton.Right : ModMouseButton.Left;
+            mods.HandleMouseMove(x, y, ModKeyModifiers.None);
+            var taken = mods.HandleMouseDown(x, y, button, ModKeyModifiers.None);
+            mods.HandleMouseUp(x, y, button, ModKeyModifiers.None);
+            if (taken)
+            {
+                if (dbl)
+                {
+                    mods.HandleMouseDown(x, y, button, ModKeyModifiers.None);
+                    mods.HandleMouseUp(x, y, button, ModKeyModifiers.None);
+                }
+                return;
+            }
+
             var screen = ctx.ActiveScreen;
             if (screen == null)
                 return;

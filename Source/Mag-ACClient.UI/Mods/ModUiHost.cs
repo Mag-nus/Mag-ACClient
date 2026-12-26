@@ -17,6 +17,7 @@ namespace Mag_ACClient.UI
     public sealed partial class ModUiHost
     {
         public const string LayoutFileName = "mod-ui-layout.json";
+        private const uint DefaultFontId = 0x40000001u;
 
         private static readonly JsonSerializerOptions LayoutJsonOptions = new JsonSerializerOptions
         {
@@ -30,7 +31,6 @@ namespace Mag_ACClient.UI
             public int Y { get; set; }
             public int Width { get; set; }
             public int Height { get; set; }
-            public bool HudMode { get; set; }
         }
 
         private sealed class SavedUiLayout
@@ -39,7 +39,6 @@ namespace Mag_ACClient.UI
             public int? BarX { get; set; }
             public int? BarY { get; set; }
             public ModBarOrientation BarOrientation { get; set; } = ModBarOrientation.Horizontal;
-            public ModBarGroupingMode BarGrouping { get; set; } = ModBarGroupingMode.InlineGrouped;
             public float BarOpacity { get; set; } = 0.94f;
             public Dictionary<string, bool> PinnedEntries { get; set; } = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, SavedWindowBounds> Windows { get; set; } = new Dictionary<string, SavedWindowBounds>(StringComparer.OrdinalIgnoreCase);
@@ -53,7 +52,6 @@ namespace Mag_ACClient.UI
             private readonly int defaultW;
             private readonly int defaultH;
             private bool visible;
-            private bool hudMode;
             private bool disposed;
 
             public ManagedWindow(ModUiHost host, string modId, ModWindowOptions opts)
@@ -76,7 +74,6 @@ namespace Mag_ACClient.UI
                 Draggable = opts.Draggable;
                 Closable = opts.Closable;
                 ShowInPregame = opts.ShowInPregame;
-                KeepContentVisibleWhenClosed = opts.KeepContentVisibleWhenClosed;
                 ActiveOpacity = Math.Clamp(opts.ActiveOpacity, 0.2f, 1f);
                 InactiveOpacity = Math.Clamp(opts.InactiveOpacity, 0.2f, 1f);
                 visible = opts.Visible;
@@ -96,11 +93,16 @@ namespace Mag_ACClient.UI
             public bool Draggable { get; }
             public bool Closable { get; }
             public bool ShowInPregame { get; set; }
-            public bool KeepContentVisibleWhenClosed { get; set; }
             public float ActiveOpacity { get; set; }
             public float InactiveOpacity { get; set; }
             public ModControl Content { get; set; }
             public IModBarEntry BarEntry { get; internal set; }
+
+            // the game elements it is drawn with, made when first shown
+            internal UiElement Element { get; set; }
+            internal UiElement TitleElement { get; set; }
+            internal UiElement CloseElement { get; set; }
+            internal UiElement ContentElement { get; set; }
 
             public bool Visible
             {
@@ -110,50 +112,14 @@ namespace Mag_ACClient.UI
                     if (visible == value)
                         return;
                     visible = value;
-                    var hudChanged = false;
                     if (visible)
-                    {
-                        if (hudMode)
-                        {
-                            hudMode = false;
-                            hudChanged = true;
-                        }
                         host.BringWindowToFront(this);
-                    }
                     SyncBarState();
-                    if (hudChanged)
-                        HudModeChanged?.Invoke(false);
                     VisibleChanged?.Invoke(visible);
                 }
             }
 
-            public bool HudMode
-            {
-                get => hudMode;
-                set
-                {
-                    if (hudMode == value)
-                        return;
-                    hudMode = value;
-                    var visChanged = false;
-                    if (hudMode && visible)
-                    {
-                        visible = false;
-                        visChanged = true;
-                    }
-                    SyncBarState();
-                    host.SaveLayout();
-                    if (visChanged)
-                        VisibleChanged?.Invoke(false);
-                    HudModeChanged?.Invoke(hudMode);
-                }
-            }
-
-            public bool IsRendered => visible || (hudMode && KeepContentVisibleWhenClosed);
-            public bool IsClickThrough => !visible && hudMode && KeepContentVisibleWhenClosed;
-
             public event Action<bool> VisibleChanged;
-            public event Action<bool> HudModeChanged;
             public event Action<ModRect> BoundsChanged;
 
             public void BringToFront() => host.BringWindowToFront(this);
@@ -164,7 +130,6 @@ namespace Mag_ACClient.UI
                 Y = defaultY;
                 Width = defaultW;
                 Height = defaultH;
-                hudMode = false;
                 RaiseBoundsChanged();
                 host.SaveLayout();
             }
@@ -174,7 +139,7 @@ namespace Mag_ACClient.UI
             internal void SyncBarState()
             {
                 if (BarEntry != null)
-                    BarEntry.IsActive = visible || hudMode;
+                    BarEntry.IsActive = visible;
             }
 
             public void Dispose()
@@ -222,6 +187,7 @@ namespace Mag_ACClient.UI
             public bool ShowInPregame { get; set; }
             public float Opacity { get; set; }
             public ModControl Content { get; set; }
+            internal UiElement Element { get; set; }
 
             public bool Visible
             {
@@ -265,7 +231,6 @@ namespace Mag_ACClient.UI
                 IconTextureId = opts.IconTextureId;
                 IconTexture = opts.IconTexture;
                 IsActive = opts.IsActive;
-                BadgeText = opts.BadgeText ?? string.Empty;
                 Order = opts.Order;
                 ShowInPregame = opts.ShowInPregame;
                 PinnedToBar = true;
@@ -282,7 +247,6 @@ namespace Mag_ACClient.UI
             public ModTextureHandle IconTexture { get; set; }
             internal uint EffectiveIconTextureId => IconTexture is { IsValid: true } ? IconTexture.TextureId : IconTextureId;
             public bool IsActive { get; set; }
-            public string BadgeText { get; set; }
             public int Order { get; }
             public bool PinnedToBar { get; set; }
             public bool ShowInPregame { get; set; }
@@ -307,43 +271,9 @@ namespace Mag_ACClient.UI
         private readonly bool persistLayout;
         private SavedUiLayout savedLayout = new SavedUiLayout();
 
-        [Flags]
-        private enum ResizeEdges
-        {
-            None = 0,
-            Left = 1,
-            Right = 2,
-            Top = 4,
-            Bottom = 8
-        }
-
         private ManagedWindow activeWindow;
-        private ManagedWindow draggingWindow;
-        private ManagedWindow resizingWindow;
-        private ResizeEdges resizingEdges;
-        private ManagedHudOverlay draggingOverlay;
-        private int dragOffsetX;
-        private int dragOffsetY;
-        private int resizeStartX;
-        private int resizeStartY;
-        private int resizeStartW;
-        private int resizeStartH;
-        private int resizeStartMouseX;
-        private int resizeStartMouseY;
 
         private ModTextBox focusedTextBox;
-        private ModSlider draggingSlider;
-        private ModCanvas capturedCanvas;
-        private ModControl pressedControl;
-        private ManagedWindow pressedCloseWindow;
-        private ManagedWindow pressedHudWindow;
-        private const int ScrollStep = 24;
-        private readonly ConditionalWeakTable<ModControl, ModScrollbar> scrollbars = new ConditionalWeakTable<ModControl, ModScrollbar>();
-        private ModScrollbar pressedScrollbar;
-        private ModComboBox openCombo;
-        private UiRect openComboPopupRect;
-        private List<ModContextMenuItem> activeContextMenu;
-        private UiRect activeContextMenuRect;
         private string activeTooltip;
 
         private const long TooltipLifetimeMs = 10000;
@@ -367,7 +297,6 @@ namespace Mag_ACClient.UI
         private int viewportHeight = 720;
         private ClientPhase currentPhase = ClientPhase.Pregame;
         private Func<uint, UiFont> activeFontResolver;
-        private Func<uint, (int Width, int Height)> activeTextureSize;
 
         /// <summary>
         /// Bound to retail <see cref="HudController.LockUi"/> in-world so the single Radar UI Lock button locks/unlocks
@@ -376,7 +305,6 @@ namespace Mag_ACClient.UI
         public bool UiLocked { get; set; } = true;
 
         private bool IsLayoutLocked => currentPhase == ClientPhase.InWorld && UiLocked;
-        private bool IsBarLocked => IsLayoutLocked;
 
         /// <summary>
         /// Receives what a canvas's draw handler threw, so that it costs that canvas a frame and not the client.
@@ -406,6 +334,7 @@ namespace Mag_ACClient.UI
 
         public ModUiHost(string layoutFilePath = null, bool enablePersistence = true)
         {
+            windowManager = new HudWindowManager(root);
             persistLayout = enablePersistence;
             layoutPath = layoutFilePath ?? Path.Combine(ClientPaths.UserDataDirectory, LayoutFileName);
             LoadLayout();
@@ -414,7 +343,7 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// True when no mod has registered any window, overlay, bar entry, or popup — guarantees zero overhead for pure EoR.
         /// </summary>
-        public bool IsDormant => windows.Count == 0 && overlays.Count == 0 && barEntries.Count == 0 && activeContextMenu == null && openCombo == null;
+        public bool IsDormant => windows.Count == 0 && overlays.Count == 0 && barEntries.Count == 0 && popup == null;
 
         public bool HasTextInputFocus => !IsDormant && focusedTextBox != null && focusedTextBox.Visible && focusedTextBox.Enabled;
 
@@ -423,8 +352,6 @@ namespace Mag_ACClient.UI
         public bool ShowPregameModsButton { get; set; } = true;
         public bool PregameModsButtonInteractive { get; set; } = true;
         public UiRect? PregameModsButtonRect { get; set; }
-        public uint PregameButtonFontId { get; set; } = ModAcTheme.DefaultFontId;
-        public UiColor PregameButtonTextColor { get; set; } = new UiColor(255, 178, 25, 255);
 
         public IModWindow CreateWindow(string modId, ModWindowOptions options)
         {
@@ -439,8 +366,6 @@ namespace Mag_ACClient.UI
                     win.Width = Math.Max(win.MinWidth, saved.Width);
                     win.Height = Math.Max(win.MinHeight, saved.Height);
                 }
-                if (win.KeepContentVisibleWhenClosed && saved.HudMode && !win.Visible)
-                    win.HudMode = true;
             }
 
             windows.Add(win);
@@ -457,21 +382,9 @@ namespace Mag_ACClient.UI
                     Tooltip = options.BarTooltip ?? win.Title,
                     IconTextureId = options.BarIconTextureId,
                     IconTexture = options.BarIconTexture,
-                    IsActive = win.Visible || win.HudMode,
+                    IsActive = win.Visible,
                     ShowInPregame = win.ShowInPregame,
-                    OnClick = () =>
-                    {
-                        if (win.Visible || win.HudMode)
-                        {
-                            win.HudMode = false;
-                            win.Visible = false;
-                        }
-                        else
-                        {
-                            win.HudMode = false;
-                            win.Visible = true;
-                        }
-                    }
+                    OnClick = () => win.Visible = !win.Visible
                 });
             }
 
@@ -508,25 +421,6 @@ namespace Mag_ACClient.UI
 
         public IReadOnlyList<ModSettingsHostInfo> GetRegisteredSettingsHosts() => settingsHosts.ToArray();
 
-        public void ShowContextMenu(int screenX, int screenY, IReadOnlyList<ModContextMenuItem> items)
-        {
-            openCombo = null;
-            if (items == null || items.Count == 0)
-            {
-                activeContextMenu = null;
-                return;
-            }
-
-            activeContextMenu = new List<ModContextMenuItem>(items);
-            const int MenuW = 176;
-            var h = 10;
-            for (var i = 0; i < activeContextMenu.Count; i++)
-                h += activeContextMenu[i].IsSeparator ? 6 : 20;
-            var x = Math.Clamp(screenX, 2, Math.Max(2, viewportWidth - MenuW - 2));
-            var y = Math.Clamp(screenY, 2, Math.Max(2, viewportHeight - h - 2));
-            activeContextMenuRect = new UiRect(x, y, MenuW, h);
-        }
-
         public void ResetAllWindowPositions()
         {
             for (var i = 0; i < windows.Count; i++)
@@ -552,6 +446,9 @@ namespace Mag_ACClient.UI
                     barEntries[i].Dispose();
 
             settingsHosts.RemoveAll(s => string.Equals(s.ModId, modId, StringComparison.OrdinalIgnoreCase));
+            // a context menu's entries can be the mod's, and nothing lays the screen out again once no mod UI is left
+            this.root.Children.Remove(popup?.Element);
+            popup = null;
         }
 
         public void BuildDrawList(
@@ -575,11 +472,9 @@ namespace Mag_ACClient.UI
             if (phase == ClientPhase.LoggingOut)
                 return;
 
-            ModAcTheme.BeginFrame(getTextureSize);
-
             UiFont ResolveFont(uint id)
             {
-                var actualId = id != 0 ? id : ModAcTheme.DefaultFontId;
+                var actualId = id != 0 ? id : DefaultFontId;
                 if (fontResolver != null)
                 {
                     var f = fontResolver(actualId);
@@ -603,45 +498,19 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            var defaultFont = ResolveFont(ModAcTheme.DefaultFontId);
             activeFontResolver = ResolveFont;
-            activeTextureSize = getTextureSize;
-            pressedScrollbar?.Update();
+            UpdateRepeat();
             var screenClip = new UiRect(0, 0, vpWidth, vpHeight);
+
+            ArrangeViews();
+            var hovered = HitTestViews(lastMouseX, lastMouseY);
+            SyncLooks(hovered);
+            root.EmitDraws(list, getTextureSize ?? (_ => (0, 0)), ResolveFont, screenClip);
             activeTooltip = null;
+            for (var cur = hovered; cur != null && activeTooltip == null; cur = cur.Parent)
+                if (cur.TooltipEnabled && !string.IsNullOrEmpty(cur.EffectiveTooltipText))
+                    activeTooltip = cur.EffectiveTooltipText;
 
-            // 1. Frameless HUD Overlays.
-            for (var i = 0; i < overlays.Count; i++)
-            {
-                var ov = overlays[i];
-                if (!ov.Visible || (phase != ClientPhase.InWorld && !ov.ShowInPregame))
-                    continue;
-                ClampOverlayToViewport(ov);
-                if (ov.Content != null)
-                {
-                    var ovRect = new UiRect(ov.X, ov.Y, ov.Width, ov.Height);
-                    LayoutControl(ov.Content, ovRect);
-                    DrawControl(list, ResolveFont, ov.Content, ovRect, ov.Opacity);
-                }
-            }
-
-            // 2. Floating Z-Ordered Windows (plus Dual-Mode KeepContentVisibleWhenClosed click-through overlays).
-            for (var i = 0; i < windows.Count; i++)
-            {
-                var win = windows[i];
-                if (!win.IsRendered || (phase != ClientPhase.InWorld && !win.ShowInPregame))
-                    continue;
-
-                ClampWindowToViewport(win);
-                DrawWindow(list, ResolveFont, defaultFont, win, screenClip);
-            }
-
-            // 3. VVS-Style Mod Bar (or retail Character Select "MODS" button).
-            DrawModBar(list, ResolveFont, defaultFont, screenClip, phase);
-
-            // 4. Popups (ComboBox dropdown, ContextMenu, Tooltip).
-            DrawComboPopup(list, defaultFont, screenClip);
-            DrawContextMenu(list, defaultFont, screenClip);
             DrawTooltip(list, getTextureSize, ResolveFont, screenClip);
         }
 
@@ -674,18 +543,34 @@ namespace Mag_ACClient.UI
                 return;
             if (IsControlWithin(focusedTextBox, root))
                 focusedTextBox = null;
-            if (IsControlWithin(pressedControl, root))
-                pressedControl = null;
+            if (IsControlWithin(editedBox, root))
+                editedBox = null;
             if (IsControlWithin(draggingSlider, root))
                 draggingSlider = null;
             if (IsControlWithin(capturedCanvas, root))
                 capturedCanvas = null;
-            if (IsControlWithin(pressedScrollbar?.Owner, root))
-                pressedScrollbar = null;
             if (IsControlWithin(selectingTextBox, root))
                 selectingTextBox = null;
-            if (IsControlWithin(openCombo, root))
-                openCombo = null;
+            if (IsControlWithin(popup?.Combo, root))
+                popup = null;
+            if (IsControlWithin(pressedScrollView?.Control, root))
+                EndScrollbarPress();
+        }
+
+        // Lets go of the elements drawing a window or overlay, whose handlers point into its mod.
+        private void DropElements(UiElement element)
+        {
+            // rebuilt by the next arrange
+            arranged.Clear();
+            if (element == null)
+                return;
+            if (UiAutomation.IsDescendantOrSelf(pressedElement, element))
+                pressedElement = null;
+            if (UiAutomation.IsDescendantOrSelf(repeatElement, element))
+                EndScrollbarPress();
+            element.Parent?.Children.Remove(element);
+            element.Clicked = null;
+            element.Children.Clear();
         }
 
         private void RemoveWindow(ManagedWindow win)
@@ -693,15 +578,14 @@ namespace Mag_ACClient.UI
             windows.Remove(win);
             if (ReferenceEquals(activeWindow, win))
                 activeWindow = windows.Count > 0 ? windows[windows.Count - 1] : null;
-            if (ReferenceEquals(draggingWindow, win))
-                draggingWindow = null;
-            if (ReferenceEquals(resizingWindow, win))
-                resizingWindow = null;
-            if (ReferenceEquals(pressedCloseWindow, win))
-                pressedCloseWindow = null;
-            if (ReferenceEquals(pressedHudWindow, win))
-                pressedHudWindow = null;
+            if (ReferenceEquals(movingWindow, win))
+            {
+                windowManager.EndDrag();
+                windowManager.TryEndResize(out _);
+                movingWindow = null;
+            }
             ClearInteractionStateForRoot(win.Content);
+            DropElements(win.Element);
         }
 
         private void RemoveOverlay(ManagedHudOverlay ov)
@@ -710,6 +594,7 @@ namespace Mag_ACClient.UI
             if (ReferenceEquals(draggingOverlay, ov))
                 draggingOverlay = null;
             ClearInteractionStateForRoot(ov.Content);
+            DropElements(ov.Element);
         }
 
         private void ClampWindowToViewport(ManagedWindow win)
@@ -759,7 +644,7 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < windows.Count; i++)
             {
                 var w = windows[i];
-                savedLayout.Windows[w.LayoutKey] = new SavedWindowBounds { X = w.X, Y = w.Y, Width = w.Width, Height = w.Height, HudMode = w.HudMode };
+                savedLayout.Windows[w.LayoutKey] = new SavedWindowBounds { X = w.X, Y = w.Y, Width = w.Width, Height = w.Height };
             }
             for (var i = 0; i < overlays.Count; i++)
             {
