@@ -1,0 +1,22 @@
+// Dereth at night: dark stone, gold trim, and the blue of a lifestone for what can be followed.
+$color-scheme: dark;
+$body-background-color: #12141c;
+$body-heading-color: #e8c98c;
+$body-text-color: #dad5c9;
+$link-color: #86cdf7;
+$nav-child-link-color: #bdb6a6;
+$sidebar-color: #191b24;
+$base-button-color: #2a2d39;
+$btn-primary-color: #6d3fd1;
+$code-background-color: #0c0e15;
+$feedback-color: #272a36;
+$table-background-color: #181b24;
+$search-background-color: #1b1e28;
+$search-result-preview-color: #bdb6a6;
+$border-color: #3a3730;
+
+// Palatino is on Windows and macOS, and the others are what Linux has in its place.
+$body-font-family: "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", P052, Georgia, serif;
+$mono-font-family: "Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace;
+
+@import "./vendor/accessible-pygments/github-dark";

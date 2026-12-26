@@ -1,12 +1,14 @@
 ---
 title: Terminal client
-nav_order: 3
+nav_order: 4
 ---
 
 # The terminal client
 {: .no_toc }
 
 `Mag-ACClient-tui` plays one character on a full screen of windows, in a terminal on Windows or Linux.
+
+<p><a href="{{ '/assets/images/terminal-client.svg' | relative_url }}"><img src="{{ '/assets/images/terminal-client.svg' | relative_url }}" alt="The terminal client: what is nearby on the left, chat in the middle, and an examined Drudge Skulker on the right"></a></p>
 
 1. TOC
 {:toc}

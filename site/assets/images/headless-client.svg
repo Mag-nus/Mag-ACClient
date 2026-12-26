@@ -1,0 +1,491 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1082 990">
+<!-- Made by tools/terminal-picture.py from what the program wrote. -->
+<rect width="1082" height="990" fill="#0c0e15"/><rect width="1082" height="30" fill="#23262f"/>
+<g font-family="'Cascadia Mono',Consolas,Menlo,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="14">
+<text x="541" y="20" fill="#b9b3a4" text-anchor="middle">Mag-ACClient-cli</text>
+<text x="12.0" y="55" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="55" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:40,930</text>
+<text x="213.6" y="55" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="55" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">[cli]</text>
+<text x="297.6" y="55" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">Starting</text>
+<text x="373.2" y="55" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="390.0" y="55" fill="#d5d3cb" textLength="75.6" lengthAdjust="spacingAndGlyphs">sessions,</text>
+<text x="474.0" y="55" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="490.8" y="55" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">s</text>
+<text x="507.6" y="55" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">apart</text>
+<text x="12.0" y="73" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="73" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:40,931</text>
+<text x="213.6" y="73" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="73" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">[cli]</text>
+<text x="297.6" y="73" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">Starting</text>
+<text x="373.2" y="73" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">session</text>
+<text x="440.4" y="73" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="457.2" y="73" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">of</text>
+<text x="482.4" y="73" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="490.8" y="73" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">:</text>
+<text x="507.6" y="73" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">first</text>
+<text x="12.0" y="91" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="91" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:40,957</text>
+<text x="213.6" y="91" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="91" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="91" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connection</text>
+<text x="406.8" y="91" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">state</text>
+<text x="457.2" y="91" fill="#58b368" textLength="75.6" lengthAdjust="spacingAndGlyphs">LoggingIn</text>
+<text x="12.0" y="109" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="109" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:40,971</text>
+<text x="213.6" y="109" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="109" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="109" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connection</text>
+<text x="406.8" y="109" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">state</text>
+<text x="457.2" y="109" fill="#58b368" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connecting</text>
+<text x="12.0" y="127" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="127" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:40,977</text>
+<text x="213.6" y="127" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="127" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="127" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connection</text>
+<text x="406.8" y="127" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">state</text>
+<text x="457.2" y="127" fill="#58b368" textLength="75.6" lengthAdjust="spacingAndGlyphs">Connected</text>
+<text x="12.0" y="145" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="145" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:40,996</text>
+<text x="213.6" y="145" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="145" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="145" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">Logged</text>
+<text x="373.2" y="145" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">in,</text>
+<text x="406.8" y="145" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="423.6" y="145" fill="#d5d3cb" textLength="92.4" lengthAdjust="spacingAndGlyphs">characters:</text>
+<text x="524.4" y="145" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="541.2" y="145" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Alice</text>
+<text x="591.6" y="145" fill="#4fc1c9" textLength="92.4" lengthAdjust="spacingAndGlyphs">(50000001),</text>
+<text x="692.4" y="145" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="709.2" y="145" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Carol</text>
+<text x="759.6" y="145" fill="#4fc1c9" textLength="84.0" lengthAdjust="spacingAndGlyphs">(50000003)</text>
+<text x="12.0" y="163" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="163" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,005</text>
+<text x="213.6" y="163" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="163" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="163" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">Entering</text>
+<text x="390.0" y="163" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="423.6" y="163" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">world</text>
+<text x="474.0" y="163" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">as</text>
+<text x="499.2" y="163" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Alice</text>
+<text x="549.6" y="163" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">(</text>
+<text x="558.0" y="163" fill="#b57bff" textLength="67.2" lengthAdjust="spacingAndGlyphs">50000001</text>
+<text x="625.2" y="163" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<text x="12.0" y="181" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="181" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,027</text>
+<text x="213.6" y="181" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="181" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="181" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">In</text>
+<text x="339.6" y="181" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="373.2" y="181" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">world</text>
+<text x="423.6" y="181" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">as</text>
+<text x="448.8" y="181" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Alice</text>
+<text x="499.2" y="181" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">(</text>
+<text x="507.6" y="181" fill="#b57bff" textLength="67.2" lengthAdjust="spacingAndGlyphs">50000001</text>
+<text x="574.8" y="181" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<text x="12.0" y="199" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="199" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,046</text>
+<text x="213.6" y="199" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="199" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="373.2" y="199" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">Script</text>
+<text x="432.0" y="199" fill="#4fc1c9" textLength="126.0" lengthAdjust="spacingAndGlyphs">look-around.lua</text>
+<text x="566.4" y="199" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">started</text>
+<text x="12.0" y="217" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="217" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,068</text>
+<text x="213.6" y="217" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="217" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="373.2" y="217" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Alice,</text>
+<text x="432.0" y="217" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">level</text>
+<text x="482.4" y="217" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">26</text>
+<text x="12.0" y="235" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="235" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,068</text>
+<text x="213.6" y="235" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="235" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="373.2" y="235" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">At</text>
+<text x="398.4" y="235" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">42.1N,</text>
+<text x="457.2" y="235" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">33.6E</text>
+<text x="12.0" y="253" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="253" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,069</text>
+<text x="213.6" y="253" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="253" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="373.2" y="253" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Health</text>
+<text x="432.0" y="253" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">142,</text>
+<text x="474.0" y="253" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">stamina</text>
+<text x="541.2" y="253" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">178,</text>
+<text x="583.2" y="253" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">mana</text>
+<text x="625.2" y="253" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">96</text>
+<text x="12.0" y="271" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="271" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,070</text>
+<text x="213.6" y="271" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="271" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="373.2" y="271" fill="#4fc1c9" textLength="67.2" lengthAdjust="spacingAndGlyphs">Carrying</text>
+<text x="448.8" y="271" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="465.6" y="271" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">things,</text>
+<text x="532.8" y="271" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">wearing</text>
+<text x="600.0" y="271" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="12.0" y="289" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="289" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,076</text>
+<text x="213.6" y="289" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="289" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="373.2" y="289" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">10</text>
+<text x="398.4" y="289" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">things</text>
+<text x="457.2" y="289" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">nearby</text>
+<text x="12.0" y="307" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="307" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,078</text>
+<text x="213.6" y="307" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="307" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="390.0" y="307" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">monster</text>
+<text x="474.0" y="307" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Drudge</text>
+<text x="532.8" y="307" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">Skulker</text>
+<text x="759.6" y="307" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">3.6</text>
+<text x="793.2" y="307" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="325" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="325" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,078</text>
+<text x="213.6" y="325" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="325" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="390.0" y="325" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">corpse</text>
+<text x="474.0" y="325" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Corpse</text>
+<text x="532.8" y="325" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">of</text>
+<text x="558.0" y="325" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Drudge</text>
+<text x="616.8" y="325" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">Prowler</text>
+<text x="759.6" y="325" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">6.4</text>
+<text x="793.2" y="325" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="343" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="343" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,078</text>
+<text x="213.6" y="343" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="343" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="390.0" y="343" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">item</text>
+<text x="474.0" y="343" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Pyreal</text>
+<text x="759.6" y="343" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">6.7</text>
+<text x="793.2" y="343" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="361" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="361" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,078</text>
+<text x="213.6" y="361" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="361" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="390.0" y="361" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">player</text>
+<text x="474.0" y="361" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">Bob</text>
+<text x="507.6" y="361" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="541.2" y="361" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">Mule</text>
+<text x="759.6" y="361" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">8.5</text>
+<text x="793.2" y="361" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="379" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="379" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,078</text>
+<text x="213.6" y="379" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="379" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="390.0" y="379" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">monster</text>
+<text x="474.0" y="379" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Drudge</text>
+<text x="532.8" y="379" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">Prowler</text>
+<text x="751.2" y="379" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">12.0</text>
+<text x="793.2" y="379" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="397" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="397" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,092</text>
+<text x="213.6" y="397" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="397" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="373.2" y="397" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Drudge</text>
+<text x="432.0" y="397" fill="#4fc1c9" textLength="67.2" lengthAdjust="spacingAndGlyphs">Skulker:</text>
+<text x="507.6" y="397" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">health</text>
+<text x="566.4" y="397" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">26</text>
+<text x="591.6" y="397" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">of</text>
+<text x="616.8" y="397" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">40</text>
+<text x="12.0" y="415" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="415" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,095</text>
+<text x="213.6" y="415" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="415" fill="#d5d3cb" textLength="117.6" lengthAdjust="spacingAndGlyphs">[first/script]</text>
+<text x="373.2" y="415" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">Script</text>
+<text x="432.0" y="415" fill="#4fc1c9" textLength="126.0" lengthAdjust="spacingAndGlyphs">look-around.lua</text>
+<text x="566.4" y="415" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">finished</text>
+<text x="12.0" y="433" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="433" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,096</text>
+<text x="213.6" y="433" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="433" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="433" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">Its</text>
+<text x="348.0" y="433" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">script</text>
+<text x="406.8" y="433" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">logged</text>
+<text x="465.6" y="433" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="499.2" y="433" fill="#d5d3cb" textLength="75.6" lengthAdjust="spacingAndGlyphs">character</text>
+<text x="583.2" y="433" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">out</text>
+<text x="12.0" y="451" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="451" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,099</text>
+<text x="213.6" y="451" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="451" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="451" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">Leaving</text>
+<text x="381.6" y="451" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="415.2" y="451" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">world</text>
+<text x="12.0" y="469" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="469" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,101</text>
+<text x="213.6" y="469" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="469" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="469" fill="#d5d3cb" textLength="33.6" lengthAdjust="spacingAndGlyphs">Back</text>
+<text x="356.4" y="469" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">at</text>
+<text x="381.6" y="469" fill="#d5d3cb" textLength="75.6" lengthAdjust="spacingAndGlyphs">character</text>
+<text x="465.6" y="469" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">selection,</text>
+<text x="558.0" y="469" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="574.8" y="469" fill="#d5d3cb" textLength="92.4" lengthAdjust="spacingAndGlyphs">characters:</text>
+<text x="675.6" y="469" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="692.4" y="469" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Alice</text>
+<text x="742.8" y="469" fill="#4fc1c9" textLength="92.4" lengthAdjust="spacingAndGlyphs">(50000001),</text>
+<text x="843.6" y="469" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="860.4" y="469" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Carol</text>
+<text x="910.8" y="469" fill="#4fc1c9" textLength="84.0" lengthAdjust="spacingAndGlyphs">(50000003)</text>
+<text x="12.0" y="487" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="487" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,102</text>
+<text x="213.6" y="487" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="487" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="487" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connection</text>
+<text x="406.8" y="487" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">closed,</text>
+<text x="474.0" y="487" fill="#58b368" textLength="75.6" lengthAdjust="spacingAndGlyphs">LoggedOff</text>
+<text x="12.0" y="505" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="505" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:41,105</text>
+<text x="213.6" y="505" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="505" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">[first]</text>
+<text x="314.4" y="505" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">Session</text>
+<text x="381.6" y="505" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">ended:</text>
+<text x="440.4" y="505" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">logged</text>
+<text x="499.2" y="505" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">out</text>
+<text x="12.0" y="523" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="523" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,931</text>
+<text x="213.6" y="523" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="523" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">[cli]</text>
+<text x="297.6" y="523" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">Starting</text>
+<text x="373.2" y="523" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">session</text>
+<text x="440.4" y="523" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="457.2" y="523" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">of</text>
+<text x="482.4" y="523" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="490.8" y="523" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">:</text>
+<text x="507.6" y="523" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">second</text>
+<text x="12.0" y="541" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="541" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,931</text>
+<text x="213.6" y="541" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="541" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="541" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connection</text>
+<text x="415.2" y="541" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">state</text>
+<text x="465.6" y="541" fill="#58b368" textLength="75.6" lengthAdjust="spacingAndGlyphs">LoggingIn</text>
+<text x="12.0" y="559" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="559" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,932</text>
+<text x="213.6" y="559" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="559" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="559" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connection</text>
+<text x="415.2" y="559" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">state</text>
+<text x="465.6" y="559" fill="#58b368" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connecting</text>
+<text x="12.0" y="577" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="577" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,933</text>
+<text x="213.6" y="577" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="577" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="577" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connection</text>
+<text x="415.2" y="577" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">state</text>
+<text x="465.6" y="577" fill="#58b368" textLength="75.6" lengthAdjust="spacingAndGlyphs">Connected</text>
+<text x="12.0" y="595" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="595" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,933</text>
+<text x="213.6" y="595" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="595" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="595" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">Logged</text>
+<text x="381.6" y="595" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">in,</text>
+<text x="415.2" y="595" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="432.0" y="595" fill="#d5d3cb" textLength="92.4" lengthAdjust="spacingAndGlyphs">characters:</text>
+<text x="532.8" y="595" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="549.6" y="595" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">Bob</text>
+<text x="583.2" y="595" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="616.8" y="595" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">Mule</text>
+<text x="658.8" y="595" fill="#4fc1c9" textLength="92.4" lengthAdjust="spacingAndGlyphs">(50000002),</text>
+<text x="759.6" y="595" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="776.4" y="595" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Carol</text>
+<text x="826.8" y="595" fill="#4fc1c9" textLength="84.0" lengthAdjust="spacingAndGlyphs">(50000003)</text>
+<text x="12.0" y="613" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="613" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,933</text>
+<text x="213.6" y="613" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="613" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="613" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">Entering</text>
+<text x="398.4" y="613" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="432.0" y="613" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">world</text>
+<text x="482.4" y="613" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">as</text>
+<text x="507.6" y="613" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">Bob</text>
+<text x="541.2" y="613" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="574.8" y="613" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">Mule</text>
+<text x="616.8" y="613" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">(</text>
+<text x="625.2" y="613" fill="#b57bff" textLength="67.2" lengthAdjust="spacingAndGlyphs">50000002</text>
+<text x="692.4" y="613" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<text x="12.0" y="631" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="631" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,934</text>
+<text x="213.6" y="631" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="631" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="631" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">In</text>
+<text x="348.0" y="631" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="381.6" y="631" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">world</text>
+<text x="432.0" y="631" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">as</text>
+<text x="457.2" y="631" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">Bob</text>
+<text x="490.8" y="631" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="524.4" y="631" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">Mule</text>
+<text x="566.4" y="631" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">(</text>
+<text x="574.8" y="631" fill="#b57bff" textLength="67.2" lengthAdjust="spacingAndGlyphs">50000002</text>
+<text x="642.0" y="631" fill="#d5d3cb" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<text x="12.0" y="649" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="649" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,936</text>
+<text x="213.6" y="649" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="649" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="381.6" y="649" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">Script</text>
+<text x="440.4" y="649" fill="#4fc1c9" textLength="126.0" lengthAdjust="spacingAndGlyphs">look-around.lua</text>
+<text x="574.8" y="649" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">started</text>
+<text x="12.0" y="667" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="667" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="667" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="667" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="381.6" y="667" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">Bob</text>
+<text x="415.2" y="667" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="448.8" y="667" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Mule,</text>
+<text x="499.2" y="667" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">level</text>
+<text x="549.6" y="667" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">9</text>
+<text x="12.0" y="685" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="685" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="685" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="685" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="381.6" y="685" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">At</text>
+<text x="406.8" y="685" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">42.1N,</text>
+<text x="465.6" y="685" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">33.6E</text>
+<text x="12.0" y="703" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="703" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="703" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="703" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="381.6" y="703" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Health</text>
+<text x="440.4" y="703" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">80,</text>
+<text x="474.0" y="703" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">stamina</text>
+<text x="541.2" y="703" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">95,</text>
+<text x="574.8" y="703" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">mana</text>
+<text x="616.8" y="703" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">60</text>
+<text x="12.0" y="721" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="721" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="721" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="721" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="381.6" y="721" fill="#4fc1c9" textLength="67.2" lengthAdjust="spacingAndGlyphs">Carrying</text>
+<text x="457.2" y="721" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="474.0" y="721" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">things,</text>
+<text x="541.2" y="721" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">wearing</text>
+<text x="608.4" y="721" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="12.0" y="739" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="739" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="739" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="739" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="381.6" y="739" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">9</text>
+<text x="398.4" y="739" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">things</text>
+<text x="457.2" y="739" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">nearby</text>
+<text x="12.0" y="757" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="757" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="757" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="757" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="398.4" y="757" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">monster</text>
+<text x="482.4" y="757" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Drudge</text>
+<text x="541.2" y="757" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">Skulker</text>
+<text x="768.0" y="757" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">3.6</text>
+<text x="801.6" y="757" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="775" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="775" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="775" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="775" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="398.4" y="775" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">corpse</text>
+<text x="482.4" y="775" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Corpse</text>
+<text x="541.2" y="775" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">of</text>
+<text x="566.4" y="775" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Drudge</text>
+<text x="625.2" y="775" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">Prowler</text>
+<text x="768.0" y="775" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">6.4</text>
+<text x="801.6" y="775" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="793" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="793" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="793" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="793" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="398.4" y="793" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">item</text>
+<text x="482.4" y="793" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Pyreal</text>
+<text x="768.0" y="793" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">6.7</text>
+<text x="801.6" y="793" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="811" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="811" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="811" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="811" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="398.4" y="811" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">monster</text>
+<text x="482.4" y="811" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Drudge</text>
+<text x="541.2" y="811" fill="#4fc1c9" textLength="58.8" lengthAdjust="spacingAndGlyphs">Prowler</text>
+<text x="759.6" y="811" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">12.0</text>
+<text x="801.6" y="811" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="829" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="829" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,937</text>
+<text x="213.6" y="829" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="829" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="398.4" y="829" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">door</text>
+<text x="482.4" y="829" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">Door</text>
+<text x="759.6" y="829" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">14.2</text>
+<text x="801.6" y="829" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">m</text>
+<text x="12.0" y="847" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="847" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,938</text>
+<text x="213.6" y="847" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="847" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="381.6" y="847" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">Drudge</text>
+<text x="440.4" y="847" fill="#4fc1c9" textLength="67.2" lengthAdjust="spacingAndGlyphs">Skulker:</text>
+<text x="516.0" y="847" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">health</text>
+<text x="574.8" y="847" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">26</text>
+<text x="600.0" y="847" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">of</text>
+<text x="625.2" y="847" fill="#4fc1c9" textLength="16.8" lengthAdjust="spacingAndGlyphs">40</text>
+<text x="12.0" y="865" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="865" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,938</text>
+<text x="213.6" y="865" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="865" fill="#d5d3cb" textLength="126.0" lengthAdjust="spacingAndGlyphs">[second/script]</text>
+<text x="381.6" y="865" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">Script</text>
+<text x="440.4" y="865" fill="#4fc1c9" textLength="126.0" lengthAdjust="spacingAndGlyphs">look-around.lua</text>
+<text x="574.8" y="865" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">finished</text>
+<text x="12.0" y="883" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="883" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,938</text>
+<text x="213.6" y="883" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="883" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="883" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">Its</text>
+<text x="356.4" y="883" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">script</text>
+<text x="415.2" y="883" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">logged</text>
+<text x="474.0" y="883" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="507.6" y="883" fill="#d5d3cb" textLength="75.6" lengthAdjust="spacingAndGlyphs">character</text>
+<text x="591.6" y="883" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">out</text>
+<text x="12.0" y="901" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="901" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,938</text>
+<text x="213.6" y="901" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="901" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="901" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">Leaving</text>
+<text x="390.0" y="901" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="423.6" y="901" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">world</text>
+<text x="12.0" y="919" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="919" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,938</text>
+<text x="213.6" y="919" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="919" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="919" fill="#d5d3cb" textLength="33.6" lengthAdjust="spacingAndGlyphs">Back</text>
+<text x="364.8" y="919" fill="#d5d3cb" textLength="16.8" lengthAdjust="spacingAndGlyphs">at</text>
+<text x="390.0" y="919" fill="#d5d3cb" textLength="75.6" lengthAdjust="spacingAndGlyphs">character</text>
+<text x="474.0" y="919" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">selection,</text>
+<text x="566.4" y="919" fill="#b57bff" textLength="8.4" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="583.2" y="919" fill="#d5d3cb" textLength="92.4" lengthAdjust="spacingAndGlyphs">characters:</text>
+<text x="684.0" y="919" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="700.8" y="919" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">Bob</text>
+<text x="734.4" y="919" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="768.0" y="919" fill="#4fc1c9" textLength="33.6" lengthAdjust="spacingAndGlyphs">Mule</text>
+<text x="810.0" y="919" fill="#4fc1c9" textLength="92.4" lengthAdjust="spacingAndGlyphs">(50000002),</text>
+<text x="910.8" y="919" fill="#4fc1c9" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="927.6" y="919" fill="#4fc1c9" textLength="42.0" lengthAdjust="spacingAndGlyphs">Carol</text>
+<text x="978.0" y="919" fill="#4fc1c9" textLength="84.0" lengthAdjust="spacingAndGlyphs">(50000003)</text>
+<text x="12.0" y="937" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="937" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,938</text>
+<text x="213.6" y="937" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="937" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="937" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">Connection</text>
+<text x="415.2" y="937" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">closed,</text>
+<text x="482.4" y="937" fill="#58b368" textLength="75.6" lengthAdjust="spacingAndGlyphs">LoggedOff</text>
+<text x="12.0" y="955" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="955" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,938</text>
+<text x="213.6" y="955" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="955" fill="#d5d3cb" textLength="67.2" lengthAdjust="spacingAndGlyphs">[second]</text>
+<text x="322.8" y="955" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">Session</text>
+<text x="390.0" y="955" fill="#d5d3cb" textLength="50.4" lengthAdjust="spacingAndGlyphs">ended:</text>
+<text x="448.8" y="955" fill="#4fc1c9" textLength="50.4" lengthAdjust="spacingAndGlyphs">logged</text>
+<text x="507.6" y="955" fill="#4fc1c9" textLength="25.2" lengthAdjust="spacingAndGlyphs">out</text>
+<text x="12.0" y="973" fill="#d5d3cb" textLength="84.0" lengthAdjust="spacingAndGlyphs">2026-12-25</text>
+<text x="104.4" y="973" fill="#d5d3cb" textLength="100.8" lengthAdjust="spacingAndGlyphs">18:14:42,938</text>
+<text x="213.6" y="973" fill="#4fc1c9" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">INF</text>
+<text x="247.2" y="973" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">[cli]</text>
+<text x="297.6" y="973" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">Every</text>
+<text x="348.0" y="973" fill="#d5d3cb" textLength="58.8" lengthAdjust="spacingAndGlyphs">session</text>
+<text x="415.2" y="973" fill="#d5d3cb" textLength="25.2" lengthAdjust="spacingAndGlyphs">has</text>
+<text x="448.8" y="973" fill="#d5d3cb" textLength="42.0" lengthAdjust="spacingAndGlyphs">ended</text>
+</g>
+</svg>

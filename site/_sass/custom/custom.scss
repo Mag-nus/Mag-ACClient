@@ -1,0 +1,471 @@
+// What makes the theme look like the world the client connects to. Plain CSS, apart from the comments.
+
+@font-face {
+  font-family: "Metamorphous";
+  src: url("../fonts/Metamorphous-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  --gold: #d9b36a;
+  --gold-dim: #7d6539;
+  --stone: #1c1f29;
+  --stone-light: #262a36;
+  --health: #c8372f;
+  --stamina: #d9a52b;
+  --mana: #3b7fd6;
+  --title: "Metamorphous", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+// ---------------------------------------------------------------- text
+
+body {
+  font-size: 17px !important;
+}
+
+h1,
+h2,
+h3,
+.site-title {
+  font-family: var(--title);
+  font-weight: 400 !important;
+}
+
+.main-content h1 {
+  font-size: 2.1rem !important;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+.main-content h2 {
+  margin-top: 2.6rem;
+  font-size: 1.45rem !important;
+}
+
+.main-content h3 {
+  font-size: 1.15rem !important;
+}
+
+// Health, stamina and mana, under the title of every page.
+.main-content main > h1::after {
+  display: block;
+  width: 11rem;
+  height: 15px;
+  margin-top: 0.7rem;
+  content: "";
+  background:
+    linear-gradient(#e8695f, var(--health)) 0 0 / 100% 3px no-repeat,
+    linear-gradient(#f3cf6d, var(--stamina)) 0 6px / 78% 3px no-repeat,
+    linear-gradient(#7db4f2, var(--mana)) 0 12px / 56% 3px no-repeat;
+}
+
+.main-content a:not(.btn):hover {
+  color: #c39bff;
+}
+
+.main-content ul > li::before,
+.main-content ol > li::before {
+  color: var(--gold) !important;
+}
+
+// ---------------------------------------------------------------- the sidebar and the top
+
+.side-bar {
+  background: linear-gradient(90deg, #101219, #1b1e28);
+  border-right: 1px solid var(--gold-dim) !important;
+  box-shadow: 3px 0 0 #0b0c12, 4px 0 0 rgba(217, 179, 106, 0.28);
+}
+
+.site-header,
+.main-header {
+  border-color: var(--gold-dim) !important;
+}
+
+.site-title {
+  gap: 0.55rem;
+  font-size: 1.2rem !important;
+  color: #f0d9a8;
+}
+
+.site-title img {
+  width: 1.05rem;
+  height: 2.1rem;
+}
+
+.nav-list .nav-list-item {
+  font-size: 0.95rem !important;
+}
+
+.nav-list .nav-list-item .nav-list-link {
+  color: #d8d0bd;
+}
+
+.nav-list .nav-list-item > .nav-list .nav-list-item .nav-list-link {
+  color: #b3ac9c;
+}
+
+.nav-list .nav-list-item .nav-list-link:hover,
+.nav-list .nav-list-item .nav-list-link.active {
+  color: #ffe7b5;
+  background-image: linear-gradient(90deg, rgba(109, 63, 209, 0), rgba(109, 63, 209, 0.42));
+  box-shadow: inset -3px 0 0 #a46bff;
+}
+
+.nav-list .nav-list-item .nav-list-expander {
+  color: var(--gold);
+}
+
+.site-footer {
+  font-size: 0.75rem !important;
+  line-height: 1.45;
+  color: #948d7e;
+}
+
+.search-input {
+  font-family: inherit;
+}
+
+.aux-nav a {
+  color: var(--gold) !important;
+}
+
+// ---------------------------------------------------------------- panels: code, tables, remarks
+
+.main-content div.highlighter-rouge,
+.main-content .table-wrapper,
+.panel {
+  border: 1px solid var(--gold-dim) !important;
+  border-radius: 2px !important;
+  box-shadow: 0 0 0 3px #0b0c12, 0 0 0 4px rgba(217, 179, 106, 0.25), 0 8px 22px rgba(0, 0, 0, 0.45) !important;
+}
+
+.main-content div.highlighter-rouge {
+  margin: 1.4rem 4px !important;
+}
+
+.main-content div.highlighter-rouge pre.highlight,
+.main-content div.highlighter-rouge div.highlight {
+  border: 0 !important;
+}
+
+.main-content div.highlighter-rouge pre {
+  line-height: 1.55;
+}
+
+.main-content div.highlighter-rouge code {
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
+.main-content .table-wrapper {
+  width: auto;
+  margin: 1.4rem 4px;
+}
+
+.main-content th {
+  font-family: var(--title);
+  font-size: 0.9rem !important;
+  font-weight: 400;
+  text-align: left;
+  color: #f0d9a8;
+  background: linear-gradient(#30333f, #21242e);
+  border-color: var(--gold-dim) !important;
+}
+
+.main-content td {
+  font-size: 0.93rem !important;
+  border-color: #2b2d36 !important;
+}
+
+.main-content :not(pre, figure) > code {
+  padding: 0.05em 0.35em;
+  font-size: 0.8em;
+  color: #f1dfb8;
+  background: #23262f;
+  border-color: #35363f;
+}
+
+.main-content td > code:first-child {
+  white-space: normal;
+}
+
+.main-content p.warning,
+.main-content p.note {
+  margin: 1.4rem 0;
+  background: #1c1a20;
+  border: 1px solid #5b2b2b;
+  border-left: 4px solid var(--health);
+  border-radius: 2px;
+}
+
+.main-content p.note {
+  border-color: #2b4468;
+  border-left-color: var(--mana);
+}
+
+.main-content p.warning::before {
+  color: #ff8f86;
+}
+
+.main-content p.note::before {
+  color: #9cc6ff;
+}
+
+// The colors of a script.
+.highlight .k,
+.highlight .kd,
+.highlight .kc,
+.highlight .kr,
+.highlight .ow {
+  color: #e0a94f !important;
+}
+
+.highlight .s,
+.highlight .s1,
+.highlight .s2,
+.highlight .se {
+  color: #a5d68c !important;
+}
+
+.highlight .nf,
+.highlight .nb,
+.highlight .py {
+  color: #86cdf7 !important;
+}
+
+.highlight .n,
+.highlight .p,
+.highlight .o,
+.highlight .nx,
+.highlight .na {
+  color: #dcd7cb !important;
+}
+
+.highlight .m,
+.highlight .mi,
+.highlight .mf,
+.highlight .mh {
+  color: #c9a4ff !important;
+}
+
+.highlight .c,
+.highlight .c1,
+.highlight .cm {
+  font-style: normal;
+  color: #8f978a !important;
+}
+
+// The pictures of the clients, each a link to itself.
+.main-content p > a > img {
+  display: block;
+  width: calc(100% - 8px);
+  margin: 1.4rem 4px;
+  border: 1px solid var(--gold-dim);
+  box-shadow: 0 0 0 3px #0b0c12, 0 0 0 4px rgba(217, 179, 106, 0.25), 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+// ---------------------------------------------------------------- buttons
+
+.btn {
+  padding: 0.4em 1.1em;
+  font-family: var(--title);
+  font-size: 0.95rem;
+  color: #f3dfb4 !important;
+  text-shadow: 0 1px 2px #000;
+  background: linear-gradient(#3b3f4d, #23262f) !important;
+  border: 1px solid var(--gold) !important;
+  border-radius: 3px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 2px 6px rgba(0, 0, 0, 0.5) !important;
+}
+
+.btn:hover {
+  background: linear-gradient(#4a4f60, #2c303b) !important;
+}
+
+.btn-primary {
+  color: #fff !important;
+  background: linear-gradient(#8250e6, #4d23a8) !important;
+}
+
+.btn-primary:hover {
+  background: linear-gradient(#9565f5, #5b2cc0) !important;
+}
+
+// ---------------------------------------------------------------- the land
+
+// Up to the window's edge, past the column that the text is in. 66.5rem is the text's column and the sidebar.
+body {
+  overflow-x: clip;
+}
+
+@media (min-width: 66.5rem) {
+  .main-header {
+    margin-right: calc((66.5rem - 100vw) / 2);
+  }
+
+  // These two begin inside the column's padding of 2rem.
+  .hero,
+  .main-content-wrap::after {
+    margin-right: calc((66.5rem - 100vw) / 2 - 2rem) !important;
+  }
+
+  .main-header {
+    padding-right: calc((100vw - 66.5rem) / 2);
+  }
+}
+
+// At the end of every page but the home page, which begins with it.
+.main-content-wrap::after {
+  display: block;
+  height: 13rem;
+  margin: 2rem -1rem -1rem;
+  content: "";
+  background: url("../images/dereth.svg") 50% 38% / cover;
+  -webkit-mask-image: linear-gradient(transparent, #000 60%);
+  mask-image: linear-gradient(transparent, #000 60%);
+}
+
+.main-content-wrap:has(.hero)::after {
+  display: none;
+}
+
+// ---------------------------------------------------------------- the home page
+
+.hero {
+  position: relative;
+  display: flex;
+  min-height: 25rem;
+  margin: -1rem -1rem 0;
+  flex-direction: column;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--gold-dim);
+  box-shadow: 0 3px 0 #0b0c12, 0 4px 0 rgba(217, 179, 106, 0.28);
+}
+
+.hero > img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 14% 100%;
+}
+
+.hero > div {
+  position: relative;
+  padding: 1.6rem 2rem;
+}
+
+.main-content .hero h1 {
+  margin: 0;
+  font-size: 2.7rem !important;
+  color: #ffeabf;
+  text-shadow: 0 2px 3px #000, 0 0 22px rgba(12, 15, 30, 0.9);
+}
+
+.hero p {
+  max-width: 27rem;
+  margin: 0.7rem 0 0;
+  font-size: 1.1rem;
+  color: #f2ecdf;
+  text-shadow: 0 1px 3px #000, 0 0 12px #0c0f1e;
+}
+
+@media (min-width: 50rem) {
+  .hero {
+    min-height: 27rem;
+    margin: -2rem -2rem 0;
+  }
+
+  .main-content-wrap::after {
+    margin: 2rem -2rem -2rem;
+  }
+
+  .hero > img {
+    object-position: 50% 100%;
+  }
+}
+
+.pair,
+.deeds {
+  display: grid;
+  gap: 1.1rem;
+  margin: 1.4rem 4px;
+}
+
+@media (min-width: 40rem) {
+  .pair {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .deeds {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}
+
+.panel {
+  padding: 1rem 1.1rem;
+  background: linear-gradient(#232631, #181a22);
+}
+
+.main-content .panel h3 {
+  margin: 0 0 0.4rem;
+}
+
+.panel p {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.main-content .panel code {
+  white-space: nowrap;
+}
+
+.panel .screen {
+  display: block;
+  height: 13rem;
+  margin-bottom: 0.9rem;
+  overflow: hidden;
+  border: 1px solid #33353f;
+}
+
+.panel .screen img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 0 0;
+}
+
+.deeds a.panel {
+  display: grid;
+  grid-template-columns: 2.6rem 1fr;
+  gap: 0 0.8rem;
+  align-items: center;
+  color: inherit !important;
+  text-decoration: none !important;
+}
+
+.deeds a.panel:hover {
+  background: linear-gradient(#34304c, #1f1c30);
+  border-color: var(--gold) !important;
+}
+
+.deeds svg {
+  width: 2.6rem;
+  height: 2.6rem;
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.deeds strong {
+  display: block;
+  font-family: var(--title);
+  font-weight: 400;
+  color: #f0d9a8;
+}
+
+.deeds span {
+  font-size: 0.88rem;
+  line-height: 1.35;
+}

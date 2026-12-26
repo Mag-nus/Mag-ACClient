@@ -1,12 +1,14 @@
 ---
 title: Headless client
-nav_order: 4
+nav_order: 5
 ---
 
 # The headless client
 {: .no_toc }
 
 `Mag-ACClient-cli` has no screen to play on. It logs characters in, runs a script for each, and writes a log.
+
+<p><a href="{{ '/assets/images/headless-client.svg' | relative_url }}"><img src="{{ '/assets/images/headless-client.svg' | relative_url }}" alt="The headless client's log: two characters log in one after the other, and a script lists what is around each"></a></p>
 
 1. TOC
 {:toc}
