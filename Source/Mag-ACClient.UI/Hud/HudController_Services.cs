@@ -110,7 +110,7 @@ namespace Mag_ACClient.UI
                             slot,
                             ResolveIcon(item.Icon),
                             dragAcceptState: StagingDragState(slot, HudItemDragSource.Salvage, SalvageAccepts),
-                            tooltip: item.Name);
+                            tooltip: FormatItemTooltip(item));
                     }
                     else
                     {
@@ -337,7 +337,7 @@ namespace Mag_ACClient.UI
                 {
                     var item = items[idx];
                     UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon),
-                        dragAcceptState: StagingDragState(slot, null, SlumlordAccepts), tooltip: item.Name);
+                        dragAcceptState: StagingDragState(slot, null, SlumlordAccepts), tooltip: FormatItemTooltip(item));
                 }
                 else
                 {
