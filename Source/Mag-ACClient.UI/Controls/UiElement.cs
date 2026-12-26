@@ -77,6 +77,7 @@ namespace Mag_ACClient.UI
             public float? ButtonHotClickDelay;
             public float? ButtonHotClickRepeat;
             public float? Alpha;
+            public bool? OwnsSurface;
             public bool? DrawAfterChildren;
             public int? TilingOffsetX;
             public int? TilingOffsetY;
@@ -191,6 +192,9 @@ namespace Mag_ACClient.UI
         public uint TooltipLayoutId { get; set; }
         public float? TooltipDelay { get; set; }
         public float Alpha { get; set; } = 1f;
+        // retail: an element with an ObjectMode (attribute 0xCD) draws itself and its descendants into a surface of its own
+        public bool OwnsSurface { get; set; }
+        public float SurfaceOpacity { get; set; } = 1f;
         public int MaxWidth { get; set; }
         public int MaxHeight { get; set; }
         public int MinWidth { get; set; }

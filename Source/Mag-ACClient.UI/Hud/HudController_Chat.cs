@@ -391,34 +391,16 @@ namespace Mag_ACClient.UI
                 else if (cur > target)
                     cur = Math.Max(target, cur - step);
                 chatWindowOpacities[idx] = cur;
-                ApplyChatPanelAlpha(panel, cur);
+                // retail: ChatInterface::SetOpacity fades the window's surface, not the log and entry, which have their own
+                panel.SurfaceOpacity = cur;
             }
 
             // Retail gmMainChatUI keeps default opacity 1.0f; only secondary floating chat windows fade when inactive.
-            chatWindowOpacities[0] = 1f;
-            ApplyChatPanelAlpha(chatPanel, 1f);
             for (var i = 0; i < floatingChatPanels.Length; i++)
             {
                 var p = floatingChatPanels[i];
                 var inUse = (ChatFocused && Chat.InputWindow == i + 1) || (p != null && p.Bounds.Contains(lastMouseX, lastMouseY));
                 StepWindow(i + 1, p, p != null && p.Visible && inUse);
-            }
-        }
-
-        private void ApplyChatPanelAlpha(UiElement el, float alpha)
-        {
-            if (el == null)
-                return;
-            el.Alpha = alpha;
-            if (alpha < 0.999f && el.ImageTextureId != 0 && el.ImageDrawMode == 1u)
-                el.ImageDrawMode = 3u;
-            for (var i = 0; i < el.Children.Count; i++)
-            {
-                var child = el.Children[i];
-                // Modulate translucent backdrop containers and scrollbars without fading text entry widgets.
-                if (ReferenceEquals(child, chatInputBox) || Array.IndexOf(floatingChatEntries, child) >= 0)
-                    continue;
-                ApplyChatPanelAlpha(child, alpha);
             }
         }
 

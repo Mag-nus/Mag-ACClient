@@ -34,12 +34,25 @@ in vec2 vUv;
 in vec4 vColor;
 uniform sampler2D uTexture;
 uniform float uBrightnessScale;
+uniform float uPremultiply;
 out vec4 oColor;
 void main()
 {
     vec4 c = texture(uTexture, vUv) * vColor;
-    oColor = vec4(clamp(c.rgb * uBrightnessScale, 0.0, 1.0), c.a);
+    vec3 rgb = clamp(c.rgb * uBrightnessScale, 0.0, 1.0);
+    oColor = vec4(mix(rgb, rgb * c.a, uPremultiply), c.a);
 }";
+
+        // Blends a finished surface, whose colors are already multiplied by their alpha, onto what is under it.
+        private const byte CompositeBlitMode = 4;
+
+        private enum BatchKind
+        {
+            Quads,
+            Viewport,
+            BeginSurface,
+            Composite
+        }
 
         private readonly GL gl;
         private readonly uint program;
@@ -50,6 +63,10 @@ void main()
         private readonly int flipYLocation;
         private readonly int textureLocation;
         private readonly int brightnessScaleLocation;
+        private readonly int premultiplyLocation;
+
+        // One render target the size of the window, reused by every element that owns a surface.
+        private uint surfaceTarget;
 
         public float BrightnessScale { get; set; } = 1f;
         private readonly Dictionary<uint, (uint Handle, int Width, int Height)> textures = new Dictionary<uint, (uint, int, int)>();
@@ -64,7 +81,7 @@ void main()
         public int ReplaceBlackTextureCount => replaceBlackTextures.Count;
         public int LastFrameBatches { get; private set; }
         public int LastFrameQuads { get; private set; }
-        private readonly List<(uint Texture, UiRect Scissor, byte BlitMode, int FirstVertex, int VertexCount, int ViewportIndex)> batches = new List<(uint, UiRect, byte, int, int, int)>(64);
+        private readonly List<(BatchKind Kind, uint Texture, UiRect Scissor, byte BlitMode, int FirstVertex, int VertexCount, int ViewportIndex)> batches = new List<(BatchKind, uint, UiRect, byte, int, int, int)>(64);
 
         public UiLayer(GL gl)
         {
@@ -85,6 +102,7 @@ void main()
             flipYLocation = gl.GetUniformLocation(program, "uFlipY");
             textureLocation = gl.GetUniformLocation(program, "uTexture");
             brightnessScaleLocation = gl.GetUniformLocation(program, "uBrightnessScale");
+            premultiplyLocation = gl.GetUniformLocation(program, "uPremultiply");
 
             vao = gl.GenVertexArray();
             vbo = gl.GenBuffer();
@@ -259,11 +277,21 @@ void main()
             if (drawList == null || (drawList.Quads.Count == 0 && drawList.Viewports.Count == 0) || viewportWidth <= 0 || viewportHeight <= 0)
                 return;
 
-            BeginUiPass(viewportWidth, viewportHeight, flipY);
-
             var viewportRect = new UiRect(0, 0, viewportWidth, viewportHeight);
             var viewports = drawList.Viewports;
+            var surfaces = drawList.Surfaces;
+            var screenFbo = 0;
+            if (surfaces.Count > 0)
+            {
+                gl.GetInteger(GetPName.DrawFramebufferBinding, out screenFbo);
+                EnsureSurface(viewportWidth, viewportHeight);
+            }
+
+            BeginUiPass(viewportWidth, viewportHeight, flipY);
+
             var vpCursor = 0;
+            var surfaceCursor = 0;
+            var surfaceOpen = false;
             batches.Clear();
             var vertCount = 0;
             uint curTex = 0;
@@ -272,19 +300,51 @@ void main()
             var batchStart = 0;
             var batchVertCount = 0;
 
-            for (var qi = 0; qi < drawList.Quads.Count; qi++)
+            void FlushQuads()
             {
-                while (vpCursor < viewports.Count && viewports[vpCursor].QuadIndex <= qi)
+                if (batchVertCount == 0)
+                    return;
+                batches.Add((BatchKind.Quads, curTex, curScissor, curBlitMode, batchStart, batchVertCount, -1));
+                batchVertCount = 0;
+            }
+
+            // What happens between two quads: a surface ends, then viewports, then the next surface begins.
+            void Mark(int quadIndex)
+            {
+                if (surfaceOpen && surfaces[surfaceCursor].EndQuad <= quadIndex)
                 {
-                    if (batchVertCount > 0)
-                    {
-                        batches.Add((curTex, curScissor, curBlitMode, batchStart, batchVertCount, -1));
-                        batchStart = vertCount;
-                        batchVertCount = 0;
-                    }
-                    batches.Add((0, default, 2, 0, 0, vpCursor));
+                    FlushQuads();
+                    var surface = surfaces[surfaceCursor++];
+                    surfaceOpen = false;
+                    var bounds = surface.Bounds.Intersect(viewportRect);
+                    var v0 = bounds.Y / (float)viewportHeight;
+                    var v1 = bounds.Bottom / (float)viewportHeight;
+                    if (flipY > 0f)
+                        (v0, v1) = (1f - v0, 1f - v1);
+                    var uv = new Vector4(bounds.X / (float)viewportWidth, v0, bounds.Right / (float)viewportWidth, v1);
+                    WriteRect(vertCount, bounds, uv, new Vector4(surface.Opacity));
+                    batches.Add((BatchKind.Composite, textures[surfaceTarget].Handle, bounds, CompositeBlitMode, vertCount, 6, -1));
+                    vertCount += 6;
+                }
+
+                while (vpCursor < viewports.Count && viewports[vpCursor].QuadIndex <= quadIndex)
+                {
+                    FlushQuads();
+                    batches.Add((BatchKind.Viewport, 0, default, 2, 0, 0, vpCursor));
                     vpCursor++;
                 }
+
+                if (!surfaceOpen && surfaceCursor < surfaces.Count && surfaces[surfaceCursor].FirstQuad <= quadIndex)
+                {
+                    FlushQuads();
+                    surfaceOpen = true;
+                    batches.Add((BatchKind.BeginSurface, 0, surfaces[surfaceCursor].Bounds.Intersect(viewportRect), 2, 0, 0, -1));
+                }
+            }
+
+            for (var qi = 0; qi < drawList.Quads.Count; qi++)
+            {
+                Mark(qi);
 
                 var q = drawList.Quads[qi];
                 uint texHandle;
@@ -301,55 +361,27 @@ void main()
                 if (clamped.IsEmpty)
                     continue;
 
-                if (batchVertCount > 0 && (texHandle != curTex || clamped != curScissor || q.BlitMode != curBlitMode))
-                {
-                    batches.Add((curTex, curScissor, curBlitMode, batchStart, batchVertCount, -1));
-                    batchStart = vertCount;
-                    batchVertCount = 0;
-                }
+                if (texHandle != curTex || clamped != curScissor || q.BlitMode != curBlitMode)
+                    FlushQuads();
 
                 curTex = texHandle;
                 curScissor = clamped;
                 curBlitMode = q.BlitMode;
 
-                var neededFloats = (vertCount + 6) * 8;
-                if (neededFloats > batchVerts.Length)
-                    Array.Resize(ref batchVerts, Math.Max(batchVerts.Length * 2, neededFloats));
-
                 var c = q.BlitMode == 0 ? new Vector4(q.Color.R / 255f, q.Color.G / 255f, q.Color.B / 255f, 1f) : q.Color.ToVector4();
-                float u0 = q.Uv.X, v0 = q.Uv.Y, u1 = q.Uv.Z, v1 = q.Uv.W;
 
                 if (q.HasCustomCorners)
-                {
-                    WriteVert(vertCount, q.P0.X, q.P0.Y, u0, v0, c);
-                    WriteVert(vertCount + 1, q.P1.X, q.P1.Y, u0, v1, c);
-                    WriteVert(vertCount + 2, q.P2.X, q.P2.Y, u1, v1, c);
-                    WriteVert(vertCount + 3, q.P0.X, q.P0.Y, u0, v0, c);
-                    WriteVert(vertCount + 4, q.P2.X, q.P2.Y, u1, v1, c);
-                    WriteVert(vertCount + 5, q.P3.X, q.P3.Y, u1, v0, c);
-                }
+                    WriteQuad(vertCount, q.P0, q.P1, q.P2, q.P3, q.Uv, c);
                 else
-                {
-                    float x0 = q.Dest.X, y0 = q.Dest.Y, x1 = q.Dest.Right, y1 = q.Dest.Bottom;
-                    WriteVert(vertCount, x0, y0, u0, v0, c);
-                    WriteVert(vertCount + 1, x0, y1, u0, v1, c);
-                    WriteVert(vertCount + 2, x1, y1, u1, v1, c);
-                    WriteVert(vertCount + 3, x0, y0, u0, v0, c);
-                    WriteVert(vertCount + 4, x1, y1, u1, v1, c);
-                    WriteVert(vertCount + 5, x1, y0, u1, v0, c);
-                }
+                    WriteRect(vertCount, q.Dest, q.Uv, c);
+                if (batchVertCount == 0)
+                    batchStart = vertCount;
                 vertCount += 6;
                 batchVertCount += 6;
             }
 
-            if (batchVertCount > 0)
-                batches.Add((curTex, curScissor, curBlitMode, batchStart, batchVertCount, -1));
-
-            while (vpCursor < viewports.Count)
-            {
-                batches.Add((0, default, 2, 0, 0, vpCursor));
-                vpCursor++;
-            }
+            Mark(drawList.Quads.Count);
+            FlushQuads();
 
             if (vertCount > 0)
             {
@@ -364,10 +396,11 @@ void main()
             var boundScissor = default(UiRect);
             var hasScissor = false;
             byte boundBlitMode = 2;
+            var inSurface = false;
             for (var i = 0; i < batches.Count; i++)
             {
-                var (tex, scissor, blitMode, first, count, vpIndex) = batches[i];
-                if (vpIndex >= 0)
+                var (kind, tex, scissor, blitMode, first, count, vpIndex) = batches[i];
+                if (kind == BatchKind.Viewport)
                 {
                     if (onViewport != null)
                     {
@@ -381,11 +414,6 @@ void main()
                     continue;
                 }
 
-                if (blitMode != boundBlitMode)
-                {
-                    ApplyBlitMode(blitMode);
-                    boundBlitMode = blitMode;
-                }
                 if (!hasScissor || scissor != boundScissor)
                 {
                     var scissorY = flipY < 0f ? scissor.Y : viewportHeight - scissor.Bottom;
@@ -393,12 +421,44 @@ void main()
                     boundScissor = scissor;
                     hasScissor = true;
                 }
+
+                if (kind == BatchKind.BeginSurface)
+                {
+                    gl.BindFramebuffer(FramebufferTarget.Framebuffer, renderTargets[surfaceTarget].Fbo);
+                    var transparent = stackalloc float[4];
+                    gl.ClearBuffer(BufferKind.Color, 0, transparent);
+                    gl.Uniform1(premultiplyLocation, 1f);
+                    inSurface = true;
+                    // the surface's blend functions differ from the screen's for the same blit mode
+                    boundBlitMode = byte.MaxValue;
+                    continue;
+                }
+
+                if (kind == BatchKind.Composite)
+                {
+                    gl.BindFramebuffer(FramebufferTarget.Framebuffer, (uint)screenFbo);
+                    gl.Uniform1(premultiplyLocation, 0f);
+                    gl.Uniform1(brightnessScaleLocation, 1f);
+                    inSurface = false;
+                }
+
+                if (blitMode != boundBlitMode)
+                {
+                    ApplyBlitMode(blitMode, inSurface);
+                    boundBlitMode = blitMode;
+                }
                 if (tex != boundTex)
                 {
                     gl.BindTexture(TextureTarget.Texture2D, tex);
                     boundTex = tex;
                 }
                 gl.DrawArrays(PrimitiveType.Triangles, first, (uint)count);
+
+                if (kind == BatchKind.Composite)
+                {
+                    gl.Uniform1(brightnessScaleLocation, flipY < 0f ? 1f : BrightnessScale);
+                    boundBlitMode = byte.MaxValue;
+                }
             }
 
             LastFrameQuads = drawList.Quads.Count;
@@ -408,19 +468,42 @@ void main()
             gl.Enable(EnableCap.DepthTest);
         }
 
-        private void ApplyBlitMode(byte blitMode)
+        private void ApplyBlitMode(byte blitMode, bool inSurface)
         {
+            gl.BlendEquation(BlendEquationModeEXT.FuncAdd);
+            // retail: Blit_Normal copies all four channels into the surface, replacing what was there; on the screen it is blended over
+            if (blitMode == 0 && inSurface)
+            {
+                gl.Disable(EnableCap.Blend);
+                return;
+            }
+
             gl.Enable(EnableCap.Blend);
-            if (blitMode == 0)
-                // Retail Blit_Normal (SrcCopy onto A8R8G8B8 UISurface, which is then GPU alpha-blended onto 3D): ignore UIRegion.Alpha (forced 1.0 in vertex color) while preserving texture alpha transparency (e.g. radar corners).
-                gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
-            else if (blitMode == 1)
-                gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.Zero, BlendingFactor.One);
+            if (blitMode == 1)
+                // retail: Blit_3Alpha blends the color and keeps the destination's alpha
+                gl.BlendFuncSeparate(inSurface ? BlendingFactor.DstAlpha : BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.Zero, BlendingFactor.One);
+            else if (blitMode == 3 && inSurface)
+            {
+                // inverting a premultiplied color is alpha minus color
+                gl.BlendEquationSeparate(BlendEquationModeEXT.FuncSubtract, BlendEquationModeEXT.FuncAdd);
+                gl.BlendFuncSeparate(BlendingFactor.DstAlpha, BlendingFactor.One, BlendingFactor.Zero, BlendingFactor.One);
+            }
             else if (blitMode == 3)
                 // Retail SurfaceWindow::NotColorBits hardware equivalent: dst.rgb = 1 - dst.rgb (alpha preserved).
                 gl.BlendFuncSeparate(BlendingFactor.OneMinusDstColor, BlendingFactor.Zero, BlendingFactor.Zero, BlendingFactor.One);
             else
-                gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
+                gl.BlendFuncSeparate(inSurface || blitMode == CompositeBlitMode ? BlendingFactor.One : BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
+        }
+
+        private void EnsureSurface(int width, int height)
+        {
+            if (renderTargets.TryGetValue(surfaceTarget, out var rt) && rt.Width == width && rt.Height == height)
+                return;
+
+            ReleaseDynamicTexture(surfaceTarget);
+            surfaceTarget = CreateRenderTarget(width, height);
+            if (surfaceTarget == 0)
+                throw new InvalidOperationException($"UI surface framebuffer {width}x{height} incomplete");
         }
 
         private void BeginUiPass(int viewportWidth, int viewportHeight, float flipY = 1f)
@@ -436,9 +519,30 @@ void main()
             gl.Uniform1(flipYLocation, flipY);
             gl.Uniform1(textureLocation, 0);
             gl.Uniform1(brightnessScaleLocation, flipY < 0f ? 1f : BrightnessScale);
+            gl.Uniform1(premultiplyLocation, 0f);
+            gl.BlendEquation(BlendEquationModeEXT.FuncAdd);
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindVertexArray(vao);
             gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
+        }
+
+        private void WriteRect(int first, UiRect r, Vector4 uv, Vector4 c) =>
+            WriteQuad(first, new Vector2(r.X, r.Y), new Vector2(r.X, r.Bottom), new Vector2(r.Right, r.Bottom), new Vector2(r.Right, r.Y), uv, c);
+
+        // Corners in order: top left, bottom left, bottom right, top right.
+        private void WriteQuad(int first, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, Vector4 uv, Vector4 c)
+        {
+            var neededFloats = (first + 6) * 8;
+            if (neededFloats > batchVerts.Length)
+                Array.Resize(ref batchVerts, Math.Max(batchVerts.Length * 2, neededFloats));
+
+            float u0 = uv.X, v0 = uv.Y, u1 = uv.Z, v1 = uv.W;
+            WriteVert(first, p0.X, p0.Y, u0, v0, c);
+            WriteVert(first + 1, p1.X, p1.Y, u0, v1, c);
+            WriteVert(first + 2, p2.X, p2.Y, u1, v1, c);
+            WriteVert(first + 3, p0.X, p0.Y, u0, v0, c);
+            WriteVert(first + 4, p2.X, p2.Y, u1, v1, c);
+            WriteVert(first + 5, p3.X, p3.Y, u1, v0, c);
         }
 
         private void WriteVert(int index, float x, float y, float u, float v, Vector4 c)

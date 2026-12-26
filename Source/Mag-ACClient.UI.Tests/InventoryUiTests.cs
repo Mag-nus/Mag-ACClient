@@ -268,7 +268,7 @@ namespace Mag_ACClient.UI.Tests
             var drawList = new UiDrawList();
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
 
-            // Inventory open + body slots off -> Paperdoll 0x100001D5 emits one inline viewport after background quads and before equipment slot overlays.
+            // Inventory open + body slots off -> Paperdoll 0x100001D5 emits one inline viewport, after the surface of the panel it sits in.
             Assert.IsTrue(hud.IsPaperdollViewportActive);
             Assert.IsFalse(hud.PaperdollViewportRect.IsEmpty);
             Assert.AreEqual(1, drawList.Viewports.Count);
@@ -276,7 +276,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(HudController.PaperdollViewportElementId, vp.ElementId);
             Assert.AreEqual(hud.PaperdollViewportRect, vp.Bounds);
             Assert.IsTrue(vp.QuadIndex > 0, "Paperdoll viewport must render after the inventory panel background.");
-            Assert.IsTrue(vp.QuadIndex < drawList.Quads.Count, "Paperdoll equipment slots and overlays must render after the 3D viewport.");
+            Assert.IsTrue(drawList.Surfaces.Any(s => s.EndQuad == vp.QuadIndex), "The doll is drawn over its panel's finished surface, as retail does.");
 
             // Where nothing is worn the doll stands for the player.
             const uint PlayerId = 0x50000001u;

@@ -412,6 +412,34 @@ namespace Mag_ACClient.UI
             if (effectiveClip.IsEmpty)
                 return;
 
+            if (!OwnsSurface)
+                EmitTree(list, getTextureSize, getFont, effectiveClip, activeMeterOwner);
+            // retail: UIRegion::DrawChildren skips a child with its own surface.
+            // UIElementManager::DrawRegion draws it over the parent's, in tree order.
+            else if (list.InSurface)
+                list.DeferredSurfaces.Add((this, effectiveClip));
+            else
+                EmitSurface(list, getTextureSize, getFont, effectiveClip, activeMeterOwner);
+        }
+
+        private void EmitSurface(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip, UiElement activeMeterOwner)
+        {
+            var mark = list.DeferredSurfaces.Count;
+            list.BeginSurface(effectiveClip, SurfaceOpacity);
+            EmitTree(list, getTextureSize, getFont, effectiveClip, activeMeterOwner);
+            list.EndSurface();
+
+            var count = list.DeferredSurfaces.Count;
+            for (var i = mark; i < count; i++)
+            {
+                var (child, clip) = list.DeferredSurfaces[i];
+                child.EmitSurface(list, getTextureSize, getFont, clip, activeMeterOwner: null);
+            }
+            list.DeferredSurfaces.RemoveRange(mark, count - mark);
+        }
+
+        private void EmitTree(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip, UiElement activeMeterOwner)
+        {
             var childMeterOwner = activeMeterOwner ?? (FillFraction < 1f && HasDescendantById(2u) ? this : null);
 
             if (DrawAfterChildren)

@@ -161,15 +161,46 @@ namespace Mag_ACClient.UI
     /// </summary>
     public readonly record struct UiViewportSlot(int QuadIndex, uint ElementId, UiRect Bounds, UiRect Clip);
 
+    /// <summary>
+    /// The quads of one retail UISurface: drawn into a cleared offscreen surface, which is then blended onto the screen.
+    /// </summary>
+    public readonly record struct UiSurfaceRange(int FirstQuad, int EndQuad, UiRect Bounds, float Opacity);
+
     public sealed class UiDrawList
     {
         public List<UiQuad> Quads { get; } = new List<UiQuad>();
         public List<UiViewportSlot> Viewports { get; } = new List<UiViewportSlot>();
+        public List<UiSurfaceRange> Surfaces { get; } = new List<UiSurfaceRange>();
+
+        internal List<(UiElement Element, UiRect Clip)> DeferredSurfaces { get; } = new List<(UiElement, UiRect)>();
+        internal bool InSurface => openSurface.HasValue;
+
+        private UiSurfaceRange? openSurface;
+        private readonly List<(uint ElementId, UiRect Bounds, UiRect Clip)> surfaceViewports = new List<(uint, UiRect, UiRect)>();
 
         public void Clear()
         {
             Quads.Clear();
             Viewports.Clear();
+            Surfaces.Clear();
+            DeferredSurfaces.Clear();
+            surfaceViewports.Clear();
+            openSurface = null;
+        }
+
+        internal void BeginSurface(UiRect bounds, float opacity) => openSurface = new UiSurfaceRange(Quads.Count, Quads.Count, bounds, opacity);
+
+        internal void EndSurface()
+        {
+            var surface = openSurface.Value with { EndQuad = Quads.Count };
+            openSurface = null;
+            if (surface.EndQuad > surface.FirstQuad)
+                Surfaces.Add(surface);
+
+            // retail: a viewport is drawn straight onto the screen, over the surface it sits in
+            foreach (var (elementId, bounds, clip) in surfaceViewports)
+                Viewports.Add(new UiViewportSlot(Quads.Count, elementId, bounds, clip));
+            surfaceViewports.Clear();
         }
 
         public void AddViewport(uint elementId, UiRect bounds, UiRect clip)
@@ -178,7 +209,10 @@ namespace Mag_ACClient.UI
             if (clipped.IsEmpty)
                 return;
 
-            Viewports.Add(new UiViewportSlot(Quads.Count, elementId, bounds, clipped));
+            if (InSurface)
+                surfaceViewports.Add((elementId, bounds, clipped));
+            else
+                Viewports.Add(new UiViewportSlot(Quads.Count, elementId, bounds, clipped));
         }
 
         public void AddSolid(UiRect dest, UiColor color, UiRect clip, byte blitMode = 2)

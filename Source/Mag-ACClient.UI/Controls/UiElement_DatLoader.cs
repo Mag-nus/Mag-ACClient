@@ -492,6 +492,9 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0x4Du, out var pAlpha))
                 target.Alpha = Math.Clamp(pAlpha.ValueFloat, 0f, 1f);
 
+            if (state.Properties.TryGetValue(0xCDu, out var pObjectMode))
+                target.OwnsSurface = (pObjectMode.ValueEnum != 0 ? pObjectMode.ValueEnum : (uint)pObjectMode.ValueInt) != 0;
+
             if (state.Properties.TryGetValue(0x53u, out var pDrawAfter))
                 target.DrawAfterChildren = pDrawAfter.ValueBool;
 
@@ -755,6 +758,8 @@ namespace Mag_ACClient.UI
                 MinHeight = sv.MinHeight.Value;
             if (sv.DrawAfterChildren.HasValue)
                 DrawAfterChildren = sv.DrawAfterChildren.Value;
+            if (sv.OwnsSurface.HasValue)
+                OwnsSurface = sv.OwnsSurface.Value;
             if (sv.TilingOffsetX.HasValue)
                 TilingOffsetX = sv.TilingOffsetX.Value;
             if (sv.TilingOffsetY.HasValue)
