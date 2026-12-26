@@ -225,6 +225,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** none seen: the client's house panel ends up the same.
 - **Fix and ease:** easy.
 
+## 38. A run skill over 800 gives the top speed
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, both copies of the formula, and by captures (2026-12-25).
+- **ACE:** `MovementSystem.GetRunRate`, in `ACE.Physics` and in `ACE.Server/Physics/Animation`, gives 4.5 for any skill of 800 or more.
+- **Retail:** 4.5 is for 800 exactly (`MovementSystem::GetRunRate`, acclient.c:713790). Above it the rate goes on by the formula. Retail servers did the same: they gave characters 3.221, 3.226 and 3.262, which are the formula's rates for 840, 850 and 927 without a burden.
+- **Impact:** ACE has a character with 850 run 1.4 times as fast as the retail client moves it. How ACE's checks of a player's movement take that isn't traced.
+- **Fix and ease:** trivial: compare with `==`. Not fixed in this repo's copy: the fix is to come from ACE.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

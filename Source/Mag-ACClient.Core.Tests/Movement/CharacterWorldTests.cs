@@ -19,6 +19,8 @@ using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Tests.Helpers;
 
+using GfxObj = ACE.Physics.Common.GfxObj;
+
 namespace Mag_ACClient.Core.Tests.Movement
 {
     /// <summary>
@@ -59,6 +61,9 @@ namespace Mag_ACClient.Core.Tests.Movement
         private static readonly WorldPosition eastDoorAt =
             new WorldPosition(0xA9B4001A, new Vector3(81.6744f, 33.6286f, 94.082f), new Quaternion(0, 0, 0.38268408f, 0.92387927f));
         private static readonly WorldPosition inTheHouse = new WorldPosition(0xA9B4016A, new Vector3(78.7f, 37, 94.005f), Quaternion.Identity);
+
+        // A model for a part of an object that nothing collides with.
+        private const uint PartToWalkThrough = 0x01000055;
 
         private readonly ManualTimeProvider clock = new ManualTimeProvider();
         private readonly RecordingQueue queue = new RecordingQueue(new ListLogger());
@@ -388,6 +393,67 @@ namespace Mag_ACClient.Core.Tests.Movement
 
             clock.Advance(35);
             Assert.AreEqual(2, world.ObjectCount, "Its own item stays.");
+        }
+
+        [TestMethod]
+        public void AnItemTakenOutOfAPack_IsForgottenAfter25Seconds_UnlessItTurnsUpAgain()
+        {
+            Create(Item, null, holder: Character);
+            Create(Item + 1, null, holder: Character);
+            Send(new GameMessageInventoryRemoveObject(Item));
+            Send(new GameMessageInventoryRemoveObject(Item + 1));
+
+            clock.Advance(20);
+            Assert.AreEqual(3, world.ObjectCount);
+            Assert.IsNull(world.GetGapTo(Item), "It has no place in the world.");
+
+            Send(new GameMessageUpdatePosition(Item + 1, At(90, 7), null, null, true, 1, PositionSequence: 2, TeleportSequence: 1, ForcePositionSequence: 1));
+            clock.Advance(20);
+            Assert.AreEqual(2, world.ObjectCount);
+            Assert.IsNotNull(world.GetGapTo(Item + 1));
+        }
+
+        [TestMethod]
+        public void AnObjectThatCollidesByItsParts_CollidesByTheOnesPutInTheirPlace()
+        {
+            const uint NoSuchPart = 0x0100FFFF;
+            Assert.IsNull(DatFiles.Physics.Data.GetGfxObj(PartToWalkThrough).PhysicsBsp);
+            Assert.IsFalse(DatFiles.Physics.Data.PortalDat.AllFiles.ContainsKey(NoSuchPart));
+
+            CloseTheHouse();
+            var inTheWay = PartsOf(EastDoor);
+            Assert.IsTrue(inTheWay.Any(part => part.PhysicsBsp != null));
+
+            // One that the dat doesn't have, and one that comes late, change nothing.
+            Send(new GameMessageObjDescEvent(EastDoor, Look(NoSuchPart, inTheWay.Count), 1, AppearanceSequence: 3));
+            Send(new GameMessageObjDescEvent(EastDoor, Look(PartToWalkThrough, inTheWay.Count), 1, AppearanceSequence: 2));
+            CollectionAssert.AreEqual(inTheWay, PartsOf(EastDoor));
+
+            Send(new GameMessageObjDescEvent(EastDoor, Look(PartToWalkThrough, inTheWay.Count), 1, AppearanceSequence: 4));
+            Assert.IsTrue(PartsOf(EastDoor).All(part => part.Id == PartToWalkThrough));
+
+            // A change of colors leaves the parts as they are.
+            Send(new GameMessageObjDescEvent(EastDoor, default, 1, AppearanceSequence: 5));
+            Assert.IsTrue(PartsOf(EastDoor).All(part => part.Id == PartToWalkThrough));
+
+            WalkIntoTheHouse_ThroughWhatWasADoor();
+        }
+
+        [TestMethod]
+        public void AnObjectThatArrivesWithOtherParts_CollidesByThose()
+        {
+            CloseTheHouse(look: Look(PartToWalkThrough, 1));
+
+            WalkIntoTheHouse_ThroughWhatWasADoor();
+        }
+
+        private void WalkIntoTheHouse_ThroughWhatWasADoor()
+        {
+            Create(Other, inTheHouse);
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 30);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.AreEqual(0, used.Count);
         }
 
         [TestMethod]
@@ -1530,13 +1596,14 @@ namespace Mag_ACClient.Core.Tests.Movement
         /// <summary>
         /// The server describes the two doors of the house.
         /// </summary>
-        private void CloseTheHouse(PhysicsState state = Closed, Usable usable = Usable.Remote)
+        private void CloseTheHouse(PhysicsState state = Closed, Usable usable = Usable.Remote, ObjectAppearance look = default)
         {
             foreach (var (id, place) in new[] { (WestDoor, westDoorAt), (EastDoor, eastDoorAt) })
             {
                 Send(new GameMessageObjectCreate
                 {
                     ObjectId = id,
+                    Appearance = look,
                     Physics = new PhysicsDescription
                     {
                         State = state,
@@ -1557,6 +1624,19 @@ namespace Mag_ACClient.Core.Tests.Movement
                     },
                 });
             }
+        }
+
+        /// <summary>
+        /// A look in which every part of an object is this one.
+        /// </summary>
+        private static ObjectAppearance Look(uint partId, int count)
+        {
+            return new ObjectAppearance(0, null, null, Enumerable.Range(0, count).Select(index => new AnimPartChange((byte)index, partId)).ToArray());
+        }
+
+        private List<GfxObj> PartsOf(uint objectId)
+        {
+            return world.Read(self => self.World.GetObject(objectId).PartArray.Parts.Select(part => part.GfxObj).ToList());
         }
 
         /// <summary>

@@ -2,7 +2,7 @@
 
 The graphical client is written on the `graphical-client` branch, the other two on `main`. This doc says how it uses `Mag-ACClient.Core`, `ACE.Networking` and `ACE.Physics` differently, and what else sets it apart.
 
-- **Compared:** `graphical-client` at `7404917` with `main` at `5c42330`, December 25, 2026. They parted at `00f36ad`: the branch is 268 commits on from there, and `main` 15.
+- **Compared:** `graphical-client` at `7404917` with `main` at `5c42330`, December 25, 2026, and `main`'s physics fixes of that day. They parted at `00f36ad`: the branch is 268 commits on from there, and `main` 15.
 - **How:** by reading the code, and with a trial merge. The graphical client was not built or run for this.
 - File names below are on the branch, unless it says `main`.
 
@@ -80,8 +80,7 @@ These apply to any client built on the branch's Core. They would reach the headl
 - **An attack is given up** when the server reports a failed motion, a cancelled action or too little stamina.
 - **Typed chat** over 256 characters is refused, and so is a line to a room the character isn't listening to.
 - **A character error from the server** ends the stay in the world.
-- **Changed body parts** (`ObjDescEvent`, and those an object arrives with) go into the physics, so they count in collisions.
-- **An item taken out of a container** stays in the physics world until the server deletes it. `main` removes it at once.
+- **Changed body parts** (`ObjDescEvent`, and those an object arrives with) go into the physics for every object, and whether it collides by its parts' models is then worked out again. `main` takes them only for an object that collides by its models, and leaves that to the server's state, as retail does (`CPhysicsObj::InitPartArrayObject` works it out once).
 - **More property updates** change what is known of an object: its icon, its flags, its value and others.
 
 ## ACE.Networking
@@ -111,7 +110,7 @@ Each client has a `CharacterWorld` in Core for its character, in the library's c
 |---|---|---|
 | A move that may charge runs | Yes, from ACE | Yes, its own fix |
 | Default walk/run threshold | 15 m, as retail | 1 m |
-| Run speed at a skill over 800 | The top speed, as in ACE | By the formula, as retail (`MovementSystem::GetRunRate`) |
+| Run speed at a skill over 800 | The top speed, as in ACE ([ACE-ISSUES.md](ACE-ISSUES.md), 38) | By the formula, as retail (`MovementSystem::GetRunRate`) |
 | `HostPlaysScripts` | | Yes |
 
 The last two are not in the branch's `ACE-ISSUES.md`, so a new copy from ACE would lose them without notice.
@@ -146,5 +145,5 @@ These differ only because the branch doesn't have `main`'s last 15 commits.
   | Houses | `Housing` | `CharacterState`, methods of `GameClient` |
   | Character options | `CharacterSettings`, which sends every change at once | `GameClient.SetCharacterOption`, which holds some changes for up to 8 minutes or until the character leaves |
 
-- **A trial merge has 14 files in conflict:** `CLAUDE.md`, `README.md`, `docs/ACE-ISSUES.md`, `MovementParameters.cs` in `ACE.Physics`, two test files, and in Core `CharacterState`, `ClientSession`, `Combat`, `GameClient`, `KnownObject`, `Motion`, `ObjectTable` and `PackRules`.
+- **A trial merge has 14 files in conflict:** `CLAUDE.md`, `README.md`, `docs/ACE-ISSUES.md`, `MovementParameters.cs` in `ACE.Physics`, two test files, and in Core `CharacterState`, `ClientSession`, `Combat`, `GameClient`, `KnownObject`, `Motion`, `ObjectTable` and `PackRules`. `CharacterWorld` merges without a conflict and then doesn't build: both sides handle `ObjDescEvent`, so the case and `OnAppearance` are there twice.
 - **`ACE-ISSUES.md` uses the numbers 32 to 35 for different issues** on the two sides.

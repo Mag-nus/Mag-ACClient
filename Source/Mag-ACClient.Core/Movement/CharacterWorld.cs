@@ -16,6 +16,8 @@ using ACE.Physics.Common;
 
 using Mag_ACClient.Core.Networking;
 
+using AnimationPartChange = ACE.DatLoader.Entity.AnimationPartChange;
+
 namespace Mag_ACClient.Core.Movement
 {
     /// <summary>
@@ -721,10 +723,11 @@ namespace Mag_ACClient.Core.Movement
                         OnDeleted(deleted, message, now);
                     break;
 
-                // retail: the object is taken out of its container at once, and destroyed some seconds later.
+                // The object is taken out of its container at once, and destroyed 25 s later: with no holder and no place it is out of view.
+                // retail: UIQueueManager::ProcessNetBlobData, CObjectMaint::AddObjectToBeDestroyed
                 case GameMessageOpcode.InventoryRemoveObject:
-                    if (message.FirstField() != characterId)
-                        Destroy(message.FirstField());
+                    if (message.FirstField() != characterId && objects.TryGetValue(message.FirstField(), out var removed))
+                        removed.HolderId = 0;
                     break;
 
                 case GameMessageOpcode.UpdatePosition:
@@ -740,6 +743,11 @@ namespace Mag_ACClient.Core.Movement
                 case GameMessageOpcode.SetState:
                     if (message.TryRead(out GameMessageSetState change) && TryFind(change.ObjectId, change.InstanceSequence, message, now, out var changed))
                         OnState(changed, change.State, change.StateSequence);
+                    break;
+
+                case GameMessageOpcode.ObjDescEvent:
+                    if (message.TryRead(out GameMessageObjDescEvent look) && TryFind(look.ObjectId, look.InstanceSequence, message, now, out var dressed))
+                        OnAppearance(dressed, look.Appearance, look.AppearanceSequence);
                     break;
 
                 case GameMessageOpcode.VectorUpdate:
@@ -899,6 +907,7 @@ namespace Mag_ACClient.Core.Movement
             }
 
             body.SetState(description.State, sendEvent: true);
+            ReplaceParts(body, created.Appearance);
             body.SetScaleStatic(description.Scale ?? 1.0f);
 
             if (description.Friction is float friction && friction >= 0.0f && friction <= 1.0f)
@@ -970,6 +979,7 @@ namespace Mag_ACClient.Core.Movement
 
             existing.Weenie.Update(created.Weenie);
             existing.HolderId = HolderOf(created);
+            OnAppearance(existing, created.Appearance, sequences.Appearance);
 
             if (description.ParentId is uint parentId && parentId != 0)
             {
@@ -1127,6 +1137,37 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
+        /// retail: SmartBox::UpdateVisualDesc
+        /// </summary>
+        private void OnAppearance(WorldObject dressed, in ObjectAppearance appearance, ushort sequence)
+        {
+            if (dressed.Body.NewerEvent(PhysicsTimeStamp.ObjDesc, sequence))
+                ReplaceParts(dressed.Body, appearance);
+        }
+
+        /// <summary>
+        /// Gives an object the models it has in place of its own parts, if it collides by those.
+        /// Anything else, such as a character in its clothes, collides by its spheres, and its parts' models would only take memory.
+        /// retail: CPartArray::SetPart, for every object, since it draws them
+        /// </summary>
+        private void ReplaceParts(PhysicsObj body, in ObjectAppearance appearance)
+        {
+            if (appearance.AnimPartChanges == null || body.PartArray == null || (body.State & PhysicsState.HasPhysicsBSP) == 0)
+                return;
+
+            var changes = new List<AnimationPartChange>();
+
+            foreach (var change in appearance.AnimPartChanges)
+            {
+                // retail: CPhysicsPart::SetPart keeps the part it has when there is no such model.
+                if (world.Data.PortalDat.AllFiles.ContainsKey(change.PartId))
+                    changes.Add(new AnimationPartChange { PartIndex = change.PartIndex, PartID = change.PartId });
+            }
+
+            body.PartArray.SetPart(changes);
+        }
+
+        /// <summary>
         /// The character's own speed is the client's to say.
         /// retail: SmartBox::DoVectorUpdate
         /// </summary>
@@ -1161,12 +1202,6 @@ namespace Mag_ACClient.Core.Movement
         {
             // retail: a delete of the player's own object is never acted on.
             if (deleted.ObjectId != characterId && TryFind(deleted.ObjectId, deleted.InstanceSequence, message, now, out var gone))
-                Remove(gone);
-        }
-
-        private void Destroy(uint objectId)
-        {
-            if (objects.TryGetValue(objectId, out var gone))
                 Remove(gone);
         }
 
