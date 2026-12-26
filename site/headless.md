@@ -106,6 +106,6 @@ What a script prints is under `<account>/script`.
 
 ## Load tests
 
-- **Leave the server time between logins.** An ACE server fell behind with one every half second, and refused hundreds. With one every 4 seconds it refused none.
+- **Give the server time between logins.** An ACE server fell behind with one every half second, and refused hundreds. With one every 4 seconds it refused none.
 - **The dat files take memory.** With 150 sessions in one place it was 894 MB with them and 329 MB without. Sessions that see many characters take the most.
 - `scripts/testing/stay-in-world.lua` holds sessions open. `scripts/loadtest.lua` sets characters up and has them fight, for which the accounts need the right to use server commands.
