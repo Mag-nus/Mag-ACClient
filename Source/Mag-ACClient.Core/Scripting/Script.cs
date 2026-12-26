@@ -86,6 +86,8 @@ namespace Mag_ACClient.Core.Scripting
         private readonly ScriptTeam team;
         private readonly string savedFolder;
         private readonly string filesFolder;
+        private readonly ScriptLimits limits;
+        private readonly ScriptGuard guard;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
 
         // Held by whichever piece of the script's code is running, and let go while that code waits.
@@ -108,7 +110,10 @@ namespace Mag_ACClient.Core.Scripting
         private bool mainReturned;
         private bool hasLoggedOut;
         private int dropped;
-        private int timers;
+
+        // The functions of the script's timers, and the states its handlers run in, of which more than one may be in the middle of a wait.
+        private readonly List<LuaFunction> timers = new List<LuaFunction>();
+        private readonly List<LuaState> threads = new List<LuaState>();
 
         // For a script that began at the character list: whether a character is in the world, the last that was, and what ends with its stay.
         private bool isInWorld;
@@ -127,8 +132,9 @@ namespace Mag_ACClient.Core.Scripting
         /// <param name="team">The other scripts that the program runs, for what they share, or null when there are none.</param>
         /// <param name="savedFolder">Where the values that scripts save are kept, or null for "saved" in the program's own folder.</param>
         /// <param name="filesFolder">Where the files are that scripts read and write, or null for "files" in the program's own folder.</param>
+        /// <param name="limits">How much the script may use, or null for <see cref="ScriptLimits.Default"/>.</param>
         public Script(GameClient client, string path, ILogger logger = null, TimeProvider timeProvider = null, ScriptTeam team = null, string savedFolder = null,
-            string filesFolder = null)
+            string filesFolder = null, ScriptLimits limits = null)
         {
             this.client = client;
             this.logger = logger ?? NullLogger.Instance;
@@ -136,6 +142,8 @@ namespace Mag_ACClient.Core.Scripting
             this.team = team ?? new ScriptTeam();
             this.savedFolder = savedFolder ?? System.IO.Path.Combine(AppContext.BaseDirectory, "saved");
             this.filesFolder = filesFolder ?? System.IO.Path.Combine(AppContext.BaseDirectory, "files");
+            this.limits = limits ?? ScriptLimits.Default;
+            guard = new ScriptGuard(this.limits, GetRoots, why => End(ScriptStatus.Failed, why), stop.Token);
             startTimestamp = this.timeProvider.GetTimestamp();
             Path = path;
 
@@ -548,6 +556,8 @@ namespace Mag_ACClient.Core.Scripting
 
         internal CancellationToken StopToken => stop.Token;
 
+        internal ScriptLimits Limits => limits;
+
         /// <summary>
         /// Whether a character is in the world for the script to act with.
         /// </summary>
@@ -608,7 +618,7 @@ namespace Mag_ACClient.Core.Scripting
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
 
             lock (sync)
-                timers++;
+                timers.Add(function);
 
             _ = RunTimerAsync(period, function, cancel);
 
@@ -649,7 +659,7 @@ namespace Mag_ACClient.Core.Scripting
 
         private async ValueTask<T> WaitOutOfTurnAsync<T>(Func<CancellationToken, Task<T>> wait, CancellationToken token)
         {
-            turn.Release();
+            EndTurn();
 
             try
             {
@@ -659,7 +669,39 @@ namespace Mag_ACClient.Core.Scripting
             {
                 // Whatever came of the wait, the script's code goes on, if only to unwind, and it does that in its turn.
                 await turn.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                guard.BeginTurn();
             }
+        }
+
+        private void EndTurn()
+        {
+            try
+            {
+                guard.EndTurn();
+            }
+            finally
+            {
+                turn.Release();
+            }
+        }
+
+        /// <summary>
+        /// What everything the script holds can be got at from.
+        /// </summary>
+        private IEnumerable<object> GetRoots()
+        {
+            var roots = new List<object> { state };
+
+            lock (sync)
+            {
+                roots.AddRange(threads);
+                roots.AddRange(timers);
+
+                foreach (var handler in handlers)
+                    roots.Add(handler.Function);
+            }
+
+            return roots;
         }
 
         /// <summary>
@@ -757,6 +799,7 @@ namespace Mag_ACClient.Core.Scripting
                 state.OpenMathLibrary();
                 state.OpenBitwiseLibrary();
                 state.OpenCoroutineLibrary();
+                await guard.WatchAsync(state).ConfigureAwait(false);
 
                 var saved = IsForAccount
                     ? SavedValues.ForAccount(savedFolder, ServerName, client.Session.AccountName)
@@ -768,6 +811,7 @@ namespace Mag_ACClient.Core.Scripting
                 dispatching = DispatchAsync();
 
                 await turn.WaitAsync(stop.Token).ConfigureAwait(false);
+                guard.BeginTurn();
 
                 try
                 {
@@ -775,7 +819,7 @@ namespace Mag_ACClient.Core.Scripting
                 }
                 finally
                 {
-                    turn.Release();
+                    EndTurn();
                 }
 
                 lock (sync)
@@ -800,6 +844,14 @@ namespace Mag_ACClient.Core.Scripting
             Unfollow();
             await dispatching.ConfigureAwait(false);
             state?.Dispose();
+
+            // Whoever ran the script may keep it to say how it went. What it held isn't kept with it.
+            lock (sync)
+            {
+                handlers.Clear();
+                unheard.Clear();
+                state = null;
+            }
 
             switch (Status)
             {
@@ -948,6 +1000,7 @@ namespace Mag_ACClient.Core.Scripting
         private async Task<LuaValue[]> CallAsync(LuaFunction function, LuaTable argument)
         {
             await turn.WaitAsync(stop.Token).ConfigureAwait(false);
+            guard.BeginTurn();
 
             try
             {
@@ -955,11 +1008,24 @@ namespace Mag_ACClient.Core.Scripting
 
                 // It has a thread of its own, since the script's main part may be in the middle of a wait.
                 using (var thread = state.CreateThread())
-                    return await thread.CallAsync(function, arguments, stop.Token).ConfigureAwait(false);
+                {
+                    lock (sync)
+                        threads.Add(thread);
+
+                    try
+                    {
+                        return await thread.CallAsync(function, arguments, stop.Token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        lock (sync)
+                            threads.Remove(thread);
+                    }
+                }
             }
             finally
             {
-                turn.Release();
+                EndTurn();
             }
         }
 
@@ -983,7 +1049,7 @@ namespace Mag_ACClient.Core.Scripting
             finally
             {
                 lock (sync)
-                    timers--;
+                    timers.Remove(function);
 
                 cancel.Dispose();
                 EndIfIdle();
@@ -1046,7 +1112,7 @@ namespace Mag_ACClient.Core.Scripting
             bool idle;
 
             lock (sync)
-                idle = mainReturned && handlers.Count == 0 && timers == 0;
+                idle = mainReturned && handlers.Count == 0 && timers.Count == 0;
 
             if (idle)
                 End(ScriptStatus.Finished, null);

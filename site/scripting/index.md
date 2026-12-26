@@ -60,6 +60,7 @@ New to Lua? [Lua in one page](lua.md) is enough to read and change the examples 
 - **What it sends is spaced out.** Everything a script sends the server, such as chat, item requests and attacks, goes out at least the command delay after the one before, so a list of commands isn't sent in one burst.
 - **It ends** when it reaches its end with no handlers or timers left, when it calls `logout()`, when it is stopped, or on an error. With handlers or timers it stays.
 - **An error stops it**, and the log names the file and line: `walk.lua:12: attempt to index a nil value`. The character stays in the world. In the CLI a session that ends with a failed script makes the exit code 1.
+- **A script that runs away is stopped,** with the file and line in the log: one whose code runs for 10 s without a wait, or that holds more than about 100 MB. `pcall` doesn't catch that. In a long calculation, a `sleep(0)` now and then is a wait.
 - **`pcall`** runs a function and catches its error, for a script that would rather carry on.
 - Each script has a Lua state of its own and can't reach another session's, except through [`team`](characters.md#together).
 

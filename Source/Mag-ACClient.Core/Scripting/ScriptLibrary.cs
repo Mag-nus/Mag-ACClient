@@ -130,6 +130,9 @@ namespace Mag_ACClient.Core.Scripting
         private readonly ILogger logger;
         private readonly TimeProvider timeProvider;
 
+        // Lua's own string.rep.
+        private LuaFunction repeatString;
+
         // What require has loaded, by the name it was asked for.
         private readonly Dictionary<string, LuaValue> modules = new Dictionary<string, LuaValue>(StringComparer.Ordinal);
 
@@ -159,6 +162,10 @@ namespace Mag_ACClient.Core.Scripting
             // Lua's own functions would read any file there is. A script has file and require.
             globals["dofile"] = LuaValue.Nil;
             globals["loadfile"] = LuaValue.Nil;
+
+            var strings = globals["string"].Read<LuaTable>();
+            repeatString = strings["rep"].Read<LuaFunction>();
+            strings["rep"] = new LuaFunction("string.rep", StringRep);
 
             globals["print"] = new LuaFunction("print", Print);
             globals["sleep"] = new LuaFunction("sleep", Sleep);
@@ -478,6 +485,23 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         // ---------------------------------------------------------------- the script itself
+
+        /// <summary>
+        /// Lua's string.rep, which could otherwise fill the memory with one call. It refuses in Lua's own words.
+        /// </summary>
+        private async ValueTask<int> StringRep(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (context.HasArgument(1) && context.GetArgument(0).TryRead<string>(out var text) && context.GetArgument(1).TryRead<double>(out var times))
+            {
+                var separator = context.HasArgument(2) && context.GetArgument(2).TryRead<string>(out var given) ? given.Length : 0;
+
+                // A character takes two bytes.
+                if ((text.Length + separator) * times * 2 > script.Limits.MaxMemory)
+                    throw new LuaRuntimeException(context.State, "resulting string too large", 1);
+            }
+
+            return context.Return(await context.State.CallAsync(repeatString, context.Arguments.ToArray(), cancellationToken).ConfigureAwait(false));
+        }
 
         private ValueTask<int> Print(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {

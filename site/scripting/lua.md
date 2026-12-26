@@ -46,6 +46,7 @@ end
 
 - Only `false` and `nil` count as false. `0` and `""` are true.
 - A function can return several values: `local ok, why = inventory.drop(item)`.
+- To add to a list, `table.insert(list, thing)` stays quick however long the list gets. `list[#list + 1] = thing` gets slow after some ten thousand.
 - `require("common")` runs `common.lua` from the script's folder once and returns what it returned. That is how scripts share code.
 
 ## What is built in

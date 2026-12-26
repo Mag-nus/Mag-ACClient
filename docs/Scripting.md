@@ -53,6 +53,10 @@ The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI ru
 - **`Shop`**, in Core, is the vendor's shop that is open (`gmVendorUI`), and `ShopRules` its prices and what the vendor buys (`ShopSystem`, `VendorProfile::InqAcceptability`). A purchase or a sale is an item request and a use at once: the server answers it as both.
 - **`MaximumVitals`** and **`EnchantmentRules`**, in Core, work out the most health, stamina and mana, and which enchantments work (`CACQualities::InqAttribute2nd`, `CEnchantmentRegistry`). The server sends neither.
 - **`Inventory.GiveAsync`**, in Core, gives an item (`ItemHolder::AttemptPlaceIn3D`, `ACCWeenieObject::UIAttemptGive`).
+- **Limits** (`ScriptGuard`, `ScriptLimits`): a script is stopped, as failed, when its code runs for 10 s without a wait or when it holds more than about 100 MB. A count hook looks in every 100 instructions, which costs about 5% (260 ms against 245 ms for a loop of 6 million rounds and a recursion). `pcall` can't catch it, and coroutines, timers and handlers are watched too.
+  - What a script holds is added up from what its code can reach, once it has made 16 MB or as much as it held before. Against the real memory, in one process for each kind: strings 45 MB and 40 MB before the powers of two were counted, keys 51 and 43, small tables 202 and 62. With them it is nearer, and still an estimate.
+  - Computing that the client does for a script, such as `travel.route`, is a wait.
+  - `t[#t + 1] = v` gets slower as the table grows, in Lua-CSharp 0.5.8 without the guard too: 0.2 s for 40,000 entries and 0.8 s for 80,000. `table.insert` takes 14 and 28 ms.
 - **Memory:** 1,000 states, each with the libraries open and a small script run, took 18.2 MB of managed memory: about 19 KB each.
 
 **Checked:**
@@ -240,6 +244,6 @@ The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI ru
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - A loot profile's rules for combining salvage, and the color of a kind of armor.
 - A team of scripts that run in more than one program.
-- Limits on a script's memory or time. A script that loops without waiting holds one thread until it is stopped.
+- Stopping one of Lua's own functions in the middle, such as a `string.find` whose pattern takes minutes. It holds its thread until it returns. A string that doubles again and again can reach 2 GB for a moment before the script is stopped.
 - A published Native AOT build with a script in it. Lua-CSharp says it needs no code generation at run time; that is untried here.
 - 1,000 scripted sessions against a server. The 19 KB above is the states alone.
