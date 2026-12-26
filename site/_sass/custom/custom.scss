@@ -380,7 +380,14 @@ body {
   }
 
   .hero > img {
-    object-position: 50% 100%;
+    object-position: 50% 40%;
+  }
+}
+
+// On a wide window it grows taller too, or the moons would be cut off.
+@media (min-width: 112.5rem) {
+  .hero {
+    min-height: 24vw;
   }
 }
 

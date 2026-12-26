@@ -1,4 +1,6 @@
 ---
+# GitHub gives a layout by itself to Markdown pages only.
+layout: home
 title: Home
 nav_order: 1
 search_exclude: true
@@ -20,7 +22,7 @@ search_exclude: true
   <img src="{{ '/assets/images/dereth.svg' | relative_url }}" alt="Dereth at dusk: a portal and a lifestone on green hills, cottages below the mountains, and two moons">
   <img src="{{ '/assets/images/lights.svg' | relative_url }}" alt="">
   <div>
-    <h1>Mag-ACClient</h1>
+    <h1 class="no_anchor">Mag-ACClient</h1>
     <p>Another way into Dereth. Play Asheron's Call from a terminal, or let a script play it.</p>
   </div>
   <div>
@@ -36,12 +38,12 @@ search_exclude: true
 <div class="pair">
   <div class="panel">
     <a class="screen" href="{{ '/terminal/' | relative_url }}"><img src="{{ '/assets/images/terminal-client.svg' | relative_url }}" alt="The terminal client's windows: what is nearby, chat, and an examined creature"></a>
-    <h3><a href="{{ '/terminal/' | relative_url }}">Terminal client</a></h3>
+    <h3 class="no_anchor"><a href="{{ '/terminal/' | relative_url }}">Terminal client</a></h3>
     <p>One character on a full screen of windows, played by hand, with a script to help. The program is <code>Mag-ACClient-tui</code>.</p>
   </div>
   <div class="panel">
     <a class="screen" href="{{ '/headless/' | relative_url }}"><img src="{{ '/assets/images/headless-client.svg' | relative_url }}" alt="The headless client's log of two characters, each running a script"></a>
-    <h3><a href="{{ '/headless/' | relative_url }}">Headless client</a></h3>
+    <h3 class="no_anchor"><a href="{{ '/headless/' | relative_url }}">Headless client</a></h3>
     <p>As many accounts at once as you like, each with a script, and a log to follow them by. The program is <code>Mag-ACClient-cli</code>.</p>
   </div>
 </div>
