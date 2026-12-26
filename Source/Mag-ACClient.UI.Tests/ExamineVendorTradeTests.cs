@@ -212,6 +212,20 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Journal", hud.FindElement(0x1000010Fu).Text);
             Assert.AreEqual("Page 1", hud.FindElement(0x1000047Bu).Text);
 
+            // retail: gmBookUI::UpdateMenu shows a PSR the author's account too, and no one else
+            var signed = new[] { new BookPageEntry { AuthorId = 0x50000002u, AuthorName = "Scribe", AuthorAccount = "quill", Text = "ink", Loaded = true } };
+            foreach (var (psr, line) in new[] { (true, "- Scribe <quill>"), (false, "- Scribe") })
+            {
+                hud.Book.ShowsAuthorAccounts = psr;
+                hud.OpenBook(0x80003002u, "Signed", maxPages: 1, maxCharsPerPage: 1000, playerId: 0x50000001u, signed);
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+                Assert.AreEqual(line, hud.FindElement(0x1000047Bu).Parent.Text);
+            }
+            hud.OpenBook(0x80003001u, "Journal", maxPages: 5, maxCharsPerPage: 1000, playerId: 0x50000001u, new[]
+            {
+                new BookPageEntry { AuthorId = 0x50000001u, AuthorName = "Hero", Text = "Day 1", Loaded = true }
+            });
+
             // Edit text and turn forward past last page -> auto-saves page 0 AND requests BookAddPage.
             hud.BookEditFocused = true;
             hud.HandleChar('!');

@@ -122,6 +122,14 @@ namespace Mag_ACClient.UI
             Book.Clear();
         }
 
+        // retail: gmBookUI::UpdateMenu
+        private string AuthorLine(BookPageEntry page)
+        {
+            if (string.IsNullOrWhiteSpace(page?.AuthorName))
+                return string.Empty;
+            return Book.ShowsAuthorAccounts && page.AuthorAccount != null ? $"- {page.AuthorName} <{page.AuthorAccount}>" : $"- {page.AuthorName}";
+        }
+
         // retail: gmBookUI::CloseCurPage, an own page is always sent back, or deleted when blank; true when it was deleted
         public bool CloseBookPage()
         {
@@ -159,7 +167,7 @@ namespace Mag_ACClient.UI
                 if (i < Book.Pages.Count)
                 {
                     var p = Book.Pages[i];
-                    var secondary = !string.IsNullOrWhiteSpace(p.AuthorName) ? $"- {p.AuthorName}" : string.Empty;
+                    var secondary = AuthorLine(p);
                     entries.Add(new DropdownEntry($"Page {i + 1}", secondary, i, i == Book.CurrentPageIndex));
                 }
                 else
@@ -320,9 +328,7 @@ namespace Mag_ACClient.UI
             if (bookAuthorEl != null)
             {
                 var page = Book.CurrentPage;
-                bookAuthorEl.Text = page != null && !string.IsNullOrWhiteSpace(page.AuthorName)
-                    ? $"- {page.AuthorName}"
-                    : string.Empty;
+                bookAuthorEl.Text = AuthorLine(page);
             }
             if (bookPrevBtn != null && !ReferenceEquals(pressedElement, bookPrevBtn))
             {

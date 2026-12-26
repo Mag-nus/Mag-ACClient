@@ -463,6 +463,7 @@ namespace Mag_ACClient
                                     {
                                         AuthorId = pageData.Data.AuthorId,
                                         AuthorName = pageData.Data.AuthorName ?? string.Empty,
+                                        AuthorAccount = pageData.Data.AuthorAccount,
                                         IgnoreAuthor = pageData.Data.IgnoreAuthor,
                                         Text = pageData.Data.Text ?? string.Empty,
                                         Loaded = true
@@ -693,11 +694,13 @@ namespace Mag_ACClient
                 {
                     AuthorId = p.AuthorId,
                     AuthorName = p.AuthorName ?? string.Empty,
+                    AuthorAccount = p.AuthorAccount,
                     IgnoreAuthor = p.IgnoreAuthor,
                     Text = p.Text ?? string.Empty,
                     Loaded = p.Text != null
                 });
             }
+            hud.Book.ShowsAuthorAccounts = IsPlayerPsr();
             hud.OpenBook(ev.BookId, title, ev.MaxPages, ev.MaxCharactersPerPage, client.Objects.PlayerId, pages, name);
         }
 

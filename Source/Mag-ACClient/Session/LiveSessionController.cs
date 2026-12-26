@@ -347,8 +347,10 @@ namespace Mag_ACClient
             return ctx.ElapsedSeconds - lastServerPacketTime > ServerSilenceLimitSeconds;
         }
 
+        // retail: PlayerDesc::PlayerIsPSR
         private bool IsPlayerPsr() =>
-            client.Character.GetBool(PropertyBool.IsAdmin) == true || client.Character.GetBool(PropertyBool.IsPsr) == true;
+            client.Character.GetBool(PropertyBool.IsAdmin) == true || client.Character.GetBool(PropertyBool.IsArch) == true
+            || client.Character.GetBool(PropertyBool.IsPsr) == true;
 
         private ClientPhase GetModClientPhase() => phase switch
         {
