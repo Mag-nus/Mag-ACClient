@@ -43,7 +43,7 @@ A blank cell means that the client has nothing of the kind.
 | Mods | | | .NET mods, with Harmony |
 | Control from outside | | | `--live-bridge` and `--ui-script`, for tests |
 | Command line | `ClientArguments` in Core | `ClientArguments` in Core | A parser of its own |
-| Settings | `serilog.json` | `tui.json` | `UserPreferences.ini` and a layout for each character, in `UserData/` |
+| Settings | `serilog.json` | `tui.json` | `UserPreferences.ini` in `UserData/`. Windows and chat settings are stored on the server, as retail; a character's layout file, written by `@saveautoui`, overrides the places |
 
 ## Core
 
