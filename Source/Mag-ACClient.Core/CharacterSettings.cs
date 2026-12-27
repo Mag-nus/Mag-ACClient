@@ -107,12 +107,35 @@ namespace Mag_ACClient.Core
             if (IsSentAtOnce(number))
                 session.SendAction(new GameActionSetSingleCharacterOption(number, on));
             else
-            {
-                lock (gate)
-                    changedAt ??= timeProvider.GetTimestamp();
-            }
+                MarkChanged();
 
             return true;
+        }
+
+        /// <summary>
+        /// Keeps the place and looks of a window of the retail client, which the server is told with the next <see cref="SaveChanged"/>.
+        /// Values that are null stay as they are. Returns false when nothing can be stored.
+        /// retail: PlayerModule::SetChatWindowOption
+        /// </summary>
+        public bool SetWindow(int number, GameplayWindow values) => MarkChanged(character.SetGameplayWindow(number, values));
+
+        /// <summary>
+        /// Keeps the opacities of the chat windows, as <see cref="SetWindow"/> keeps a window.
+        /// </summary>
+        public bool SetChatOpacities(float? inactive, float? active) => MarkChanged(character.SetChatOpacities(inactive, active));
+
+        private bool MarkChanged(bool? changed)
+        {
+            if (changed == true)
+                MarkChanged();
+
+            return changed != null;
+        }
+
+        private void MarkChanged()
+        {
+            lock (gate)
+                changedAt ??= timeProvider.GetTimestamp();
         }
 
         /// <summary>

@@ -66,6 +66,7 @@ namespace Mag_ACClient.Core
 
         private uint characterId;
         private GameEventPlayerDescription? description;
+        private GameplayOptions gameplayOptions;
         private long version;
         private long staleUpdates;
 
@@ -274,7 +275,7 @@ namespace Mag_ACClient.Core
                     SpellbookFilters = (uint)spellbookFilters,
                     TimestampFormat = description?.Options.TimestampFormat,
                     Generic = description?.Options.Generic,
-                    GameplayOptions = description?.Options.GameplayOptions ?? ReadOnlyMemory<byte>.Empty
+                    GameplayOptions = gameplayOptions?.ToBytes() ?? ReadOnlyMemory<byte>.Empty
                 };
             }
         }
@@ -303,6 +304,73 @@ namespace Mag_ACClient.Core
                 Interlocked.Increment(ref version);
                 return options;
             }
+        }
+
+        /// <summary>
+        /// What the gameplay options say about a window of the retail client, by its number there.
+        /// </summary>
+        public GameplayWindow GetGameplayWindow(int number)
+        {
+            lock (gate)
+                return gameplayOptions?.GetWindow(number) ?? default;
+        }
+
+        public float? InactiveChatOpacity
+        {
+            get
+            {
+                lock (gate)
+                    return gameplayOptions?.InactiveOpacity;
+            }
+        }
+
+        public float? ActiveChatOpacity
+        {
+            get
+            {
+                lock (gate)
+                    return gameplayOptions?.ActiveOpacity;
+            }
+        }
+
+        /// <summary>
+        /// Puts values into the gameplay options here. Returns whether any of them differs from what was there, or null when nothing can be stored:
+        /// the server hasn't described the character, or its options can't be read.
+        /// </summary>
+        internal bool? SetGameplayWindow(int number, GameplayWindow values)
+        {
+            lock (gate)
+            {
+                if (gameplayOptions is not { CanChange: true })
+                    return null;
+
+                var before = gameplayOptions.GetWindow(number);
+                gameplayOptions.SetWindow(number, values);
+                return NoteChange(gameplayOptions.GetWindow(number) != before);
+            }
+        }
+
+        /// <inheritdoc cref="SetGameplayWindow"/>
+        internal bool? SetChatOpacities(float? inactive, float? active)
+        {
+            lock (gate)
+            {
+                if (gameplayOptions is not { CanChange: true })
+                    return null;
+
+                var before = (gameplayOptions.InactiveOpacity, gameplayOptions.ActiveOpacity);
+                gameplayOptions.InactiveOpacity = inactive;
+                gameplayOptions.ActiveOpacity = active;
+                return NoteChange((gameplayOptions.InactiveOpacity, gameplayOptions.ActiveOpacity) != before);
+            }
+        }
+
+        private bool NoteChange(bool changed)
+        {
+            if (changed)
+                Interlocked.Increment(ref version);
+
+            return changed;
         }
 
         /// <summary>
@@ -668,6 +736,7 @@ namespace Mag_ACClient.Core
             {
                 characterId = newCharacterId;
                 description = null;
+                gameplayOptions = null;
                 sequences.Clear();
                 changes.Clear();
                 ClearValues();
@@ -828,6 +897,7 @@ namespace Mag_ACClient.Core
                     return;
 
                 description = described;
+                gameplayOptions = GameplayOptions.Read(described.Options.GameplayOptions);
                 ClearValues();
 
                 foreach (var pair in described.Ints ?? [])

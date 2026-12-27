@@ -21,12 +21,28 @@ namespace ACE.DatLoader.Entity
 
         public List<string> Strings { get; set; }
 
+        // The text itself, in place of StringId and TableId when m_strToken is LiteralToken
+        public string Text { get; set; }
+
+        public const byte LiteralToken = 1;
+
         public void Unpack(BinaryReader reader)
         {
             m_strToken = reader.ReadByte();
-            StringId = reader.ReadUInt32();
-            TableId = reader.ReadUInt32();
+
+            if (m_strToken == LiteralToken)
+                Text = reader.ReadUnicodeString();
+            else
+            {
+                StringId = reader.ReadUInt32();
+                TableId = reader.ReadUInt32();
+            }
+
+            // When set, three strings follow, which the retail client writes empty
             m_Override = reader.ReadByte();
+            if (m_Override == 1)
+                Strings = new List<string> { reader.ReadPString(1), reader.ReadPString(1), reader.ReadPString(1) };
+
             unknown1 = reader.ReadByte();
             unknown2 = reader.ReadByte();
         }
@@ -34,9 +50,22 @@ namespace ACE.DatLoader.Entity
         public void Pack(BinaryWriter writer)
         {
             writer.Write(m_strToken);
-            writer.Write(StringId);
-            writer.Write(TableId);
+
+            if (m_strToken == LiteralToken)
+                writer.WriteUnicodeString(Text);
+            else
+            {
+                writer.Write(StringId);
+                writer.Write(TableId);
+            }
+
             writer.Write(m_Override);
+            if (m_Override == 1)
+            {
+                foreach (var value in Strings)
+                    writer.WritePString(value, 1);
+            }
+
             writer.Write(unknown1);
             writer.Write(unknown2);
         }
