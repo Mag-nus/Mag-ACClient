@@ -69,6 +69,7 @@ namespace Mag_ACClient
             clientPhysics = DatManager.PortalDat != null && DatManager.CellDat != null
                 ? ClientPhysics.FromDatabases(options.DatsFolder, DatManager.PortalDat, DatManager.CellDat)
                 : null;
+            DownloadCellRecords();
             var (localAddress, localPort) = ResolveNetworkBinding(preferences);
             var clientOptions = new GameClientOptions
             {

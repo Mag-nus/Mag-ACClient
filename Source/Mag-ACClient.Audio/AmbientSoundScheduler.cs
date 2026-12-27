@@ -130,7 +130,7 @@ namespace Mag_ACClient.Audio
                 return null;
 
             var landblockFileId = (cellId & 0xFFFF0000u) | 0xFFFFu;
-            if (!cellDat.AllFiles.ContainsKey(landblockFileId))
+            if (!cellDat.Contains(landblockFileId))
                 return null;
 
             var lb = cellDat.ReadFromDat<CellLandblock>(landblockFileId);
@@ -236,7 +236,7 @@ namespace Mag_ACClient.Audio
                         continue;
 
                     var lbFileId = ((uint)bx << 24) | ((uint)by << 16) | 0xFFFFu;
-                    if (!cellDat.AllFiles.ContainsKey(lbFileId))
+                    if (!cellDat.Contains(lbFileId))
                         continue;
 
                     var lb = cellDat.ReadFromDat<CellLandblock>(lbFileId);

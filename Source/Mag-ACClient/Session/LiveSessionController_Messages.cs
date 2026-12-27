@@ -136,6 +136,10 @@ namespace Mag_ACClient
                         ShowDisconnected(ctx, FormatAccountBoot(boot));
                         return;
 
+                    case GameMessageOpcode.DDD_DataMessage:
+                        datRecords.Receive(arrived);
+                        break;
+
                     case GameMessageOpcode.AccountBanned:
                         msg.TryRead(out GameMessageAccountBanned banned);
                         ShowDisconnected(ctx, FormatAccountBanned(banned));
@@ -788,7 +792,15 @@ namespace Mag_ACClient
 
         private void DrainPregameMessages(GameWindowContext ctx) => Drain(ctx, ReadPregameMessages);
 
-        private void DrainInboundMessages(GameWindowContext ctx) => Drain(ctx, ReadInboundMessages);
+        private void DrainInboundMessages(GameWindowContext ctx)
+        {
+            Drain(ctx, ReadInboundMessages);
+            datRecords.CloseDat();
+
+            // The server takes requests only from a character in the world.
+            if (client?.Objects.Player != null)
+                datRecords.Update(client.Session);
+        }
 
         // A message that fails is logged and passed over, so that one bad message from the server cannot end the client.
         private void Drain(GameWindowContext ctx, Action<GameWindowContext> read)

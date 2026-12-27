@@ -125,7 +125,7 @@ namespace Mag_ACClient.Core.Routes
         {
             var id = cell & 0xFFFF0000 | 0xFFFE;
 
-            if (!dat.AllFiles.ContainsKey(id))
+            if (!dat.Contains(id))
                 return false;
 
             var info = new LandblockInfo();
@@ -142,7 +142,7 @@ namespace Mag_ACClient.Core.Routes
         {
             var next = new List<uint>();
 
-            if (!dat.AllFiles.ContainsKey(id))
+            if (!dat.Contains(id))
                 return new Room { Next = next.ToArray() };
 
             var cell = new EnvCell();

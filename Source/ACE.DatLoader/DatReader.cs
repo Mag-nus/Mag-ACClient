@@ -9,9 +9,14 @@ namespace ACE.DatLoader
     {
         public byte[] Buffer { get; }
 
+        public DatReader(byte[] buffer)
+        {
+            Buffer = buffer;
+        }
+
         public DatReader(string datFilePath, uint offset, uint size, uint blockSize)
         {
-            using (var stream = new FileStream(datFilePath, FileMode.Open, FileAccess.Read))
+            using (var stream = new FileStream(datFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
                 Buffer = ReadDat(stream, offset, size, blockSize);
 

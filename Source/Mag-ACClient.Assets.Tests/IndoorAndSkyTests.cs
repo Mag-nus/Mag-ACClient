@@ -967,16 +967,95 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void DatPatchApplier_LeavesTheCellDatWhenItsIterationOnlyPurges()
+        public void DatPatchApplier_PurgesTheCellDatInPlace()
         {
-            var applier = new DatPatchApplier();
-            applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
             {
-                (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 983u, Array.Empty<uint>(), new[] { 0xA9B4FFFFu })
-            });
+                var cellPath = Path.Combine(tempDir, "client_cell_1.dat");
+                DatWriter.CreateEmpty(cellPath, DatContainerSpec.Cell);
+                using (var writer = new DatWriter(cellPath))
+                {
+                    writer.Save(0xA9B4FFFFu, new byte[] { 1 });
+                    writer.Save(0xA9B5FFFFu, new byte[] { 2 });
+                    // an iteration record stamped with its total, as a rewrite that did not follow retail left it
+                    writer.Save(DatWriter.IterationRecordId, new byte[] { 0xD6, 3, 0, 0, 0x2A, 0xFC, 0xFF, 0xFF, 1, 0, 0, 0 }, 982, 1);
+                }
 
-            Assert.IsTrue(applier.IsBeginDddComplete);
-            Assert.IsFalse(applier.HasPendingChanges);
+                var applier = new DatPatchApplier();
+                applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
+                {
+                    (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 983u, Array.Empty<uint>(), new[] { 0xA9B4FFFFu })
+                });
+                Assert.IsTrue(applier.IsBeginDddComplete);
+
+                var result = applier.ApplyToDatsFolder(tempDir, reopenDatManager: false);
+                Assert.AreEqual(1, result.FilesUpdated);
+                Assert.AreEqual(1, result.RecordsPurged);
+
+                var reloaded = new CellDatDatabase(cellPath);
+                Assert.AreEqual(983, reloaded.Iteration);
+                Assert.IsFalse(reloaded.Contains(0xA9B4FFFFu));
+                Assert.IsTrue(reloaded.Contains(0xA9B5FFFFu));
+            }
+            finally
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void CellDatDatabase_AwaitsALandblockUntilEveryPartArrives()
+        {
+            var cellPath = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N") + ".dat");
+            DatWriter.CreateEmpty(cellPath, DatContainerSpec.Cell);
+            try
+            {
+                var cellDat = new CellDatDatabase(cellPath);
+                Assert.IsFalse(cellDat.AwaitsLandblock(0xA9B4FFFFu), "Nothing is awaited where nothing downloads records.");
+
+                var asked = new List<(DatFileType, uint)>();
+                cellDat.RequestRecord = (type, id) =>
+                {
+                    asked.Add((type, id));
+                    return true;
+                };
+
+                static byte[] Pack(FileType record)
+                {
+                    using var stream = new MemoryStream();
+                    using (var writer = new BinaryWriter(stream))
+                        record.Pack(writer);
+                    return stream.ToArray();
+                }
+
+                Assert.IsTrue(cellDat.AwaitsLandblock(0xA9B4FFFFu));
+                cellDat.AddRecord(0xA9B4FFFFu, Pack(new CellLandblock { HasObjects = true, Terrain = new List<ushort>(new ushort[81]), Height = new List<byte>(new byte[81]) }));
+                Assert.IsTrue(cellDat.AwaitsLandblock(0xA9B4FFFFu));
+                cellDat.AddRecord(0xA9B4FFFEu, Pack(new LandblockInfo { NumCells = 1 }));
+                Assert.IsTrue(cellDat.AwaitsLandblock(0xA9B4FFFFu));
+                cellDat.AddRecord(0xA9B40100u, new byte[] { 0 });
+                Assert.IsTrue(cellDat.HasLandblock(0xA9B4FFFFu));
+
+                CollectionAssert.AreEqual(new[]
+                {
+                    (DatFileType.LandBlock, 0xA9B4FFFFu),
+                    (DatFileType.LandBlockInfo, 0xA9B4FFFEu),
+                    (DatFileType.EnvCell, 0xA9B40100u)
+                }, asked);
+
+                cellDat.RequestRecord = (type, id) => false;
+                Assert.IsFalse(cellDat.HasLandblock(0xA9B5FFFFu), "A record given up is not awaited, and the landblock is still not there.");
+
+                // one that was given up is asked for again the next time
+                cellDat.RequestRecord = (type, id) => true;
+                Assert.IsTrue(cellDat.AwaitsLandblock(0xA9B5FFFFu));
+            }
+            finally
+            {
+                File.Delete(cellPath);
+            }
         }
 
         [TestMethod]

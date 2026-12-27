@@ -4,6 +4,8 @@ using System.Numerics;
 
 using Silk.NET.OpenGL;
 
+using ACE.DatLoader;
+
 using Mag_ACClient.Assets;
 using Mag_ACClient.Physics;
 
@@ -23,7 +25,8 @@ namespace Mag_ACClient.Render
 
             if (isIndoor)
             {
-                if (cellId != currentIndoorCell)
+                // a room on its way is asked for again in the next frame
+                if (cellId != currentIndoorCell && !DatManager.CellDat.AwaitsLandblock(cellId))
                     StreamIndoorCell(cellId);
             }
             else if (currentIndoorCell != 0)
@@ -304,8 +307,12 @@ namespace Mag_ACClient.Render
 
             if (worldStreamer != null)
             {
-                if (centerX == streamedBlockX && centerY == streamedBlockY && desiredTerrainTargets.Count > 0)
+                // Blocks left out below for want of their records are taken up again when records arrive or are given up.
+                var records = DatManager.CellDat.RecordChanges;
+                if (centerX == streamedBlockX && centerY == streamedBlockY && desiredTerrainTargets.Count > 0 && records == streamedRecords)
                     return;
+
+                streamedRecords = records;
 
                 if (streamedBlockX != int.MinValue && (Math.Abs(centerX - streamedBlockX) > radius + 2 || Math.Abs(centerY - streamedBlockY) > radius + 2))
                     worldStreamer.Reset();
@@ -325,7 +332,7 @@ namespace Mag_ACClient.Render
                             desiredTerrainTargets[(x, y)] = (lodDiv, stitch);
                             var matchesLive = terrainBlocks.TryGetValue((x, y), out var existing) && existing.LodDiv == lodDiv && existing.Stitch == stitch;
                             var matchesPending = pendingTerrainBlocks.TryGetValue((x, y), out var pending) && pending.LodDiv == lodDiv && pending.Stitch == stitch;
-                            if (!matchesLive && !matchesPending)
+                            if (!matchesLive && !matchesPending && !DatManager.CellDat.Awaits(DatFileType.LandBlock, (uint)(x << 24 | y << 16 | 0xFFFF)))
                             {
                                 var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
                                 var prio = lodDiv == 1 ? distSq : 100 + distSq;
@@ -342,7 +349,8 @@ namespace Mag_ACClient.Render
                             if (x >= 0 && x < 255 && y >= 0 && y < 255)
                             {
                                 desiredObjectTargets.Add((x, y));
-                                if (!objectBlocks.ContainsKey((x, y)) && objectLayer.PendingBlockUploadKey != (x, y))
+                                if (!objectBlocks.ContainsKey((x, y)) && objectLayer.PendingBlockUploadKey != (x, y)
+                                    && !DatManager.CellDat.AwaitsLandblock((uint)(x << 24 | y << 16 | 0xFFFF)))
                                 {
                                     var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
                                     worldStreamer.EnqueueObjectBlock(x, y, includeBuildings: true, 10 + distSq);

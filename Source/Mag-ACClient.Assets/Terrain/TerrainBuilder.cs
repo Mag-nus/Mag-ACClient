@@ -635,14 +635,18 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public float GetGround(int blockX, int blockY, float x, float y, out Vector3 normal)
         {
-            var cellX = Math.Min((int)(x / CellLength), BlockSide - 1);
-            var cellY = Math.Min((int)(y / CellLength), BlockSide - 1);
+            var cellX = Math.Clamp((int)(x / CellLength), 0, BlockSide - 1);
+            var cellY = Math.Clamp((int)(y / CellLength), 0, BlockSide - 1);
             var u = x / CellLength - cellX;
             var v = y / CellLength - cellY;
 
             var globalX = blockX * BlockSide + cellX;
             var globalY = blockY * BlockSide + cellY;
-            float sw = GetHeight(globalX, globalY), se = GetHeight(globalX + 1, globalY), ne = GetHeight(globalX + 1, globalY + 1), nw = GetHeight(globalX, globalY + 1);
+
+            // The landblock's own vertices reach its far edges, so no neighbour is read, which may still be on its way from the server.
+            var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
+            float Height(int vertexX, int vertexY) => region.LandDefs.LandHeightTable[landblock.Height[vertexX * VertexDim + vertexY]];
+            float sw = Height(cellX, cellY), se = Height(cellX + 1, cellY), ne = Height(cellX + 1, cellY + 1), nw = Height(cellX, cellY + 1);
 
             var cell = CellLength;
             Vector3 a, b, c;
@@ -675,20 +679,6 @@ namespace Mag_ACClient.Assets
             if (normal.Z < 0)
                 normal = -normal;
             return height;
-        }
-
-        /// <summary>
-        /// The height of a vertex by its coordinates in the whole world grid, which has 8 vertices per landblock and one more at the far edge.
-        /// </summary>
-        private float GetHeight(int globalX, int globalY)
-        {
-            globalX = Math.Clamp(globalX, 0, 255 * BlockSide);
-            globalY = Math.Clamp(globalY, 0, 255 * BlockSide);
-
-            var blockX = Math.Min(globalX / BlockSide, 254);
-            var blockY = Math.Min(globalY / BlockSide, 254);
-            var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
-            return region.LandDefs.LandHeightTable[landblock.Height[(globalX - blockX * BlockSide) * VertexDim + globalY - blockY * BlockSide]];
         }
 
         /// <summary>

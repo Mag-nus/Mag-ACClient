@@ -178,6 +178,7 @@ void main()
         private const int HysteresisRing = 1;
         private int streamedBlockX = int.MinValue;
         private int streamedBlockY = int.MinValue;
+        private int streamedRecords;
         private readonly Dictionary<(int X, int Y), DrawBlock> terrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
         private readonly Dictionary<(int X, int Y), DrawBlock> pendingTerrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
         private readonly List<(int X, int Y)> readyPendingKeysScratch = new List<(int X, int Y)>();
@@ -422,6 +423,10 @@ void main()
 
                 if (worldStreamer == null)
                     return HasPendingTerrainMerges;
+
+                // The land the character stands on may still be coming from the server.
+                if (options.PlayerBody != null && ACE.DatLoader.DatManager.CellDat.AwaitsLandblock(options.PlayerBody.CellId))
+                    return true;
 
                 var viewerWorld = options.PlayerBody != null ? options.PlayerBody.WorldOrigin : position;
                 if (indoorOnly)

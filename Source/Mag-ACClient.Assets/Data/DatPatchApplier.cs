@@ -19,8 +19,8 @@ namespace Mag_ACClient.Assets
         IReadOnlyList<string> UpdatedDatNames);
 
     /// <summary>
-    /// Buffers incoming DDD_BeginDDD / DDD_DataMessage records, decompresses zlib payloads,
-    /// and atomically rewrites updated DAT files via ACE.DatLoader.DatDatabaseWriter.
+    /// Buffers incoming DDD_BeginDDD / DDD_DataMessage records and decompresses zlib payloads. Changes the cell dat in place and atomically rewrites
+    /// the other updated DAT files via ACE.DatLoader.DatDatabaseWriter.
     /// </summary>
     public sealed class DatPatchApplier
     {
@@ -89,17 +89,10 @@ namespace Mag_ACClient.Assets
             if (missingIterations == null)
                 return;
 
-            // A server's cell iteration only purges, and retail downloads each landblock again when it needs it. Without that the cell dat is
-            // left as it is, to avoid deleting landblocks that never come back.
-            var keepCellDat = false;
-            for (var i = 0; i < missingIterations.Count; i++)
-                if (IsCellDat(missingIterations[i].FileType, missingIterations[i].FileId) && missingIterations[i].IdsToPurge?.Count > 0)
-                    keepCellDat = true;
-
             for (var i = 0; i < missingIterations.Count; i++)
             {
                 var mi = missingIterations[i];
-                if (ResolveDatFileName(mi.FileType, mi.FileId) == null || keepCellDat && IsCellDat(mi.FileType, mi.FileId))
+                if (ResolveDatFileName(mi.FileType, mi.FileId) == null)
                     continue;
 
                 var bucket = GetOrCreateBucket(mi.FileType, mi.FileId);
@@ -117,7 +110,7 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// The bytes <see cref="ApplyToDatsFolder"/> needs on disk beside the download: it writes a whole copy of each dat it changes.
+        /// The bytes <see cref="ApplyToDatsFolder"/> needs on disk beside the download: it writes a whole copy of each dat it rewrites.
         /// </summary>
         public long RewriteBytes(string datDirectory)
         {
@@ -125,7 +118,7 @@ namespace Mag_ACClient.Assets
             foreach (var (fileType, fileId) in staged.Keys)
             {
                 var file = new FileInfo(Path.Combine(datDirectory, ResolveDatFileName(fileType, fileId)));
-                if (file.Exists)
+                if (!IsCellDat(fileType, fileId) && file.Exists)
                     bytes += file.Length;
             }
             return bytes;
@@ -210,7 +203,8 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Writes all staged updates and purges to temporary DAT files, atomically swaps them in place, and optionally reloads DatManager.
+        /// Writes all staged updates and purges: the cell dat in place, the others to temporary files that are then swapped in. Optionally reloads
+        /// DatManager.
         /// </summary>
         public DatPatchApplyResult ApplyToDatsFolder(string datDirectory, bool reopenDatManager = true, bool keepOpen = true)
         {
@@ -223,11 +217,16 @@ namespace Mag_ACClient.Assets
             var recordsPurged = 0;
             var nowUnix = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
+            var cellPath = Path.Combine(datDir, ResolveDatFileName(CellFileType, CellFileId));
+            if (!staged.TryGetValue((CellFileType, CellFileId), out var cell) || !File.Exists(cellPath))
+                cell = null;
+
             try
             {
                 foreach (var ((fileType, fileId), bucket) in staged)
                 {
-                    if (bucket.Writes.Count == 0 && bucket.Purges.Count == 0 && bucket.MaxIteration == 0)
+                    // too big to rewrite, so it is changed in place below
+                    if (IsCellDat(fileType, fileId) || bucket.Writes.Count == 0 && bucket.Purges.Count == 0 && bucket.MaxIteration == 0)
                         continue;
 
                     var fileName = ResolveDatFileName(fileType, fileId);
@@ -292,7 +291,8 @@ namespace Mag_ACClient.Assets
                                     BitFlags = 0,
                                     ObjectId = Iteration.FILE_ID,
                                     Date = nowUnix,
-                                    Iteration = (uint)nextIteration
+                                    // retail: DiskController::SaveData, which gives the record itself iteration 1
+                                    Iteration = 1
                                 }, iterRecord);
                             }
                         }
@@ -303,21 +303,30 @@ namespace Mag_ACClient.Assets
                     }
                 }
 
-                if (pendingSwaps.Count == 0)
+                if (pendingSwaps.Count == 0 && cell == null)
                 {
                     Reset();
                     return new DatPatchApplyResult(0, 0, 0, Array.Empty<string>());
                 }
 
-                var updatedNames = new List<string>(pendingSwaps.Count);
+                var updatedNames = new List<string>(pendingSwaps.Count + 1);
                 if (reopenDatManager)
                     DatManager.CloseAll();
 
                 try
                 {
-                    // Another client with one of them open stops the swap before any dat is replaced.
+                    // Another client with one of them open stops the patch before any dat is changed.
                     foreach (var swap in pendingSwaps)
-                        new FileStream(swap.DestPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
+                        CheckNotInUse(swap.DestPath);
+
+                    if (cell != null)
+                    {
+                        CheckNotInUse(cellPath);
+                        var (written, purged) = PatchCellDat(cellPath, cell);
+                        recordsWritten += written;
+                        recordsPurged += purged;
+                        updatedNames.Add(Path.GetFileName(cellPath));
+                    }
 
                     foreach (var (tempPath, destPath, fileName) in pendingSwaps)
                     {
@@ -347,6 +356,38 @@ namespace Mag_ACClient.Assets
                     }
                 }
             }
+        }
+
+        private static void CheckNotInUse(string datPath) =>
+            new FileStream(datPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
+
+        private static (int Written, int Purged) PatchCellDat(string datPath, StagedDat patch)
+        {
+            var written = 0;
+            var purged = 0;
+
+            using var writer = new DatWriter(datPath);
+
+            var iterations = writer.Read(DatWriter.IterationRecordId);
+            var nextIteration = Math.Max(iterations == null ? 0 : BinaryPrimitives.ReadUInt32LittleEndian(iterations), patch.MaxIteration);
+
+            foreach (var objId in patch.Purges)
+                if (objId != Iteration.FILE_ID && writer.Delete(objId))
+                    purged++;
+
+            foreach (var (objId, (bytes, iteration)) in patch.Writes)
+            {
+                if (objId == Iteration.FILE_ID)
+                    continue;
+
+                writer.Save(objId, bytes, iteration > 0 ? iteration : Math.Max(1, nextIteration));
+                written++;
+            }
+
+            if (nextIteration > 0)
+                writer.SaveIterationRecord(nextIteration);
+
+            return (written, purged);
         }
 
         private StagedDat GetOrCreateBucket(int fileType, int fileId)

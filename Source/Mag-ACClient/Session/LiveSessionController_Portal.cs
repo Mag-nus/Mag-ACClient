@@ -308,8 +308,9 @@ namespace Mag_ACClient
                 var entryStillLoading = !entryPortalCompleted
                     && (!(client?.Session.IsReadyForLoginComplete ?? false)
                         || !playerBodyInitialized
-                        || (earlyStreamStarted && ctx.HasPendingWorldLoad));
+                        || (earlyStreamStarted && AwaitsWorld(ctx)));
                 StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: entryStillLoading);
+                UpdateDownloadBar(ctx);
             }
             else
                 pregame?.Update(dt);

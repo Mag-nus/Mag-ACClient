@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32.SafeHandles;
@@ -21,12 +22,24 @@ namespace ACE.DatLoader
 
         public int Iteration { get { return GetTotalIterations(); } }
 
-        private FileStream stream;
-
         /// <summary>
         /// The file that is kept open. Any number of threads read from it at a time.
         /// </summary>
         private SafeFileHandle handle;
+
+        /// <summary>
+        /// Records that arrived after the dat was opened. <see cref="AllFiles"/> is read by several threads and never changes.
+        /// </summary>
+        private readonly ConcurrentDictionary<uint, byte[]> downloaded = new ConcurrentDictionary<uint, byte[]>();
+
+        private int recordChanges;
+
+        /// <summary>
+        /// Moves when records arrive or are given up, so that what was left out for want of them can be looked at again.
+        /// </summary>
+        public int RecordChanges => Volatile.Read(ref recordChanges);
+
+        public void RecordsGivenUp() => Interlocked.Increment(ref recordChanges);
 
         public DatDatabaseHeader Header { get; } = new DatDatabaseHeader();
 
@@ -43,36 +56,55 @@ namespace ACE.DatLoader
 
             FilePath = filePath;
 
-            stream = new FileStream(filePath, FileMode.Open, FileAccess.Read);
-
-            stream.Seek(DAT_HEADER_OFFSET, SeekOrigin.Begin);
-            using (var reader = new BinaryReader(stream, System.Text.Encoding.Default, true))
-                Header.Unpack(reader);
-
-            RootDirectory = new DatDirectory(Header.BTree, Header.BlockSize);
-            RootDirectory.Read(stream);
-
-            if (keepOpen)
-                handle = stream.SafeFileHandle;
-            else
+            using (var stream = OpenForDirectory(filePath))
             {
-                stream.Close();
-                stream.Dispose();
-                stream = null;
+                stream.Seek(DAT_HEADER_OFFSET, SeekOrigin.Begin);
+                using (var reader = new BinaryReader(stream, System.Text.Encoding.Default, true))
+                    Header.Unpack(reader);
+
+                RootDirectory = new DatDirectory(Header.BTree, Header.BlockSize);
+                RootDirectory.Read(stream);
             }
+
+            // Shared with writers, to let records be added while the dat is in use.
+            if (keepOpen)
+                handle = File.OpenHandle(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
             RootDirectory.AddFilesToList(AllFiles);
         }
 
+        // Not shared with writers, to avoid reading the directory while one is changing it. A writer holds the file for a frame's records at most.
+        private static FileStream OpenForDirectory(string filePath)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    Thread.Sleep(50);
+                }
+            }
+        }
+
         public void Close()
         {
+            handle?.Dispose();
             handle = null;
-            if (stream != null)
-            {
-                stream.Close();
-                stream.Dispose();
-                stream = null;
-            }
+        }
+
+        public bool Contains(uint fileId) => AllFiles.ContainsKey(fileId) || downloaded.ContainsKey(fileId);
+
+        /// <summary>
+        /// Takes a record that arrived after the dat was opened. It is read from memory from here on.
+        /// </summary>
+        public void AddRecord(uint fileId, byte[] data)
+        {
+            downloaded[fileId] = data;
+            FileCache.TryRemove(fileId, out _);
+            Interlocked.Increment(ref recordChanges);
         }
 
         /// <summary>
@@ -120,6 +152,13 @@ namespace ACE.DatLoader
             // Store this object in the FileCache
             obj = (T)FileCache.GetOrAdd(fileId, obj);
 
+            // AddRecord can have run while the dat came up empty
+            if (datReader == null && downloaded.ContainsKey(fileId))
+            {
+                FileCache.TryRemove(fileId, out _);
+                return ReadFromDat<T>(fileId);
+            }
+
             return obj;
         }
 
@@ -145,6 +184,9 @@ namespace ACE.DatLoader
 
         public DatReader GetReaderForFile(uint fileId)
         {
+            if (downloaded.TryGetValue(fileId, out var data))
+                return new DatReader(data);
+
             if (AllFiles.TryGetValue(fileId, out var file))
             {
                 DatReader dr;

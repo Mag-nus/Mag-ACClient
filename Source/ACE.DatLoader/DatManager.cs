@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 
 using Microsoft.Extensions.Logging;
@@ -33,6 +34,21 @@ namespace ACE.DatLoader
             LanguageDat?.Close();
         }
 
+        // Records are added to the cell dat in place, and a write that was cut short is finished from the journal when a writer opens it.
+        private static void RecoverInterruptedWrite(string datPath)
+        {
+            try
+            {
+                if (File.Exists(datPath) && DatWriter.HasPendingTransaction(datPath))
+                    new DatWriter(datPath).Dispose();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                // Another process may be writing it now.
+                log.LogWarning("{DatFile} has a write pending in its journal that could not be finished: {Message}", datPath, ex.Message);
+            }
+        }
+
         public static void Initialize(string datFileDirectory, bool keepOpen = false, bool loadCell = true)
         {
             var datDir = Path.GetFullPath(Path.Combine(datFileDirectory));
@@ -42,6 +58,7 @@ namespace ACE.DatLoader
                 try
                 {
                     datFile = Path.Combine(datDir, "client_cell_1.dat");
+                    RecoverInterruptedWrite(datFile);
                     CellDat = new CellDatDatabase(datFile, keepOpen);
                     count = CellDat.AllFiles.Count;
                     log.LogInformation("Successfully opened {DatFile} file, containing {Count} records, iteration {Iteration}", datFile, count, CellDat.Iteration);

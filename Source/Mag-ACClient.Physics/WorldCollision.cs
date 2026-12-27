@@ -128,7 +128,7 @@ namespace Mag_ACClient.Physics
             if (physicsLandblocks.TryGetValue(landblockId, out var cached))
                 return cached;
 
-            if (DatManager.CellDat == null || !DatManager.CellDat.AllFiles.ContainsKey(landblockId))
+            if (DatManager.CellDat == null || !DatManager.CellDat.HasLandblock(landblockId))
                 return null;
 
             // Added before PostInit so scenery and cross-cell lookups during PostInit find this landblock instead of recursing.
@@ -489,9 +489,18 @@ namespace Mag_ACClient.Physics
             if (landblocks.TryGetValue(id, out var lb))
                 return lb;
 
-            lb = DatManager.CellDat != null && DatManager.CellDat.AllFiles.ContainsKey(id)
-                ? DatManager.CellDat.ReadFromDat<CellLandblock>(id)
-                : null;
+            var cellDat = DatManager.CellDat;
+
+            if (cellDat != null)
+            {
+                // not kept while it is on its way
+                if (cellDat.Awaits(DatFileType.LandBlock, id))
+                    return null;
+
+                if (cellDat.Contains(id))
+                    lb = cellDat.ReadFromDat<CellLandblock>(id);
+            }
+
             landblocks[id] = lb;
             return lb;
         }

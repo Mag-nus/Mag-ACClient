@@ -86,6 +86,7 @@ namespace Mag_ACClient.Core.Movement
         private Pursuit pursuit;
         private uint heldAgainst;
         private double lastSweep;
+        private int recordsSeen;
         private double lastStepTime;
         private double prevStepTime;
         private double olderStepTime;
@@ -642,7 +643,7 @@ namespace Mag_ACClient.Core.Movement
             if (landblocks.TryGetValue(landblockId, out var loaded))
                 return loaded;
 
-            return physics.Data.CellDat.AllFiles.ContainsKey(landblockId) ? world.CreateLandblock(landblockId) : null;
+            return physics.Data.CellDat.Contains(landblockId) ? world.CreateLandblock(landblockId) : null;
         }
 
         /// <summary>
@@ -1026,6 +1027,7 @@ namespace Mag_ACClient.Core.Movement
                     }
 
                 world.CurrentTime = now;
+                PlaceWaiting();
                 var stepped = world.UpdateObjects();
                 if (!stepped)
                     return false;
@@ -1170,6 +1172,26 @@ namespace Mag_ACClient.Core.Movement
             portals.Clear();
             landblocks.Clear();
             waiting.Clear();
+        }
+
+        /// <summary>
+        /// What the server placed on land that was not here yet has its place and no cell. It is put in once records arrive or are given up.
+        /// </summary>
+        private void PlaceWaiting()
+        {
+            var changes = physics.Data.CellDat.RecordChanges;
+            if (changes == recordsSeen)
+                return;
+
+            recordsSeen = changes;
+
+            foreach (var entry in objects.Values)
+            {
+                var body = entry.Body;
+
+                if (entry.HolderId == 0 && body.CurCell == null && body.Position.IsInWorld)
+                    body.EnterWorld(body.Position);
+            }
         }
 
         /// <summary>
@@ -1845,7 +1867,7 @@ namespace Mag_ACClient.Core.Movement
             if (landblocks.TryGetValue(landblockId, out var landblock))
                 return landblock;
 
-            if (!physics.Data.CellDat.AllFiles.ContainsKey(landblockId))
+            if (!physics.Data.CellDat.HasLandblock(landblockId))
                 return null;
 
             landblock = world.CreateLandblock(landblockId);

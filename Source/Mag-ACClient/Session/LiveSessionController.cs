@@ -403,7 +403,8 @@ namespace Mag_ACClient
                 return;
             PollAppraisalResult();
 
-            if (teleportAnim.State == TeleportAnimState.Tunnel && ctx.HasPendingWorldLoad)
+            var waitForWorld = teleportAnim.State == TeleportAnimState.Tunnel && AwaitsWorld(ctx);
+            if (waitForWorld)
             {
                 portalWorldWaitSeconds += dt;
                 if (portalWorldWaitSeconds > maxPortalWorldWaitSeconds)
@@ -417,10 +418,10 @@ namespace Mag_ACClient
                 teleportOccurredPending = true;
             wasSessionTeleporting = sessionTeleporting;
 
-            var waitForWorld = teleportAnim.State == TeleportAnimState.Tunnel && ctx.HasPendingWorldLoad;
             var teleportStillLoading = sessionTeleporting && !client.Session.IsReadyForTeleportComplete;
             var loadingOrTeleporting = teleportStillLoading || !playerBodyInitialized || waitForWorld;
             StepPortalTransition(ctx, dt, loadingOrTeleporting);
+            UpdateDownloadBar(ctx);
 
             client.Motion.Tick();
             client.Settings.SaveChanged(CharacterSettings.SaveDelay);

@@ -192,7 +192,7 @@ namespace Mag_ACClient.Assets
             var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
             var buildingCells = new HashSet<(int, int)>();
 
-            if (DatManager.CellDat.AllFiles.ContainsKey(infoId))
+            if (DatManager.CellDat.Contains(infoId))
             {
                 var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
                 foreach (var stab in info.Objects)

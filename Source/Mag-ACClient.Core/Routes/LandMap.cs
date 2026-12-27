@@ -145,7 +145,7 @@ namespace Mag_ACClient.Core.Routes
         {
             var open = new bool[SidesInBlock * SidesInBlock];
 
-            if (!world.Data.CellDat.AllFiles.ContainsKey(landblockId))
+            if (!world.Data.CellDat.Contains(landblockId))
                 return open;
 
             var block = world.CreateLandblock(landblockId);

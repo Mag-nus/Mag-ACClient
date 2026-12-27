@@ -48,6 +48,7 @@ namespace Mag_ACClient
             pendingEffects.Clear();
             pendingBarrierHits.Clear();
             ResetCharacterState(ctx);
+            datRecords.Reset();
             if (hud != null)
             {
                 ModRuntimeBridge.NotifyLogoff();

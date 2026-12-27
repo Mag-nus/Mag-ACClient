@@ -1,5 +1,7 @@
 using System;
+using System.Globalization;
 
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 
 namespace Mag_ACClient.UI
@@ -84,6 +86,25 @@ namespace Mag_ACClient.UI
             }
         }
 
+        /// <summary>
+        /// Shows the power bar of the records coming from the server, or takes it down when there is no total.
+        /// retail: gmPowerbarUI::RecvNotice_RuntimeDDDStatus.
+        /// </summary>
+        public void SetDownloadPowerBar(int current, int total)
+        {
+            if (current == downloadCurrent && total == downloadTotal)
+                return;
+
+            downloadCurrent = current;
+            downloadTotal = total;
+
+            if (powerBarTextEl != null)
+                powerBarTextEl.Text = total > 0
+                    ? UiElement.FormatStringTableText(0x23000001u, SpellTable.ComputeHash("ID_Powerbar_DDDModeText"),
+                        new[] { current.ToString(CultureInfo.InvariantCulture), total.ToString(CultureInfo.InvariantCulture) }, string.Empty)
+                    : string.Empty;
+        }
+
         private void UpdateDesiredPowerFromSlider()
         {
             if (combatDesiredPowerEl == null || combatDesiredPowerEl.Bounds.Width <= 0)
@@ -157,7 +178,8 @@ namespace Mag_ACClient.UI
             }
 
             // Floaty Power Bar (<PBAR> 0x10000613) handles AdvancedCombat & Jump (ignores plain Combat mode per retail).
-            var showPbar = activePowerBarMode == HudPowerBarMode.AdvancedCombat || activePowerBarMode == HudPowerBarMode.Jump;
+            var downloading = downloadTotal > 0;
+            var showPbar = downloading || activePowerBarMode == HudPowerBarMode.AdvancedCombat || activePowerBarMode == HudPowerBarMode.Jump;
             if (powerBarPanel != null)
             {
                 if (powerBarPanel.Visible != showPbar)
@@ -167,15 +189,15 @@ namespace Mag_ACClient.UI
                 }
                 if (showPbar)
                 {
-                    var state = activePowerBarMode == HudPowerBarMode.Jump
-                        ? PowerBarStateJump
+                    var state = downloading ? PowerBarStateDownload
+                        : activePowerBarMode == HudPowerBarMode.Jump ? PowerBarStateJump
                         : CurrentCombatMode == CombatMode.Melee ? PowerBarStateAdvMelee : PowerBarStateAdvOther;
                     if (powerBarPanel.HasState(state))
                         powerBarPanel.SetState(state);
                     if (powerBarRecklessnessEl != null)
-                        powerBarRecklessnessEl.Visible = activePowerBarMode == HudPowerBarMode.AdvancedCombat && CurrentCombatMode == CombatMode.Melee && RecklessnessTrained;
+                        powerBarRecklessnessEl.Visible = !downloading && activePowerBarMode == HudPowerBarMode.AdvancedCombat && CurrentCombatMode == CombatMode.Melee && RecklessnessTrained;
                     if (powerBarMeterEl != null)
-                        powerBarMeterEl.SetMeterTarget(Math.Clamp(powerBarLevel, 0f, 1f));
+                        powerBarMeterEl.SetMeterTarget(downloading ? (float)downloadCurrent / downloadTotal : Math.Clamp(powerBarLevel, 0f, 1f));
                 }
             }
 
@@ -203,10 +225,12 @@ namespace Mag_ACClient.UI
         private const uint PowerBarRootId = 0x10000613u;
 
         private const uint PowerBarMeterId = 0x10000034u;
+        private const uint PowerBarTextId = 0x10000035u;
         private const uint PowerBarRecklessnessId = 0x100005EEu;
         private const uint PowerBarStateJump = 0x10000042u;
         private const uint PowerBarStateAdvMelee = 0x10000043u;
         private const uint PowerBarStateAdvOther = 0x10000044u;
+        private const uint PowerBarStateDownload = 0x10000045u;
 
         private UiElement stancePeaceEl;
         private UiElement stanceMeleeEl;
@@ -235,6 +259,10 @@ namespace Mag_ACClient.UI
 
         private HudPowerBarMode activePowerBarMode;
         private float powerBarLevel;
+
+        private UiElement powerBarTextEl;
+        private int downloadCurrent;
+        private int downloadTotal;
 
         public int? MissileAmmoCount { get; set; }
 
@@ -311,6 +339,7 @@ namespace Mag_ACClient.UI
                 pbar.ApplyFloatyLockState(LockUi);
 
                 powerBarMeterEl = pbar.FindById(PowerBarMeterId);
+                powerBarTextEl = pbar.FindById(PowerBarTextId);
                 powerBarRecklessnessEl = pbar.FindById(PowerBarRecklessnessId);
                 if (powerBarRecklessnessEl != null)
                     powerBarRecklessnessEl.Visible = false;

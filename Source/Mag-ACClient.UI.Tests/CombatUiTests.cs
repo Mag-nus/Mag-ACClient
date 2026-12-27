@@ -134,6 +134,16 @@ namespace Mag_ACClient.UI.Tests
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(hud.FindElement(0x10000613u).Visible);
 
+            // The records coming from the server have the floaty bar, with their count.
+            hud.SetDownloadPowerBar(25, 125);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(hud.FindElement(0x10000613u).Visible);
+            Assert.AreEqual(0.2f, hud.FindElement(0x10000034u).FillFraction, 0.02f);
+            Assert.AreEqual("Download: 25 / 125", hud.FindElement(0x10000035u).Text);
+            hud.SetDownloadPowerBar(0, 0);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(hud.FindElement(0x10000613u).Visible);
+
             // 7-notch power step snaps to 1/6 notches and is ignored in Peace mode.
             hud.AdvancedCombatUi = false;
             hud.DesiredAttackPower = 0.52f;

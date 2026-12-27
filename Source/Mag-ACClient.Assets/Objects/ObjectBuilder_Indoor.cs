@@ -17,7 +17,7 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public IndoorScene BuildIndoorScene(uint cellId, bool localToBlock = false, IReadOnlyDictionary<uint, IndoorCellData> existingCells = null)
         {
-            if (!DatManager.CellDat.AllFiles.ContainsKey(cellId))
+            if (!DatManager.CellDat.Contains(cellId))
                 return null;
 
             var blockX = (int)(cellId >> 24);
@@ -26,7 +26,7 @@ namespace Mag_ACClient.Assets
             var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
             var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
             var infoId = blockPrefix | 0xFFFEu;
-            var cutoff = DatManager.CellDat.AllFiles.ContainsKey(infoId) ? 0x0100u + DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId).NumCells : 0xFFFEu;
+            var cutoff = DatManager.CellDat.Contains(infoId) ? 0x0100u + DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId).NumCells : 0xFFFEu;
 
             var startCell = DatManager.CellDat.ReadFromDat<EnvCell>(cellId);
             var scene = new IndoorScene
@@ -62,7 +62,7 @@ namespace Mag_ACClient.Assets
                     cellLightsCache[id] = reused.Lights;
                     continue;
                 }
-                if (!DatManager.CellDat.AllFiles.ContainsKey(id))
+                if (!DatManager.CellDat.Contains(id))
                     continue;
 
                 var cell = index == (cellId & 0xFFFFu) ? startCell : DatManager.CellDat.ReadFromDat<EnvCell>(id);
@@ -91,7 +91,7 @@ namespace Mag_ACClient.Assets
         {
             var blockPrefix = (uint)(blockX << 24 | blockY << 16);
             var infoId = blockPrefix | 0xFFFEu;
-            if (!DatManager.CellDat.AllFiles.ContainsKey(infoId))
+            if (!DatManager.CellDat.Contains(infoId))
                 return null;
 
             var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
@@ -131,7 +131,7 @@ namespace Mag_ACClient.Assets
             foreach (var idx in cellIndices)
             {
                 var id = blockPrefix | idx;
-                if (!DatManager.CellDat.AllFiles.ContainsKey(id))
+                if (!DatManager.CellDat.Contains(id))
                     continue;
 
                 loadedCells[idx] = DatManager.CellDat.ReadFromDat<EnvCell>(id);
@@ -186,7 +186,7 @@ namespace Mag_ACClient.Assets
             if (!cellLightsCache.TryGetValue(otherId, out var lights))
             {
                 lights = new List<PointLight>();
-                if (DatManager.CellDat.AllFiles.ContainsKey(otherId))
+                if (DatManager.CellDat.Contains(otherId))
                 {
                     var otherCell = DatManager.CellDat.ReadFromDat<EnvCell>(otherId);
                     foreach (var stab in otherCell.StaticObjects)
