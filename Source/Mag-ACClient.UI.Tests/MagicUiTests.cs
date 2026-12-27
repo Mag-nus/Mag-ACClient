@@ -390,6 +390,14 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleChatKey(ChatEditKey.Enter);
             Assert.AreEqual(784u, changedWcid);
             Assert.AreEqual(5000u, changedDesired);
+
+            // Escape only leaves the field, which takes the number too.
+            hud.FocusComponentKeepEntry(784, 25);
+            foreach (var c in "40")
+                hud.HandleChar(c);
+            hud.HandleChatKey(ChatEditKey.Escape);
+            Assert.IsFalse(hud.ComponentKeepFocused);
+            Assert.AreEqual(40u, changedDesired);
         }
     }
 }

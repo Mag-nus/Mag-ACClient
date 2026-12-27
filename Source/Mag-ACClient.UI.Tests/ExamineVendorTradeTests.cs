@@ -46,6 +46,43 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void PageKeys_PutTheCaretAtTheTopOfTheNewView()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1024, 768);
+            var font = new UiFont(new ACE.DatLoader.FileTypes.Font { Id = 0x40000001u, MaxCharWidth = 8, MaxCharHeight = 16 }, 128, 128);
+            hud.CurrentExamine = new AppraisalData { ObjectId = 1u, Kind = AppraisalKind.Item, IsInscribable = true, CanEditInscription = true, Inscription = new string('\n', 60) };
+            hud.ShowExaminePanel = true;
+            hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => font);
+            hud.InscriptionFocused = true;
+            var inscription = hud.FindElement(0x1000013Eu);
+            var page = inscription.TextScroll.ViewSize - 16;
+
+            int Press(ChatEditKey key)
+            {
+                hud.HandleChatKey(key);
+                hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => font);
+                return inscription.CaretIndex;
+            }
+
+            for (var i = 0; i < 60; i++)
+                Press(ChatEditKey.PageUp);
+            Assert.AreEqual(0, inscription.CaretIndex);
+
+            // The caret's own line doesn't matter, only the view's, which then starts at the whole line the caret is on.
+            Press(ChatEditKey.Down);
+            var first = (page - 1) / 16;
+            var second = (first * 16 + page - 1) / 16;
+            Assert.AreEqual(first, Press(ChatEditKey.PageDown));
+            Assert.AreEqual(second, Press(ChatEditKey.PageDown));
+            Assert.AreEqual(second * 16, inscription.TextScroll.Offset);
+            Assert.AreEqual((second * 16 - page - 1) / 16, Press(ChatEditKey.PageUp));
+        }
+
+        [TestMethod]
         public void RetailHud_LongSpellTextShowsItsScrollbar()
         {
             if (!RetailDats.TryLoad())
@@ -567,6 +604,12 @@ namespace Mag_ACClient.UI.Tests
             hud.FocusStackSplitEntry();
             hud.HandleChar('7');
             hud.HandleMouseDown(2, 2);
+            Assert.IsFalse(hud.StackSplitFocused);
+            Assert.AreEqual(7, hud.SelectedStackSplitAmount);
+
+            hud.FocusStackSplitEntry();
+            hud.HandleChar('9');
+            hud.HandleChatKey(ChatEditKey.Escape);
             Assert.IsFalse(hud.StackSplitFocused);
             Assert.AreEqual(7, hud.SelectedStackSplitAmount);
 

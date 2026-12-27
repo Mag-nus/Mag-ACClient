@@ -20,8 +20,6 @@ namespace Mag_ACClient.UI
             textLayoutWidth = width;
         }
 
-        internal int TextLinesInView => textLayoutFont == null ? 1 : Math.Max(1, Bounds.Height / Math.Max(1, textLayoutFont.LineHeight));
-
         internal void ShowEditor(TextEditor editor, bool caretVisible)
         {
             Text = editor.Text;
@@ -64,6 +62,25 @@ namespace Mag_ACClient.UI
 
             var x = textLayoutFont.Measure(Text.Substring(line.Start, index - line.Start), int.MaxValue, oneLine: true).Width;
             return textLayoutFont.GetCharIndexInLine(Text, textLayoutFont.WrapLinesIntoScratch(Text, textLayoutWidth, TextOneLine)[target], x);
+        }
+
+        /// <summary>
+        /// Scrolls by pages and gives the position at the top left of the new view.
+        /// </summary>
+        // retail: UIElement_Text::MoveCursor
+        internal int PageText(int pages)
+        {
+            TextScroll.PageBy(pages);
+            if (textLayoutFont == null || string.IsNullOrEmpty(Text))
+                return 0;
+
+            var lines = textLayoutFont.WrapLinesIntoScratch(Text, textLayoutWidth, TextOneLine);
+            if (lines.Count == 0)
+                return 0;
+
+            // retail: GlyphList::FindLineFromY takes the line before when the view starts right at the end of it
+            var line = lines[Math.Min(Math.Max(0, TextScroll.Offset - 1) / Math.Max(1, textLayoutFont.LineHeight), lines.Count - 1)];
+            return textLayoutFont.GetCharIndexInLine(Text, line, Bounds.X - textLayoutX - GetLineOffset(line.Width));
         }
 
         internal (int Start, int End) GetTextLineAt(int index) =>

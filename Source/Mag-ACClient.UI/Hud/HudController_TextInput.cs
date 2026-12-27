@@ -470,8 +470,8 @@ namespace Mag_ACClient.UI
                     AcceptField();
                     break;
                 case ChatEditKey.Escape:
-                    // the number fields go back to the old number
-                    if (focusedField is HudTextField.StackSplit or HudTextField.ComponentKeep)
+                    // retail: gmToolbarUI::ListenToGlobalMessage puts the old stack size back, while the other fields only lose the focus
+                    if (focusedField == HudTextField.StackSplit)
                         focusedField = HudTextField.None;
                     BlurTextInputs();
                     break;
@@ -514,17 +514,13 @@ namespace Mag_ACClient.UI
                 case ChatEditKey.Down when prompt == null && ChatFocused:
                     Chat.HistoryDown();
                     break;
+                case ChatEditKey.PageUp or ChatEditKey.PageDown:
+                    if ((el ?? prompt?.InputElement) is { } paged)
+                        editor.MoveCaret(paged.PageText(key == ChatEditKey.PageUp ? -1 : 1), extendSelection);
+                    break;
                 default:
-                    if (!multiLine)
-                        break;
-                    var lines = key switch
-                    {
-                        ChatEditKey.Up => -1,
-                        ChatEditKey.Down => 1,
-                        ChatEditKey.PageUp => 1 - el.TextLinesInView,
-                        _ => el.TextLinesInView - 1
-                    };
-                    editor.MoveCaret(el.MoveTextIndexByLines(editor.CaretIndex, lines), extendSelection);
+                    if (multiLine)
+                        editor.MoveCaret(el.MoveTextIndexByLines(editor.CaretIndex, key == ChatEditKey.Up ? -1 : 1), extendSelection);
                     break;
             }
             RevealCaret();

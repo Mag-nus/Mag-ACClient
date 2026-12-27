@@ -48,6 +48,7 @@ namespace Mag_ACClient.UI
         private UiElement bodyTextEl;
         private UiElement inputBoxEl;
         private UiElement inputFieldEl;
+        internal UiElement InputElement => inputFieldEl;
         private UiElement menuEl;
         private UiElement buttonStripEl;
         private UiElement primaryBtnEl;
