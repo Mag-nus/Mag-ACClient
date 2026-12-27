@@ -58,6 +58,16 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Holtburg Lifestone", hud.ActiveTooltipText);
             hud.Update(10.0);
             Assert.IsNull(hud.ActiveTooltipText);
+
+            // A dialog that lets clicks through hides only what is under it, and one that blocks them hides everything.
+            hud.ShowConfirmation(ConfirmationType.Fellowship, 42u, "Join fellowship?");
+            hud.HandleMouseMove(10, 10);
+            hud.Update(0.30);
+            Assert.AreEqual("Holtburg Lifestone", hud.ActiveTooltipText);
+            hud.RespondToConfirmation(false);
+            hud.ShowPopupNotice("Wait", modal: true);
+            hud.Update(0.30);
+            Assert.IsNull(hud.ActiveTooltipText);
         }
 
         [TestMethod]

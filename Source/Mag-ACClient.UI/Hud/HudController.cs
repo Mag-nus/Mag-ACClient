@@ -294,7 +294,7 @@ namespace Mag_ACClient.UI
                     screenNotices.RemoveAt(i);
             }
 
-            if (windows.IsMovingOrSizing || hudScrollbarDrag.IsActive || pressedElement != null || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
+            if (windows.IsMovingOrSizing || hudScrollbarDrag.IsActive || pressedElement != null || activeSpellDrag.HasValue || dialogs.FindAt(lastMouseX, lastMouseY) != null || !ShowTooltips)
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
