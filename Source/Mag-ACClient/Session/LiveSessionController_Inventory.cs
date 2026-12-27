@@ -1007,6 +1007,7 @@ namespace Mag_ACClient
             }
 
             WatchEquipTask(PutInPacksAsync(objectId, mainPack ? playerId : PreferredPack(), SplitFor(objectId)));
+            ShowPickupPending(objectId);
         }
 
         private void OnItemDroppedOnContainer(HudItemDragPayload payload, uint targetContainerId, int targetSlotIndex)
@@ -1039,6 +1040,23 @@ namespace Mag_ACClient
 
             WatchEquipTask(client.Inventory.MoveAsync(itemId, targetContainerId, (uint)slot, isSplit ? payload.SplitAmount : null, ontoStack: ontoIcon,
                 orSidePack: true));
+            // retail: the pending item takes the place it was dropped on, counted with the item still at its old one
+            if (!ontoIcon)
+                ShowPending(itemId, targetContainerId, targetSlotIndex);
+        }
+
+        // retail: CPlayerSystem::PlaceInBackpack shows the item first in the list on screen, packs excepted
+        private void ShowPickupPending(uint itemId)
+        {
+            if (hud != null && client.Objects.TryGet(itemId, out var item) && !ObjectTable.IsContainerObject(item))
+                ShowPending(itemId, hud.ActiveInventoryContainerId != 0 ? hud.ActiveInventoryContainerId : client.Objects.PlayerId, 0);
+        }
+
+        // Nothing is shown when the request was declined, or another one is still waiting.
+        private void ShowPending(uint itemId, uint listId, int index)
+        {
+            if (hud != null && client.Inventory.PendingItemId == itemId && client.Objects.TryGet(itemId, out var item))
+                hud.ShowPendingItem(listId, index, ToHudItemEntry(item, item.Id == selectedTargetId), item.AppropriateName);
         }
 
         private void OnItemDroppedOnItem(HudItemDragPayload payload, HudItemEntry targetItem)
@@ -1130,6 +1148,7 @@ namespace Mag_ACClient
                     if (pickedId == client.Objects.PlayerId)
                     {
                         WatchEquipTask(PutInPacksAsync(itemId, PreferredPack(), isSplit ? payload.SplitAmount : null));
+                        ShowPickupPending(itemId);
                         return;
                     }
                     if (client.Inventory.CanMerge(itemId, pickedId))

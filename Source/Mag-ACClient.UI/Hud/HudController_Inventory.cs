@@ -220,9 +220,39 @@ namespace Mag_ACClient.UI
 
         public IReadOnlyList<HudItemEntry> GetActiveInventoryItems()
         {
-            if (ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId && sidePackContents.TryGetValue(ActiveInventoryContainerId, out var packItems))
-                return packItems;
-            return inventoryItems;
+            var shown = ActiveInventoryContainerId != 0 ? ActiveInventoryContainerId : MainPackId;
+            var items = shown != MainPackId && sidePackContents.TryGetValue(shown, out var packItems) ? packItems : inventoryItems;
+            return WithPendingItem(items, shown, packs: false);
+        }
+
+        private IReadOnlyList<HudItemEntry> ShownSidePacks => WithPendingItem(sidePacks, MainPackId, packs: true);
+        private IReadOnlyList<HudItemEntry> ShownGroundSubPacks => WithPendingItem(GroundContainer.SubContainers, GroundContainer.RootContainerId, packs: true);
+        private IReadOnlyList<HudItemEntry> ShownGroundItems => WithPendingItem(GroundContainer.Items, GroundContainer.ActiveContainerId, packs: false);
+
+        /// <summary>
+        /// Puts a greyed copy of an item in the list it was sent to, until the server answers.
+        /// retail: UIElement_ItemList::AcceptDragObject, gmInventoryUI::RecvNotice_ShowPendingInPlayer
+        /// </summary>
+        public void ShowPendingItem(uint containerId, int index, HudItemEntry item, string name)
+        {
+            PendingPlacement = (containerId, index, item, name);
+            WaitingItemId = item.ObjectId;
+        }
+
+        public void EndWaiting()
+        {
+            PendingPlacement = null;
+            WaitingItemId = 0;
+        }
+
+        private IReadOnlyList<HudItemEntry> WithPendingItem(IReadOnlyList<HudItemEntry> items, uint containerId, bool packs)
+        {
+            if (PendingPlacement is not { } pending || pending.ContainerId != containerId || pending.Item.IsContainer != packs)
+                return items;
+
+            var list = new List<HudItemEntry>(items);
+            list.Insert(Math.Clamp(pending.Index, 0, list.Count), pending.Item);
+            return list;
         }
 
         private void SyncPaperdollDragOverlay()
@@ -421,7 +451,8 @@ namespace Mag_ACClient.UI
             if (invSidePacksEl != null && invSidePacksEl.Children.Count > 0)
             {
                 // retail: UIElement_ItemList::ItemList_UpdateContainerListSize, a slot for each pack the character can carry
-                var packSlots = Math.Max(MainPackContainersCapacity, sidePacks.Count);
+                var shownPacks = ShownSidePacks;
+                var packSlots = Math.Max(MainPackContainersCapacity, shownPacks.Count);
                 invSidePacksEl.ScrollItemListSlots(packScroll, packSlots);
                 invPackScrollEl?.SyncScrollbar(packScroll);
                 for (var i = 0; i < invSidePacksEl.Children.Count; i++)
@@ -429,9 +460,9 @@ namespace Mag_ACClient.UI
                     var slot = invSidePacksEl.Children[i];
                     var packIdx = invSidePacksEl.ItemListFirstIndex + i;
                     slot.Visible = packIdx < packSlots;
-                    if (packIdx < sidePacks.Count)
+                    if (packIdx < shownPacks.Count)
                     {
-                        var pack = sidePacks[packIdx];
+                        var pack = shownPacks[packIdx];
                         var isOpen = pack.ObjectId == ActiveInventoryContainerId;
                         var dragAccept = ReferenceEquals(slot, dragHoverEl) && pack.ObjectId != draggedId ? PackDragState(pack.ItemCount, pack.ItemsCapacity) : 0u;
                         UiElement.SetItemSlotContent(
@@ -440,7 +471,7 @@ namespace Mag_ACClient.UI
                             selected: pack.Selected,
                             openContainer: isOpen,
                             capacityFraction: pack.CapacityFraction,
-                            ghosted: pack.ObjectId == draggedId || IsItemStagedInVendorOrTrade(pack.ObjectId),
+                            ghosted: pack.ObjectId == draggedId || pack.ObjectId == WaitingItemId || IsItemStagedInVendorOrTrade(pack.ObjectId),
                             shortcutNumeral: FindShortcutNumeralForItem(pack.ObjectId),
                             dragAcceptState: dragAccept,
                             tooltip: pack.Name,
@@ -478,7 +509,7 @@ namespace Mag_ACClient.UI
                             openContainer: false,
                             capacityFraction: item.CapacityFraction,
                             structureFraction: item.StructureFraction,
-                            ghosted: item.ObjectId == draggedId || IsItemStagedInVendorOrTrade(item.ObjectId),
+                            ghosted: item.ObjectId == draggedId || item.ObjectId == WaitingItemId || IsItemStagedInVendorOrTrade(item.ObjectId),
                             shortcutNumeral: FindShortcutNumeralForItem(item.ObjectId),
                             dragAcceptState: dragAccept,
                             tooltip: FormatItemTooltip(item),
@@ -509,7 +540,7 @@ namespace Mag_ACClient.UI
                         ResolveIcon(worn.Icon),
                         selected: worn.Selected,
                         structureFraction: worn.StructureFraction,
-                        ghosted: worn.ObjectId == draggedId || IsItemStagedInVendorOrTrade(worn.ObjectId),
+                        ghosted: worn.ObjectId == draggedId || worn.ObjectId == WaitingItemId || IsItemStagedInVendorOrTrade(worn.ObjectId),
                         shortcutNumeral: FindShortcutNumeralForItem(worn.ObjectId),
                         dragAcceptState: dragAccept,
                         tooltip: FormatWornTooltip(worn, mask),
@@ -644,14 +675,15 @@ namespace Mag_ACClient.UI
             if (groundSubPacksEl != null && groundSubPacksEl.Children.Count > 0)
             {
                 // retail: UIElement_ItemList::ItemList_UpdateContainerListSize, a slot for each pack the container can hold
-                var packSlots = Math.Max(GroundContainer.RootContainer?.ContainersCapacity ?? 0, GroundContainer.SubContainers.Count);
+                var shownSubPacks = ShownGroundSubPacks;
+                var packSlots = Math.Max(GroundContainer.RootContainer?.ContainersCapacity ?? 0, shownSubPacks.Count);
                 for (var i = 0; i < groundSubPacksEl.Children.Count; i++)
                 {
                     var slot = groundSubPacksEl.Children[i];
                     slot.Visible = i < packSlots;
-                    if (i < GroundContainer.SubContainers.Count)
+                    if (i < shownSubPacks.Count)
                     {
-                        var sub = GroundContainer.SubContainers[i];
+                        var sub = shownSubPacks[i];
                         var isOpen = sub.ObjectId == GroundContainer.ActiveContainerId;
                         var dragAccept = ReferenceEquals(slot, dragHoverEl) && sub.ObjectId != draggedId ? PackDragState(sub.ItemCount, sub.ItemsCapacity) : 0u;
                         UiElement.SetItemSlotContent(
@@ -660,7 +692,7 @@ namespace Mag_ACClient.UI
                             selected: sub.Selected,
                             openContainer: isOpen,
                             capacityFraction: sub.CapacityFraction,
-                            ghosted: sub.ObjectId == draggedId,
+                            ghosted: sub.ObjectId == draggedId || sub.ObjectId == WaitingItemId,
                             dragAcceptState: dragAccept,
                             tooltip: sub.Name);
                     }
@@ -675,16 +707,17 @@ namespace Mag_ACClient.UI
 
             if (groundItemsEl != null && groundItemsEl.Children.Count > 0)
             {
-                groundItemsEl.ScrollItemListSlots(groundScroll, GroundContainer.Items.Count);
+                var shownItems = ShownGroundItems;
+                groundItemsEl.ScrollItemListSlots(groundScroll, shownItems.Count);
                 groundItemsScrollEl?.SyncScrollbar(groundScroll);
                 var startIndex = groundItemsEl.ItemListFirstIndex;
                 for (var i = 0; i < groundItemsEl.Children.Count; i++)
                 {
                     var slot = groundItemsEl.Children[i];
                     var itemIdx = startIndex + i;
-                    if (itemIdx < GroundContainer.Items.Count)
+                    if (itemIdx < shownItems.Count)
                     {
-                        var item = GroundContainer.Items[itemIdx];
+                        var item = shownItems[itemIdx];
                         var dragAccept = ReferenceEquals(slot, dragHoverEl) && item.ObjectId != draggedId ? UiElement.DragAcceptStateAccept : 0u;
                         UiElement.SetItemSlotContent(
                             slot,
@@ -692,7 +725,7 @@ namespace Mag_ACClient.UI
                             selected: item.Selected,
                             capacityFraction: item.CapacityFraction,
                             structureFraction: item.StructureFraction,
-                            ghosted: item.ObjectId == draggedId,
+                            ghosted: item.ObjectId == draggedId || item.ObjectId == WaitingItemId,
                             dragAcceptState: dragAccept,
                             tooltip: FormatItemTooltip(item),
                             cooldownPhase: CooldownPhaseOf(item.ObjectId));
@@ -910,6 +943,22 @@ namespace Mag_ACClient.UI
                 if (isMainPackDrag && payload.Source != HudItemDragSource.ToolbarShortcut)
                     return;
 
+                // retail: UIElement_ItemList::AcceptDragObject takes nothing more for a list with a pending item
+                var (listId, packList) = target.Source switch
+                {
+                    HudItemDragSource.InventoryGrid or HudItemDragSource.GroundContainer => (target.ContainerId, false),
+                    HudItemDragSource.SidePack when target.SlotIndex >= 0 => (MainPackId, true),
+                    HudItemDragSource.GroundSubPack when target.SlotIndex >= 0 => (GroundContainer.RootContainerId, true),
+                    _ => (0u, false)
+                };
+                if (PendingPlacement is { } pending && pending.ContainerId == listId && pending.Item.IsContainer == packList && (packList || !payload.Item.IsContainer))
+                {
+                    ShowTransientNotice($"Already attempting to place {pending.Name} here");
+                    return;
+                }
+                if (WaitingItemId == 0)
+                    WaitingItemId = payload.Item.ObjectId;
+
                 switch (target.Source)
                 {
                     case HudItemDragSource.Paperdoll:
@@ -973,7 +1022,9 @@ namespace Mag_ACClient.UI
                 if (payload.Source == HudItemDragSource.ToolbarShortcut)
                     ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
                 else
-                    ItemDroppedOnWorld?.Invoke(payload, x, y);
+                    if (WaitingItemId == 0 && payload.Item != null)
+                    WaitingItemId = payload.Item.ObjectId;
+                ItemDroppedOnWorld?.Invoke(payload, x, y);
                 return;
             }
 
@@ -1090,7 +1141,7 @@ namespace Mag_ACClient.UI
                         var slot = groundSubPacksEl.Children[i];
                         if (!slot.Bounds.Contains(x, y))
                             continue;
-                        var sub = i < GroundContainer.SubContainers.Count ? GroundContainer.SubContainers[i] : null;
+                        var sub = i < ShownGroundSubPacks.Count ? ShownGroundSubPacks[i] : null;
                         hit = new ItemSlotHit(HudItemDragSource.GroundSubPack, slot, sub, GroundContainer.RootContainerId, i, EquipMask.None);
                         return true;
                     }
@@ -1104,7 +1155,7 @@ namespace Mag_ACClient.UI
                         if (!slot.Bounds.Contains(x, y))
                             continue;
                         var itemIdx = startIndex + i;
-                        var item = itemIdx < GroundContainer.Items.Count ? GroundContainer.Items[itemIdx] : null;
+                        var item = itemIdx < ShownGroundItems.Count ? ShownGroundItems[itemIdx] : null;
                         hit = new ItemSlotHit(HudItemDragSource.GroundContainer, slot, item, GroundContainer.ActiveContainerId, itemIdx, EquipMask.None);
                         return true;
                     }
@@ -1128,7 +1179,7 @@ namespace Mag_ACClient.UI
                         if (!slot.Visible || !slot.Bounds.Contains(x, y))
                             continue;
                         var packIdx = invSidePacksEl.ItemListFirstIndex + i;
-                        var pack = packIdx < sidePacks.Count ? sidePacks[packIdx] : null;
+                        var pack = packIdx < ShownSidePacks.Count ? ShownSidePacks[packIdx] : null;
                         hit = new ItemSlotHit(HudItemDragSource.SidePack, slot, pack, MainPackId, packIdx, EquipMask.None);
                         return true;
                     }
@@ -1296,6 +1347,11 @@ namespace Mag_ACClient.UI
         private uint lastItemClickObjectId;
 
         private PendingItemDrag? pendingItemDrag;
+
+        private (uint ContainerId, int Index, HudItemEntry Item, string Name)? PendingPlacement;
+
+        // retail: ACCWeenieObject's waiting state, which greys the item wherever it shows
+        public uint WaitingItemId { get; private set; }
 
         private HudUseTargetState? useTargetState;
 

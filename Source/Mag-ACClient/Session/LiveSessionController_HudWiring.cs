@@ -848,6 +848,9 @@ namespace Mag_ACClient
                 SyncVendorPurseAndRoom();
             }
 
+            if (hud.WaitingItemId != 0 && client.Inventory.PendingItemId != hud.WaitingItemId)
+                hud.EndWaiting();
+
             var tradeVer = client.Trade.Version;
             if (tradeVer != lastTradeVersion || inventorySyncDirty)
             {

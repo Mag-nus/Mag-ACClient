@@ -1683,5 +1683,36 @@ namespace Mag_ACClient.UI.Tests
                 Assert.AreNotEqual(UiElement.StatePressed, lamp.Children[0].StateId, $"Lamp 0x{lampId:X8} stayed pressed.");
             }
         }
+
+        [TestMethod]
+        public void Inventory_PendingItem_ShowsInTheListItWasSentTo_AndRefusesAnother()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SelectTab(HudPanelTab.Inventory);
+            var armor = new HudItemEntry { ObjectId = 0x70002001u, Name = "Breastplate" };
+            var wand = new HudItemEntry { ObjectId = 0x70002002u, Name = "Orb" };
+            hud.SetInventoryContents(0x70000001u, new[] { armor }, Array.Empty<HudItemEntry>(), new Dictionary<uint, IReadOnlyList<HudItemEntry>>());
+
+            hud.ShowPendingItem(0x70000001u, 0, wand, wand.Name);
+            CollectionAssert.AreEqual(new[] { wand, armor }, hud.GetActiveInventoryItems().ToArray());
+            Assert.AreEqual(wand.ObjectId, hud.WaitingItemId);
+
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var dropped = false;
+            hud.ItemDroppedOnContainer = (_, _, _) => dropped = true;
+            var grid = hud.FindElement(0x100001C6u);
+            Assert.IsNotNull(grid);
+            hud.BeginWorldItemDrag(armor);
+            hud.HandleMouseMove(grid.Bounds.X + 80, grid.Bounds.Y + 10);
+            hud.HandleMouseUp();
+            Assert.IsFalse(dropped, "A list with a pending item takes no other.");
+
+            hud.EndWaiting();
+            CollectionAssert.AreEqual(new[] { armor }, hud.GetActiveInventoryItems().ToArray());
+        }
     }
 }
