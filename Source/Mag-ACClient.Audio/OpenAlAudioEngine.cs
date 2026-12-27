@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
+using System.Threading.Tasks;
 
 using Silk.NET.OpenAL;
 
@@ -69,6 +70,7 @@ namespace Mag_ACClient.Audio
         public const int MaxConcurrentPerWave = 3;
         private const int AlcOutputLimiterSoft = 0x199A;
         private const int AlcConnected = 0x313;
+        private const int AlcAllDevicesSpecifier = 0x1013;
 
         private struct VoiceSlot
         {
@@ -94,6 +96,9 @@ namespace Mag_ACClient.Audio
         // null where the library cannot move a context to another device
         private readonly delegate* unmanaged[Cdecl]<Device*, byte*, int*, byte> reopenDevice;
         private long nextDeviceCheck;
+        // the default output when the device was last opened, and the question asked about it now
+        private string openedDefaultDevice;
+        private Task<string> defaultDeviceQuery;
         private Vector3 listenerPos;
         private float listenerHeadingRad;
         private bool initialized;
@@ -237,6 +242,8 @@ namespace Mag_ACClient.Audio
                 al.DistanceModel(DistanceModel.None);
                 if (alc.IsExtensionPresent(device, "ALC_EXT_disconnect") && alc.IsExtensionPresent(device, "ALC_SOFT_reopen_device"))
                     reopenDevice = (delegate* unmanaged[Cdecl]<Device*, byte*, int*, byte>)alc.GetProcAddress(device, "alcReopenDeviceSOFT");
+                if (reopenDevice != null)
+                    openedDefaultDevice = QueryDefaultDevice();
                 initialized = true;
             }
             catch (Exception ex)
@@ -387,19 +394,31 @@ namespace Mag_ACClient.Audio
 
         /// <summary>
         /// An unplugged or switched-off device leaves the context silent for good, so it is moved to the default device.
+        /// It follows the default from there too: a device that comes back is the default again, and nothing else moves back to it.
         /// </summary>
         private void ReopenLostDevice()
         {
             var now = Environment.TickCount64;
-            if (reopenDevice == null || now < nextDeviceCheck)
+            if (reopenDevice == null || now < nextDeviceCheck || defaultDeviceQuery is { IsCompleted: false })
                 return;
             nextDeviceCheck = now + 1000;
 
+            // the answer is a second old: asking makes the library list the devices again, too slow for the frame
+            var defaultDevice = defaultDeviceQuery is { IsCompletedSuccessfully: true } ? defaultDeviceQuery.Result : null;
+            defaultDeviceQuery = Task.Run(QueryDefaultDevice);
+
             var connected = 1;
             alc.GetContextProperty(device, (GetContextInteger)AlcConnected, 1, &connected);
-            if (connected == 0)
-                reopenDevice(device, null, null);
+            var moved = !string.IsNullOrEmpty(defaultDevice) && defaultDevice != openedDefaultDevice;
+            if ((connected == 0 || moved) && reopenDevice(device, null, null) != 0)
+            {
+                openedDefaultDevice = defaultDevice ?? openedDefaultDevice;
+                Console.WriteLine($"[audio] reopened on the default device: {openedDefaultDevice}");
+            }
         }
+
+        // the list's first entry, which is all the string read returns, is the system's default output
+        private string QueryDefaultDevice() => alc.GetContextProperty(null, (GetContextString)AlcAllDevicesSpecifier);
 
         private float ComputeGain(AudioCategory category, float volume, Vector3? worldPos)
         {
