@@ -7,14 +7,6 @@ namespace Mag_ACClient.Physics
     /// </summary>
     public static class MovementRules
     {
-        public static float GetBurdenCapacity(uint strength, uint encumberAugs = 0)
-        {
-            if (strength == 0)
-                return 0f;
-
-            return (150u + Math.Min(encumberAugs * 30u, 150u)) * strength;
-        }
-
         public static float GetLoadMod(float load)
         {
             if (load < 1.0f)

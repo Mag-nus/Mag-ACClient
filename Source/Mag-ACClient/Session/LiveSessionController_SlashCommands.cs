@@ -1061,7 +1061,7 @@ namespace Mag_ACClient
                 case "add":
                     if (target.Length == 0)
                         ShowNotice("You must specify the name of the friend you wish to add.");
-                    else if (client.Friends.All.Count >= HudSocialState.MaxFriends)
+                    else if (client.Friends.All.Count >= Friends.MostFriends)
                         ShowFailure(MaxFriendsExceededCode);
                     else
                         client.Friends.Add(target);

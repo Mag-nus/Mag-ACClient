@@ -48,6 +48,10 @@ namespace Mag_ACClient.Core.Tests
             character.Process(Message(TestMessages.PrivateUpdate(PrivateUpdateInt, 1, (uint)PropertyInt.GearMaxHealth, writer => writer.Write(5))));
             Assert.AreEqual(85u, vitals.Health);
 
+            // And so does each enlightenment, by 2.
+            character.Process(Message(TestMessages.PrivateUpdate(PrivateUpdateInt, 1, (uint)PropertyInt.Enlightenment, writer => writer.Write(3))));
+            Assert.AreEqual(91u, vitals.Health);
+
             Assert.IsNull(vitals.Mana, "nothing said what mana it has");
             Assert.IsNull(new MaximumVitals(character, null).Health, "there are no dat files");
         }

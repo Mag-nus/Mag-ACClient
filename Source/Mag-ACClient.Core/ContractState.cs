@@ -20,8 +20,14 @@ namespace Mag_ACClient.Core
         /// The count as the retail client words it, such as "7/20 Tuskers", or null for a contract that isn't counted.
         /// retail: gmContractsUI::FillProgressString
         /// </summary>
-        public string Progress => Stage == ContractStage.ProgressCounter && !string.IsNullOrEmpty(Contract?.DescriptionProgress)
-            ? Contract.DescriptionProgress.Replace("%d", Count.ToString(CultureInfo.InvariantCulture))
-            : null;
+        public string Progress => Stage == ContractStage.ProgressCounter ? FormatProgress(Contract?.DescriptionProgress, Count) : null;
+
+        /// <summary>
+        /// The dat file's text for a counted contract with the count in it, or null without a text.
+        /// </summary>
+        public static string FormatProgress(string description, uint count)
+        {
+            return string.IsNullOrEmpty(description) ? null : description.Replace("%d", count.ToString(CultureInfo.InvariantCulture));
+        }
     }
 }

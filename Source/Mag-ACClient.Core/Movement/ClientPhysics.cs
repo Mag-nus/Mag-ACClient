@@ -41,7 +41,7 @@ namespace Mag_ACClient.Core.Movement
             Routes = new RouteMap(data);
 
             var language = Path.Combine(folder, LanguageFileName);
-            Titles = new TitleNames(data.PortalDat, File.Exists(language) ? language : null);
+            Titles = new TitleNames(() => Data.PortalDat, File.Exists(language) ? language : null);
         }
 
         /// <summary>

@@ -4,6 +4,8 @@ using System.Globalization;
 
 using ACE.Entity.Enum;
 
+using Mag_ACClient.Core;
+
 namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
@@ -572,7 +574,7 @@ namespace Mag_ACClient.UI
         }
 
         // retail: gmFriendsUI::UpdateAddButton
-        private bool CanAddFriend() => Social.FriendNameInput.Trim().Length > 0 && Social.Friends.Count < HudSocialState.MaxFriends;
+        private bool CanAddFriend() => Social.FriendNameInput.Trim().Length > 0 && Social.Friends.Count < Friends.MostFriends;
 
         private void TriggerAddFriend()
         {

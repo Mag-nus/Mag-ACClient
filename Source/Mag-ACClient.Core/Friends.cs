@@ -19,9 +19,9 @@ namespace Mag_ACClient.Core
     public sealed class Friends
     {
         /// <summary>
-        /// retail: gmFriendsUI::Request_AddFriend
+        /// retail: gmFriendsUI::Request_AddFriend, which has 100 in 11.6096 and 50 before it
         /// </summary>
-        public const int MostFriends = 50;
+        public const int MostFriends = 100;
 
         // One that the client is to take off its list without telling the player. The library has no name for it.
         private const FriendsUpdateType RemovedSilently = (FriendsUpdateType)3;

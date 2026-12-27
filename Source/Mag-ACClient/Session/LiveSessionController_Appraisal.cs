@@ -61,7 +61,7 @@ namespace Mag_ACClient
                 return;
 
             client.Objects.TryGet(targetId, out var known);
-            var examData = ToAppraisalData(task.Result, known, client?.Character);
+            var examData = ToAppraisalData(task.Result, known, client?.Character, client?.Titles);
             if (known?.Weenie.CooldownId is uint cooldown && cooldown != 0 && client.SharedCooldownLeft(cooldown) is var left && left > 0)
                 examData.CooldownRemaining = left;
             examData.CanEditInscription = examData.IsInscribable
@@ -75,7 +75,7 @@ namespace Mag_ACClient
             hud.ShowExaminePanel = true;
         }
 
-        public static AppraisalData ToAppraisalData(GameEventIdentifyObjectResponse appraisal, KnownObject known, CharacterState viewer = null)
+        public static AppraisalData ToAppraisalData(GameEventIdentifyObjectResponse appraisal, KnownObject known, CharacterState viewer = null, Titles titles = null)
         {
             var ints = new Dictionary<PropertyInt, int>();
             foreach (var entry in appraisal.Ints ?? [])
@@ -88,7 +88,7 @@ namespace Mag_ACClient
             var flags = weenie?.ObjectFlags ?? 0;
             var isCreature = appraisal.Creature.HasValue || ((weenie?.Type ?? 0) & ItemType.Creature) != 0;
             var title = ints.TryGetValue(PropertyInt.CharacterTitleId, out var titleId) && titleId > 0
-                ? HudCharacterSheetState.ResolveTitleName((uint)titleId)
+                ? titles?.FindName((uint)titleId)
                 : null;
             var heritage = ints.GetValueOrDefault(PropertyInt.HeritageGroup);
             var gender = ints.GetValueOrDefault(PropertyInt.Gender);

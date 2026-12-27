@@ -522,25 +522,6 @@ namespace Mag_ACClient.Core
 
 
         /// <summary>
-        /// What the enchantments in effect on one value scale it by and add to it, apart.
-        /// </summary>
-        public (double Mult, double Add) GetDueledModifiers(EnchantmentTypeFlags statFlag, uint statKey)
-        {
-            var mult = 1.0;
-            var add = 0.0;
-
-            foreach (var one in EnchantmentRules.Strongest(GetEnchantments(), one => EnchantmentRules.Affects(one, statFlag, statKey)))
-            {
-                if ((one.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
-                    mult *= one.StatModValue;
-                else
-                    add += one.StatModValue;
-            }
-
-            return (mult, add);
-        }
-
-        /// <summary>
         /// Retail CEnchantmentRegistry::IsEnchanted (0x5726D0).
         /// </summary>
         public bool IsEnchanted(uint spellId)

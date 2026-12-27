@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 
+using Mag_ACClient.Core;
+
 namespace Mag_ACClient.UI
 {
     public readonly record struct HudContractEntry(
@@ -69,12 +71,7 @@ namespace Mag_ACClient.UI
                 return remaining <= 0.0 ? "Available" : $"Done ({FormatDeltaTime(remaining)} to Repeat)";
             }
             if (entry.Stage >= 4u)
-            {
-                if (string.IsNullOrEmpty(entry.DescriptionProgress))
-                    return "In Progress";
-                var count = (int)(entry.Stage - 4u);
-                return entry.DescriptionProgress.Replace("%d", count.ToString(CultureInfo.InvariantCulture));
-            }
+                return ContractState.FormatProgress(entry.DescriptionProgress, entry.Stage - 4u) ?? "In Progress";
             return "Unknown";
         }
 

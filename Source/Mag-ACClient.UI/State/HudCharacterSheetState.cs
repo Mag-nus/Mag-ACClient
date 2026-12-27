@@ -65,8 +65,6 @@ namespace Mag_ACClient.UI
     {
         public const uint AttributeIconDidMapperId = 0x25000006u;
         public const uint VitalIconDidMapperId = 0x25000007u;
-        public const uint TitleEnumMapperId = 0x22000041u;
-        public const uint TitleStringTableId = 0x2300000Eu;
         private const uint CharacterStringTableId = 0x23000001u;
 
         // The row tooltips of the attributes and vitals. retail: SkillSystem::InqAttributeDescription and InqAttribute2ndDescription
@@ -86,7 +84,6 @@ namespace Mag_ACClient.UI
 
         private static Dictionary<uint, uint> cachedAttrIcons;
         private static Dictionary<uint, uint> cachedVitalIcons;
-        private static Dictionary<uint, string> cachedTitleEnumNames;
 
         public string Name { get; set; } = string.Empty;
         public string HeritageGenderText { get; set; } = string.Empty;
@@ -409,28 +406,6 @@ namespace Mag_ACClient.UI
         public static string StatManagementText(string id)
         {
             return UiElement.ResolveStringTableText(CharacterStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash("ID_StatManagement_" + id), string.Empty);
-        }
-
-        /// <summary>
-        /// Resolves a character title ID through retail EnumMapper 0x22000041 -> AC string hash -> StringTable 0x2300000E.
-        /// </summary>
-        public static string ResolveTitleName(uint titleId)
-        {
-            if (titleId == 0)
-                return string.Empty;
-
-            if (cachedTitleEnumNames == null && DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(TitleEnumMapperId))
-                cachedTitleEnumNames = DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.EnumMapper>(TitleEnumMapperId)?.IdToStringMap;
-
-            if (cachedTitleEnumNames != null && cachedTitleEnumNames.TryGetValue(titleId, out var token) && !string.IsNullOrEmpty(token))
-            {
-                var hash = ACE.DatLoader.FileTypes.SpellTable.ComputeHash(token);
-                var resolved = UiElement.ResolveStringTableText(TitleStringTableId, hash, null);
-                if (!string.IsNullOrWhiteSpace(resolved))
-                    return resolved.Trim();
-            }
-
-            return null;
         }
 
         public static uint ResolveStatIcon(bool isVital, uint id)

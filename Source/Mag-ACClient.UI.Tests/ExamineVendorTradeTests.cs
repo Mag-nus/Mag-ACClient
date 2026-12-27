@@ -846,7 +846,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(toggles.Any(r => r.Label == "Hear PK Deaths" && r.Option == CharacterOption.ListenToPKDeathMessages));
 
             // 2. EoR 11.6096 Friend & Squelch list caps raised from 50 to 100.
-            Assert.AreEqual(100, HudSocialState.MaxFriends);
+            Assert.AreEqual(100, Friends.MostFriends);
 
             // 3. EoR 11.6096 ClientCommunicationSystem::IsMessageSafe rejects >256 chars, newlines, and <tell: markup.
             Assert.IsTrue(Mag_ACClient.Core.Chat.IsMessageSafe(new string('a', 256)));

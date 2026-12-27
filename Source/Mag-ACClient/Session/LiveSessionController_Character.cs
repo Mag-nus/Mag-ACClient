@@ -23,45 +23,21 @@ namespace Mag_ACClient
     public sealed partial class LiveSessionController
     {
 
-        public static HudVitals ComputeVitals(CharacterState character)
+        public static HudVitals ComputeVitals(GameClient client)
         {
-            if (character == null)
+            if (client == null)
                 return new HudVitals(0, 1, 0, 1, 0, 1);
 
-            var endurance = GetEffectiveAttribute(character, PropertyAttribute.Endurance, 10);
-            var self = GetEffectiveAttribute(character, PropertyAttribute.Self, 10);
+            // The most is unknown until the character has been described.
+            var maxHp = (int)(client.MaximumVitals.Health ?? 100);
+            var maxStam = (int)(client.MaximumVitals.Stamina ?? 100);
+            var maxMana = (int)(client.MaximumVitals.Mana ?? 100);
 
-            var hp = character.Health;
-            var stam = character.Stamina;
-            var mana = character.Mana;
-
-            var gearMaxHp = Math.Max(0, character.GetInt(PropertyInt.GearMaxHealth) ?? 0);
-            // Retail EoR 11.6096 CACQualities::InqAttribute2nd adds 2 * Enlightenment (0x186) to Max Health only.
-            var enlightenment = Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
-            var baseMaxHp = hp.HasValue ? (endurance + 1) / 2 + (int)hp.Value.Initial + (int)hp.Value.Ranks + gearMaxHp + 2 * enlightenment : 100;
-            var baseMaxStam = stam.HasValue ? endurance + (int)stam.Value.Initial + (int)stam.Value.Ranks : 100;
-            var baseMaxMana = mana.HasValue ? self + (int)mana.Value.Initial + (int)mana.Value.Ranks : 100;
-
-            var maxHp = ApplyVitalModifiers(character, PropertyAttribute2nd.MaxHealth, baseMaxHp);
-            var maxStam = ApplyVitalModifiers(character, PropertyAttribute2nd.MaxStamina, baseMaxStam);
-            var maxMana = ApplyVitalModifiers(character, PropertyAttribute2nd.MaxMana, baseMaxMana);
-
-            var curHp = hp.HasValue ? (int)hp.Value.Current : maxHp;
-            var curStam = stam.HasValue ? (int)stam.Value.Current : maxStam;
-            var curMana = mana.HasValue ? (int)mana.Value.Current : maxMana;
+            var curHp = (int?)client.Character.Health?.Current ?? maxHp;
+            var curStam = (int?)client.Character.Stamina?.Current ?? maxStam;
+            var curMana = (int?)client.Character.Mana?.Current ?? maxMana;
 
             return new HudVitals(curHp, Math.Max(1, maxHp), curStam, Math.Max(1, maxStam), curMana, Math.Max(1, maxMana));
-        }
-
-        private static int ApplyVitalModifiers(CharacterState character, PropertyAttribute2nd vital, int baseMax, bool applyVitae = true)
-        {
-            var (mult, add) = character.GetDueledModifiers(EnchantmentTypeFlags.SecondAtt, (uint)vital);
-            // Retail and ACE multiply base * mult * vitae left-to-right in single-precision float before rounding.
-            var scaled = (float)baseMax * (float)mult;
-            if (applyVitae && character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
-                scaled *= vitae.StatModValue;
-            // retail: CEnchantmentRegistry::EnchantAttribute2nd never takes a vital of 5 or more below 5.
-            return Math.Max(baseMax >= 5 ? 5 : 1, RoundHalfUp(scaled + (float)add));
         }
 
         // retail: SkillInfoRegion::GetVitaeModifier; vitae is counted on the raw value, and the rest of the difference is enchantment.
@@ -78,75 +54,17 @@ namespace Mag_ACClient
 
         internal static int GetEffectiveAttribute(CharacterState character, PropertyAttribute attr, int fallback)
         {
-            var state = character.GetAttribute(attr);
-            if (!state.HasValue)
-                return fallback;
-
-            double value = state.Value.Initial + state.Value.Ranks;
-            var (mult, add) = character.GetDueledModifiers(EnchantmentTypeFlags.Attribute, (uint)attr);
-            // Retail does not apply Vitae to primary attributes (only skills and vitals).
-            // retail: CEnchantmentRegistry::EnchantAttribute never takes an attribute of 10 or more below 10.
-            return Math.Max(value >= 10 ? 10 : 1, RoundHalfUp(value * mult + add));
+            return character.GetAttribute(attr).HasValue ? EnchantmentRules.GetAttribute(character, attr, character.GetEnchantments()) : fallback;
         }
 
-        public static uint ComputeEffectiveSkill(CharacterState character, Skill skill, uint fallback = 20, bool applyVitae = true)
+        public static uint ComputeEffectiveSkill(CharacterState character, Skill skill, uint fallback = 20)
         {
-            if (character == null)
+            var skills = DatManager.PortalDat?.SkillTable;
+            if (character == null || skills == null)
                 return fallback;
 
-            var state = character.GetSkill(skill);
-            var skillTable = DatManager.PortalDat?.SkillTable;
-            ACE.DatLoader.Entity.SkillBase skillBase = null;
-            var hasBase = skillTable != null && skillTable.SkillBaseHash.TryGetValue((uint)skill, out skillBase);
-            var adv = state?.Advancement ?? SkillAdvancementClass.Untrained;
-            if (hasBase && (uint)adv < skillBase.MinLevel)
-                return 0;
-            if (!state.HasValue && !hasBase)
-                return fallback;
-
-            double baseVal = state.HasValue ? state.Value.Initial + state.Value.Ranks : 0.0;
-            if (hasBase && skillBase.Formula.Z > 0)
-            {
-                var f = skillBase.Formula;
-                var a1 = f.Attr1 != 0 ? GetEffectiveAttribute(character, (PropertyAttribute)f.Attr1, 10) : 0;
-                var a2 = f.Attr2 != 0 ? GetEffectiveAttribute(character, (PropertyAttribute)f.Attr2, 10) : 0;
-                baseVal += RoundHalfUp((f.W + a1 * (double)f.X + a2 * (double)f.Y) / f.Z);
-            }
-            else if (skill == Skill.Run)
-                baseVal += GetEffectiveAttribute(character, PropertyAttribute.Quickness, 10);
-            else if (skill == Skill.Jump)
-                baseVal += RoundHalfUp((GetEffectiveAttribute(character, PropertyAttribute.Strength, 10) + GetEffectiveAttribute(character, PropertyAttribute.Coordination, 10)) / 2.0);
-
-            baseVal += Math.Max(0, character.GetInt(PropertyInt.LumAugAllSkills) ?? 0);
-            baseVal += GetSkilledAugmentationBonus(character, skill);
-            // Retail EoR 11.6096 CACQualities::InqSkill adds Enlightenment (0x186) to every Trained+ skill before EnchantSkill.
-            if (adv >= SkillAdvancementClass.Trained)
-                baseVal += Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
-
-            var (mult, add) = character.GetDueledModifiers(EnchantmentTypeFlags.Skill, (uint)skill);
-            var scaled = (float)baseVal * (float)mult;
-            if (applyVitae && character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
-                scaled *= vitae.StatModValue;
-
-            var eff = RoundHalfUp(scaled + (float)add);
-            if ((character.GetInt(PropertyInt.AugmentationJackOfAllTrades) ?? 0) > 0)
-                eff += 5;
-            if (adv == SkillAdvancementClass.Specialized)
-                eff += 2 * Math.Max(0, character.GetInt(PropertyInt.LumAugSkilledSpec) ?? 0);
-
-            return (uint)Math.Max(0, eff);
+            return (uint)Math.Max(0, SkillRules.GetSkill(character, skills, skill, character.GetEnchantments()));
         }
-
-        private static int GetSkilledAugmentationBonus(CharacterState ch, Skill skill) => skill switch
-        {
-            Skill.HeavyWeapons or Skill.LightWeapons or Skill.FinesseWeapons or Skill.TwoHandedCombat or Skill.DualWield
-                => (ch.GetInt(PropertyInt.AugmentationSkilledMelee) ?? 0) > 0 ? 10 : 0,
-            Skill.MissileWeapons
-                => (ch.GetInt(PropertyInt.AugmentationSkilledMissile) ?? 0) > 0 ? 10 : 0,
-            Skill.CreatureEnchantment or Skill.ItemEnchantment or Skill.LifeMagic or Skill.WarMagic or Skill.VoidMagic
-                => (ch.GetInt(PropertyInt.AugmentationSkilledMagic) ?? 0) > 0 ? 10 : 0,
-            _ => 0
-        };
 
         private void SyncCharacterSheet()
         {
@@ -179,7 +97,7 @@ namespace Mag_ACClient
             if (sheet.DisplayTitleId != client.Titles.Shown)
                 sheet.SelectedTitleId = 0;
             sheet.DisplayTitleId = client.Titles.Shown;
-            sheet.DisplayTitleName = HudCharacterSheetState.ResolveTitleName(sheet.DisplayTitleId);
+            sheet.DisplayTitleName = client.Titles.FindName(sheet.DisplayTitleId);
             // Retail gmStatManagementUI::UpdatePKStatus checks ACCWeenieObject PK/PKL flags (and PropertyInt.PlayerKillerStatus fallback).
             sheet.PkStatusText = HudCharacterSheetState.StatManagementText(
                 "Header_PKStatus_" + (IsPlayerCurrentlyPk() ? "PK" : IsPlayerCurrentlyPkLite() ? "PKL" : "NPK"));
@@ -241,7 +159,7 @@ namespace Mag_ACClient
                     VitaeDelta: 0, BuffDelta: buffDelta));
             }
 
-            var vitals = ComputeVitals(ch);
+            var vitals = ComputeVitals(client);
             var endRaw = GetRawAttribute(ch, PropertyAttribute.Endurance, 10);
             var selfRaw = GetRawAttribute(ch, PropertyAttribute.Self, 10);
             var vitalTable = xpTable?.VitalXpList;
@@ -310,19 +228,8 @@ namespace Mag_ACClient
                     // Post-chargen skill training always uses SkillBase.TrainedCost (retail gmSkillUI::GetCostToRaise).
                     var trainCost = sb.TrainedCost;
 
-                    var baseSkill = 0;
-                    if ((uint)adv >= sb.MinLevel && sb.Formula != null && sb.Formula.Z > 0)
-                    {
-                        var a1 = sb.Formula.Attr1 != 0 ? GetRawAttribute(ch, (PropertyAttribute)sb.Formula.Attr1, 10) : 0;
-                        var a2 = sb.Formula.Attr2 != 0 ? GetRawAttribute(ch, (PropertyAttribute)sb.Formula.Attr2, 10) : 0;
-                        baseSkill = RoundHalfUp((sb.Formula.W + a1 * (double)sb.Formula.X + a2 * (double)sb.Formula.Y) / sb.Formula.Z);
-                    }
-                    baseSkill += st.HasValue ? (int)(st.Value.Initial + st.Value.Ranks) : 0;
-                    if ((uint)adv >= sb.MinLevel)
-                        baseSkill += Math.Max(0, ch.GetInt(PropertyInt.LumAugAllSkills) ?? 0) + GetSkilledAugmentationBonus(ch, skillEnum);
-                    if (adv >= SkillAdvancementClass.Trained)
-                        baseSkill += enlightenment;
-                    var effSkill = (int)ComputeEffectiveSkill(ch, skillEnum, fallback: (uint)Math.Max(0, baseSkill));
+                    var baseSkill = SkillRules.GetSkill(ch, skillTable, skillEnum, null);
+                    var effSkill = (int)ComputeEffectiveSkill(ch, skillEnum);
                     var vitaeDelta = VitaeModifier(ch, baseSkill);
                     var buffDelta = effSkill - baseSkill - vitaeDelta;
                     var tone = adv == SkillAdvancementClass.Inactive
@@ -344,14 +251,13 @@ namespace Mag_ACClient
             var titlesTmp = new List<HudTitleEntry>(rawTitles.Count);
             for (var i = 0; i < rawTitles.Count; i++)
                 // retail: gmCharacterTitleUI::AddTitleToList leaves out a title it has no name for.
-                if (HudCharacterSheetState.ResolveTitleName(rawTitles[i]) is { Length: > 0 } titleName)
+                if (client.Titles.FindName(rawTitles[i]) is { Length: > 0 } titleName)
                     titlesTmp.Add(new HudTitleEntry(rawTitles[i], titleName));
             titlesTmp.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
             sheet.Titles.AddRange(titlesTmp);
 
             var rawStr = GetRawAttribute(ch, PropertyAttribute.Strength, 10);
             var rawEnd = GetRawAttribute(ch, PropertyAttribute.Endurance, 10);
-            var effStr = GetEffectiveAttribute(ch, PropertyAttribute.Strength, 10);
             var initStr = (int)(ch.GetAttribute(PropertyAttribute.Strength)?.Initial ?? 10u);
             var initEnd = (int)(ch.GetAttribute(PropertyAttribute.Endurance)?.Initial ?? 10u);
             var initCoord = (int)(ch.GetAttribute(PropertyAttribute.Coordination)?.Initial ?? 10u);
@@ -359,9 +265,8 @@ namespace Mag_ACClient
             var initFocus = (int)(ch.GetAttribute(PropertyAttribute.Focus)?.Initial ?? 10u);
             var initSelf = (int)(ch.GetAttribute(PropertyAttribute.Self)?.Initial ?? 10u);
             var encVal = ch.GetInt(PropertyInt.EncumbranceVal) ?? 0;
-            var encAugs = (uint)Math.Max(0, ch.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
-            var encCap = MovementRules.GetBurdenCapacity((uint)Math.Max(0, effStr), encAugs);
-            var loadRatio = encCap > 0f ? encVal / encCap : 0f;
+            var encCap = EnchantmentRules.GetCarryingCapacity(ch, ch.GetEnchantments());
+            var loadRatio = encCap > 0 ? encVal / (float)encCap : 0f;
             sheet.InfoSummaryText = HudCharacterSheetState.BuildCharacterInfoSummary(
                 ch.GetInt,
                 rawStr,

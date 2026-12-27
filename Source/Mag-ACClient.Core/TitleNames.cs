@@ -18,10 +18,11 @@ namespace Mag_ACClient.Core
 
         private readonly Lazy<Dictionary<uint, string>> names;
 
+        /// <param name="portal">Asked when the names are first read, as a patched portal dat takes the old one's place.</param>
         /// <param name="languagePath">The language dat file, or null without it.</param>
-        public TitleNames(PortalDatDatabase portal, string languagePath)
+        public TitleNames(Func<PortalDatDatabase> portal, string languagePath)
         {
-            names = new Lazy<Dictionary<uint, string>>(() => Read(portal, languagePath));
+            names = new Lazy<Dictionary<uint, string>>(() => Read(portal(), languagePath));
         }
 
         /// <summary>
@@ -30,7 +31,7 @@ namespace Mag_ACClient.Core
         /// <param name="names">Null without the dat files.</param>
         public static string GetName(TitleNames names, uint titleId)
         {
-            if (names != null && names.names.Value.TryGetValue(titleId, out var name))
+            if (names?.Find(titleId) is string name)
                 return name;
 
             var known = ((CharacterTitle)titleId).ToString();
@@ -45,6 +46,14 @@ namespace Mag_ACClient.Core
             }
 
             return words.ToString();
+        }
+
+        /// <summary>
+        /// A title's name in the dat files, or null for one that they don't name.
+        /// </summary>
+        public string Find(uint titleId)
+        {
+            return names.Value.GetValueOrDefault(titleId);
         }
 
         private static Dictionary<uint, string> Read(PortalDatDatabase portal, string languagePath)

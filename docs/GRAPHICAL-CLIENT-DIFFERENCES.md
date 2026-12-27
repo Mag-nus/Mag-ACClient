@@ -141,3 +141,6 @@ The merge had kept two versions of books, contracts, houses, friends, squelches,
 - **`Housing`** takes the character's house away on any `HouseTransaction`, and clears what was paid when a new period's rent begins, as retail does.
 - **`Friends`, `Squelches` and `Titles`** replace the graphical client's own lists. Adding and squelching from its panels doesn't wait for the answer.
 - **`CharacterSettings`** holds the changes that retail doesn't send by themselves, for up to 8 minutes or until the character leaves. A script's change still goes out at once.
+
+The panels' own copies of some rules are gone too. Attributes, the most each vital can be (`MaximumVitals`, which now counts enlightenment), carrying
+capacity, a counted contract's text and title names are Core's, and `Friends.MostFriends` is retail's 100.

@@ -52,8 +52,9 @@ namespace Mag_ACClient.Core
                 value += (int)Math.Floor((double)(formula.W + formula.X * first + formula.Y * second) / formula.Z + 0.5);
             }
 
+            // retail: CACQualities::InqAttribute2nd, of 11.6096 for the enlightenments
             if (vital == PropertyAttribute2nd.MaxHealth)
-                value += character.GetInt(PropertyInt.GearMaxHealth) ?? 0;
+                value += (character.GetInt(PropertyInt.GearMaxHealth) ?? 0) + 2 * Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
 
             var least = value < 5 ? 1 : 5;
             return (uint)Math.Max(least, EnchantmentRules.Enchant(value, enchantments, EnchantmentTypeFlags.SecondAtt, (uint)vital));

@@ -271,7 +271,7 @@ namespace Mag_ACClient.Mods
                     var st = State;
                     if (st == null)
                         return default;
-                    var v = LiveSessionController.ComputeVitals(st);
+                    var v = LiveSessionController.ComputeVitals(ModRuntimeBridge.GameClient);
                     var raw = st.Health;
                     var baseVal = raw.HasValue ? raw.Value.Initial + raw.Value.Ranks : 0u;
                     return new ModVitalSnapshot((uint)Math.Max(0, v.Health), (uint)Math.Max(1, v.MaxHealth), baseVal);
@@ -285,7 +285,7 @@ namespace Mag_ACClient.Mods
                     var st = State;
                     if (st == null)
                         return default;
-                    var v = LiveSessionController.ComputeVitals(st);
+                    var v = LiveSessionController.ComputeVitals(ModRuntimeBridge.GameClient);
                     var raw = st.Stamina;
                     var baseVal = raw.HasValue ? raw.Value.Initial + raw.Value.Ranks : 0u;
                     return new ModVitalSnapshot((uint)Math.Max(0, v.Stamina), (uint)Math.Max(1, v.MaxStamina), baseVal);
@@ -299,7 +299,7 @@ namespace Mag_ACClient.Mods
                     var st = State;
                     if (st == null)
                         return default;
-                    var v = LiveSessionController.ComputeVitals(st);
+                    var v = LiveSessionController.ComputeVitals(ModRuntimeBridge.GameClient);
                     var raw = st.Mana;
                     var baseVal = raw.HasValue ? raw.Value.Initial + raw.Value.Ranks : 0u;
                     return new ModVitalSnapshot((uint)Math.Max(0, v.Mana), (uint)Math.Max(1, v.MaxMana), baseVal);
@@ -335,8 +335,7 @@ namespace Mag_ACClient.Mods
                     var st = State;
                     if (st == null)
                         return 0;
-                    var str = LiveSessionController.GetEffectiveAttribute(st, PropertyAttribute.Strength, 10);
-                    return str * 150;
+                    return EnchantmentRules.GetCarryingCapacity(st, st.GetEnchantments());
                 }
             }
             public float VitaePercent => State?.Vitae is Enchantment v ? (float)((1.0 - v.StatModValue) * 100.0) : 0f;

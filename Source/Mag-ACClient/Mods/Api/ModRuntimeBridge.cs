@@ -351,7 +351,7 @@ namespace Mag_ACClient.Mods
                 }
                 if (HasHooks(VitalChangedHooks))
                 {
-                    var v = LiveSessionController.ComputeVitals(gameClient.Character);
+                    var v = LiveSessionController.ComputeVitals(gameClient);
                     var hc = (uint)Math.Max(0, v.Health);
                     var sc = (uint)Math.Max(0, v.Stamina);
                     var mc = (uint)Math.Max(0, v.Mana);

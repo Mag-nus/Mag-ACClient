@@ -696,7 +696,7 @@ namespace Mag_ACClient
             if (charVer != lastVitalsCharVersion)
             {
                 lastVitalsCharVersion = charVer;
-                cachedVitals = ComputeVitals(client.Character);
+                cachedVitals = ComputeVitals(client);
             }
             var vitals = cachedVitals;
             hud.Vitals = vitals;
@@ -869,11 +869,9 @@ namespace Mag_ACClient
 
                 if (characterChanged)
                 {
-                    var strength = GetEffectiveAttribute(client.Character, PropertyAttribute.Strength, 100);
                     var encumbrance = client.Character.GetInt(PropertyInt.EncumbranceVal) ?? 0;
-                    var encumberAugs = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
-                    var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs);
-                    var burdenPct = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
+                    var capacity = EnchantmentRules.GetCarryingCapacity(client.Character, client.Character.GetEnchantments());
+                    var burdenPct = capacity > 0 ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
                     hud.BurdenPercent = burdenPct;
                     // Retail CPlayerSystem::OnLoadChanged (PlayerSystem.c:2186,2196) emits encumbrance warnings on channel 0x1A.
                     var encTier = burdenPct >= 200 ? 2 : burdenPct >= 100 ? 1 : 0;
@@ -1056,11 +1054,9 @@ namespace Mag_ACClient
         {
             var runSkill = ComputeEffectiveSkill(client.Character, Skill.Run, fallback: 20);
             var jumpSkill = ComputeEffectiveSkill(client.Character, Skill.Jump, fallback: 20);
-            var strength = GetEffectiveAttribute(client.Character, PropertyAttribute.Strength, 100);
             var encumbrance = client.Character.GetInt(PropertyInt.EncumbranceVal) ?? 0;
-            var encumberAugs = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
-            var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs);
-            var burdenLoad = capacity > 0f ? encumbrance / capacity : 0f;
+            var capacity = EnchantmentRules.GetCarryingCapacity(client.Character, client.Character.GetEnchantments());
+            var burdenLoad = capacity > 0 ? encumbrance / (float)capacity : 0f;
             var runByDefault = client.Character.HasOption(CharacterOptions1.ToggleRun);
             ctx.UpdateMovementStats(runSkill, jumpSkill, currentStamina, burdenLoad, stance, runByDefault);
         }

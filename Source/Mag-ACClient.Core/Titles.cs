@@ -66,6 +66,14 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// A title's name as the retail client has it, or null for one it has no name for and without the dat files.
+        /// </summary>
+        public string FindName(uint titleId)
+        {
+            return names?.Find(titleId);
+        }
+
+        /// <summary>
         /// Shows one of the character's titles.
         /// retail: gmCharacterTitleUI::ListenToElementMessage
         /// </summary>
