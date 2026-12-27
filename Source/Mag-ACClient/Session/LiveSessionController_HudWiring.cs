@@ -1194,6 +1194,8 @@ namespace Mag_ACClient
                 return;
 
             var tracked = client.Contracts.GetTracked();
+            // one reading for all: contracts with the same time left are sorted by name
+            var now = client.ElapsedSeconds;
             var table = DatManager.PortalDat?.ContractTable?.Contracts;
             hud.Contracts.Rebuild(() =>
             {
@@ -1219,7 +1221,7 @@ namespace Mag_ACClient
                         (uint)tr.Stage,
                         tr.TimeWhenDone,
                         tr.TimeWhenRepeats,
-                        client.ElapsedSeconds - tc.Age.TotalSeconds,
+                        now - tc.Age.TotalSeconds,
                         dat?.Description ?? string.Empty,
                         dat?.DescriptionProgress ?? string.Empty,
                         contactName,

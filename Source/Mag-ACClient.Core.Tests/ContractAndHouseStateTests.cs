@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 
@@ -67,6 +68,22 @@ namespace Mag_ACClient.Core.Tests
             await SendEventAsync(server, stamp++, new GameEventHouseStatus(WeenieError.HouseAbandoned));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
             Assert.IsFalse(client.Housing.Own.HasValue);
+        }
+
+        [TestMethod]
+        public async Task ContractsToldOfTogether_AreOfOneAge()
+        {
+            using var server = new ScriptedServer();
+            var client = TestWorld.NewClient(server);
+            await TestWorld.EnterAsync(server, client);
+
+            var entries = Enumerable.Range(1, 50).Select(id => new ContractTrackerEntry((uint)id, new ContractTracker(0, (uint)id, ContractStage.DoneOrPendingRepeat, 0.0, 0.0)));
+            await SendEventAsync(server, 2, new GameEventSendClientContractTrackerTable(entries.ToArray()));
+            await TestWorld.ReadUntilEventAsync(client, 2);
+
+            var tracked = client.Contracts.GetTracked();
+            Assert.AreEqual(50, tracked.Length);
+            Assert.AreEqual(1, tracked.Select(contract => contract.Age).Distinct().Count());
         }
 
         private static Task SendEventAsync<T>(ScriptedServer server, uint stamp, T ev) where T : struct, IGameEvent<T> =>

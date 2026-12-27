@@ -73,9 +73,10 @@ namespace Mag_ACClient.Core
             lock (gate)
             {
                 var tracked = new List<TrackedContract>(trackers.Count);
+                var now = timeProvider.GetTimestamp();
 
                 foreach (var (tracker, timestamp) in trackers.Values)
-                    tracked.Add(new TrackedContract(tracker, timeProvider.GetElapsedTime(timestamp)));
+                    tracked.Add(new TrackedContract(tracker, timeProvider.GetElapsedTime(timestamp, now)));
 
                 return tracked.ToArray();
             }
@@ -122,9 +123,10 @@ namespace Mag_ACClient.Core
                 lock (gate)
                 {
                     trackers.Clear();
+                    var now = timeProvider.GetTimestamp();
 
                     foreach (var entry in all.Contracts)
-                        trackers[entry.ContractId] = (entry.Tracker, timeProvider.GetTimestamp());
+                        trackers[entry.ContractId] = (entry.Tracker, now);
 
                     version++;
                 }
