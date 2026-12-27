@@ -140,6 +140,10 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.FindElement(0x10000613u).Visible);
             Assert.AreEqual(0.2f, hud.FindElement(0x10000034u).FillFraction, 0.02f);
             Assert.AreEqual("Download: 25 / 125", hud.FindElement(0x10000035u).Text);
+            // Stretched with the screen, the bar stops at the dat's largest width.
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(810, hud.FindElement(0x10000613u).Bounds.Width);
             hud.SetDownloadPowerBar(0, 0);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(hud.FindElement(0x10000613u).Visible);

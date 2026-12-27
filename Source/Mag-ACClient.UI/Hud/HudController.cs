@@ -417,6 +417,8 @@ namespace Mag_ACClient.UI
                     panel.AuthoredX, panel.AuthoredY, panel.AuthoredWidth, panel.AuthoredHeight,
                     panel.LeftEdge, panel.TopEdge, panel.RightEdge, panel.BottomEdge,
                     800, 600, viewportWidth, viewportHeight);
+            var (width, height) = panel.ClampSize(rect.Width, rect.Height);
+            rect = new UiRect(rect.X, rect.Y, width, height);
             if (ReferenceEquals(panel, chatPanel) && chatMaximized)
                 rect = new UiRect(rect.X, chatSavedY, rect.Width, chatSavedHeight > 0 ? chatSavedHeight : rect.Height);
             return rect;

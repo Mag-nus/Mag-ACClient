@@ -281,18 +281,28 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
+        /// A size kept within the retail <c>0x3C..0x3F</c> max/min limits.
+        /// </summary>
+        public (int Width, int Height) ClampSize(int width, int height)
+        {
+            if (MaxWidth > 0 && width > MaxWidth)
+                width = MaxWidth;
+            if (MaxHeight > 0 && height > MaxHeight)
+                height = MaxHeight;
+            if (MinWidth > 0 && width < MinWidth)
+                width = MinWidth;
+            if (MinHeight > 0 && height < MinHeight)
+                height = MinHeight;
+
+            return (width, height);
+        }
+
+        /// <summary>
         /// Resizes this element's authored dimensions (clamped to retail <c>0x3C..0x3F</c> max/min limits) and re-anchors all descendant elements using their retail edge rules.
         /// </summary>
         public void ResizeAuthored(int newWidth, int newHeight)
         {
-            if (MaxWidth > 0 && newWidth > MaxWidth)
-                newWidth = MaxWidth;
-            if (MaxHeight > 0 && newHeight > MaxHeight)
-                newHeight = MaxHeight;
-            if (MinWidth > 0 && newWidth < MinWidth)
-                newWidth = MinWidth;
-            if (MinHeight > 0 && newHeight < MinHeight)
-                newHeight = MinHeight;
+            (newWidth, newHeight) = ClampSize(newWidth, newHeight);
 
             var oldW = AuthoredWidth;
             var oldH = AuthoredHeight;

@@ -254,7 +254,9 @@ namespace Mag_ACClient.UI
                 LeftEdge, TopEdge, RightEdge, BottomEdge,
                 origParentW, origParentH,
                 parentBounds.Width, parentBounds.Height);
-            Bounds = new UiRect(parentBounds.X + rel.X, parentBounds.Y + rel.Y, rel.Width, rel.Height);
+            // retail: an element stretched with its parent is resized, and so kept within its limits
+            var (width, height) = ClampSize(rel.Width, rel.Height);
+            Bounds = new UiRect(parentBounds.X + rel.X, parentBounds.Y + rel.Y, width, height);
 
             var childOrigW = AuthoredWidth > 0 ? AuthoredWidth : Bounds.Width;
             var childOrigH = AuthoredHeight > 0 ? AuthoredHeight : Bounds.Height;
