@@ -75,9 +75,9 @@ namespace Mag_ACClient
                         }
                         break;
                     case GameMessageOpcode.CharacterError:
-                        if (data.Length >= 8)
+                        if (msg.TryRead(out GameMessageCharacterError refused))
                         {
-                            var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                            var err = refused.Error;
                             var errText = FormatCharacterError(err);
                             if (errText == null)
                                 break;
@@ -99,13 +99,8 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.Sound:
-                        if (data.Length >= 16)
-                        {
-                            var objId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
-                            var soundType = (Sound)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8));
-                            var volume = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(12)));
-                            HandleSoundMessage(ctx, objId, soundType, volume);
-                        }
+                        if (msg.TryRead(out GameMessageSound sound))
+                            HandleSoundMessage(ctx, sound.ObjectId, sound.Sound, sound.Volume);
                         break;
 
                     case GameMessageOpcode.AdminEnvirons:
@@ -123,22 +118,13 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.PlayEffect:
-                        if (data.Length >= 16)
-                        {
-                            var objId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
-                            var playScript = (PlayScript)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8));
-                            var mod = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(12)));
-                            PlayEffect(objId, visual => visual.QueueScriptFromTable(playScript, mod));
-                        }
+                        if (msg.TryRead(out GameMessagePlayEffect effect))
+                            PlayEffect(effect.ObjectId, visual => visual.QueueScriptFromTable(effect.Script, effect.Speed));
                         break;
 
                     case GameMessageOpcode.PlayScriptId:
-                        if (data.Length >= 12)
-                        {
-                            var objId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
-                            var scriptId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8));
-                            PlayEffect(objId, visual => visual.QueueScript(scriptId));
-                        }
+                        if (msg.TryRead(out GameMessagePlayScriptId script))
+                            PlayEffect(script.ObjectId, visual => visual.QueueScript(script.ScriptId));
                         break;
 
                     case GameMessageOpcode.PlayerTeleport:
@@ -176,9 +162,9 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.InventoryRemoveObject:
                         inventorySyncDirty = true;
-                        if (data.Length >= 8)
+                        if (msg.TryRead(out GameMessageInventoryRemoveObject removed))
                         {
-                            var removedId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                            var removedId = removed.ObjectId;
                             RemoveShortcutsNoLongerCarried(removedId);
                             // retail: ACCWeenieObject::Remove
                             if (removedId == selectedTargetId)
@@ -190,7 +176,7 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.SetStackSize:
                         inventorySyncDirty = true;
-                        if (data.Length >= 9 && client.Objects.TryGet(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(5)), out var stackChangedObj))
+                        if (msg.TryRead(out GameMessageSetStackSize stack) && client.Objects.TryGet(stack.ObjectId, out var stackChangedObj))
                             ModRuntimeBridge.NotifyObjectChanged(stackChangedObj);
                         break;
 

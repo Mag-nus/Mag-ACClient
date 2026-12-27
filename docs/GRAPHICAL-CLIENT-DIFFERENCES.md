@@ -67,7 +67,7 @@ Only the graphical client sets them (`LiveSessionController_Pregame.cs`), and on
 - **Casting:** it checks the components and the target in its own code and sends through `ItemUse.CastTargetedSpellAsync` and `CastUntargetedSpellAsync`, which only the branch has. It doesn't use `Spellcasting`.
 - **Character creation:** `CharGenModel` in `Mag-ACClient.UI` has the rules. `Creation/CharacterCreator` in Core is used by nothing but its tests, on `main` too.
 - **Settings:** `ClientPreferencesStore` in `Mag-ACClient.UI`, not Core's `UserPreferences`.
-- **Reading some messages:** sounds, effects and property updates are read by their place in the bytes, not with the library's definitions (`LiveSessionController_Messages.cs`).
+- **Reading some messages:** where only the object's id is wanted, of an object that arrives, a position or a property update, it is read by its place in the bytes, not with the library's definitions (`LiveSessionController_Messages.cs`).
 - **Sending actions:** it sends 29 kinds of game action itself, with `ClientSession.SendAction`: squelches, permissions, channels, chess, the PK arenas and others. The other two send one, the answer to a yes-or-no question. The branch made `ClientSession.Send` public for the four messages that aren't game actions, such as restoring a character.
 
 It uses neither `Locks` nor `Travel`.

@@ -451,9 +451,9 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.CharacterError:
-                        if (data.Length >= 8)
+                        if (msg.TryRead(out GameMessageCharacterError refused))
                         {
-                            var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                            var err = refused.Error;
                             var msgText = FormatCharacterError(err);
                             if (msgText == null)
                                 break;
