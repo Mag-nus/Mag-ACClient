@@ -143,6 +143,9 @@ namespace Mag_ACClient.Core.Tests
                 await SquelchedAsync(server, everything, false);
                 await SpeakAsync(server, "buy my things");
 
+                // The script leaves the words out by the list as it is when they reach it.
+                await Task.Delay(300);
+
                 // ACE's words, and one sheet of 32 bits.
                 await ReceiveAsync(server, GameActionType.ModifyCharacterSquelch);
                 await SayAsync(server, "Spammer is already squelched.");
@@ -151,6 +154,7 @@ namespace Mag_ACClient.Core.Tests
                 await SayAsync(server, "Spammer has been unsquelched on the Speech channel.");
                 await SquelchedAsync(server, [uint.MaxValue & ~(1u << (int)ChatMessageType.Speech)], false);
                 await SpeakAsync(server, "hello");
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: heard\thello"), "the words, before the next list hides them");
 
                 Assert.AreEqual("0100000007005370616D6D6572000000", await ReceiveAsync(server, GameActionType.ModifyAccountSquelch));
                 await SayAsync(server, "Spammer's account has been squelched.");
