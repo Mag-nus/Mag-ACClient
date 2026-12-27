@@ -43,6 +43,13 @@ namespace Mag_ACClient.Core.Tests
             "0200000000018C0000108C000010110000008B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008B0000100000" +
             "8B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008B0000100000";
 
+        // After a title for the first floating window, a filter for the main one and an inactive opacity
+        private const string Chat =
+            "0200000000028C0000108C000010110000008B00001000008B00001000028D0000108D0000100107460065006C006C006F0077007300010000000100" +
+            "8A0000108A000010018B00001000008B00001000008B00001000008B00001000008B00001000008B00001000017F0000107F000010BFFF9FFB000000" +
+            "008B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008B00001000008000001080" +
+            "0000109224493E00";
+
         [ClassInitialize]
         public static void OpenDats(TestContext context)
         {
@@ -75,6 +82,24 @@ namespace Mag_ACClient.Core.Tests
             var written = options.ToBytes();
 
             CollectionAssert.AreEqual(block, written.ToArray());
+        }
+
+        [TestMethod]
+        public void StoredChatSettings_AreReadAndWrittenBack()
+        {
+            var block = Convert.FromHexString(Chat);
+            var options = GameplayOptions.Read(block);
+
+            Assert.AreEqual("Fellows", options.GetWindow(2).Title);
+            Assert.AreEqual(0xFB9FFFBFul, options.GetWindow(8).Filter);
+            Assert.IsNull(options.ActiveOpacity);
+            Assert.IsTrue(options.InactiveOpacity is > 0.19f and < 0.2f);
+
+            options.SetWindow(2, new GameplayWindow(Title: "Fellows"));
+            var written = options.ToBytes().ToArray();
+
+            // The message's padding stays behind the block that was read
+            CollectionAssert.AreEqual(block.AsSpan(0, written.Length).ToArray(), written);
         }
 
         [TestMethod]

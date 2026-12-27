@@ -274,7 +274,15 @@ namespace Mag_ACClient
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                         client.Settings.SaveChanged();
                 },
-                ChatOptionsApplied = WritePreferences,
+                ChatOptionsApplied = () =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.Settings.SaveChanged();
+                },
+                ChatFilterChanged = window =>
+                    client?.Settings.SetWindow(HudOptionsState.ChatWindowNumbers[window], new GameplayWindow(Filter: hud.Options.PendingChatFilters[window])),
+                ChatOpacityChanged = () =>
+                    client?.Settings.SetChatOpacities(hud.Options.PendingChatInactiveOpacity, hud.Options.PendingChatActiveOpacity),
                 ConfigOptionsChanged = live =>
                 {
                     currentContext?.ApplyPreferences(live);

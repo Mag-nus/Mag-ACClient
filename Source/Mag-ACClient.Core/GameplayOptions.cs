@@ -167,6 +167,8 @@ namespace Mag_ACClient.Core
                     m_strToken = StringInfo.LiteralToken,
                     Text = values.Title,
                     m_Override = 1,
+                    // the retail client writes its empty table of values with a bucket size of 1
+                    unknown1 = 1,
                     Strings = new List<string> { "", "", "" }
                 };
         }

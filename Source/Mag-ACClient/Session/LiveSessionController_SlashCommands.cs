@@ -1121,8 +1121,8 @@ namespace Mag_ACClient
                 ShowInfo("You must provide a new title for the window.");
             else if (title.Length >= 99)
                 ShowInfo("Window title length cannot exceed 100 characters.");
-            else
-                controller.SetFloatingChatWindowTitle(controller.ActiveChatWindowIndex, title);
+            else if (controller.SetFloatingChatWindowTitle(controller.ActiveChatWindowIndex, title))
+                client?.Settings.SetWindow(HudOptionsState.ChatWindowNumbers[controller.ActiveChatWindowIndex], new GameplayWindow(Title: title));
             return true;
         }
 

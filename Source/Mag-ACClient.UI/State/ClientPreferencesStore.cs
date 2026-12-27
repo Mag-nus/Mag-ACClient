@@ -368,18 +368,6 @@ namespace Mag_ACClient.UI
             set => SetBool("UI", "SkipIntro", value);
         }
 
-        public float ChatInactiveOpacity
-        {
-            get => Math.Clamp(GetFloat("Chat", "InactiveOpacity", 0.5f), 0f, 1f);
-            set => SetFloat("Chat", "InactiveOpacity", Math.Clamp(value, 0f, 1f));
-        }
-
-        public float ChatActiveOpacity
-        {
-            get => Math.Clamp(GetFloat("Chat", "ActiveOpacity", 1f), 0f, 1f);
-            set => SetFloat("Chat", "ActiveOpacity", Math.Clamp(value, 0f, 1f));
-        }
-
         public int ChatFontSize
         {
             get
@@ -526,17 +514,6 @@ namespace Mag_ACClient.UI
                 _ => "PalatinoLinotype"
             };
         }
-
-        public ulong GetChatWindowFilter(int windowIndex, ulong defaultMask)
-        {
-            var raw = GetString("Chat", $"Window{windowIndex}Mask", null);
-            if (!string.IsNullOrWhiteSpace(raw) && ulong.TryParse(raw, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var mask))
-                return mask;
-            return defaultMask;
-        }
-
-        public void SetChatWindowFilter(int windowIndex, ulong mask) =>
-            SetString("Chat", $"Window{windowIndex}Mask", mask.ToString("X16", CultureInfo.InvariantCulture));
 
         /// <summary>
         /// Retail gmConfigUI::SetMouseTurningDefaults preset.

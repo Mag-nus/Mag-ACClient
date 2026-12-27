@@ -29,11 +29,8 @@ namespace Mag_ACClient.UI.Tests
                 AlignCameraToSlope = false,
                 LandscapeDrawDistance = 10,
                 TextureFiltering = "Anisotropic",
-                MouseLookSensitivity = 0.9f,
-                ChatInactiveOpacity = 0.3f,
-                ChatActiveOpacity = 0.9f
+                MouseLookSensitivity = 0.9f
             };
-            store.SetChatWindowFilter(0, 0x155ul);
 
             var parsed = ClientPreferencesStore.Parse(store.Serialize().Split('\n'));
             Assert.IsFalse(parsed.StereoSound);
@@ -49,7 +46,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(10, parsed.LandscapeDrawDistance);
             Assert.AreEqual("Anisotropic", parsed.TextureFiltering);
             Assert.AreEqual(0.9f, parsed.MouseLookSensitivity, 1e-3f);
-            Assert.AreEqual(0x155ul, parsed.GetChatWindowFilter(0, 0ul));
 
             parsed.ApplyMouseTurningDefaults();
             Assert.IsFalse(parsed.BuildingDetailTextures);
@@ -359,9 +355,8 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreNotEqual(0ul, expanded64 & (1ul << ChatManager.TransientNoticeChannel));
 
             var hud = new HudController(loadRetailLayouts: false);
-            var prefs = new ClientPreferencesStore();
-            prefs.SetChatWindowFilter(1, (1ul << 1) | (1ul << 6));
-            hud.ApplyPreferences(prefs);
+            hud.Options.PendingChatFilters[1] = (1ul << 1) | (1ul << 6);
+            hud.SyncChatOptionsToManager();
             Assert.AreNotEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 21));
             Assert.AreNotEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 28));
             Assert.AreEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 29));

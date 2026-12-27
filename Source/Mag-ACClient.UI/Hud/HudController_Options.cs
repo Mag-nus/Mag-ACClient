@@ -241,17 +241,13 @@ namespace Mag_ACClient.UI
                     {
                         if (!Options.ChatDirty)
                             return;
-                        Options.ApplyChatToPreferences();
+                        Options.ApplyChatOptions();
                         ChatOptionsApplied?.Invoke();
                     };
                 if (optionsChatResetBtn != null)
                     optionsChatResetBtn.Clicked = _ => RevertChatPage();
                 if (defBtn != null)
-                    defBtn.Clicked = _ =>
-                    {
-                        Options.RestoreChatDefaults();
-                        SyncChatOptionsToManager();
-                    };
+                    defBtn.Clicked = _ => ChangeChatOptions(Options.RestoreChatDefaults);
             }
 
             optionsConfigPageEl = optionsPage.FindById(OptionsConfigPageId);
@@ -308,10 +304,22 @@ namespace Mag_ACClient.UI
             CharacterOptionsApplied?.Invoke();
         }
 
-        private void RevertChatPage()
+        private void RevertChatPage() => ChangeChatOptions(Options.ResetChatOptions);
+
+        // retail: UIOption takes a change at once, so what differs afterwards is told.
+        private void ChangeChatOptions(Action change)
         {
-            Options.ResetChatOptions();
+            var filters = (ulong[])Options.PendingChatFilters.Clone();
+            var opacities = (Options.PendingChatInactiveOpacity, Options.PendingChatActiveOpacity);
+            change();
             SyncChatOptionsToManager();
+
+            for (var i = 0; i < filters.Length; i++)
+                if (Options.PendingChatFilters[i] != filters[i])
+                    ChatFilterChanged?.Invoke(i);
+
+            if (opacities != (Options.PendingChatInactiveOpacity, Options.PendingChatActiveOpacity))
+                ChatOpacityChanged?.Invoke();
         }
 
         private void ChangeConfig(Action<ClientPreferencesStore> change)
@@ -906,13 +914,12 @@ namespace Mag_ACClient.UI
                     // retail: UIOption_CheckboxBitfield64::Refresh, checked with any of the row's types on
                     BindOptionCheckbox(box, OptionText(option.Token, option.Label), OptionText(option.Token + "_Desc", null),
                         () => (Options.PendingChatFilters[option.WindowIndex] & option.ChannelMask) != 0,
-                        value =>
+                        value => ChangeChatOptions(() =>
                         {
                             var current = Options.PendingChatFilters[option.WindowIndex];
                             Options.PendingChatFilters[option.WindowIndex] = value ? current | option.ChannelMask : current & ~option.ChannelMask;
                             Options.ChatDirty = true;
-                            SyncChatOptionsToManager();
-                        }, chatOptionSyncs);
+                        }), chatOptionSyncs);
                     // and its lamp shows whether that is all of them or only some; blended, where retail's opaque copy leaves a square around it
                     var lamp = box.Children.Count > 0 ? box.Children[0] : null;
                     chatOptionSyncs.Add(() =>
@@ -943,13 +950,13 @@ namespace Mag_ACClient.UI
             if (row.FindById(OptionSliderId) is { } slider)
                 BindOptionSlider(slider, UiElement.ResolveStringTableText(0x2300000D, inactive ? 0x0E688803u : 0x053DD8C3u),
                     () => inactive ? Options.PendingChatInactiveOpacity : Options.PendingChatActiveOpacity,
-                    value =>
+                    value => ChangeChatOptions(() =>
                     {
                         if (inactive)
                             Options.SetPendingChatInactiveOpacity(value);
                         else
                             Options.SetPendingChatActiveOpacity(value);
-                    }, chatOptionSyncs);
+                    }), chatOptionSyncs);
         }
 
         private void BuildConfigOptionList(UiElement listEl)
@@ -1189,6 +1196,11 @@ namespace Mag_ACClient.UI
         public Action CharacterOptionsApplied { get; set; }
 
         public Action ChatOptionsApplied { get; set; }
+
+        /// <summary>The filter of a chat window was changed, 0 for the main one.</summary>
+        public Action<int> ChatFilterChanged { get; set; }
+
+        public Action ChatOpacityChanged { get; set; }
 
         /// <summary>A preference was changed and takes effect, whether or not it is kept.</summary>
         public Action<ClientPreferencesStore> ConfigOptionsChanged { get; set; }

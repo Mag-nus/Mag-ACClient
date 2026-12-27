@@ -185,9 +185,14 @@ namespace Mag_ACClient.UI
 
         public static readonly HudChatOptionRow[] ChatOptionRows = BuildChatOptionRows();
 
+        /// <summary>
+        /// The numbers of the main chat window and the four floating ones in the retail client's layout, which its stored options go by.
+        /// </summary>
+        public static readonly int[] ChatWindowNumbers = { 8, 2, 3, 4, 5 };
+
         public static readonly ulong[] DefaultChatFilterMasks =
         {
-            0x1FBFFFFFFul, // Main (all except Error/bit 26)
+            0x1FBFFFFFFul, // Main (all except Error/bit 26). Retail's Default leaves Society out too (docs/RETAIL-BUGS.md 3).
             0x0000101Cul,  // Floaty 1: Area Speech + Tells
             0x00040C00ul,  // Floaty 2: Allegiance
             0x00080000ul,  // Floaty 3: Fellowship
@@ -294,18 +299,20 @@ namespace Mag_ACClient.UI
             SavedPreferences = store ?? new ClientPreferencesStore();
             PendingPreferences = ClientPreferencesStore.Parse(SavedPreferences.Serialize().Split('\n'));
             ConfigDirty = false;
+        }
 
-            SavedChatInactiveOpacity = SavedPreferences.ChatInactiveOpacity;
-            SavedChatActiveOpacity = Math.Max(SavedChatInactiveOpacity, SavedPreferences.ChatActiveOpacity);
-            PendingChatInactiveOpacity = SavedChatInactiveOpacity;
-            PendingChatActiveOpacity = SavedChatActiveOpacity;
-            for (var i = 0; i < 5; i++)
-            {
-                var loaded = SavedPreferences.GetChatWindowFilter(i, DefaultChatFilterMasks[i]);
-                SavedChatFilters[i] = (loaded & ~0x1FFul) != 0 ? loaded : ExpandChatOptionMaskToLogTextType(loaded);
-                PendingChatFilters[i] = SavedChatFilters[i];
-            }
-            ChatDirty = false;
+        /// <summary>
+        /// Takes the filters and opacities that the character's gameplay options store, and the retail client's defaults for the others.
+        /// </summary>
+        public void LoadStoredChatOptions(CharacterState character)
+        {
+            RestoreChatDefaults();
+            PendingChatInactiveOpacity = character.InactiveChatOpacity ?? PendingChatInactiveOpacity;
+            PendingChatActiveOpacity = Math.Max(PendingChatInactiveOpacity, character.ActiveChatOpacity ?? PendingChatActiveOpacity);
+            for (var i = 0; i < ChatWindowNumbers.Length; i++)
+                PendingChatFilters[i] = character.GetGameplayWindow(ChatWindowNumbers[i]).Filter ?? PendingChatFilters[i];
+
+            ApplyChatOptions();
         }
 
         public void SetPendingChatInactiveOpacity(float val)
@@ -355,20 +362,12 @@ namespace Mag_ACClient.UI
             return result;
         }
 
-        public void ApplyChatToPreferences()
+        public void ApplyChatOptions()
         {
             SavedChatInactiveOpacity = PendingChatInactiveOpacity;
             SavedChatActiveOpacity = PendingChatActiveOpacity;
-            SavedPreferences.ChatInactiveOpacity = SavedChatInactiveOpacity;
-            SavedPreferences.ChatActiveOpacity = SavedChatActiveOpacity;
-            PendingPreferences.ChatInactiveOpacity = SavedChatInactiveOpacity;
-            PendingPreferences.ChatActiveOpacity = SavedChatActiveOpacity;
             for (var i = 0; i < 5; i++)
-            {
                 SavedChatFilters[i] = PendingChatFilters[i];
-                SavedPreferences.SetChatWindowFilter(i, SavedChatFilters[i]);
-                PendingPreferences.SetChatWindowFilter(i, SavedChatFilters[i]);
-            }
             ChatDirty = false;
         }
 

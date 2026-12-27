@@ -380,6 +380,7 @@ namespace Mag_ACClient
                 ctx.ApplyPreferences(preferences);
                 client.Motion.SetUseMouseTurning(preferences.TurnWithTheMouse);
             }
+            hud.LoadStoredChatOptions(client.Character);
             TryLoadCharacterScreenLayout(ctx);
 
             DrainInboundMessages(ctx);

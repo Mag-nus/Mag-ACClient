@@ -7,6 +7,7 @@ using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using TabooTable = ACE.DatLoader.FileTypes.TabooTable;
+using Mag_ACClient.Core;
 using Mag_ACClient.Mods;
 
 namespace Mag_ACClient.UI
@@ -157,6 +158,19 @@ namespace Mag_ACClient.UI
         {
             for (var i = 0; i < ChatManager.TabCount && i < Options.PendingChatFilters.Length; i++)
                 Chat.Tabs[i].ChannelMask = HudOptionsState.ExpandChatOptionMaskToLogTextType(Options.PendingChatFilters[i]);
+        }
+
+        /// <summary>
+        /// Takes the chat filters, opacities and window titles that the character's gameplay options store.
+        /// retail: ChatInterface::RecvNotice_PlayerDescReceived
+        /// </summary>
+        public void LoadStoredChatOptions(CharacterState character)
+        {
+            Options.LoadStoredChatOptions(character);
+            SyncChatOptionsToManager();
+
+            for (var window = 1; window <= floatingChatPanels.Length; window++)
+                SetFloatingChatWindowTitle(window, character.GetGameplayWindow(HudOptionsState.ChatWindowNumbers[window]).Title);
         }
 
         public void AddChatMessage(string text, UiColor? color = null, ChatMessageType type = ChatMessageType.Broadcast)
