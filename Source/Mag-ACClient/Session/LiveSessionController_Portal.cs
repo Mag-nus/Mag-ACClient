@@ -248,7 +248,7 @@ namespace Mag_ACClient
                 if (preferences != null)
                     hud.ApplyPreferences(preferences);
                 // retail: gmGamePlayUI::RecvNotice_PlayerDescReceived, the saved layout is in place when the portal tunnel shows
-                TryLoadCharacterScreenLayout(ctx);
+                RestoreWindowPlaces(ctx, atLogin: true);
                 StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
             }
 
@@ -381,7 +381,7 @@ namespace Mag_ACClient
                 client.Motion.SetUseMouseTurning(preferences.TurnWithTheMouse);
             }
             hud.LoadStoredChatOptions(client.Character);
-            TryLoadCharacterScreenLayout(ctx);
+            RestoreWindowPlaces(ctx, atLogin: true);
 
             DrainInboundMessages(ctx);
             if (phase != Phase.InWorld)

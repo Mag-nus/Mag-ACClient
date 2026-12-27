@@ -94,11 +94,11 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
-        /// Lets go of the dragged window. Returns whether it was moved.
+        /// Lets go of the dragged window. Returns it if it was moved.
         /// </summary>
-        public bool EndDrag()
+        public UiElement EndDrag()
         {
-            var moved = draggingElement != null && draggedThisGesture;
+            var moved = draggedThisGesture ? draggingElement : null;
             if (draggingDragbar != null && draggingDragbar.HasState(UiElement.StateNormal))
                 draggingDragbar.SetState(UiElement.StateNormal);
             draggingDragbar = null;
@@ -193,11 +193,11 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
-        /// Lets go of the resize bar, if one is held; <paramref name="resized"/> says whether the window changed.
+        /// Lets go of the resize bar, if one is held; <paramref name="resized"/> is the window if it changed.
         /// </summary>
-        public bool TryEndResize(out bool resized)
+        public bool TryEndResize(out UiElement resized)
         {
-            resized = resizedThisGesture;
+            resized = resizedThisGesture ? resizingPanel : null;
             if (resizingHandle == null)
                 return false;
 

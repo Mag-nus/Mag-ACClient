@@ -160,7 +160,11 @@ namespace Mag_ACClient.UI
             var showPbar = activePowerBarMode == HudPowerBarMode.AdvancedCombat || activePowerBarMode == HudPowerBarMode.Jump;
             if (powerBarPanel != null)
             {
-                powerBarPanel.Visible = showPbar;
+                if (powerBarPanel.Visible != showPbar)
+                {
+                    powerBarPanel.Visible = showPbar;
+                    ReportVisibility(powerBarPanel);
+                }
                 if (showPbar)
                 {
                     var state = activePowerBarMode == HudPowerBarMode.Jump

@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using Mag_ACClient.Assets;
+using Mag_ACClient.Core;
 using Mag_ACClient.Mods;
 
 namespace Mag_ACClient.UI
@@ -31,6 +33,9 @@ namespace Mag_ACClient.UI
         public const uint DefaultFontId = 0x40000001u;
 
         internal const uint WorldViewId = 0x1000049Au;
+
+        // the radar's number in the retail layout
+        private const int RadarWindowNumber = 14;
         private const uint FramerateDisplayId = 0x10000047u;
         private const uint ScreenNoticeBoxId = 0x10000046u;
 
@@ -97,7 +102,8 @@ namespace Mag_ACClient.UI
         public ModKeyModifiers CurrentKeyModifiers { get; set; }
         public string ActiveTooltipText { get; private set; }
         public Action LockUiChanged { get; set; }
-        public Action LayoutChanged { get; set; }
+        /// <summary>A window of the retail layout was moved, sized, shown or hidden: its number there and what changed.</summary>
+        public Action<int, GameplayWindow> WindowChanged { get; set; }
         public int BurdenPercent { get; set; }
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
         // retail: the display modes from 800x600 up; the fixed list stands in without a monitor
@@ -380,62 +386,121 @@ namespace Mag_ACClient.UI
             return new string(chars);
         }
 
+        // retail: the windows that the screen layout file names, with their numbers in the dat's layout (attribute 0x1000007E).
+        // Only some of them store whether they show.
+        private (string Tag, int Number, UiElement Panel, bool StoresVisibility)[] LayoutWindows() =>
+        [
+            ("<SBOX>", 16, worldViewEl, false),
+            ("<CHAT>", HudOptionsState.ChatWindowNumbers[0], chatPanel, true),
+            ("<FCH1>", HudOptionsState.ChatWindowNumbers[1], floatingChatPanels[0], true),
+            ("<FCH2>", HudOptionsState.ChatWindowNumbers[2], floatingChatPanels[1], true),
+            ("<FCH3>", HudOptionsState.ChatWindowNumbers[3], floatingChatPanels[2], true),
+            ("<FCH4>", HudOptionsState.ChatWindowNumbers[4], floatingChatPanels[3], true),
+            ("<EXAM>", 7, examinePanel, false),
+            ("<VITS>", 11, vitalsPanel, false),
+            ("<SVIT>", 17, sideVitalsPanel, false),
+            ("<ENVP>", 6, envPanel, false),
+            ("<PANS>", 9, dockPanel, false),
+            ("<TBAR>", 10, toolbarPanel, true),
+            ("<INDI>", 12, indicatorsPanel, true),
+            ("<PBAR>", 13, powerBarPanel, true),
+            ("<COMB>", 15, combPanel, false),
+            ("<RADA>", RadarWindowNumber, radarPanel, false)
+        ];
+
+        private UiRect WindowRect(UiElement panel)
+        {
+            // Resolve hidden panels against the current viewport so edge-anchored docks do not give raw 800x600 coordinates.
+            var rect = panel.Visible && panel.Bounds.Width > 0 && panel.Bounds.Height > 0
+                ? panel.Bounds
+                : UiAnchor.Resolve(
+                    panel.AuthoredX, panel.AuthoredY, panel.AuthoredWidth, panel.AuthoredHeight,
+                    panel.LeftEdge, panel.TopEdge, panel.RightEdge, panel.BottomEdge,
+                    800, 600, viewportWidth, viewportHeight);
+            if (ReferenceEquals(panel, chatPanel) && chatMaximized)
+                rect = new UiRect(rect.X, chatSavedY, rect.Width, chatSavedHeight > 0 ? chatSavedHeight : rect.Height);
+            return rect;
+        }
+
+        private void ReportPlace(UiElement panel)
+        {
+            // retail: gmFloatyMainChatUI::MoveTo and ResizeTo store nothing while the window is maximized
+            if (ReferenceEquals(panel, chatPanel) && chatMaximized)
+                return;
+
+            if (FindLayoutWindow(panel) is not { } window)
+                return;
+
+            var rect = WindowRect(panel);
+            // retail: the radar has a place only
+            WindowChanged?.Invoke(window.Number, window.Number == RadarWindowNumber
+                ? new GameplayWindow(rect.X, rect.Y)
+                : new GameplayWindow(rect.X, rect.Y, rect.Width, rect.Height));
+        }
+
+        private void ReportVisibility(UiElement panel)
+        {
+            if (FindLayoutWindow(panel) is { StoresVisibility: true } window)
+                WindowChanged?.Invoke(window.Number, new GameplayWindow(Visible: panel.Visible));
+        }
+
+        private (int Number, bool StoresVisibility)? FindLayoutWindow(UiElement panel)
+        {
+            foreach (var window in LayoutWindows())
+                if (ReferenceEquals(window.Panel, panel))
+                    return (window.Number, window.StoresVisibility);
+
+            return null;
+        }
+
+        /// <summary>
+        /// Shows, hides and places the windows as the character's gameplay options store them, by window number.
+        /// retail: gmFloatyChatUI::UpdateFromPlayerModule, and its like in the other windows
+        /// </summary>
+        /// <param name="places">Whether places and sizes are taken too, which they aren't when the screen layout file set them.</param>
+        public void ApplyStoredWindows(Func<int, GameplayWindow> storedWindow, bool places)
+        {
+            foreach (var (_, number, panel, storesVisibility) in LayoutWindows())
+            {
+                if (panel == null)
+                    continue;
+
+                var stored = storedWindow(number);
+                if (places)
+                {
+                    var hasPlace = stored is { X: not null, Y: not null };
+                    var hasSize = stored is { Width: not null, Height: not null };
+                    if (hasPlace || hasSize)
+                    {
+                        var rect = WindowRect(panel);
+                        if (ReferenceEquals(panel, chatPanel))
+                            chatMaximized = false;
+                        windows.Place(panel, hasPlace ? stored.X.Value : rect.X, hasPlace ? stored.Y.Value : rect.Y,
+                            hasSize ? stored.Width.Value : 0, hasSize ? stored.Height.Value : 0, viewportWidth, viewportHeight);
+                    }
+                }
+
+                if (stored.Visible is { } visible && storesVisibility)
+                    panel.Visible = visible;
+            }
+
+            Layout(viewportWidth, viewportHeight);
+        }
+
         /// <summary>
         /// Formats panel positions and sizes in retail gmGamePlayUI::SaveScreenLayout format.
         /// </summary>
         public string FormatScreenLayout()
         {
             var sb = new StringBuilder();
-            void AppendTag(string tag, UiElement panel)
+            foreach (var (tag, _, panel, _) in LayoutWindows())
             {
                 if (panel == null)
-                    return;
+                    continue;
 
-                int x, y, w, h;
-                if (panel.Bounds.Width > 0 && panel.Bounds.Height > 0)
-                {
-                    x = panel.Bounds.X;
-                    y = panel.Bounds.Y;
-                    w = panel.Bounds.Width;
-                    h = panel.Bounds.Height;
-                }
-                else
-                {
-                    // Resolve hidden panels against the current viewport so edge-anchored docks do not export raw 800x600 coordinates.
-                    var resolved = UiAnchor.Resolve(
-                        panel.AuthoredX, panel.AuthoredY, panel.AuthoredWidth, panel.AuthoredHeight,
-                        panel.LeftEdge, panel.TopEdge, panel.RightEdge, panel.BottomEdge,
-                        800, 600, viewportWidth, viewportHeight);
-                    x = resolved.X;
-                    y = resolved.Y;
-                    w = resolved.Width;
-                    h = resolved.Height;
-                }
-                if (ReferenceEquals(panel, chatPanel) && chatMaximized)
-                {
-                    y = chatSavedY;
-                    if (chatSavedHeight > 0)
-                        h = chatSavedHeight;
-                }
-                sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"{tag} X:{x} Y: {y} W: {w} H: {h}"));
+                var rect = WindowRect(panel);
+                sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"{tag} X:{rect.X} Y: {rect.Y} W: {rect.Width} H: {rect.Height}"));
             }
-
-            AppendTag("<SBOX>", worldViewEl);
-            AppendTag("<CHAT>", chatPanel);
-            AppendTag("<FCH1>", floatingChatPanels[0]);
-            AppendTag("<FCH2>", floatingChatPanels[1]);
-            AppendTag("<FCH3>", floatingChatPanels[2]);
-            AppendTag("<FCH4>", floatingChatPanels[3]);
-            AppendTag("<EXAM>", examinePanel);
-            AppendTag("<VITS>", vitalsPanel);
-            AppendTag("<SVIT>", sideVitalsPanel);
-            AppendTag("<ENVP>", envPanel);
-            AppendTag("<PANS>", dockPanel);
-            AppendTag("<TBAR>", toolbarPanel);
-            AppendTag("<INDI>", indicatorsPanel);
-            AppendTag("<PBAR>", powerBarPanel);
-            AppendTag("<COMB>", combPanel);
-            AppendTag("<RADA>", radarPanel);
             return sb.ToString();
         }
 
@@ -447,49 +512,28 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrWhiteSpace(content))
                 return 0;
 
-            var applied = 0;
+            var applied = new List<UiElement>();
+            var byTag = LayoutWindows().ToDictionary(window => window.Tag, window => window.Panel);
             using var reader = new StringReader(content);
             string line;
             while ((line = reader.ReadLine()) != null)
             {
-                if (!TryParseScreenLayoutLine(line, out var tag, out var x, out var y, out var w, out var h))
-                    continue;
-
-                var panel = tag switch
-                {
-                    "<SBOX>" => worldViewEl,
-                    "<CHAT>" => chatPanel,
-                    "<FCH1>" => floatingChatPanels[0],
-                    "<FCH2>" => floatingChatPanels[1],
-                    "<FCH3>" => floatingChatPanels[2],
-                    "<FCH4>" => floatingChatPanels[3],
-                    "<EXAM>" => examinePanel,
-                    "<VITS>" => vitalsPanel,
-                    "<SVIT>" => sideVitalsPanel,
-                    "<ENVP>" => envPanel,
-                    "<PANS>" => dockPanel,
-                    "<TBAR>" => toolbarPanel,
-                    "<INDI>" => indicatorsPanel,
-                    "<PBAR>" => powerBarPanel,
-                    "<COMB>" => combPanel,
-                    "<RADA>" => radarPanel,
-                    _ => null
-                };
-                if (panel == null)
+                if (!TryParseScreenLayoutLine(line, out var tag, out var x, out var y, out var w, out var h)
+                    || !byTag.TryGetValue(tag, out var panel) || panel == null)
                     continue;
 
                 if (ReferenceEquals(panel, chatPanel))
                     chatMaximized = false;
                 windows.Place(panel, x, y, w, h, viewportWidth, viewportHeight);
-                applied++;
+                applied.Add(panel);
             }
 
-            if (applied > 0)
+            if (applied.Count > 0)
             {
                 Layout(viewportWidth, viewportHeight);
-                LayoutChanged?.Invoke();
+                applied.ForEach(ReportPlace);
             }
-            return applied;
+            return applied.Count;
         }
 
         private static bool TryParseScreenLayoutLine(string line, out string tag, out int x, out int y, out int w, out int h)

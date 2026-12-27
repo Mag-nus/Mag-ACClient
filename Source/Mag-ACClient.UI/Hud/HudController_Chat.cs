@@ -306,7 +306,7 @@ namespace Mag_ACClient.UI
 
             panel.Visible = !panel.Visible;
             Layout(viewportWidth, viewportHeight);
-            LayoutChanged?.Invoke();
+            ReportVisibility(panel);
         }
 
         public bool IsFloatingChatWindowOpen(int tabIndex) =>
@@ -335,7 +335,7 @@ namespace Mag_ACClient.UI
                     closeBtn.Clicked = _ =>
                     {
                         panel.Visible = false;
-                        LayoutChanged?.Invoke();
+                        ReportVisibility(panel);
                     };
 
                 var logEl = panel.FindById(ChatLogTextId) ?? panel;

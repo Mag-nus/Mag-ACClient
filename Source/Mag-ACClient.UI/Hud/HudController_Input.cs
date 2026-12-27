@@ -257,8 +257,8 @@ namespace Mag_ACClient.UI
 
             if (windows.TryEndResize(out var resized))
             {
-                if (resized)
-                    LayoutChanged?.Invoke();
+                if (resized != null)
+                    ReportPlace(resized);
                 return;
             }
 
@@ -305,8 +305,8 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            if (windows.EndDrag())
-                LayoutChanged?.Invoke();
+            if (windows.EndDrag() is { } moved)
+                ReportPlace(moved);
 
             if (pressedElement == null)
                 return;

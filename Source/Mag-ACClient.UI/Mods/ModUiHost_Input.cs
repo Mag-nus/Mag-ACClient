@@ -329,7 +329,7 @@ namespace Mag_ACClient.UI
             if (button == ModMouseButton.Left && movingBar)
             {
                 movingBar = false;
-                if (windowManager.EndDrag())
+                if (windowManager.EndDrag() != null)
                     SaveLayout();
                 return true;
             }
@@ -367,7 +367,7 @@ namespace Mag_ACClient.UI
 
             if (movingWindow is { } win)
             {
-                var moved = windowManager.EndDrag() | (windowManager.TryEndResize(out var resized) && resized);
+                var moved = windowManager.EndDrag() != null | (windowManager.TryEndResize(out var resized) && resized != null);
                 movingWindow = null;
                 if (moved)
                 {

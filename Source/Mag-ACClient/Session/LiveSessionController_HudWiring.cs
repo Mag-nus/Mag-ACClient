@@ -558,13 +558,12 @@ namespace Mag_ACClient
                     controller.AddChatMessage($"An error occurred while trying to launch your web browser. (Error code {code})\nThe web site to submit {purpose} is listed below. Please go there to complete your request.\n{address}\n", type: ChatMessageType.Broadcast);
                 }
             };
-            if (preferences != null)
-                controller.LayoutChanged = SaveCharacterScreenLayout;
-                controller.ViewportResized = () =>
-                {
-                    if (phase == Phase.InWorld)
-                        TryLoadCharacterScreenLayout(currentContext);
-                };
+            controller.WindowChanged = (number, values) => client?.Settings.SetWindow(number, values);
+            controller.ViewportResized = () =>
+            {
+                if (phase == Phase.InWorld)
+                    RestoreWindowPlaces(currentContext, atLogin: false);
+            };
             controller.Chat.MessageInterceptor = ModRuntimeBridge.InterceptChatMessage;
             controller.ChatLinkClicked = ModRuntimeBridge.DispatchChatLinkClick;
             controller.CustomSync = ModManager.DispatchHudSync;
@@ -596,6 +595,9 @@ namespace Mag_ACClient
             }
         }
 
+        // Whether the character's #auto layout file was loaded at login, after which the stored places are left alone.
+        private bool screenLayoutLoaded;
+
         private string GetAutoScreenLayoutPath(GameWindowContext ctx, string characterName)
         {
             var worldName = client?.Session.Server?.Name;
@@ -606,40 +608,32 @@ namespace Mag_ACClient
             return HudController.ResolveScreenLayoutPath(options.PreferencesPath, "#auto", worldName, charName, vw, vh);
         }
 
-        private void TryLoadCharacterScreenLayout(GameWindowContext ctx)
+        // retail: gmGamePlayUI::RecvNotice_PlayerDescReceived, the saved layout goes before the places the server stores
+        private void RestoreWindowPlaces(GameWindowContext ctx, bool atLogin)
         {
-            if (hud == null || string.IsNullOrWhiteSpace(options.PreferencesPath))
+            if (hud == null)
                 return;
 
-            var path = GetAutoScreenLayoutPath(ctx, hud.CharacterName);
-            if (!File.Exists(path))
-                return;
+            var (vw, vh) = ctx?.ViewportSize ?? (1280, 720);
+            hud.Layout(vw, vh);
 
-            try
+            var loaded = false;
+            var path = string.IsNullOrWhiteSpace(options.PreferencesPath) ? null : GetAutoScreenLayoutPath(ctx, hud.CharacterName);
+            if (File.Exists(path))
             {
-                var (vw, vh) = ctx?.ViewportSize ?? (1280, 720);
-                hud.Layout(vw, vh);
-                hud.ApplyScreenLayout(File.ReadAllText(path));
-                hud.Layout(vw, vh);
+                try
+                {
+                    loaded = hud.ApplyScreenLayout(File.ReadAllText(path)) > 0;
+                }
+                catch (IOException)
+                {
+                }
             }
-            catch (IOException)
-            {
-            }
-        }
 
-        private void SaveCharacterScreenLayout()
-        {
-            if (hud == null || string.IsNullOrWhiteSpace(options.PreferencesPath))
-                return;
-
-            try
-            {
-                var path = GetAutoScreenLayoutPath(currentContext, hud.CharacterName);
-                ClientPaths.WriteAllTextAtomic(path, hud.FormatScreenLayout());
-            }
-            catch (IOException)
-            {
-            }
+            if (atLogin)
+                screenLayoutLoaded = loaded;
+            if (client != null)
+                hud.ApplyStoredWindows(client.Character.GetGameplayWindow, places: !screenLayoutLoaded);
         }
 
         private void SyncLiveSky(GameWindowContext ctx, bool force)

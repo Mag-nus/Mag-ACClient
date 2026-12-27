@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
@@ -1303,6 +1304,43 @@ namespace Mag_ACClient.UI.Tests
 
             hud.Layout(1024, 768);
             Assert.AreEqual(new UiRect(0, 0, 1024, 768), hud.WorldView, "A new resolution puts the view back.");
+        }
+
+        [TestMethod]
+        public void StoredWindows_AreShownAndPlaced_AndChangesAreReported()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            var reported = new List<(int Number, GameplayWindow Values)>();
+            hud.WindowChanged = (number, values) => reported.Add((number, values));
+
+            var stored = new Dictionary<int, GameplayWindow>
+            {
+                [2] = new(40, 50, 360, 120, Visible: true),
+                [14] = new(5000, 30)
+            };
+            GameplayWindow Stored(int number) => stored.GetValueOrDefault(number);
+
+            hud.ApplyStoredWindows(Stored, places: false);
+            Assert.IsTrue(hud.IsFloatingChatWindowOpen(1), "Whether a window shows is taken even when the places aren't.");
+            Assert.IsFalse(hud.FormatScreenLayout().Contains("<FCH1> X:40 ", StringComparison.Ordinal));
+
+            hud.ApplyStoredWindows(Stored, places: true);
+            var layout = hud.FormatScreenLayout();
+            StringAssert.Contains(layout, "<FCH1> X:40 Y: 50 W: 360 H: 120");
+            Assert.IsFalse(layout.Contains("X:5000 ", StringComparison.Ordinal), "A window stays on the screen.");
+            Assert.AreEqual(0, reported.Count, "What came from the server isn't a change.");
+
+            hud.ToggleFloatingChatWindow(1);
+            Assert.AreEqual((2, new GameplayWindow(Visible: false)), reported.Single());
+
+            reported.Clear();
+            hud.ApplyScreenLayout("<FCH1> X:60 Y: 70 W: 360 H: 120\n<RADA> X:10 Y: 20 W: 120 H: 140\n");
+            Assert.AreEqual((2, new GameplayWindow(60, 70, 360, 120)), reported[0]);
+            Assert.AreEqual((14, new GameplayWindow(10, 20)), reported[1]);
         }
 
         [TestMethod]
