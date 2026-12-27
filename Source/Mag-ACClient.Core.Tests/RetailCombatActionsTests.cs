@@ -73,7 +73,7 @@ namespace Mag_ACClient.Core.Tests
 
             // SetCharacterOption sends GameActionSetSingleCharacterOption and updates CharacterState immediately.
             Assert.IsTrue(client.Character.HasOption(CharacterOptions1.AutoRepeatAttack));
-            client.SetCharacterOption(CharacterOption.AutoRepeatAttacks, false);
+            client.Settings.Set(CharacterOption.AutoRepeatAttacks, false);
             var optAct = await server.ReceiveActionAsync(GameActionType.SetSingleCharacterOption).WaitAsync(Timeout);
             Assert.AreEqual((uint)CharacterOption.AutoRepeatAttacks, BitConverter.ToUInt32(optAct.Data, 12));
             Assert.AreEqual(0u, BitConverter.ToUInt32(optAct.Data, 16));

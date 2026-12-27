@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages.GameActions;
@@ -21,6 +22,11 @@ namespace Mag_ACClient.Core
 
         private readonly ClientSession session;
         private readonly CharacterState character;
+        private readonly TimeProvider timeProvider;
+        private readonly Lock gate = new Lock();
+
+        // When the first of the changes was made that the server hasn't been told of.
+        private long? changedAt;
 
         static CharacterSettings()
         {
@@ -33,21 +39,28 @@ namespace Mag_ACClient.Core
             }
         }
 
-        internal CharacterSettings(ClientSession session, CharacterState character)
+        internal CharacterSettings(ClientSession session, CharacterState character, TimeProvider timeProvider)
         {
             this.session = session;
             this.character = character;
+            this.timeProvider = timeProvider;
         }
 
         /// <summary>
-        /// Turns an option on or off. Returns false when the server hasn't said yet what the character's options are, and nothing is changed then.
+        /// How long the retail client holds a change that it doesn't send by itself, before it sends all of the options.
+        /// retail: CPlayerModule::UseTime
+        /// </summary>
+        public static readonly TimeSpan SaveDelay = TimeSpan.FromMinutes(8);
+
+        /// <summary>
+        /// Turns an option on or off, and tells the server at once. Returns false when the server hasn't said yet what the character's options are, and nothing is changed then.
         /// </summary>
         public bool Set(CharacterOptions1 option, bool on)
         {
             if (!first.TryGetValue(option, out var number))
                 throw new ArgumentOutOfRangeException(nameof(option), option, "Not one of the options.");
 
-            return Set(number, option, 0, on);
+            return SetAndSave(number, on);
         }
 
         public bool Set(CharacterOptions2 option, bool on)
@@ -55,14 +68,30 @@ namespace Mag_ACClient.Core
             if (!second.TryGetValue(option, out var number))
                 throw new ArgumentOutOfRangeException(nameof(option), option, "Not one of the options.");
 
-            return Set(number, 0, option, on);
+            return SetAndSave(number, on);
         }
 
-        private bool Set(CharacterOption number, CharacterOptions1 firstFlag, CharacterOptions2 secondFlag, bool on)
+        private bool SetAndSave(CharacterOption number, bool on)
         {
-            var isOn = firstFlag != 0 ? character.HasOption(firstFlag) : character.HasOption(secondFlag);
+            if (!Set(number, on))
+                return false;
 
-            if (character.SetOption(firstFlag, secondFlag, on) is not { } options)
+            SaveChanged();
+            return true;
+        }
+
+        /// <summary>
+        /// Turns an option on or off. The server is told of some at once, and of the rest with <see cref="SaveChanged"/>.
+        /// Returns false when the server hasn't said yet what the character's options are, and nothing is changed then.
+        /// retail: CPlayerModule::OnChanged(PlayerOption)
+        /// </summary>
+        public bool Set(CharacterOption number, bool on)
+        {
+            var firstFlag = number.GetCharacterOptions1Attribute()?.Option ?? 0;
+            var secondFlag = firstFlag != 0 ? 0 : number.GetCharacterOptions2Attribute()?.Option ?? 0;
+            var isOn = character.HasOption(number);
+
+            if (firstFlag == 0 && secondFlag == 0 || character.SetOption(firstFlag, secondFlag, on) == null)
                 return false;
 
             if (isOn == on)
@@ -70,17 +99,47 @@ namespace Mag_ACClient.Core
 
             // Joining every fellowship and ignoring them all don't go together. The one that was on goes off first.
             if (on && number == CharacterOption.IgnoreFellowshipRequests)
-                Set(CharacterOptions1.AutoAcceptFellowRequest, false);
+                Set(CharacterOption.AutomaticallyAcceptFellowshipRequests, false);
             else if (on && number == CharacterOption.AutomaticallyAcceptFellowshipRequests)
-                Set(CharacterOptions1.IgnoreFellowshipRequests, false);
+                Set(CharacterOption.IgnoreFellowshipRequests, false);
 
             // The rest wait for the player to apply them, or to log off, and all of the options go out together then.
             if (IsSentAtOnce(number))
                 session.SendAction(new GameActionSetSingleCharacterOption(number, on));
             else
-                session.SendAction(new GameActionSetCharacterOptions(options));
+            {
+                lock (gate)
+                    changedAt ??= timeProvider.GetTimestamp();
+            }
 
             return true;
+        }
+
+        /// <summary>
+        /// Sends all of the options, if there is a change among them that the server hasn't been told of.
+        /// retail: CPlayerModule::SaveToServer
+        /// </summary>
+        /// <param name="age">How old the change has to be.</param>
+        public void SaveChanged(TimeSpan age = default)
+        {
+            lock (gate)
+            {
+                if (changedAt is not long since || timeProvider.GetElapsedTime(since) < age)
+                    return;
+
+                changedAt = null;
+            }
+
+            session.SendAction(new GameActionSetCharacterOptions(character.BuildPlayerOptions()));
+        }
+
+        /// <summary>
+        /// Forgets the changes of a stay in the world that is over.
+        /// </summary>
+        internal void Reset()
+        {
+            lock (gate)
+                changedAt = null;
         }
 
         /// <summary>

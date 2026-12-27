@@ -158,7 +158,7 @@ namespace Mag_ACClient
             {
                 case "on":
                 case "off":
-                    client.SetCharacterOption(CharacterOption.ListenToAllegianceChat, sub == "on");
+                    client.Settings.Set(CharacterOption.ListenToAllegianceChat, sub == "on");
                     break;
                 case "kick":
                     var comma = joined.IndexOf(',');

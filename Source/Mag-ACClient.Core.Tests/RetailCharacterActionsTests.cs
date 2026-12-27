@@ -79,22 +79,34 @@ namespace Mag_ACClient.Core.Tests
             await TestWorld.EnterAsync(server, client);
 
             // Turning one of the two fellowship options on turns the other off, and each is sent at once.
-            client.SetCharacterOption(CharacterOption.IgnoreFellowshipRequests, false);
-            client.SetCharacterOption(CharacterOption.AutomaticallyAcceptFellowshipRequests, true);
-            client.SetCharacterOption(CharacterOption.IgnoreFellowshipRequests, true);
+            client.Settings.Set(CharacterOption.IgnoreFellowshipRequests, false);
+            client.Settings.Set(CharacterOption.AutomaticallyAcceptFellowshipRequests, true);
+            client.Settings.Set(CharacterOption.IgnoreFellowshipRequests, true);
             Assert.IsTrue(client.Character.HasOption(CharacterOption.IgnoreFellowshipRequests));
             Assert.IsFalse(client.Character.HasOption(CharacterOption.AutomaticallyAcceptFellowshipRequests));
             var single = await server.ReceiveActionAsync(GameActionType.SetSingleCharacterOption).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(single, out GameActionSetSingleCharacterOption _));
 
-            client.SetCharacterOption(CharacterOption.ShowCoordinatesByTheRadar, !client.Character.HasOption(CharacterOption.ShowCoordinatesByTheRadar));
-            client.SaveChangedCharacterOptions();
+            client.Settings.Set(CharacterOption.ShowCoordinatesByTheRadar, !client.Character.HasOption(CharacterOption.ShowCoordinatesByTheRadar));
+            client.Settings.SaveChanged();
 
             var act = await server.ReceiveActionAsync(GameActionType.SetCharacterOptions).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(act, out GameActionSetCharacterOptions msg));
             Assert.AreEqual(client.Character.Options1, msg.Options.Options1);
             Assert.AreEqual(client.Character.Options2, msg.Options.Options2);
             Assert.AreEqual(CharacterState.SpellBarCount, msg.Options.SpellBars.Count);
+
+            // A script's change goes out at once, with one that the player has yet to save.
+            var showsTips = client.Character.HasOption(CharacterOption.Display3dTooltips);
+            var asksForCraft = client.Character.HasOption(CharacterOptions1.UseCraftSuccessDialog);
+            client.Settings.Set(CharacterOption.Display3dTooltips, !showsTips);
+            Assert.IsTrue(client.Settings.Set(CharacterOptions1.UseCraftSuccessDialog, !asksForCraft));
+            Assert.AreEqual(!asksForCraft, client.Character.HasOption(CharacterOptions1.UseCraftSuccessDialog));
+
+            act = await server.ReceiveActionAsync(GameActionType.SetCharacterOptions).WaitAsync(Timeout);
+            Assert.IsTrue(TryReadAction(act, out msg));
+            Assert.AreEqual(!showsTips, CharacterState.HasOption(msg.Options.Options1, msg.Options.Options2.Value, CharacterOption.Display3dTooltips));
+            Assert.AreEqual(!asksForCraft, (msg.Options.Options1 & CharacterOptions1.UseCraftSuccessDialog) != 0);
         }
     }
 }

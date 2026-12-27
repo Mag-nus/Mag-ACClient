@@ -193,7 +193,7 @@ namespace Mag_ACClient
 
                 case "day":
                     localDayOverride = !(localDayOverride ?? lastPersistentAtDay);
-                    client?.SetCharacterOption(CharacterOption.AlwaysDaylightOutdoors, localDayOverride.Value);
+                    client?.Settings.Set(CharacterOption.AlwaysDaylightOutdoors, localDayOverride.Value);
                     if (currentContext != null)
                         SyncLiveSky(currentContext, force: true);
                     ShowNotice(localDayOverride.Value ? "Let there be light!" : "Normality has been restored.");
@@ -506,7 +506,7 @@ namespace Mag_ACClient
                 _ => null
             };
             if (option is { } chosen)
-                client.SetCharacterOption(chosen, join);
+                client.Settings.Set(chosen, join);
             else
                 ShowNotValid();
             return true;
@@ -860,11 +860,11 @@ namespace Mag_ACClient
             switch (sub)
             {
                 case "on":
-                    client.SetCharacterOption(CharacterOption.AcceptCorpseLootingPermissions, true);
+                    client.Settings.Set(CharacterOption.AcceptCorpseLootingPermissions, true);
                     controller.AddChatMessage("You can now accept corpse looting permissions from other players.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                     return true;
                 case "off":
-                    client.SetCharacterOption(CharacterOption.AcceptCorpseLootingPermissions, false);
+                    client.Settings.Set(CharacterOption.AcceptCorpseLootingPermissions, false);
                     controller.AddChatMessage("You are no longer accepting corpse looting permissions from other players.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                     return true;
                 case "who":

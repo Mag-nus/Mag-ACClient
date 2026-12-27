@@ -156,14 +156,14 @@ namespace Mag_ACClient.Core.Tests
             await AttackAsync(AttackHeight.High);
             Assert.IsTrue(combat.IsRepeatAttackInProgress);
 
-            client.SetCharacterOption(CharacterOption.AutoRepeatAttacks, false);
+            client.Settings.Set(CharacterOption.AutoRepeatAttacks, false);
             Assert.IsFalse(combat.IsRepeatAttackInProgress);
         }
 
         [TestMethod]
         public async Task TheAdvancedInterface_FillsTheBarWithoutATarget_AndAttacksWithWhatItHolds()
         {
-            client.SetCharacterOption(CharacterOption.AdvancedCombatInterface, true);
+            client.Settings.Set(CharacterOption.AdvancedCombatInterface, true);
             Assert.IsNull(combat.SetMode(CombatMode.Melee));
             selected = 0;
             combat.PressAttack(AttackHeight.High);

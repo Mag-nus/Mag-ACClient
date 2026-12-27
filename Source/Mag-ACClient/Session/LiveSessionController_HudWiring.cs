@@ -272,7 +272,7 @@ namespace Mag_ACClient
                 CharacterOptionsApplied = () =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.SaveChangedCharacterOptions();
+                        client.Settings.SaveChanged();
                 },
                 ChatOptionsApplied = WritePreferences,
                 ConfigOptionsChanged = live =>
@@ -569,7 +569,7 @@ namespace Mag_ACClient
             if (option == CharacterOption.AlwaysDaylightOutdoors)
                 localDayOverride = null;
             if (client != null && client.Session.State == ClientSessionState.InWorld)
-                client.SetCharacterOption(option, value);
+                client.Settings.Set(option, value);
         }
 
         private void WritePreferences()

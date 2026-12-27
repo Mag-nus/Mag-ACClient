@@ -166,7 +166,7 @@ namespace Mag_ACClient
                 {
                     // retail: CPlayerSystem::LogOffCharacter sends the held options first
                     if (old.Session.State == ClientSessionState.InWorld)
-                        old.SaveChangedCharacterOptions();
+                        old.Settings.SaveChanged();
                     old.Session.Connection.LogOff();
                     old.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
                 }

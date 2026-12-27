@@ -423,7 +423,7 @@ namespace Mag_ACClient
             StepPortalTransition(ctx, dt, loadingOrTeleporting);
 
             client.Motion.Tick();
-            client.SaveChangedCharacterOptions(GameClient.CharacterOptionsSaveDelaySeconds);
+            client.Settings.SaveChanged(CharacterSettings.SaveDelay);
             var interpAlpha = client.Motion.CopySnapshots(physicsSnapshots);
 
             var allObjects = client.Objects.ToArray();

@@ -1305,7 +1305,7 @@ namespace Mag_ACClient.Mods
             }
             public void SetFellowshipOpen(bool open) { _ = ModRuntimeBridge.GameClient?.Fellowship.SetOpenAsync(open); }
             public void AssignFellowshipLeader(uint playerId) { _ = ModRuntimeBridge.GameClient?.Fellowship.SetLeaderAsync(playerId); }
-            public void SetCharacterOption(int optionId, bool value) => ModRuntimeBridge.GameClient?.SetCharacterOption((CharacterOption)optionId, value);
+            public void SetCharacterOption(int optionId, bool value) => ModRuntimeBridge.GameClient?.Settings.Set((CharacterOption)optionId, value);
             public void Logoff() => ModRuntimeBridge.RequestLogoff();
             public void EnterWorld(uint characterId) => ModRuntimeBridge.RequestEnterWorld(characterId);
             public void TeleToHouse() => ModRuntimeBridge.GameClient?.TeleToHouse();
