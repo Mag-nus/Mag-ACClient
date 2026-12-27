@@ -92,9 +92,10 @@ namespace Mag_ACClient.Assets
         public uint[] CompositePalette => compositePalette;
         public LightInfo[] SetupLights => setupLightsArray;
 
+        /// <param name="motionTableId">The motion table, 0 for none, or null for the setup's own.</param>
         public AnimatedObject(
             uint setupId,
-            uint motionTableId = 0,
+            uint? motionTableId = null,
             AppearanceSpec appearance = null,
             int placementId = DefaultPlacement)
         {
@@ -119,7 +120,7 @@ namespace Mag_ACClient.Assets
                 ScriptTableId = setup.DefaultScriptTable;
                 SetPlacement(placementId);
 
-                var mtableId = motionTableId != 0 ? motionTableId : setup.DefaultMotionTable;
+                var mtableId = motionTableId ?? setup.DefaultMotionTable;
                 if (mtableId != 0 && DatManager.PortalDat.AllFiles.ContainsKey(mtableId))
                     Motion = new MotionController(DatManager.PortalDat.ReadFromDat<MotionTable>(mtableId), Sequencer);
                 else if (setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation))

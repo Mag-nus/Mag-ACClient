@@ -254,6 +254,7 @@ namespace Mag_ACClient
                 var placementId = (int)(obj.Placement ?? Placement.Default);
                 var visual = new AnimatedObject(
                     setupId,
+                    // retail: CPhysicsObj::set_description, a description without a motion table takes the setup's away
                     obj.Physics.MotionTableId ?? 0,
                     ToAppearanceSpec(obj.Appearance),
                     placementId)

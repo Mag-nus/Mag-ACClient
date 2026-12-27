@@ -1197,7 +1197,7 @@ void main()
                 animationId = 0;
                 animationFps = -1f;
                 character = preview.SetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.SetupId)
-                    ? new AnimatedObject(preview.SetupId, preview.MotionTableId, appearance: preview.Appearance) { IsLocalPlayer = true }
+                    ? new AnimatedObject(preview.SetupId, preview.MotionTableId != 0 ? preview.MotionTableId : null, appearance: preview.Appearance) { IsLocalPlayer = true }
                     : null;
             }
             else if (preview.AppearanceVersion != appearanceVersion && character != null)

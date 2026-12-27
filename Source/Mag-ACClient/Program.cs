@@ -41,7 +41,7 @@ namespace Mag_ACClient
             string dumpTexture = null;
             var skyTime = 0.5f;
             uint? spawnSetup = null;
-            uint spawnMTable = 0;
+            uint? spawnMTable = null;
             uint spawnBasePalette = 0;
             Vector3? spawnPos = null;
             float spawnYaw = 0f;

@@ -255,6 +255,13 @@ namespace Mag_ACClient.Assets.Tests
                 Assert.IsTrue(portalObj.ScriptRunner.IsActive, "Expected portal DefaultScript to be active.");
             }
 
+            // The chicken's setup has a motion table, which a server's description without one takes away.
+            if (DatManager.PortalDat.AllFiles.ContainsKey(0x02000177u) && DatManager.PortalDat.ReadFromDat<SetupModel>(0x02000177u).DefaultMotionTable != 0)
+            {
+                Assert.IsNotNull(new AnimatedObject(0x02000177u).Motion);
+                Assert.IsNull(new AnimatedObject(0x02000177u, motionTableId: 0).Motion);
+            }
+
             // Flaming Scimitar (0x0200053B) has distinct Default (0) vs Resting (0x65) placement frames and a DefaultScript.
             if (DatManager.PortalDat.AllFiles.ContainsKey(0x0200053Bu))
             {
