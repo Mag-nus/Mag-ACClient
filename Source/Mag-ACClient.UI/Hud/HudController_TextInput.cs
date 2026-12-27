@@ -470,10 +470,9 @@ namespace Mag_ACClient.UI
                     AcceptField();
                     break;
                 case ChatEditKey.Escape:
-                    // retail: gmToolbarUI::ListenToGlobalMessage puts the old stack size back, while the other fields only lose the focus
-                    if (focusedField == HudTextField.StackSplit)
-                        focusedField = HudTextField.None;
-                    BlurTextInputs();
+                    // retail: the stack size field swallows the key, so gmToolbarUI::ListenToGlobalMessage never puts the old number back
+                    if (focusedField != HudTextField.StackSplit)
+                        BlurTextInputs();
                     break;
                 case ChatEditKey.Backspace:
                     editor.Backspace();

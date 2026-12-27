@@ -609,9 +609,10 @@ namespace Mag_ACClient.UI.Tests
 
             hud.FocusStackSplitEntry();
             hud.HandleChar('9');
-            hud.HandleChatKey(ChatEditKey.Escape);
-            Assert.IsFalse(hud.StackSplitFocused);
-            Assert.AreEqual(7, hud.SelectedStackSplitAmount);
+            Assert.IsTrue(hud.HandleChatKey(ChatEditKey.Escape));
+            Assert.IsTrue(hud.StackSplitFocused);
+            hud.HandleChar('\r');
+            Assert.AreEqual(9, hud.SelectedStackSplitAmount);
 
             // 4. Failure codes print retail's text, and the ones retail is silent about print nothing.
             Assert.AreEqual("You don't have all the components for this spell.", Failure(WeenieError.YouDontHaveAllTheComponents));
