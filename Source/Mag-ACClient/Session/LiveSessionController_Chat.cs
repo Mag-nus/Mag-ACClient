@@ -52,7 +52,7 @@ namespace Mag_ACClient
 
             var (line, type) = ChatLineFormatter.Format(chat.Kind, chat.Text, senderName, chat.SenderId, own, chat.Channel, chat.RoomType, chat.Type);
             line = garbled ?? line;
-            if (string.IsNullOrEmpty(line) || IsMessageTypeGloballySquelched(type) || (!own && IsSenderSquelched(chat, type)))
+            if (string.IsNullOrEmpty(line) || client.Squelches.Hides(chat))
                 return;
 
             // retail: Handle_Communication__TextboxString hides a player killer death notice from whoever doesn't hear them.
@@ -140,21 +140,6 @@ namespace Mag_ACClient
         private bool IsMessageTypeGloballySquelched(ChatMessageType type)
         {
             return client != null && Mag_ACClient.Core.Chat.MaskCovers(client.Squelches.Everyone.Filters, type);
-        }
-
-        // retail: SquelchDB::IsSquelched by the speaker's ID, which a chat room asks about "all" alone and a channel line doesn't carry
-        private bool IsSenderSquelched(ChatMessage chat, ChatMessageType type)
-        {
-            if (chat.SenderId == 0 || type == ChatMessageType.Appraisal
-                || chat.Kind is not (ChatKind.Speech or ChatKind.Tell or ChatKind.Emote or ChatKind.Room))
-                return false;
-
-            var asked = chat.Kind == ChatKind.Room ? ChatMessageType.AllChannels : type;
-            foreach (var squelched in client.Squelches.Characters)
-                if (squelched.CharacterId == chat.SenderId)
-                    return Mag_ACClient.Core.Chat.MaskCovers(squelched.Info.Filters, asked);
-
-            return false;
         }
     }
 }
