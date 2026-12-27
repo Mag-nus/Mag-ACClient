@@ -118,7 +118,7 @@ namespace Mag_ACClient
                         if (client.Container.OpenId == containerId && client.Objects.TryGet(containerId, out var container))
                         {
                             WatchUseTask(client.Container.CloseAsync(shutdownCts.Token));
-                            EnqueueFeedback($"Using the {container.Name}", isError: false, notice: true, chat: false);
+                            EnqueueFeedback($"Using the {container.Name}");
                         }
                         ClearSelectionInContainer(containerId, prevActive);
                     }
@@ -417,7 +417,7 @@ namespace Mag_ACClient
                         return;
                     }
                     if (ObjectTable.IsContainerObject(known) && client.Objects.GetContainerItems(known.Id).Count > 0)
-                        EnqueueFeedback($"Trading contents of {known.Name}", isError: false);
+                        EnqueueFeedback($"Trading contents of {known.Name}");
                     WatchUseTask(client.Trade.OfferAsync(known.Id, shutdownCts.Token));
                 }
             };
@@ -831,13 +831,8 @@ namespace Mag_ACClient
 
             SyncSelectedSpellTargetCompatibility();
 
-            while (pendingFeedback.TryDequeue(out var fb))
-            {
-                if (fb.Chat)
-                    hud.AddChatMessage(fb.Text, fb.Color, ChatMessageType.System);
-                if (fb.Notice)
-                    hud.AddScreenNotice(fb.Text);
-            }
+            while (pendingFeedback.TryDequeue(out var text))
+                hud.AddScreenNotice(text);
 
             while (pendingFailures.TryDequeue(out var code))
                 ShowFailure(code);
@@ -1078,15 +1073,10 @@ namespace Mag_ACClient
                 ClearSelection(willinglyLost: true);
         }
 
-        private void EnqueueFeedback(string text, bool isError = true, bool notice = true, bool chat = false)
+        private void EnqueueFeedback(string text)
         {
-            if (string.IsNullOrWhiteSpace(text))
-                return;
-
-            var color = isError
-                ? ChatManager.GetChannelColor(ChatMessageType.Combat)
-                : ChatManager.GetChannelColor(ChatMessageType.System);
-            pendingFeedback.Enqueue((text, color, notice, chat));
+            if (!string.IsNullOrWhiteSpace(text))
+                pendingFeedback.Enqueue(text);
         }
 
         private static string FormatConfirmationPrompt(ConfirmationType type, string rawText)

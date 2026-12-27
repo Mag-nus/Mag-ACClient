@@ -450,7 +450,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            EnqueueFeedback($"Casting {sb.Name}", isError: false);
+            EnqueueFeedback($"Casting {sb.Name}");
 
             client.Motion.MaybeStopCompletely();
             WatchUseTask(client.ItemUse.CastTargetedSpellAsync(selectedTargetId, baseSpellId, shutdownCts.Token));

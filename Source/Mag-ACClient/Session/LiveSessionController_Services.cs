@@ -226,7 +226,7 @@ namespace Mag_ACClient
 
             if (ObjectTable.IsContainerObject(obj) && client.Objects.GetContainerItems(objectId).Count > 0)
             {
-                EnqueueFeedback($"Adding contents of {obj.AppropriateName}", isError: false);
+                EnqueueFeedback($"Adding contents of {obj.AppropriateName}");
                 StageSalvageContainerRecursive(objectId);
                 return;
             }

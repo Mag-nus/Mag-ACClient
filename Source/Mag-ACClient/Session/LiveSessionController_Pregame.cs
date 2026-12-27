@@ -105,12 +105,12 @@ namespace Mag_ACClient
             client.Motion.AutoRunChanged += on =>
             {
                 autoRunActive = on;
-                EnqueueFeedback(on ? "AutoRun ON" : "AutoRun OFF", isError: false);
+                EnqueueFeedback(on ? "AutoRun ON" : "AutoRun OFF");
             };
             client.Motion.HouseBarrierHit += (id, script, intensity) => pendingBarrierHits.Enqueue((id, script, intensity));
             client.Combat.AttackTarget = GetAttackTarget;
             client.Combat.Refused += text => EnqueueFeedback(text);
-            client.Inventory.Moving += text => EnqueueFeedback(text, isError: false);
+            client.Inventory.Moving += text => EnqueueFeedback(text);
             client.Inventory.Merging += OnStackMerging;
             client.Motion.MovementRefused += err =>
             {
@@ -127,7 +127,7 @@ namespace Mag_ACClient
                     WeenieError.CantChatEmoteNotStanding => "You can't use chat emotes from this position",
                     _ => null
                 };
-                EnqueueFeedback(text, isError: false);
+                EnqueueFeedback(text);
             };
             phase = Phase.Connecting;
             loginTask = client.LogInAsync(shutdownCts.Token);

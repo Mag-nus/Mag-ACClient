@@ -116,7 +116,7 @@ namespace Mag_ACClient
         private bool vitaeInitialized;
         private readonly HashSet<uint> ownedComponentWcids = new HashSet<uint>();
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
-        private readonly ConcurrentQueue<(string Text, UiColor Color, bool Notice, bool Chat)> pendingFeedback = new ConcurrentQueue<(string, UiColor, bool, bool)>();
+        private readonly ConcurrentQueue<string> pendingFeedback = new ConcurrentQueue<string>();
         private readonly ConcurrentQueue<uint> pendingFailures = new ConcurrentQueue<uint>();
         private readonly ConcurrentQueue<(uint ObjectId, PlayScript Script, float Intensity)> pendingBarrierHits = new ConcurrentQueue<(uint, PlayScript, float)>();
         private double lastSelectionRangeCheck;

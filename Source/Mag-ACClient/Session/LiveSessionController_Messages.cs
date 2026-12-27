@@ -52,7 +52,7 @@ namespace Mag_ACClient
                             break;
                         case TradeUpdateKind.Closed:
                             ModRuntimeBridge.NotifyTradeClosed(tradeUpd.PartnerId);
-                            EnqueueFeedback("The trade has been cancelled.", isError: false);
+                            EnqueueFeedback("The trade has been cancelled.");
                             break;
                         case TradeUpdateKind.ItemAdded:
                             ModRuntimeBridge.NotifyTradeItemAdded(tradeUpd.ItemId, tradeUpd.Side == TradeSide.Self);

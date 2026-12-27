@@ -272,7 +272,7 @@ namespace Mag_ACClient
                 var children = client.Objects.GetContainerItems(known.Id);
                 if (children.Count > 0)
                 {
-                    EnqueueFeedback($"Selling contents of {known.Name}", isError: false);
+                    EnqueueFeedback($"Selling contents of {known.Name}");
                     foreach (var child in children)
                         if (!ObjectTable.IsContainerObject(child))
                             TryAddItemToVendorSellBasket(child);
@@ -353,7 +353,7 @@ namespace Mag_ACClient
                 {
                     if (vendor.BuyBasket.Count > 0)
                         vendor.BuyBasket.RemoveAt(vendor.BuyBasket.Count - 1);
-                    EnqueueFeedback("Buying aborted; max price reached.", isError: false, notice: false, chat: true);
+                    ShowInfo("Buying aborted; max price reached.");
                     break;
                 }
 
@@ -384,7 +384,7 @@ namespace Mag_ACClient
             }
 
             if (missing.Count > 0)
-                EnqueueFeedback($"There was not enough: {string.Join(", ", missing)}", isError: false, notice: false, chat: true);
+                ShowInfo($"There was not enough: {string.Join(", ", missing)}");
             vendor.LastSale = 0;
             hud.SelectVendorTab(1);
         }
@@ -619,7 +619,7 @@ namespace Mag_ACClient
                 var notice = (known.Weenie.Type & ItemType.Creature) != 0
                     ? $"Approaching {known.Name}"
                     : $"Using the {known.Name}";
-                EnqueueFeedback(notice, isError: false, notice: true, chat: false);
+                EnqueueFeedback(notice);
             }
         }
 
@@ -682,7 +682,7 @@ namespace Mag_ACClient
                     if (obj != null && hud != null)
                     {
                         hud.BeginUseTargetMode(objectId);
-                        EnqueueFeedback($"Choose a target for the {obj.AppropriateName}", isError: false);
+                        EnqueueFeedback($"Choose a target for the {obj.AppropriateName}");
                     }
                     break;
 
@@ -778,7 +778,7 @@ namespace Mag_ACClient
                 var useLine = tgtObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
                     ? $"Using the {srcObj.Name} on {tgtObj.Name}"
                     : $"Using the {srcObj.Name} with the {tgtObj.Name}";
-                EnqueueFeedback(useLine, isError: false, notice: true, chat: false);
+                EnqueueFeedback(useLine);
 
                 // Retail ItemHolder::TargetAcquired (0x588EF0): empty Mana Stone Retained guard & drain confirmation.
                 var isEmptyManaStone = (srcObj.Weenie.Type & ItemType.ManaStone) != 0
