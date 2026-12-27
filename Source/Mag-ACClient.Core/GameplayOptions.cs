@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
@@ -37,6 +38,12 @@ namespace Mag_ACClient.Core
         private const uint TitleProperty = 0x1000008D;
 
         private const uint ArchiveVersion = 2;
+
+        // The buckets of the smallest of the retail client's hash tables, which is what is written for every table here
+        private const uint BucketCount = 11;
+
+        // The windows of the retail layout. The client looks each one up, which adds those that the block doesn't have.
+        private const int WindowCount = 17;
 
         private ReadOnlyMemory<byte> block;
         private uint version = ArchiveVersion;
@@ -102,6 +109,8 @@ namespace Mag_ACClient.Core
 
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
+            EnsureWindows(WindowCount);
+            SortByBucket(root);
             root.Pack(writer);
 
             var bytes = stream.ToArray();
@@ -136,11 +145,7 @@ namespace Mag_ACClient.Core
             if (!CanChange)
                 return;
 
-            var windows = (Find(root.ValueStruct, WindowArrayProperty) ?? Add(root.ValueStruct, WindowArrayProperty)).ValueArray;
-
-            while (windows.Count < number)
-                windows.Add(Create(WindowProperty));
-
+            var windows = EnsureWindows(number);
             var window = windows[number - 1].ValueStruct;
 
             if (values.X is { } x)
@@ -173,10 +178,30 @@ namespace Mag_ACClient.Core
                 };
         }
 
+        private List<BaseProperty> EnsureWindows(int count)
+        {
+            var windows = (Find(root.ValueStruct, WindowArrayProperty) ?? Add(root.ValueStruct, WindowArrayProperty)).ValueArray;
+
+            while (windows.Count < count)
+                windows.Add(Create(WindowProperty));
+
+            return windows;
+        }
+
         private void SetOpacity(uint id, float? value)
         {
             if (CanChange && value is { } opacity)
                 Set(root.ValueStruct, id).ValueFloat = opacity;
+        }
+
+        // retail: add_for_unpacking takes a table's entries in the order of their buckets only, and drops the whole block otherwise
+        private static void SortByBucket(BaseProperty property)
+        {
+            if (property.ValueStruct != null)
+                property.ValueStruct = property.ValueStruct.OrderBy(entry => entry.Key % BucketCount).ToDictionary(entry => entry.Key, entry => entry.Value);
+
+            foreach (var child in property.ValueStruct?.Values ?? property.ValueArray?.AsEnumerable() ?? [])
+                SortByBucket(child);
         }
 
         private static BaseProperty Find(Dictionary<uint, BaseProperty> table, uint id) => table.TryGetValue(id, out var property) ? property : null;
@@ -190,8 +215,15 @@ namespace Mag_ACClient.Core
 
         private static BaseProperty Add(Dictionary<uint, BaseProperty> table, uint id)
         {
+            // retail: its hash table puts a new entry before the others of its bucket, and SortByBucket keeps them as they are
             var property = Create(id);
+            var others = table.ToList();
+            table.Clear();
             table.Add(id, property);
+
+            foreach (var (otherId, other) in others)
+                table.Add(otherId, other);
+
             return property;
         }
 

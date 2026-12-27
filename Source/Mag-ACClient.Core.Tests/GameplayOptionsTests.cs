@@ -126,6 +126,27 @@ namespace Mag_ACClient.Core.Tests
             CollectionAssert.AreEqual(written.ToArray(), received.Span.Slice(0, written.Length).ToArray());
         }
 
+        // The retail client drops a block whose tables aren't in the order of its own hash table's buckets
+        [TestMethod]
+        public void WhatIsSetLater_IsWrittenInTheRetailOrder()
+        {
+            var options = GameplayOptions.Read(Convert.FromHexString(Empty));
+            options.SetWindow(2, new GameplayWindow(Visible: true));
+            options.SetWindow(2, new GameplayWindow(10, 20, 300, 200, Filter: 1));
+            options.SetWindow(2, new GameplayWindow(Title: "Fellows"));
+
+            var written = Convert.ToHexString(options.ToBytes().Span);
+            var previous = -1;
+
+            // title, x, y, width, height, then the filter and visible, which share a bucket: the one added later goes first
+            foreach (var id in new[] { "8D000010", "86000010", "87000010", "88000010", "89000010", "7F000010", "8A000010" })
+            {
+                var at = written.IndexOf(id, StringComparison.Ordinal);
+                Assert.IsTrue(at > previous, id);
+                previous = at;
+            }
+        }
+
         [TestMethod]
         public void ACharacterWithoutOptions_GetsThem()
         {
@@ -135,7 +156,10 @@ namespace Mag_ACClient.Core.Tests
             var window = new GameplayWindow(10, 20, 300, 200, false);
             options.SetWindow(8, window);
 
-            Assert.AreEqual(window, GameplayOptions.Read(options.ToBytes()).GetWindow(8));
+            var written = options.ToBytes();
+            Assert.AreEqual(window, GameplayOptions.Read(written).GetWindow(8));
+            // the array of all 17 windows, as the retail client writes it
+            StringAssert.Contains(Convert.ToHexString(written.Span), "8C0000108C00001011000000");
         }
 
         [TestMethod]
