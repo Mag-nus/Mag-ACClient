@@ -8,7 +8,7 @@ Known or suspected differences from the retail client that are not settled: they
 
 | # | Area | Retail behaviour | Mag-ACClient behaviour | What is left |
 |---|------|------------------|------------------------|--------------|
-| 2 | **Windows open when the character dies** | The handler for the victim's message only prints its text. | Also closes the vendor, trade, salvage, barber, slumlord and ground container windows, and drops the attack. | **Study** whether retail closes them somewhere else. |
+| 2 | **The attack when the character dies** | The handler for the victim's message only prints its text. | Also drops the attack. | **Study** in the running client whether an attack the server doesn't end would block the next one. |
 | 5 | **Position of the sky** | The code places sun, moons, stars and clouds at the corner of the viewer's landblock, so they would jump when crossing its border. | Centred on the camera. | **Study** in the running retail client first. |
 | 7 | **Fellowship experience share** | May show 44% for 6 fellows and 34% for 8, from cutting off a fraction. It depends on the floating point precision retail runs with. | Not compared at those sizes. | **Study** in the running retail client. |
 | 10 | **Mouse turning in first person** | The code turns the other way round from third person. | Ported as read. | **Study** in the running retail client. |

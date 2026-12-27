@@ -304,26 +304,6 @@ namespace Mag_ACClient
                                     if (!string.IsNullOrWhiteSpace(victim.Text))
                                         hud?.AddChatMessage(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                                     client.Combat.AbandonAttack();
-                                    hud?.CancelUseTargetMode();
-                                    hud?.CancelItemDrag();
-                                    if (openGroundContainerId != 0)
-                                    {
-                                        ForgetGroundContainer();
-                                        hud?.CloseGroundContainer(notify: false);
-                                    }
-                                    if (hud != null)
-                                    {
-                                        if (hud.Vendor.IsOpen)
-                                            hud.Vendor.Close();
-                                        if (hud.Salvage.IsOpen)
-                                            hud.Salvage.Close();
-                                        if (hud.Slumlord.IsOpen)
-                                            hud.Slumlord.Close();
-                                        if (hud.Barber.IsOpen)
-                                            hud.Barber.Close();
-                                    }
-                                    if (client.Trade.IsOpen)
-                                        WatchUseTask(client.Trade.CloseAsync(shutdownCts.Token));
                                 }
                                 break;
                             case GameEventType.AttackDone:
