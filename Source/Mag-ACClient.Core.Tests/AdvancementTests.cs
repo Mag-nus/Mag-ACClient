@@ -94,10 +94,11 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual("01000000" + Hex(3652284316 - 3652284300), await ReceiveAsync(server, GameActionType.RaiseVital));
                 await server.SendAsync(Health(194, 3652284316));
                 Assert.AreEqual("06000000" + Hex(243 - 150), await ReceiveAsync(server, GameActionType.RaiseSkill));
+                // The script goes on with the skill, and needs the experience by then.
+                await server.SendAsync(Experience(500_000_000));
                 await server.SendAsync(Known(Skill.MeleeDefense, SkillAdvancementClass.Trained, 3, 243));
 
                 // Retail's server refuses with the experience and the stat as they were. An update of something else says nothing.
-                await server.SendAsync(Experience(500_000_000));
                 await ReceiveAsync(server, GameActionType.RaiseVital);
                 await server.SendAsync(Strength(11, 4459));
                 await server.SendAsync(Experience(500_000_000));

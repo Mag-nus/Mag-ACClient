@@ -172,7 +172,9 @@ namespace Mag_ACClient.Core.Tests
                 await SendEventAsync(server, new GameEventMagicRemoveEnchantment(2, 1));
                 await server.SendAsync(TestMessages.CharacterEvent(Character, NextStamp(), GameEventType.MagicPurgeEnchantments));
 
-                await WorldScript.WaitForAsync(() => log.Has("[script] Information: enchantment\t3\ttrue"), "the last enchantment to end");
+                // The hits come by way of the messages, and may be behind the changes.
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: enchantment\t3\ttrue")
+                    && log.Has("[script] Information: hurt\tOld Tusker\t21\tnil\tnil\tHarm Other IV\tfalse\t88"), "the last enchantment to end and the last hit");
 
                 AssertPrinted(log, "health\t0\t100", "health\t100\t88", "hurt\tDrudge Skulker\t12\tBludgeon\tHead\tnil\tfalse\t88",
                     "hurt\tTusker Guard\t44\tnil\tnil\tFlame Bolt VI\ttrue\t88", "hurt\tOld Tusker\t21\tnil\tnil\tHarm Other IV\tfalse\t88", "mana\t0\t7", "level\t0\t2",
