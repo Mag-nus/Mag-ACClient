@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
@@ -10,6 +9,7 @@ using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Core.Creation;
 
 namespace Mag_ACClient.UI
 {
@@ -82,11 +82,6 @@ namespace Mag_ACClient.UI
             CharGenAttr.Quickness,
             CharGenAttr.Focus,
             CharGenAttr.Self
-        };
-
-        private static readonly string[] NameCasePrefixes =
-        {
-            "de", "di", "du", "fitz", "le", "la", "mac", "mc", "von", "van"
         };
 
         private readonly CharGen charGen;
@@ -1003,90 +998,8 @@ namespace Mag_ACClient.UI
         public void SetRawNameDraft(string raw) =>
             Name = raw == null ? string.Empty : raw.Length > NameMaxChars ? raw.Substring(0, NameMaxChars) : raw;
 
-        /// <summary>
-        /// Retail character-name sanitizer and casing rules (max 32 ASCII bytes, Mc/Mac/De/Di/Du/Fitz/Le/La/Von/Van + Roman I/V/X).
-        /// </summary>
-        public static string FormatName(string input)
-        {
-            if (string.IsNullOrEmpty(input))
-                return string.Empty;
-
-            var trimmed = input.Trim('[', ']', ' ');
-            if (trimmed.Length > NameMaxChars)
-                trimmed = trimmed.Substring(0, NameMaxChars);
-
-            var filtered = new List<char>(trimmed.Length);
-            for (var i = 0; i < trimmed.Length; i++)
-            {
-                var c = trimmed[i];
-                var prev = i > 0 ? trimmed[i - 1] : '\0';
-                var next = i + 1 < trimmed.Length ? trimmed[i + 1] : '\0';
-                var valid = IsAsciiLetter(c)
-                    || (c == ' ' && prev != ' ' && prev != '\0' && next != '\0')
-                    || (c == '\'' && prev != '\'' && prev != '\0' && (IsAsciiLetter(prev) || IsAsciiLetter(next)))
-                    || (c == '-' && prev != '-' && IsAsciiLetter(prev) && (IsAsciiLetter(next) || next == '-'));
-                if (valid)
-                    filtered.Add(c);
-            }
-
-            if (filtered.Count == 0)
-                return string.Empty;
-
-            // 0 = force upper, 1 = force lower, 2 = preserve user case.
-            var flags = new byte[filtered.Count];
-            Array.Fill(flags, (byte)1);
-            flags[0] = 0;
-
-            for (var i = 0; i < filtered.Count; i++)
-                if (i == 0 || filtered[i - 1] == ' ' || filtered[i - 1] == '-' || filtered[i - 1] == '\'')
-                {
-                    if (i > 0)
-                        flags[i] = 2;
-
-                    foreach (var prefix in NameCasePrefixes)
-                        if (i + prefix.Length < filtered.Count && MatchesAsciiPrefix(filtered, i, prefix))
-                            flags[i + prefix.Length] = 2;
-                }
-
-            var start = 0;
-            while (start < filtered.Count)
-            {
-                if (!IsAsciiLetter(filtered[start]))
-                {
-                    start++;
-                    continue;
-                }
-                var end = start;
-                while (end < filtered.Count && IsAsciiLetter(filtered[end]))
-                    end++;
-
-                var allRoman = true;
-                for (var k = start; k < end; k++)
-                    if (filtered[k] != 'I' && filtered[k] != 'V' && filtered[k] != 'X')
-                    {
-                        allRoman = false;
-                        break;
-                    }
-                if (allRoman)
-                    for (var k = start; k < end; k++)
-                        flags[k] = 0;
-
-                start = end;
-            }
-
-            var sb = new StringBuilder(filtered.Count);
-            for (var i = 0; i < filtered.Count; i++)
-            {
-                var c = filtered[i];
-                if (flags[i] == 0)
-                    sb.Append(char.ToUpperInvariant(c));
-                else if (flags[i] == 1)
-                    sb.Append(char.ToLowerInvariant(c));
-                else
-                    sb.Append(c);
-            }
-            return sb.ToString();
-        }
+        // retail: gmCharGenMainUI takes the brackets and spaces off both ends before ACCharGenData::FormatName
+        public static string FormatName(string input) => CharacterName.Format(input?.Trim('[', ']', ' '));
 
         public void RandomizeAll(Random rng)
         {
@@ -1656,15 +1569,5 @@ namespace Mag_ACClient.UI
 
         private static int WrapIndex(int index, int count) =>
             count <= 0 ? 0 : ((index % count) + count) % count;
-
-        private static bool IsAsciiLetter(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-
-        private static bool MatchesAsciiPrefix(List<char> chars, int start, string prefix)
-        {
-            for (var i = 0; i < prefix.Length; i++)
-                if (char.ToLowerInvariant(chars[start + i]) != prefix[i])
-                    return false;
-            return true;
-        }
     }
 }

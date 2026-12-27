@@ -493,7 +493,7 @@ namespace Mag_ACClient.UI
         // retail: gmFellowshipUI::CreateFellowship, which leaves the formatted name in the box
         private void TriggerCreateFellowship()
         {
-            var name = CharGenModel.FormatName(Social.FellowshipNameInput);
+            var name = Core.Creation.CharacterName.Format(Social.FellowshipNameInput);
             Social.FellowshipNameInput = name;
             if (name.Length > 0)
                 CreateFellowshipRequested?.Invoke(name, Social.ShareFellowshipXpOption);
