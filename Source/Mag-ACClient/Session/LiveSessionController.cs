@@ -132,7 +132,7 @@ namespace Mag_ACClient
         private (long, GameEventFellowshipFullUpdate?, GameEventAllegianceUpdate?, int) lastSocialState;
         private long lastSocialCharacterVersion = -1;
         private uint lastSocialTargetId;
-        private long lastContractCharacterVersion = -1;
+        private long lastContractVersion = -1;
         private long lastSalvageResultVersion;
         private long lastHouseProfileVersion;
         private bool houseTransactionPending;

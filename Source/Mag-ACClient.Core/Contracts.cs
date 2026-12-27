@@ -13,6 +13,9 @@ using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
+    /// <param name="Age">How long ago the server told of it: its times are what was left then.</param>
+    public readonly record struct TrackedContract(ContractTracker Tracker, TimeSpan Age);
+
     /// <summary>
     /// The contracts the character has taken, which the retail client's quest panel shows.
     /// The server lists them when the character enters the world, and tells of each that changes.
@@ -27,6 +30,8 @@ namespace Mag_ACClient.Core
 
         // Each as the server last told of it, and when that was: its times are what was left then.
         private readonly Dictionary<uint, (ContractTracker Tracker, long Timestamp)> trackers = new Dictionary<uint, (ContractTracker, long)>();
+
+        private long version;
 
         private readonly Dictionary<uint, TaskCompletionSource<UseResult>> leaving = new Dictionary<uint, TaskCompletionSource<UseResult>>();
 
@@ -53,6 +58,27 @@ namespace Mag_ACClient.Core
 
             contracts.Sort((a, b) => a.Id.CompareTo(b.Id));
             return contracts;
+        }
+
+        /// <summary>
+        /// Goes up with each change to the contracts, so that whoever shows them knows when to look again.
+        /// </summary>
+        public long Version => Interlocked.Read(ref version);
+
+        /// <summary>
+        /// The character's contracts as the server last told of each.
+        /// </summary>
+        public TrackedContract[] GetTracked()
+        {
+            lock (gate)
+            {
+                var tracked = new List<TrackedContract>(trackers.Count);
+
+                foreach (var (tracker, timestamp) in trackers.Values)
+                    tracked.Add(new TrackedContract(tracker, timeProvider.GetElapsedTime(timestamp)));
+
+                return tracked.ToArray();
+            }
         }
 
         /// <summary>
@@ -99,6 +125,8 @@ namespace Mag_ACClient.Core
 
                     foreach (var entry in all.Contracts)
                         trackers[entry.ContractId] = (entry.Tracker, timeProvider.GetTimestamp());
+
+                    version++;
                 }
             }
             else if (message.TryReadEvent(out GameEventSendClientContractTracker one))
@@ -114,6 +142,8 @@ namespace Mag_ACClient.Core
                     }
                     else
                         trackers[one.Tracker.ContractId] = (one.Tracker, timeProvider.GetTimestamp());
+
+                    version++;
                 }
             }
         }
@@ -126,6 +156,7 @@ namespace Mag_ACClient.Core
             lock (gate)
             {
                 trackers.Clear();
+                version++;
 
                 foreach (var answer in leaving.Values)
                     answer.TrySetCanceled();

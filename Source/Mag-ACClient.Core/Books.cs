@@ -104,6 +104,56 @@ namespace Mag_ACClient.Core
             }
         }
 
+        /// <summary>
+        /// Requests a book's metadata and page list (0x00AA).
+        /// retail: Book_Data
+        /// </summary>
+        public void RequestContents(uint bookId)
+        {
+            if (bookId != 0)
+                session.SendAction(new GameActionBookData(bookId));
+        }
+
+        /// <summary>
+        /// Requests the text of a 0-based page of a book (0x00AE).
+        /// retail: Book_PageData
+        /// </summary>
+        public void RequestPage(uint bookId, int pageIndex)
+        {
+            if (bookId != 0 && pageIndex >= 0)
+                session.SendAction(new GameActionBookPageData(bookId, pageIndex));
+        }
+
+        /// <summary>
+        /// Appends a new blank page to an editable book (0x00AC).
+        /// retail: Book_AddPage
+        /// </summary>
+        public void AddPage(uint bookId)
+        {
+            if (bookId != 0)
+                session.SendAction(new GameActionBookAddPage(bookId));
+        }
+
+        /// <summary>
+        /// Deletes a 0-based page from an editable book (0x00AD).
+        /// retail: Book_DeletePage
+        /// </summary>
+        public void DeletePage(uint bookId, int pageIndex)
+        {
+            if (bookId != 0 && pageIndex >= 0)
+                session.SendAction(new GameActionBookDeletePage(bookId, pageIndex));
+        }
+
+        /// <summary>
+        /// Saves edited text for a 0-based page of a book (0x00AB).
+        /// retail: Book_ModifyPage
+        /// </summary>
+        public void ModifyPage(uint bookId, int pageIndex, string text)
+        {
+            if (bookId != 0 && pageIndex >= 0)
+                session.SendAction(new GameActionBookModifyPage(bookId, pageIndex, text ?? string.Empty));
+        }
+
         internal void Process(ArrivedMessage message)
         {
             if (message.TryReadEvent(out GameEventBookDataResponse contents))

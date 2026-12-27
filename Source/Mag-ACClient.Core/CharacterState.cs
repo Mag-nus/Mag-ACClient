@@ -13,8 +13,6 @@ using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
-    public readonly record struct TrackedContract(ContractTracker Tracker, double ReceivedAtSeconds);
-
     /// <summary>
     /// What the player's own character is like now: its properties, attributes, vitals and skills.
     /// They start as the description the server sends on entering the world, and follow the server's updates from then on.<para />
@@ -54,13 +52,6 @@ namespace Mag_ACClient.Core
         private SpellBookFilterOptions spellbookFilters = (SpellBookFilterOptions)PlayerOptions.DefaultSpellbookFilters;
         private readonly HashSet<uint> titles = new HashSet<uint>();
         private uint displayTitle;
-        private readonly Dictionary<uint, TrackedContract> contracts = new Dictionary<uint, TrackedContract>();
-        private uint displayContractId;
-        private HouseData? houseData;
-        private GameEventHouseProfile? activeHouseProfile;
-        private long houseProfileVersion;
-        private uint? lastHouseTransaction;
-        private long houseTransactionVersion;
         private GameEventSalvageOperationsResult? lastSalvageResult;
         private long salvageResultVersion;
         private GameEventStartBarber? activeBarber;
@@ -632,56 +623,6 @@ namespace Mag_ACClient.Core
             }
         }
 
-        public TrackedContract[] GetContracts()
-        {
-            lock (gate)
-            {
-                var copy = new TrackedContract[contracts.Count];
-                contracts.Values.CopyTo(copy, 0);
-                return copy;
-            }
-        }
-
-        public uint DisplayContractId
-        {
-            get
-            {
-                lock (gate)
-                    return displayContractId;
-            }
-        }
-
-        public HouseData? House
-        {
-            get
-            {
-                lock (gate)
-                    return houseData;
-            }
-        }
-
-        public GameEventHouseProfile? ActiveHouseProfile
-        {
-            get
-            {
-                lock (gate)
-                    return activeHouseProfile;
-            }
-        }
-
-        public long HouseProfileVersion => Interlocked.Read(ref houseProfileVersion);
-
-        public uint? LastHouseTransaction
-        {
-            get
-            {
-                lock (gate)
-                    return lastHouseTransaction;
-            }
-        }
-
-        public long HouseTransactionVersion => Interlocked.Read(ref houseTransactionVersion);
-
         public GameEventSalvageOperationsResult? LastSalvageResult
         {
             get
@@ -784,11 +725,9 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Takes a message from the server, in the order the session delivers them.
         /// </summary>
-        internal void Process(ArrivedMessage message) => Process(message, 0.0);
-
-        internal void Process(ArrivedMessage message, double nowSeconds)
+        internal void Process(ArrivedMessage message)
         {
-            Take(message, nowSeconds);
+            Take(message);
 
             if (Changed == null)
                 return;
@@ -808,12 +747,12 @@ namespace Mag_ACClient.Core
                 Changed?.Invoke(one);
         }
 
-        private void Take(ArrivedMessage message, double nowSeconds)
+        private void Take(ArrivedMessage message)
         {
             switch (message.EventType())
             {
                 case GameEventType.PlayerDescription:
-                    Describe(message, nowSeconds);
+                    Describe(message);
                     break;
 
                 case GameEventType.MagicUpdateSpell:
@@ -924,107 +863,6 @@ namespace Mag_ACClient.Core
 
                     break;
 
-                case GameEventType.SendClientContractTrackerTable:
-                    if (message.TryReadEvent(out GameEventSendClientContractTrackerTable contractTable))
-                        Apply(() =>
-                        {
-                            contracts.Clear();
-                            if (contractTable.Contracts != null)
-                                foreach (var entry in contractTable.Contracts)
-                                    contracts[entry.ContractId] = new TrackedContract(entry.Tracker, nowSeconds);
-                        });
-
-                    break;
-
-                case GameEventType.SendClientContractTracker:
-                    if (message.TryReadEvent(out GameEventSendClientContractTracker contractUpdate))
-                        Apply(() =>
-                        {
-                            var id = contractUpdate.Tracker.ContractId;
-                            if (contractUpdate.DeleteContract)
-                            {
-                                contracts.Remove(id);
-                                if (displayContractId == id)
-                                    displayContractId = 0;
-                            }
-                            else
-                            {
-                                contracts[id] = new TrackedContract(contractUpdate.Tracker, nowSeconds);
-                                if (contractUpdate.SetAsDisplayContract)
-                                    displayContractId = id;
-                            }
-                        });
-
-                    break;
-
-                case GameEventType.HouseData:
-                    if (message.TryReadEvent(out GameEventHouseData houseEvent))
-                        Apply(() =>
-                        {
-                            houseData = houseEvent.Data.Type == HouseType.Undef ? null : houseEvent.Data;
-                        });
-
-                    break;
-
-                case GameEventType.HouseStatus:
-                    if (message.TryReadEvent(out GameEventHouseStatus houseStatus) && houseStatus.Error != WeenieError.None)
-                        Apply(() =>
-                        {
-                            houseData = null;
-                            Interlocked.Increment(ref houseTransactionVersion);
-                        });
-
-                    break;
-
-                case GameEventType.UpdateRentTime:
-                    if (message.TryReadEvent(out GameEventUpdateRentTime rentTime))
-                        Apply(() =>
-                        {
-                            if (houseData is HouseData existing)
-                            {
-                                // retail: gmHouseUI::RecvNotice_UpdateRentTime clears prior paid amounts when the rent cycle advances.
-                                var cleared = existing.Rent != null && existing.Rent.Count > 0
-                                    ? new HousePayment[existing.Rent.Count]
-                                    : Array.Empty<HousePayment>();
-                                for (var i = 0; i < cleared.Length; i++)
-                                    cleared[i] = existing.Rent[i] with { Paid = 0 };
-                                houseData = existing with { RentTime = rentTime.RentTime, Rent = cleared };
-                            }
-                        });
-
-                    break;
-
-                case GameEventType.UpdateRentPayment:
-                    if (message.TryReadEvent(out GameEventUpdateRentPayment rentPayment))
-                        Apply(() =>
-                        {
-                            if (houseData is HouseData existing)
-                                houseData = existing with { Rent = rentPayment.Rent ?? Array.Empty<HousePayment>() };
-                        });
-
-                    break;
-
-                case GameEventType.HouseProfile:
-                    if (message.TryReadEvent(out GameEventHouseProfile houseProfile))
-                        Apply(() =>
-                        {
-                            activeHouseProfile = houseProfile;
-                            Interlocked.Increment(ref houseProfileVersion);
-                        });
-
-                    break;
-
-                case GameEventType.HouseTransaction:
-                    if (message.TryReadEvent(out GameEventHouseTransaction houseTransaction))
-                        Apply(() =>
-                        {
-                            houseData = null;
-                            lastHouseTransaction = houseTransaction.NoticeType;
-                            Interlocked.Increment(ref houseTransactionVersion);
-                        });
-
-                    break;
-
                 case GameEventType.SalvageOperationsResult:
                     if (message.TryReadEvent(out GameEventSalvageOperationsResult salvageResult))
                         Apply(() =>
@@ -1053,7 +891,7 @@ namespace Mag_ACClient.Core
             }
         }
 
-        private void Describe(ArrivedMessage message, double nowSeconds)
+        private void Describe(ArrivedMessage message)
         {
             if (!MessageHeader.TryReadGameEvent(message.Data, out var objectId, out _, out _) || !message.TryReadEvent(out GameEventPlayerDescription described))
                 return;
@@ -1615,11 +1453,6 @@ namespace Mag_ACClient.Core
             vitae = null;
             titles.Clear();
             displayTitle = 0;
-            contracts.Clear();
-            displayContractId = 0;
-            houseData = null;
-            activeHouseProfile = null;
-            lastHouseTransaction = null;
             lastSalvageResult = null;
             activeBarber = null;
         }

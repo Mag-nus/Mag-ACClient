@@ -21,7 +21,7 @@ namespace Mag_ACClient.Core
     /// The server answers a change to the guest list with a line of text alone, and its wording is the server's own. So the list itself is asked for
     /// right after each change, as a player does with "@house guest list", and tells what came of it.
     /// </summary>
-    public sealed class Housing
+    public sealed partial class Housing
     {
         // The answers to a payment in the retail captures took 0.2 s at most.
         private static readonly TimeSpan longestPayment = TimeSpan.FromSeconds(5);
@@ -42,6 +42,8 @@ namespace Mag_ACClient.Core
         private readonly SemaphoreSlim turn = new SemaphoreSlim(1);
 
         private HouseData? own;
+        private GameEventHouseProfile? lastProfile;
+        private long profileVersion;
 
         private uint signId;
         private TaskCompletionSource<HouseProfile> read;
@@ -73,6 +75,23 @@ namespace Mag_ACClient.Core
                     return own;
             }
         }
+
+        /// <summary>
+        /// What the sign of a house said that the server last told of, or null.
+        /// </summary>
+        public GameEventHouseProfile? LastProfile
+        {
+            get
+            {
+                lock (gate)
+                    return lastProfile;
+            }
+        }
+
+        /// <summary>
+        /// Goes up each time the server tells what a house's sign says.
+        /// </summary>
+        public long ProfileVersion => Interlocked.Read(ref profileVersion);
 
         /// <summary>
         /// How long the rent for a house lasts: 90 days for an apartment, and 30 for any other.
@@ -312,8 +331,10 @@ namespace Mag_ACClient.Core
 
                     break;
 
-                // The character has no house, or no longer.
+                // The character has no house, or no longer, whatever the reason given.
+                // retail: CM_House::DispatchUI_Recv_HouseStatus, CM_House::DispatchUI_Recv_HouseTransaction, gmHouseUI::RecvNotice_FailedHouseTransaction
                 case GameEventType.HouseStatus:
+                case GameEventType.HouseTransaction:
                     lock (gate)
                         own = null;
 
@@ -328,11 +349,13 @@ namespace Mag_ACClient.Core
 
                     break;
 
+                // Nothing is paid yet of a new period's rent.
+                // retail: gmHouseUI::RecvNotice_UpdateRentTime
                 case GameEventType.UpdateRentTime:
                     if (message.TryReadEvent(out GameEventUpdateRentTime time))
                     {
                         lock (gate)
-                            own = own is HouseData begun ? begun with { RentTime = time.RentTime } : null;
+                            own = own is HouseData begun ? begun with { RentTime = time.RentTime, Rent = begun.Rent.Select(cost => cost with { Paid = 0 }).ToArray() } : null;
                     }
 
                     break;
@@ -342,6 +365,9 @@ namespace Mag_ACClient.Core
                     {
                         lock (gate)
                         {
+                            lastProfile = profile;
+                            profileVersion++;
+
                             if (profile.SlumlordId == signId)
                                 read?.TrySetResult(profile.Profile);
                         }
@@ -392,6 +418,7 @@ namespace Mag_ACClient.Core
             lock (gate)
             {
                 own = null;
+                lastProfile = null;
                 read?.TrySetCanceled();
                 listed?.TrySetCanceled();
             }

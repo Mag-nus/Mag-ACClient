@@ -119,9 +119,9 @@ namespace Mag_ACClient
             lastSocialState = default;
             lastSocialCharacterVersion = -1;
             lastSocialTargetId = 0;
-            lastContractCharacterVersion = -1;
+            lastContractVersion = -1;
             lastSalvageResultVersion = client?.Character.SalvageResultVersion ?? 0;
-            lastHouseProfileVersion = client?.Character.HouseProfileVersion ?? 0;
+            lastHouseProfileVersion = client?.Housing.ProfileVersion ?? 0;
             houseTransactionPending = false;
             lastBarberVersion = client?.Character.BarberVersion ?? 0;
             lastEncumbranceTier = -1;

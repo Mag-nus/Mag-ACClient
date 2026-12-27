@@ -1308,10 +1308,10 @@ namespace Mag_ACClient.Mods
             public void SetCharacterOption(int optionId, bool value) => ModRuntimeBridge.GameClient?.Settings.Set((CharacterOption)optionId, value);
             public void Logoff() => ModRuntimeBridge.RequestLogoff();
             public void EnterWorld(uint characterId) => ModRuntimeBridge.RequestEnterWorld(characterId);
-            public void TeleToHouse() => ModRuntimeBridge.GameClient?.TeleToHouse();
-            public void TeleToMansion() => ModRuntimeBridge.GameClient?.TeleToMansion();
-            public void RequestBookData(uint bookId) => ModRuntimeBridge.GameClient?.RequestBookData(bookId);
-            public void RequestBookPage(uint bookId, int pageIndex) => ModRuntimeBridge.GameClient?.RequestBookPage(bookId, pageIndex);
+            public void TeleToHouse() => ModRuntimeBridge.GameClient?.Housing.GoHome();
+            public void TeleToMansion() => ModRuntimeBridge.GameClient?.Housing.GoToMansion();
+            public void RequestBookData(uint bookId) => ModRuntimeBridge.GameClient?.Books.RequestContents(bookId);
+            public void RequestBookPage(uint bookId, int pageIndex) => ModRuntimeBridge.GameClient?.Books.RequestPage(bookId, pageIndex);
             public string GetClipboardText() => ModRuntimeBridge.WindowContext?.GetClipboardText() ?? string.Empty;
             public void SetClipboardText(string text) => ModRuntimeBridge.WindowContext?.SetClipboardText(text);
         }

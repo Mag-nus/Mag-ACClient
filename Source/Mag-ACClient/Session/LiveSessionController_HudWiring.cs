@@ -264,7 +264,7 @@ namespace Mag_ACClient
                 AbandonContractRequested = contractId =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.AbandonContract(contractId);
+                        WatchUseTask(client.Contracts.AbandonAsync(contractId, AnswerTimeout()));
                 },
                 JournalChanged = () => hud?.Journal.SaveToFile(),
                 LeaveWorldRequested = () => BeginLogoff(currentContext),
@@ -342,27 +342,27 @@ namespace Mag_ACClient
                 BookDataRequested = bookId =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.RequestBookData(bookId);
+                        client.Books.RequestContents(bookId);
                 },
                 BookPageRequested = (bookId, pageIndex) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.RequestBookPage(bookId, pageIndex);
+                        client.Books.RequestPage(bookId, pageIndex);
                 },
                 BookPageAddRequested = bookId =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.AddBookPage(bookId);
+                        client.Books.AddPage(bookId);
                 },
                 BookPageDeleteRequested = (bookId, pageIndex) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.DeleteBookPage(bookId, pageIndex);
+                        client.Books.DeletePage(bookId, pageIndex);
                 },
                 BookPageModifyRequested = (bookId, pageIndex, text) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.ModifyBookPage(bookId, pageIndex, text);
+                        client.Books.ModifyPage(bookId, pageIndex, text);
                 },
                 VendorBuyRequested = (vendorId, items) =>
                 {
@@ -431,19 +431,19 @@ namespace Mag_ACClient
             controller.HouseTabOpened = () =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
-                    client.QueryHouse();
+                    client.Housing.Query();
             };
             controller.ItemDroppedOnSlumlord = OnItemDroppedOnSlumlord;
             controller.SlumlordAccepts = IsAcceptedForSlumlord;
             controller.SlumlordBuyRequested = (slumlordId, items) =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
-                    client.BuyHouse(slumlordId, items);
+                    client.Housing.Buy(slumlordId, items);
             };
             controller.SlumlordRentRequested = (slumlordId, items) =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld && items.Count > 0)
-                    client.RentHouse(slumlordId, items);
+                    client.Housing.PayRent(slumlordId, items);
             };
             controller.BarberApplied = finish =>
             {
@@ -930,9 +930,9 @@ namespace Mag_ACClient
                 ctx.StopAmbientAudio();
             else
                 ctx.UpdateAmbientAudio(playerCellId, playerOrigin, lastFrameDt);
-            if (charVer != lastContractCharacterVersion || (hud.Contracts.Contracts.Count > 0 && hud.ShowPanelsDock && hud.ActiveTab == HudPanelTab.Journal && now - lastContractSyncTime >= 0.5))
+            if (client.Contracts.Version != lastContractVersion || (hud.Contracts.Contracts.Count > 0 && hud.ShowPanelsDock && hud.ActiveTab == HudPanelTab.Journal && now - lastContractSyncTime >= 0.5))
             {
-                lastContractCharacterVersion = charVer;
+                lastContractVersion = client.Contracts.Version;
                 lastContractSyncTime = now;
                 SyncContractsState();
             }
@@ -1184,7 +1184,7 @@ namespace Mag_ACClient
             if (client.Session.Connection.ServerTime is double serverTime && DatManager.PortalDat?.RegionDesc?.GameTime is { DaysPerYear: > 0 } calendar)
                 map.DateTimeText = FormatMapDateTime(calendar, serverTime);
 
-            if (client.Character.House is HouseData house && house.Type != HouseType.Apartment && house.Position.Cell != 0 && TryOutsideCoords(house.Position, out var hx, out var hy))
+            if (client.Housing.Own is HouseData house && house.Type != HouseType.Apartment && house.Position.Cell != 0 && TryOutsideCoords(house.Position, out var hx, out var hy))
             {
                 map.HasHousePosition = true;
                 map.HouseCoordX = hx;
@@ -1201,7 +1201,7 @@ namespace Mag_ACClient
             if (hud == null || client == null)
                 return;
 
-            var tracked = client.Character.GetContracts();
+            var tracked = client.Contracts.GetTracked();
             var table = DatManager.PortalDat?.ContractTable?.Contracts;
             hud.Contracts.Rebuild(() =>
             {
@@ -1227,7 +1227,7 @@ namespace Mag_ACClient
                         (uint)tr.Stage,
                         tr.TimeWhenDone,
                         tr.TimeWhenRepeats,
-                        tc.ReceivedAtSeconds,
+                        client.ElapsedSeconds - tc.Age.TotalSeconds,
                         dat?.Description ?? string.Empty,
                         dat?.DescriptionProgress ?? string.Empty,
                         contactName,

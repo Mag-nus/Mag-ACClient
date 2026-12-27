@@ -35,30 +35,30 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual("Forged in Holtburg", inscrMsg.Text);
 
             // Books: RequestBookData (0x00AA), RequestBookPage (0x00AE), Add (0x00AC), Modify (0x00AB), Delete (0x00AD).
-            client.RequestBookData(BookId);
+            client.Books.RequestContents(BookId);
             var dataAct = await server.ReceiveActionAsync(GameActionType.BookData).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(dataAct, out GameActionBookData dataMsg));
             Assert.AreEqual(BookId, dataMsg.BookId);
 
-            client.RequestBookPage(BookId, 0);
+            client.Books.RequestPage(BookId, 0);
             var pageAct = await server.ReceiveActionAsync(GameActionType.BookPageData).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(pageAct, out GameActionBookPageData pageMsg));
             Assert.AreEqual(BookId, pageMsg.BookId);
             Assert.AreEqual(0, pageMsg.Page);
 
-            client.AddBookPage(BookId);
+            client.Books.AddPage(BookId);
             var addPageAct = await server.ReceiveActionAsync(GameActionType.BookAddPage).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(addPageAct, out GameActionBookAddPage addPageMsg));
             Assert.AreEqual(BookId, addPageMsg.BookId);
 
-            client.ModifyBookPage(BookId, 1, "Chapter Two");
+            client.Books.ModifyPage(BookId, 1, "Chapter Two");
             var modPageAct = await server.ReceiveActionAsync(GameActionType.BookModifyPage).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(modPageAct, out GameActionBookModifyPage modPageMsg));
             Assert.AreEqual(BookId, modPageMsg.BookId);
             Assert.AreEqual(1, modPageMsg.Page);
             Assert.AreEqual("Chapter Two", modPageMsg.Text);
 
-            client.DeleteBookPage(BookId, 1);
+            client.Books.DeletePage(BookId, 1);
             var delPageAct = await server.ReceiveActionAsync(GameActionType.BookDeletePage).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(delPageAct, out GameActionBookDeletePage delPageMsg));
             Assert.AreEqual(BookId, delPageMsg.BookId);

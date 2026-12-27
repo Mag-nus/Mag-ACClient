@@ -25,7 +25,7 @@ namespace Mag_ACClient
             var h = hud.House;
             h.PurchaseCooldownTimestamp = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.HousePurchaseTimestamp) ?? 0);
 
-            if (client.Character.House is HouseData data)
+            if (client.Housing.Own is HouseData data)
             {
                 h.HasHouse = true;
                 h.HouseTypeId = (int)data.Type;
@@ -110,11 +110,11 @@ namespace Mag_ACClient
                 }
             }
 
-            var profileVer = ch.HouseProfileVersion;
+            var profileVer = client.Housing.ProfileVersion;
             if (profileVer != lastHouseProfileVersion)
             {
                 lastHouseProfileVersion = profileVer;
-                if (ch.ActiveHouseProfile is GameEventHouseProfile hp)
+                if (client.Housing.LastProfile is GameEventHouseProfile hp)
                 {
                     var buy = new List<HudHousePaymentEntry>(hp.Profile.Buy?.Count ?? 0);
                     if (hp.Profile.Buy != null)
@@ -149,8 +149,8 @@ namespace Mag_ACClient
             {
                 houseTransactionPending = false;
                 if (hud.Slumlord.IsOpen && hud.Slumlord.SlumlordId != 0)
-                    client.QuerySlumlord(hud.Slumlord.SlumlordId);
-                client.QueryHouse();
+                    client.Housing.QuerySign(hud.Slumlord.SlumlordId);
+                client.Housing.Query();
             }
 
             // Retail gmSlumlordUI auto-closes once the player moves more than 9.0 meters from the slumlord.

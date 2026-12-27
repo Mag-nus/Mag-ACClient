@@ -22,14 +22,14 @@ namespace Mag_ACClient
             {
                 case "open":
                 case "close":
-                    client.SetOpenHouseStatus(sub == "open");
+                    client.Housing.SetOpen(sub == "open");
                     break;
                 case "recall":
                 case "re":
                     if (rest.Length > 0)
                         ShowNotice(HouseHelpHint);
                     else
-                        client.TeleToHouse();
+                        client.Housing.GoHome();
                     break;
                 case "mansion_recall":
                 case "alleg_recall":
@@ -37,7 +37,7 @@ namespace Mag_ACClient
                     if (rest.Length > 0)
                         ShowNotice(HouseHelpHint);
                     else
-                        client.TeleToMansion();
+                        client.Housing.GoToMansion();
                     break;
                 case "storage":
                     HandleHouseStorageCommand(rest);
@@ -51,13 +51,13 @@ namespace Mag_ACClient
                     if (booted.Length == 0)
                         ShowNotice(HouseHelpHint);
                     else if (booted.Equals("-all", StringComparison.OrdinalIgnoreCase))
-                        client.BootAllHouseGuests();
+                        client.Housing.BootEveryone();
                     else
-                        client.BootHouseGuest(booted);
+                        client.Housing.BootGuest(booted);
                     break;
                 case "boot_all":
                 case "remove_all":
-                    client.BootAllHouseGuests();
+                    client.Housing.BootEveryone();
                     break;
                 case "abandon":
                     ConfirmHouseAbandon();
@@ -66,7 +66,7 @@ namespace Mag_ACClient
                     HandleHouseListCommand(rest);
                     break;
                 case "hooks" when rest.Length > 0 && (rest[0].Equals("on", StringComparison.OrdinalIgnoreCase) || rest[0].Equals("off", StringComparison.OrdinalIgnoreCase)):
-                    client.SetHouseHooksVisibility(rest[0].Equals("on", StringComparison.OrdinalIgnoreCase));
+                    client.Housing.ShowHooks(rest[0].Equals("on", StringComparison.OrdinalIgnoreCase));
                     break;
                 default:
                     ShowNotice(HouseHelpHint);
@@ -86,20 +86,20 @@ namespace Mag_ACClient
                     if (guest.Length == 0)
                         ShowNotice("Please specify the guest's name.");
                     else if (sub == "add")
-                        client.AddHouseGuest(guest);
+                        client.Housing.AddGuest(guest);
                     else
-                        client.RemoveHouseGuest(guest);
+                        client.Housing.RemoveGuest(guest);
                     break;
                 case "remove_all":
-                    client.RemoveAllHouseGuests();
+                    client.Housing.RemoveAllGuests();
                     break;
                 case "list":
                 case "show":
-                    client.RequestHouseGuestList();
+                    client.Housing.RequestGuestList();
                     break;
                 case "add_allegiance":
                 case "remove_allegiance":
-                    client.ModifyAllegianceHouseGuestPermission(sub == "add_allegiance");
+                    client.Housing.SetAllegiance(sub == "add_allegiance");
                     break;
                 default:
                     ShowNotice(HouseHelpHint);
@@ -120,22 +120,22 @@ namespace Mag_ACClient
                     if (name.Length == 0)
                         ShowNotice(SpecifyName);
                     else if (!name.Equals("-all", StringComparison.OrdinalIgnoreCase))
-                        client.ChangeHouseStoragePermission(name, add);
+                        client.Housing.SetStorage(name, add);
                     else if (add)
-                        client.AddAllHouseStoragePermission();
+                        client.Housing.AddAllStorage();
                     else
-                        client.RemoveAllHouseStoragePermission();
+                        client.Housing.RemoveAllStorage();
                     break;
                 case "remove_all":
-                    client.RemoveAllHouseStoragePermission();
+                    client.Housing.RemoveAllStorage();
                     break;
                 case "list":
                 case "show":
-                    client.RequestHouseGuestList();
+                    client.Housing.RequestGuestList();
                     break;
                 case "add_allegiance":
                 case "remove_allegiance":
-                    client.ModifyAllegianceHouseStoragePermission(sub == "add_allegiance");
+                    client.Housing.SetAllegianceStorage(sub == "add_allegiance");
                     break;
                 default:
                     ShowNotice(HouseHelpHint);
@@ -154,7 +154,7 @@ namespace Mag_ACClient
                 hud.ShowLocalConfirmation("Are you absolutely certain you wish to abandon your house? Click yes only if you are sure!", second =>
                 {
                     if (second)
-                        client?.AbandonHouse();
+                        client?.Housing.Abandon();
                 });
             });
         }
@@ -173,7 +173,7 @@ namespace Mag_ACClient
             if (houseType == HouseType.Undef)
                 ShowNotice("Please see @help hslist for more information on how to use this command");
             else if (client != null && client.Session.State == ClientSessionState.InWorld)
-                client.ListAvailableHouses(houseType);
+                client.Housing.ListAvailable(houseType);
         }
     }
 }

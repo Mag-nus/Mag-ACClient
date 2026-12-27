@@ -52,17 +52,17 @@ namespace Mag_ACClient.Core.Tests
             var house = new HouseData(1000u, 2000u, HouseType.Cottage, false, Array.Empty<HousePayment>(), initialRent, housePos);
             await SendEventAsync(server, stamp++, new GameEventHouseData(house));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.AreEqual(2000u, client.Character.House.Value.RentTime);
-            Assert.AreEqual(25000, client.Character.House.Value.Rent[0].Paid);
+            Assert.AreEqual(2000u, client.Housing.Own.Value.RentTime);
+            Assert.AreEqual(25000, client.Housing.Own.Value.Rent[0].Paid);
 
             await SendEventAsync(server, stamp++, new GameEventUpdateRentTime(5000u));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.AreEqual(5000u, client.Character.House.Value.RentTime);
-            Assert.AreEqual(0, client.Character.House.Value.Rent[0].Paid);
+            Assert.AreEqual(5000u, client.Housing.Own.Value.RentTime);
+            Assert.AreEqual(0, client.Housing.Own.Value.Rent[0].Paid);
 
             await SendEventAsync(server, stamp++, new GameEventUpdateRentPayment(new[] { new HousePayment(100000, 50000, 273u, "Pyreal", "Pyreals") }));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.AreEqual(50000, client.Character.House.Value.Rent[0].Paid);
+            Assert.AreEqual(50000, client.Housing.Own.Value.Rent[0].Paid);
 
             // Slumlord profile & transaction events.
             var profile = new HouseProfile(
@@ -82,43 +82,42 @@ namespace Mag_ACClient.Core.Tests
             await SendEventAsync(server, stamp++, new GameEventHouseTransaction(2u));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.AreEqual(1L, client.Character.HouseProfileVersion);
-            Assert.IsTrue(client.Character.ActiveHouseProfile.HasValue);
-            Assert.AreEqual(0x70001234u, client.Character.ActiveHouseProfile.Value.SlumlordId);
-            Assert.AreEqual(HouseType.Cottage, client.Character.ActiveHouseProfile.Value.Profile.Type);
-            Assert.AreEqual(1L, client.Character.HouseTransactionVersion);
-            Assert.AreEqual(2u, client.Character.LastHouseTransaction);
+            Assert.AreEqual(1L, client.Housing.ProfileVersion);
+            Assert.IsTrue(client.Housing.LastProfile.HasValue);
+            Assert.AreEqual(0x70001234u, client.Housing.LastProfile.Value.SlumlordId);
+            Assert.AreEqual(HouseType.Cottage, client.Housing.LastProfile.Value.Profile.Type);
+            Assert.IsNull(client.Housing.Own, "Word of a transaction takes the house away, until the server tells of one again.");
 
             // Housing actions.
-            client.QueryHouse();
+            client.Housing.Query();
             await server.ReceiveActionAsync(GameActionType.HouseQuery).WaitAsync(Timeout);
-            client.QuerySlumlord(0x70001234u);
+            client.Housing.QuerySign(0x70001234u);
             var lordAct = await server.ReceiveActionAsync(GameActionType.QueryLord).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(lordAct, out GameActionQueryLord lordMsg));
             Assert.AreEqual(0x70001234u, lordMsg.LordId);
 
-            client.BuyHouse(0x70001234u, new[] { 0x50000020u });
+            client.Housing.Buy(0x70001234u, new[] { 0x50000020u });
             var buyAct = await server.ReceiveActionAsync(GameActionType.BuyHouse).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(buyAct, out GameActionBuyHouse buyMsg));
             Assert.AreEqual(0x70001234u, buyMsg.SlumlordId);
             Assert.AreEqual(1, buyMsg.Items.Count);
 
-            client.RentHouse(0x70001234u, new[] { 0x50000021u });
+            client.Housing.PayRent(0x70001234u, new[] { 0x50000021u });
             var rentAct = await server.ReceiveActionAsync(GameActionType.RentHouse).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(rentAct, out GameActionRentHouse rentMsg));
             Assert.AreEqual(0x70001234u, rentMsg.SlumlordId);
             Assert.AreEqual(1, rentMsg.Items.Count);
 
-            client.SetOpenHouseStatus(true);
+            client.Housing.SetOpen(true);
             var openAct = await server.ReceiveActionAsync(GameActionType.SetOpenHouseStatus).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(openAct, out GameActionSetOpenHouseStatus openMsg));
             Assert.IsTrue(openMsg.Open);
 
-            client.TeleToHouse();
+            client.Housing.GoHome();
             await server.ReceiveActionAsync(GameActionType.TeleToHouse).WaitAsync(Timeout);
-            client.TeleToMansion();
+            client.Housing.GoToMansion();
             await server.ReceiveActionAsync(GameActionType.TeleToMansion).WaitAsync(Timeout);
-            client.AbandonHouse();
+            client.Housing.Abandon();
             await server.ReceiveActionAsync(GameActionType.AbandonHouse).WaitAsync(Timeout);
 
             // Barber start event & finish action.

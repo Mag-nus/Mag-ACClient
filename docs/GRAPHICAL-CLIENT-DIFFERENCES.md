@@ -59,7 +59,7 @@ Only the graphical client sets them (`LiveSessionController_Pregame.cs`), and on
 - **Movement:** raw keys as they go down and up (`Motion.SetKey`, `HoldRunKey`), mouse look and turning (`SetMouseLook`, `SetMouseLeft`), a jump that charges while the key is held (`BeginJump`, `CompleteJump`, `CancelJump`), and `LoseKeyboardFocus`. Scripts use `Start`, `GoToAsync` and `Jump(power)`, which take a finished intention.
 - **Attacks:** `PressAttack`, `ReleaseAttack` and `UpdateAttackRequest` (`Combat_AttackRequest.cs`), a port of the retail client's attack request and power bar. It is stepped once a frame.
 - **Poses:** `Motion.CopySnapshots`, described under [Physics](#acephysics).
-- **State for its panels:** `SocialState` (friends and squelches), slot order in packs, shortcuts, spell bars, titles, house and barber data, and counters that tell a panel when to draw again.
+- **State for its panels:** `SocialState` (friends and squelches), slot order in packs, shortcuts, spell bars, titles and barber data, and counters that tell a panel when to draw again.
 - **Events for its notices:** `AutoRunChanged`, `MovementRefused`, `HouseBarrierHit`, `Inventory.Moving` and `Merging`. Some are raised on the receiving thread, so the client queues them for its own.
 
 ### What it does itself that Core has
@@ -135,11 +135,8 @@ The last two are logged in `ACE-ISSUES.md` (38 and 42), since a new copy from AC
 
 ## Written on both sides
 
-The merge kept both, and each job is still to be made one:
+The merge had kept two versions of books, contracts, houses and character options. Each is `main`'s class now, with what the graphical client needs added to it:
 
-| Job | From `main` | The graphical client's |
-|---|---|---|
-| Books | `Books` | Methods of `GameClient` |
-| Contracts | `Contracts` | `CharacterState`, `GameClient.AbandonContract` |
-| Houses | `Housing` | `CharacterState`, methods of `GameClient` |
-| Character options | `CharacterSettings`, which sends every change at once | `GameClient.SetCharacterOption`, which holds some changes for up to 8 minutes or until the character leaves |
+- **`Books`, `Contracts` and `Housing`** also send what the panels and commands ask for without waiting for the answer (`Housing_Requests.cs`), and say when a panel has to be drawn again.
+- **`Housing`** takes the character's house away on any `HouseTransaction`, and clears what was paid when a new period's rent begins, as retail does.
+- **`CharacterSettings`** holds the changes that retail doesn't send by themselves, for up to 8 minutes or until the character leaves. A script's change still goes out at once.

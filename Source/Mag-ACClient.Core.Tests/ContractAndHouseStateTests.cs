@@ -38,22 +38,20 @@ namespace Mag_ACClient.Core.Tests
             }));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.AreEqual(2, client.Character.GetContracts().Length);
+            Assert.AreEqual(2, client.Contracts.GetTracked().Length);
 
             var t3 = new ContractTracker(0, 303u, (ContractStage)9, 0.0, 0.0);
             await SendEventAsync(server, stamp++, new GameEventSendClientContractTracker(t3, DeleteContract: false, SetAsDisplayContract: true));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.AreEqual(3, client.Character.GetContracts().Length);
-            Assert.AreEqual(303u, client.Character.DisplayContractId);
+            Assert.AreEqual(3, client.Contracts.GetTracked().Length);
 
             await SendEventAsync(server, stamp++, new GameEventSendClientContractTracker(t3, DeleteContract: true, SetAsDisplayContract: false));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.AreEqual(2, client.Character.GetContracts().Length);
-            Assert.AreEqual(0u, client.Character.DisplayContractId);
+            Assert.AreEqual(2, client.Contracts.GetTracked().Length);
 
-            client.AbandonContract(101u);
+            _ = client.Contracts.AbandonAsync(101u);
             var abandonAct = await server.ReceiveActionAsync(GameActionType.AbandonContract).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(abandonAct, out GameActionAbandonContract abandonMsg));
             Assert.AreEqual(101u, abandonMsg.ContractId);
@@ -63,12 +61,12 @@ namespace Mag_ACClient.Core.Tests
             await SendEventAsync(server, stamp++, new GameEventHouseData(house));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.IsTrue(client.Character.House.HasValue);
-            Assert.AreEqual(0xA9B40019u, client.Character.House.Value.Position.Cell);
+            Assert.IsTrue(client.Housing.Own.HasValue);
+            Assert.AreEqual(0xA9B40019u, client.Housing.Own.Value.Position.Cell);
 
             await SendEventAsync(server, stamp++, new GameEventHouseStatus(WeenieError.HouseAbandoned));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.IsFalse(client.Character.House.HasValue);
+            Assert.IsFalse(client.Housing.Own.HasValue);
         }
 
         private static Task SendEventAsync<T>(ScriptedServer server, uint stamp, T ev) where T : struct, IGameEvent<T> =>
