@@ -66,6 +66,8 @@ namespace Mag_ACClient.Core.Tests
                 {
                     Assert.AreEqual(expected, await WorldScript.ServeWorldEntryAsync(server));
                     await server.ReceiveActionAsync(GameActionType.Talk).WaitAsync(timeout);
+                    await WorldScript.WaitForAsync(() => Printed(log).Any(line => line.StartsWith("in\t", StringComparison.Ordinal) && line.EndsWith($"\t{expected}", StringComparison.Ordinal)),
+                        "the script to hear of the login");
                     Assert.AreEqual(expected, await WorldScript.ServeLogoutAsync(server));
                 }
 
