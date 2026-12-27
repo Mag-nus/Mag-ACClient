@@ -318,10 +318,9 @@ namespace Mag_ACClient.Cli.Tests
 
                 // One session by its character, with a script that stops on an error.
                 manager.Execute($"/script -character first \"{broken}\"");
-                await WorldScript.WaitForAsync(() => manager.Sessions[0].Script?.Status == ScriptStatus.Failed, "the script to fail");
+                await WorldScript.WaitForAsync(() => log.Has("[one/script] Error: Script broken.lua failed: broken.lua:2: no arrows left"), "the script to fail");
                 Assert.IsTrue(log.Has("[one/script] Information: Script hello.lua stopped"));
                 Assert.IsTrue(log.Has("[one/script] Information: once"));
-                Assert.IsTrue(log.Has("[one/script] Error: Script broken.lua failed: broken.lua:2: no arrows left"));
 
                 manager.Execute("/scripts");
                 Assert.IsTrue(log.Has($"[cli] Information: one: First, {broken} failed: broken.lua:2: no arrows left, in the world"));

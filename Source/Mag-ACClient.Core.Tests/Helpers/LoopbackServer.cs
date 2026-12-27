@@ -25,6 +25,10 @@ namespace Mag_ACClient.Core.Tests.Helpers
                 Secondary = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
                 try
                 {
+                    // The neighbour could be bound here although a client has it on all addresses, whose datagrams would then come to this server.
+                    using (var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+                        probe.Bind(new IPEndPoint(IPAddress.Any, Port + 1));
+
                     Secondary.Bind(new IPEndPoint(IPAddress.Loopback, Port + 1));
                     return;
                 }
