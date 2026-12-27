@@ -174,8 +174,11 @@ namespace Mag_ACClient.Core.Tests
                 var script = Start(client, log, @"
                     local heard = 0
                     local unlisten = on('allegiance', function(e) print(e.kind, e.name, e.id) heard = heard + 1 end)
+                    print('listening')
                     repeat sleep(0.02) until heard == 5
                     unlisten()");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: listening"), "the script to listen");
 
                 // The first word on the allegiance isn't news.
                 await UpdateAsync(server, Bob);
@@ -187,6 +190,7 @@ namespace Mag_ACClient.Core.Tests
                 await UpdateAsync(server);
 
                 await FinishAsync(script, log,
+                    "listening",
                     "online\tBob\t1342177314",
                     "offline\tnil\t1342177433",
                     "joined\tCarol\t1342177331",
