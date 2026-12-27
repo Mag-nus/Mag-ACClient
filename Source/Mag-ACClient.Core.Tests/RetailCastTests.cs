@@ -8,6 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameMessages;
+
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -114,7 +115,7 @@ namespace Mag_ACClient.Core.Tests
 
             var objects = new ObjectTable(ObjectTracking.All);
             var character = new CharacterState();
-            var rules = new SpellRules(DatFiles.Physics.Spells, objects, character);
+            var rules = new SpellRules(DatFiles.Physics.Spells, DatFiles.Physics.Skills, objects, character);
             string accountName = null;
 
             foreach (var message in CaptureMessages.Read(path))

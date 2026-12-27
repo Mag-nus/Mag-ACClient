@@ -9,6 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.Entity.Enum;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
+
 using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -364,7 +365,7 @@ namespace Mag_ACClient.Core.Tests
         }
 
         /// <summary>
-        /// The example in docs/Scripting.md.
+        /// The example in site/scripting/players.md.
         /// </summary>
         [TestMethod]
         public async Task AScript_WaitsUntilTheOtherPlayerHasAccepted()

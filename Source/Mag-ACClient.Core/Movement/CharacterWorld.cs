@@ -16,7 +16,10 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 using ACE.Physics.Common;
+
 using Mag_ACClient.Core.Networking;
+
+using AnimationPartChange = ACE.DatLoader.Entity.AnimationPartChange;
 
 namespace Mag_ACClient.Core.Movement
 {
@@ -67,6 +70,7 @@ namespace Mag_ACClient.Core.Movement
         private readonly Dictionary<uint, Landblock> landblocks = new Dictionary<uint, Landblock>();
         private readonly Dictionary<uint, WorldObject> objects = new Dictionary<uint, WorldObject>();
         private readonly Doors doors = new Doors();
+        private readonly List<PhysicsObj> portals = new List<PhysicsObj>();
         private readonly WaitingMessages waiting = new WaitingMessages();
 
         private PhysicsWorld world;
@@ -80,6 +84,7 @@ namespace Mag_ACClient.Core.Movement
         private bool runsByItself;
         private double? jumpAt;
         private Pursuit pursuit;
+        private uint heldAgainst;
         private double lastSweep;
         private double lastStepTime;
         private double prevStepTime;
@@ -383,6 +388,17 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
+        /// Names the creature that the character doesn't go to, or 0 for none.
+        /// Its blows don't draw it there, and it only turns to face it. When the server sets it off there it doesn't begin to go:
+        /// a character that runs takes more than a meter to stop.
+        /// </summary>
+        public void HoldAgainst(uint objectId)
+        {
+            lock (gate)
+                heldAgainst = objectId;
+        }
+
+        /// <summary>
         /// Whether the character is following an object.
         /// </summary>
         public bool IsFollowing
@@ -438,7 +454,7 @@ namespace Mag_ACClient.Core.Movement
                 if (BodyInWorld(objectId) == null)
                     return PursuitOutcome.NoObject;
 
-                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding) { Unlocks = unlocks }, ref begun);
+                Begin(new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding) { Unlocks = unlocks, Portals = portals }, ref begun);
             }
 
             FlushUnlessClosed();
@@ -477,6 +493,7 @@ namespace Mag_ACClient.Core.Movement
                     Place = new Destination(place, isHeightKnown),
                     GoesInLegs = !isInDungeon,
                     Unlocks = unlocks,
+                    Portals = portals,
                 };
 
                 Begin(toPlace, ref begun);
@@ -1140,6 +1157,7 @@ namespace Mag_ACClient.Core.Movement
             abilities = null;
             commands = null;
             player = null;
+            heldAgainst = 0;
             characterId = 0;
             jumpAt = null;
             lastStepTime = prevStepTime = olderStepTime = 0.0;
@@ -1149,6 +1167,7 @@ namespace Mag_ACClient.Core.Movement
             hasFailed = false;
             objects.Clear();
             doors.Clear();
+            portals.Clear();
             landblocks.Clear();
             waiting.Clear();
         }
@@ -1179,7 +1198,8 @@ namespace Mag_ACClient.Core.Movement
                         OnDeleted(deleted, message, now);
                     break;
 
-                // retail: the object is taken out of its container at once, and destroyed some seconds later.
+                // The object is taken out of its container at once, and destroyed 25 s later: with no holder and no place it is out of view.
+                // retail: UIQueueManager::ProcessNetBlobData, CObjectMaint::AddObjectToBeDestroyed
                 case GameMessageOpcode.InventoryRemoveObject:
                     if (message.FirstField() != characterId && objects.TryGetValue(message.FirstField(), out var removed))
                         removed.HolderId = 0;
@@ -1209,14 +1229,14 @@ namespace Mag_ACClient.Core.Movement
                         OnState(changed, change.State, change.StateSequence);
                     break;
 
+                case GameMessageOpcode.ObjDescEvent:
+                    if (message.TryRead(out GameMessageObjDescEvent look) && TryFind(look.ObjectId, look.InstanceSequence, message, now, out var dressed))
+                        OnAppearance(dressed, look.Appearance, look.AppearanceSequence);
+                    break;
+
                 case GameMessageOpcode.VectorUpdate:
                     if (message.TryRead(out GameMessageVectorUpdate vector) && TryFind(vector.ObjectId, vector.InstanceSequence, message, now, out var thrown))
                         OnVector(thrown, vector.Velocity, vector.Omega, vector.VectorSequence);
-                    break;
-
-                case GameMessageOpcode.ObjDescEvent:
-                    if (message.TryRead(out GameMessageObjDescEvent desc) && TryFind(desc.ObjectId, desc.InstanceSequence, message, now, out var dressed))
-                        OnAppearance(dressed, desc.Appearance, desc.AppearanceSequence);
                     break;
 
                 case GameMessageOpcode.PickupEvent:
@@ -1322,6 +1342,9 @@ namespace Mag_ACClient.Core.Movement
             if (made.Weenie.IsDoor)
                 doors.Add(made.Body);
 
+            if (made.Weenie.IsPortal)
+                portals.Add(made.Body);
+
             if (created.ObjectId == characterId)
                 OnOwnObject(made.Body, created.Physics);
             else if (parentId == 0 && created.Physics.Position is WorldPosition place && place.IsInWorld)
@@ -1371,9 +1394,6 @@ namespace Mag_ACClient.Core.Movement
             if (body == null || body.PartArray == null)
                 return null;
 
-            if (created.Appearance.AnimPartChanges is { Count: > 0 })
-                ApplyAppearance(body, created.Appearance);
-
             var weenie = created.ObjectId == characterId
                 ? new CharacterWeenie(created.ObjectId, created.Weenie, abilities)
                 : new DescribedWeenie(created.ObjectId, created.Weenie);
@@ -1394,6 +1414,7 @@ namespace Mag_ACClient.Core.Movement
             }
 
             body.SetState(description.State, sendEvent: true);
+            ReplaceParts(body, created.Appearance);
             body.SetScaleStatic(description.Scale ?? 1.0f);
 
             if (description.Friction is float friction && friction >= 0.0f && friction <= 1.0f)
@@ -1466,6 +1487,7 @@ namespace Mag_ACClient.Core.Movement
 
             existing.Weenie.Update(created.Weenie);
             existing.HolderId = HolderOf(created);
+            OnAppearance(existing, created.Appearance, sequences.Appearance);
 
             if (description.ParentId is uint parentId && parentId != 0)
             {
@@ -1486,43 +1508,8 @@ namespace Mag_ACClient.Core.Movement
 
             OnState(existing, description.State, sequences.State);
             OnVector(existing, description.Velocity ?? Vector3.Zero, description.AngularVelocity ?? Vector3.Zero, sequences.Vector);
-            OnAppearance(existing, created.Appearance, sequences.Appearance);
 
             return teleported;
-        }
-
-        private void OnAppearance(WorldObject target, in ObjectAppearance appearance, ushort sequence)
-        {
-            if (target.Body.NewerEvent(PhysicsTimeStamp.ObjDesc, sequence))
-                ApplyAppearance(target.Body, appearance);
-        }
-
-        private void ApplyAppearance(PhysicsObj body, in ObjectAppearance appearance)
-        {
-            var changes = appearance.AnimPartChanges;
-            if (changes == null || changes.Count == 0 || body.PartArray == null)
-                return;
-
-            List<ACE.DatLoader.Entity.AnimationPartChange> valid = null;
-            var allFiles = world.Data.PortalDat.AllFiles;
-            for (var i = 0; i < changes.Count; i++)
-            {
-                if (!allFiles.ContainsKey(changes[i].PartId))
-                    continue;
-
-                valid ??= new List<ACE.DatLoader.Entity.AnimationPartChange>(changes.Count);
-                valid.Add(new ACE.DatLoader.Entity.AnimationPartChange
-                {
-                    PartIndex = changes[i].PartIndex,
-                    PartID = changes[i].PartId
-                });
-            }
-
-            if (valid == null)
-                return;
-
-            body.PartArray.SetPart(valid);
-            body.CacheHasPhysicsBsp();
         }
 
         /// <summary>
@@ -1638,9 +1625,23 @@ namespace Mag_ACClient.Core.Movement
             if (!mover.Body.AcceptMovement(movementSequence, serverControlSequence, isAutonomous))
                 return;
 
-            MotionConversion.Apply(mover.Body, movement);
+            var isPlayer = ReferenceEquals(mover.Body, player);
+            var isHolding = isPlayer && heldAgainst != 0;
 
-            if (ReferenceEquals(mover.Body, player))
+            if (isHolding && movement.Type == MovementType.MoveToObject && movement.TargetId == heldAgainst)
+            {
+                commands.LoseControlToServer();
+                return;
+            }
+
+            var holds = isHolding && movement.StickyObjectId == heldAgainst;
+
+            MotionConversion.Apply(mover.Body, movement, sticks: !holds);
+
+            if (holds && BodyInWorld(heldAgainst) is PhysicsObj target)
+                player.SetHeading(player.Position.Heading(target.Position), sendEvent: true);
+
+            if (isPlayer)
                 commands.LoseControlToServer();
         }
 
@@ -1651,6 +1652,37 @@ namespace Mag_ACClient.Core.Movement
         {
             if (changed.Body.NewerEvent(PhysicsTimeStamp.State, sequence))
                 changed.Body.SetState(state, sendEvent: true);
+        }
+
+        /// <summary>
+        /// retail: SmartBox::UpdateVisualDesc
+        /// </summary>
+        private void OnAppearance(WorldObject dressed, in ObjectAppearance appearance, ushort sequence)
+        {
+            if (dressed.Body.NewerEvent(PhysicsTimeStamp.ObjDesc, sequence))
+                ReplaceParts(dressed.Body, appearance);
+        }
+
+        /// <summary>
+        /// Gives an object the models it has in place of its own parts, if the host draws it or it collides by those.
+        /// Without a host that draws, anything else, such as a character in its clothes, only takes memory for its parts' models.
+        /// retail: CPartArray::SetPart, for every object, since it draws them
+        /// </summary>
+        private void ReplaceParts(PhysicsObj body, in ObjectAppearance appearance)
+        {
+            if (appearance.AnimPartChanges is not { Count: > 0 } || body.PartArray == null || !manualTick && (body.State & PhysicsState.HasPhysicsBSP) == 0)
+                return;
+
+            var changes = new List<AnimationPartChange>();
+
+            foreach (var change in appearance.AnimPartChanges)
+            {
+                // retail: CPhysicsPart::SetPart keeps the part it has when there is no such model.
+                if (world.Data.PortalDat.AllFiles.ContainsKey(change.PartId))
+                    changes.Add(new AnimationPartChange { PartIndex = change.PartIndex, PartID = change.PartId });
+            }
+
+            body.PartArray.SetPart(changes);
         }
 
         /// <summary>
@@ -1695,6 +1727,7 @@ namespace Mag_ACClient.Core.Movement
         {
             objects.Remove(gone.Weenie.ObjectId);
             doors.Remove(gone.Body);
+            portals.Remove(gone.Body);
             gone.Body.DestroyObject();
         }
 

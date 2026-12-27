@@ -9,15 +9,21 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Lua;
+using Lua.Standard;
 using Microsoft.Extensions.Logging;
 
 using ACE.DatLoader.Entity;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Networking.Client;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+
+using Mag_ACClient.Core.LootProfiles;
 using Mag_ACClient.Core.Movement;
+using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Routes;
 
 namespace Mag_ACClient.Core.Scripting
 {
@@ -26,18 +32,57 @@ namespace Mag_ACClient.Core.Scripting
     /// A function that looks for something returns nil when there is none.
     /// One that asks the server for something returns true, or false and why not.
     /// Only a call that is wrong in itself, such as a number where a name belongs, stops the script with an error.
-    /// docs/Scripting.md lists them for script writers.
+    /// site/scripting/ lists them for script writers.
     /// </summary>
     internal sealed class ScriptLibrary
     {
+        /// <summary>
+        /// What the character is asked to do, for what stands in its way.
+        /// </summary>
+        private enum ActionKind
+        {
+            /// <summary>
+            /// To move an item, buy or sell. The server takes one such request at a time.
+            /// </summary>
+            ItemRequest,
+
+            /// <summary>
+            /// To use something, which the retail client doesn't while an item request is out either.
+            /// </summary>
+            Use,
+
+            /// <summary>
+            /// To attack, cast or recall itself.
+            /// </summary>
+            Other,
+        }
+
         private static readonly TimeSpan appraisalTimeout = TimeSpan.FromSeconds(10);
         private const string NotAnswered = "the server didn't answer";
+        private const string NotKnown = "the client doesn't know that object";
+        private const string NoCharacter = "no character is in the world";
+        private const string OneCharacter = "the script was started for the character that is in the world, not at the character list";
+
+        // How long a character that the server doesn't let in is asked for again, and how often. A server has a character in the world for some time
+        // after its connection was lost.
+        private const double DefaultLogInTimeout = 120;
+        private static readonly TimeSpan logInRetry = TimeSpan.FromSeconds(5);
 
         // How long an attack may go on with no blow reported before the script takes it to be over, unless the script says.
         private const double DefaultAttackTimeout = 20;
 
+        // How many attacks of a chase in a row may end without a blow: the creature may walk off just as the server begins one.
+        private const int MostVainAttacks = 3;
+
         // A server ends a cancelled attack with the shot or the blow that is under way: on ACE that takes up to about two seconds.
         private static readonly TimeSpan attackEndTimeout = TimeSpan.FromSeconds(3);
+
+        // What a character that is at something says to a request for something else: the server's error by its name, and the retail client's words.
+        private const string TooBusy = nameof(WeenieError.YoureTooBusy);
+        private const string OneItemAtATime = "You can only move or use one item at a time";
+
+        // How often a fight that waits for the character to be free looks.
+        private static readonly TimeSpan busyCheck = TimeSpan.FromSeconds(0.1);
 
         // How long the server has to answer a use before the script stops waiting, unless the script says.
         private const double DefaultUseTimeout = 10;
@@ -49,9 +94,26 @@ namespace Mag_ACClient.Core.Scripting
         private const double DefaultPickUpTimeout = 30;
         private const double DefaultContainerTimeout = 30;
 
+        // Taking a thing takes the character a second or two, and a corpse can have a hundred.
+        private const double DefaultTakeAllTimeout = 300;
+
+        // The way back to a corpse, and what there is to do at it.
+        private const double DefaultRecoverTimeout = 900;
+        private const double DefaultPermitTimeout = 10;
+
+        // With the way over to a book, and as many as a hundred pages.
+        private const double DefaultReadTimeout = 60;
+        private const double DefaultRestTimeout = 600;
+
         // Every key in the packs may have to be tried, and then a lockpick again and again. An outfit is moved one item at a time.
         private const double DefaultUnlockTimeout = 60;
         private const double DefaultWearTimeout = 120;
+
+        // The server asks after 1.1 s in the retail captures, and is done 0.2 s after the player has said yes.
+        private const double DefaultCraftTimeout = 20;
+
+        // A craft that fails uses up what it takes, and can destroy the item. So a script has to say when less than this will do.
+        private const int DefaultCraftChance = 100;
         private const double DefaultShopTimeout = 30;
 
         // The server answered a salvaging within 0.1 s in the retail captures, and ACE doesn't when it takes none of the things.
@@ -75,6 +137,7 @@ namespace Mag_ACClient.Core.Scripting
         // that begins to teleport is there 7 s later.
         private const double DefaultPortalTimeout = 90;
         private const double DefaultRecallTimeout = 45;
+        private const double DefaultJourneyTimeout = 3600;
 
         private static readonly Dictionary<string, RecallPlace> recallPlaces = new Dictionary<string, RecallPlace>(StringComparer.OrdinalIgnoreCase)
         {
@@ -91,21 +154,36 @@ namespace Mag_ACClient.Core.Scripting
         private readonly GameClient client;
         private readonly ScriptTeam team;
         private readonly SavedValues saved;
+        private readonly ScriptFiles files;
         private readonly ILogger logger;
         private readonly TimeProvider timeProvider;
+
+        // How many things the script has the character at, and how many of those are item requests.
+        // They are counted from when they are asked for, which the client itself does only once they are sent.
+        private int actions;
+        private int itemRequests;
+
+        // Lua's own string.rep.
+        private LuaFunction repeatString;
 
         // What require has loaded, by the name it was asked for.
         private readonly Dictionary<string, LuaValue> modules = new Dictionary<string, LuaValue>(StringComparer.Ordinal);
 
-        // The rules for loot, in the order they are tried, or null while the script has set none.
-        private List<LootRule> lootRules;
+        // How likely the spell that magic.best picks has to be to come off, unless the script says. One in five that fizzles still beats the level
+        // below.
+        private const double DefaultCastChance = 0.8;
 
-        public ScriptLibrary(Script script, GameClient client, ScriptTeam team, SavedValues saved, ILogger logger, TimeProvider timeProvider)
+        // The rules for loot, in the order they are tried, or the loot profile that took their place. Both are null while the script has set none.
+        private List<LootRule> lootRules;
+        private LootProfile lootProfile;
+
+        public ScriptLibrary(Script script, GameClient client, ScriptTeam team, SavedValues saved, ScriptFiles files, ILogger logger, TimeProvider timeProvider)
         {
             this.script = script;
             this.client = client;
             this.team = team;
             this.saved = saved;
+            this.files = files;
             this.logger = logger;
             this.timeProvider = timeProvider;
         }
@@ -114,9 +192,13 @@ namespace Mag_ACClient.Core.Scripting
         {
             var globals = state.Environment;
 
-            // A script reads no files but the ones require finds beside it.
+            // Lua's own functions would read any file there is. A script has file and require.
             globals["dofile"] = LuaValue.Nil;
             globals["loadfile"] = LuaValue.Nil;
+
+            var strings = globals["string"].Read<LuaTable>();
+            repeatString = strings["rep"].Read<LuaFunction>();
+            strings["rep"] = new LuaFunction("string.rep", StringRep);
 
             globals["print"] = new LuaFunction("print", Print);
             globals["sleep"] = new LuaFunction("sleep", Sleep);
@@ -127,12 +209,14 @@ namespace Mag_ACClient.Core.Scripting
             globals["every"] = new LuaFunction("every", Every);
             globals["command_delay"] = new LuaFunction("command_delay", CommandDelay);
             globals["require"] = new LuaFunction("require", Require);
-            globals["appraise"] = new LuaFunction("appraise", Appraise);
-            globals["use"] = new LuaFunction("use", Use);
-            globals["unlock"] = new LuaFunction("unlock", Unlock);
-            globals["cast"] = new LuaFunction("cast", Cast);
-            globals["cast_wand"] = new LuaFunction("cast_wand", CastWand);
-            globals["give"] = new LuaFunction("give", Give);
+            globals["appraise"] = World("appraise", Appraise);
+            globals["use"] = World("use", Use);
+            globals["unlock"] = World("unlock", Unlock);
+            globals["craft"] = World("craft", Craft);
+            globals["rest"] = World("rest", Rest);
+            globals["cast"] = World("cast", Cast);
+            globals["cast_wand"] = World("cast_wand", CastWand);
+            globals["give"] = World("give", Give);
             globals["spell_info"] = new LuaFunction("spell_info", SpellInfo);
 
             var log = new LuaTable();
@@ -143,145 +227,288 @@ namespace Mag_ACClient.Core.Scripting
             globals["log"] = log;
 
             var chat = new LuaTable();
-            chat["send"] = new LuaFunction("chat.send", ChatSend);
-            chat["say"] = new LuaFunction("chat.say", ChatSay);
-            chat["emote"] = new LuaFunction("chat.emote", ChatEmote);
-            chat["tell"] = new LuaFunction("chat.tell", ChatTell);
+            chat["send"] = World("chat.send", ChatSend);
+            chat["say"] = World("chat.say", ChatSay);
+            chat["emote"] = World("chat.emote", ChatEmote);
+            chat["tell"] = World("chat.tell", ChatTell);
             globals["chat"] = chat;
 
             var character = new LuaTable();
-            character["id"] = new LuaFunction("character.id", (context, _) => Done(context.Return(client.Session.CharacterId)));
-            character["name"] = new LuaFunction("character.name", CharacterName);
-            character["level"] = new LuaFunction("character.level", (context, _) => Done(Return(context, client.Character.GetInt(PropertyInt.Level))));
-            character["health"] = new LuaFunction("character.health", (context, _) => Done(Return(context, client.Character.Health?.Current)));
-            character["stamina"] = new LuaFunction("character.stamina", (context, _) => Done(Return(context, client.Character.Stamina?.Current)));
-            character["mana"] = new LuaFunction("character.mana", (context, _) => Done(Return(context, client.Character.Mana?.Current)));
-            character["max_health"] = new LuaFunction("character.max_health", (context, _) => Done(Return(context, client.MaximumVitals.Health)));
-            character["max_stamina"] = new LuaFunction("character.max_stamina", (context, _) => Done(Return(context, client.MaximumVitals.Stamina)));
-            character["max_mana"] = new LuaFunction("character.max_mana", (context, _) => Done(Return(context, client.MaximumVitals.Mana)));
-            character["enchantments"] = new LuaFunction("character.enchantments", CharacterEnchantments);
-            character["time_left"] = new LuaFunction("character.time_left", CharacterTimeLeft);
-            character["position"] = new LuaFunction("character.position", CharacterPosition);
-            character["in_portal_space"] = new LuaFunction("character.in_portal_space", (context, _) => Done(context.Return(client.Session.IsTeleporting)));
-            character["experience"] = new LuaFunction("character.experience", CharacterExperience);
-            character["skill_credits"] = new LuaFunction("character.skill_credits", (context, _) => Done(context.Return(client.Advancement.SkillCredits)));
-            character["attribute"] = new LuaFunction("character.attribute", CharacterAttribute);
-            character["skill"] = new LuaFunction("character.skill", CharacterSkill);
-            character["skills"] = new LuaFunction("character.skills", CharacterSkills);
-            character["raise_cost"] = new LuaFunction("character.raise_cost", CharacterRaiseCost);
-            character["raise"] = new LuaFunction("character.raise", CharacterRaise);
-            character["train"] = new LuaFunction("character.train", CharacterTrain);
-            character["knows_spell"] = new LuaFunction("character.knows_spell", CharacterKnowsSpell);
-            character["spells"] = new LuaFunction("character.spells", CharacterSpells);
-            character["option"] = new LuaFunction("character.option", CharacterOption);
-            character["options"] = new LuaFunction("character.options", CharacterOptions);
+            character["id"] = World("character.id", (context, _) => Done(context.Return(client.Session.CharacterId)));
+            character["name"] = World("character.name", CharacterName);
+            character["level"] = World("character.level", (context, _) => Done(Return(context, client.Character.GetInt(PropertyInt.Level))));
+            character["health"] = World("character.health", (context, _) => Done(Return(context, client.Character.Health?.Current)));
+            character["stamina"] = World("character.stamina", (context, _) => Done(Return(context, client.Character.Stamina?.Current)));
+            character["mana"] = World("character.mana", (context, _) => Done(Return(context, client.Character.Mana?.Current)));
+            character["max_health"] = World("character.max_health", (context, _) => Done(Return(context, client.MaximumVitals.Health)));
+            character["max_stamina"] = World("character.max_stamina", (context, _) => Done(Return(context, client.MaximumVitals.Stamina)));
+            character["max_mana"] = World("character.max_mana", (context, _) => Done(Return(context, client.MaximumVitals.Mana)));
+            character["enchantments"] = World("character.enchantments", CharacterEnchantments);
+            character["time_left"] = World("character.time_left", CharacterTimeLeft);
+            character["position"] = World("character.position", CharacterPosition);
+            character["posture"] = World("character.posture", (context, _) => Done(context.Return(client.Motion.Posture is MotionCommand posture ? Describe(posture) : LuaValue.Nil)));
+            character["in_portal_space"] = World("character.in_portal_space", (context, _) => Done(context.Return(client.Session.IsTeleporting)));
+            character["experience"] = World("character.experience", CharacterExperience);
+            character["skill_credits"] = World("character.skill_credits", (context, _) => Done(context.Return(client.Advancement.SkillCredits)));
+            character["attribute"] = World("character.attribute", CharacterAttribute);
+            character["skill"] = World("character.skill", CharacterSkill);
+            character["skills"] = World("character.skills", CharacterSkills);
+            character["raise_cost"] = World("character.raise_cost", CharacterRaiseCost);
+            character["raise"] = World("character.raise", CharacterRaise);
+            character["train"] = World("character.train", CharacterTrain);
+            character["knows_spell"] = World("character.knows_spell", CharacterKnowsSpell);
+            character["spells"] = World("character.spells", CharacterSpells);
+            character["option"] = World("character.option", CharacterOption);
+            character["options"] = World("character.options", CharacterOptions);
+            character["property"] = World("character.property", CharacterProperty);
+            character["properties"] = World("character.properties", CharacterProperties);
+            character["burden"] = World("character.burden", CharacterBurden);
+            character["vitae"] = World("character.vitae", (context, _) => Done(context.Return(client.Character.Vitae is Enchantment vitae ? Math.Round(1 - vitae.StatModValue, 4) : 0)));
             globals["character"] = character;
 
             var world = new LuaTable();
-            world["objects"] = new LuaFunction("world.objects", WorldObjects);
-            world["find"] = new LuaFunction("world.find", WorldFind);
-            world["nearest"] = new LuaFunction("world.nearest", WorldNearest);
-            world["get"] = new LuaFunction("world.get", WorldGet);
+            world["objects"] = World("world.objects", WorldObjects);
+            world["find"] = World("world.find", WorldFind);
+            world["nearest"] = World("world.nearest", WorldNearest);
+            world["get"] = World("world.get", WorldGet);
+            world["position"] = World("world.position", WorldPlace);
+            world["select"] = World("world.select", WorldSelect);
+            world["selected"] = World("world.selected", (context, _) => Done(context.Return(client.Combat.SelectedId is not 0 and var id ? ScriptValues.FromObject(id, client.Objects) : LuaValue.Nil)));
             globals["world"] = world;
 
             var inventory = new LuaTable();
-            inventory["items"] = new LuaFunction("inventory.items", InventoryItems);
-            inventory["equipped"] = new LuaFunction("inventory.equipped", InventoryEquipped);
-            inventory["find"] = new LuaFunction("inventory.find", InventoryFind);
-            inventory["pick_up"] = new LuaFunction("inventory.pick_up", InventoryPickUp);
-            inventory["drop"] = new LuaFunction("inventory.drop", InventoryDrop);
-            inventory["move"] = new LuaFunction("inventory.move", InventoryMove);
-            inventory["split"] = new LuaFunction("inventory.split", InventorySplit);
-            inventory["merge"] = new LuaFunction("inventory.merge", InventoryMerge);
-            inventory["salvage"] = new LuaFunction("inventory.salvage", InventorySalvage);
-            inventory["equip"] = new LuaFunction("inventory.equip", InventoryEquip);
-            inventory["dequip"] = new LuaFunction("inventory.dequip", InventoryDequip);
-            inventory["outfit"] = new LuaFunction("inventory.outfit", InventoryOutfit);
-            inventory["wear"] = new LuaFunction("inventory.wear", InventoryWear);
+            inventory["items"] = World("inventory.items", InventoryItems);
+            inventory["equipped"] = World("inventory.equipped", InventoryEquipped);
+            inventory["find"] = World("inventory.find", InventoryFind);
+            inventory["pick_up"] = World("inventory.pick_up", InventoryPickUp);
+            inventory["drop"] = World("inventory.drop", InventoryDrop);
+            inventory["move"] = World("inventory.move", InventoryMove);
+            inventory["split"] = World("inventory.split", InventorySplit);
+            inventory["merge"] = World("inventory.merge", InventoryMerge);
+            inventory["salvage"] = World("inventory.salvage", InventorySalvage);
+            inventory["equip"] = World("inventory.equip", InventoryEquip);
+            inventory["dequip"] = World("inventory.dequip", InventoryDequip);
+            inventory["outfit"] = World("inventory.outfit", InventoryOutfit);
+            inventory["wear"] = World("inventory.wear", InventoryWear);
             globals["inventory"] = inventory;
 
             var container = new LuaTable();
-            container["open"] = new LuaFunction("container.open", ContainerOpen);
-            container["current"] = new LuaFunction("container.current", ContainerCurrent);
-            container["items"] = new LuaFunction("container.items", ContainerItems);
-            container["take"] = new LuaFunction("container.take", ContainerTake);
-            container["close"] = new LuaFunction("container.close", ContainerClose);
+            container["open"] = World("container.open", ContainerOpen);
+            container["current"] = World("container.current", ContainerCurrent);
+            container["items"] = World("container.items", ContainerItems);
+            container["take"] = World("container.take", ContainerTake);
+            container["take_all"] = World("container.take_all", ContainerTakeAll);
+            container["close"] = World("container.close", ContainerClose);
             globals["container"] = container;
+
+            var corpse = new LuaTable();
+            corpse["deaths"] = World("corpse.deaths", CorpseDeaths);
+            corpse["last_outside"] = World("corpse.last_outside", CorpseLastOutside);
+            corpse["recover"] = World("corpse.recover", CorpseRecover);
+            corpse["permit"] = World("corpse.permit", (context, _) => CorpsePermission(context, "corpse.permit", client.Corpses.PermitAsync));
+            corpse["revoke"] = World("corpse.revoke", (context, _) => CorpsePermission(context, "corpse.revoke", client.Corpses.RevokeAsync));
+            globals["corpse"] = corpse;
+
+            var book = new LuaTable();
+            book["read"] = World("book.read", BookRead);
+            globals["book"] = book;
+
+            var contract = new LuaTable();
+            contract["list"] = World("contract.list", (context, _) => Done(context.Return(ScriptValues.FromObjects(client.Contracts.GetAll(), ScriptValues.FromContract))));
+            contract["abandon"] = World("contract.abandon", ContractAbandon);
+            globals["contract"] = contract;
+
+            var quest = new LuaTable();
+            quest["list"] = World("quest.list", QuestList);
+            globals["quest"] = quest;
+
+            var house = new LuaTable();
+            house["info"] = World("house.info", (context, _) => Done(context.Return(client.Housing.Own is HouseData own ? ScriptValues.FromHouse(own, timeProvider.GetUtcNow()) : LuaValue.Nil)));
+            house["sign"] = World("house.sign", HouseSign);
+            house["containers"] = World("house.containers", (context, _) => Done(context.Return(ScriptValues.FromObjects(client.Housing.FindOwnContainers(), entry => ScriptValues.FromObject(entry.Object, entry.Distance)))));
+            house["pay_rent"] = World("house.pay_rent", HousePayRent);
+            house["guests"] = World("house.guests", HouseGuests);
+            house["add_guest"] = World("house.add_guest", (context, _) => HouseGuest(context, "house.add_guest", true));
+            house["remove_guest"] = World("house.remove_guest", (context, _) => HouseGuest(context, "house.remove_guest", false));
+            house["add_allegiance"] = World("house.add_allegiance", (context, _) => HouseAllegiance(context, "house.add_allegiance", true));
+            house["remove_allegiance"] = World("house.remove_allegiance", (context, _) => HouseAllegiance(context, "house.remove_allegiance", false));
+            house["set_open"] = World("house.set_open", (context, _) => HouseSwitch(context, "house.set_open", client.Housing.SetOpenAsync));
+            house["show_hooks"] = World("house.show_hooks", (context, _) => HouseSwitch(context, "house.show_hooks", client.Housing.ShowHooksAsync));
+            globals["house"] = house;
+
+            var magic = new LuaTable();
+            magic["best"] = World("magic.best", MagicBest);
+            magic["chance"] = World("magic.chance", (context, _) => MagicNumber(context, "magic.chance", client.Spellcasting.GetChance));
+            magic["range"] = World("magic.range", (context, _) => MagicNumber(context, "magic.range", client.Spellcasting.GetRange));
+            magic["time_left"] = World("magic.time_left", MagicTimeLeft);
+            magic["components"] = World("magic.components", MagicComponents);
+            magic["needs"] = World("magic.needs", MagicNeeds);
+            globals["magic"] = magic;
 
             var loot = new LuaTable();
             loot["rules"] = new LuaFunction("loot.rules", LootRules);
-            loot["check"] = new LuaFunction("loot.check", LootCheck);
+            loot["load"] = new LuaFunction("loot.load", LootLoad);
+            loot["check"] = World("loot.check", LootCheck);
             globals["loot"] = loot;
 
             var vendor = new LuaTable();
-            vendor["open"] = new LuaFunction("vendor.open", VendorOpen);
-            vendor["current"] = new LuaFunction("vendor.current", VendorCurrent);
-            vendor["items"] = new LuaFunction("vendor.items", VendorItems);
-            vendor["price"] = new LuaFunction("vendor.price", VendorPrice);
-            vendor["buy"] = new LuaFunction("vendor.buy", VendorBuy);
-            vendor["sell"] = new LuaFunction("vendor.sell", VendorSell);
-            vendor["close"] = new LuaFunction("vendor.close", VendorClose);
+            vendor["open"] = World("vendor.open", VendorOpen);
+            vendor["current"] = World("vendor.current", VendorCurrent);
+            vendor["items"] = World("vendor.items", VendorItems);
+            vendor["price"] = World("vendor.price", VendorPrice);
+            vendor["buy"] = World("vendor.buy", VendorBuy);
+            vendor["sell"] = World("vendor.sell", VendorSell);
+            vendor["close"] = World("vendor.close", VendorClose);
             globals["vendor"] = vendor;
 
             var combat = new LuaTable();
-            combat["mode"] = new LuaFunction("combat.mode", CombatModeFunction);
-            combat["attack"] = new LuaFunction("combat.attack", CombatAttack);
-            combat["cancel"] = new LuaFunction("combat.cancel", CombatCancel);
-            combat["health"] = new LuaFunction("combat.health", CombatHealth);
-            combat["kills"] = new LuaFunction("combat.kills", (context, _) => Done(context.Return(client.Combat.Kills)));
+            combat["mode"] = World("combat.mode", CombatModeFunction);
+            combat["attack"] = World("combat.attack", CombatAttack);
+            combat["peace_when_idle"] = World("combat.peace_when_idle", CombatPeaceWhenIdle);
+            combat["cancel"] = World("combat.cancel", CombatCancel);
+            combat["health"] = World("combat.health", CombatHealth);
+            combat["kills"] = World("combat.kills", (context, _) => Done(context.Return(client.Combat.Kills)));
             globals["combat"] = combat;
 
             var movement = new LuaTable();
-            movement["available"] = new LuaFunction("movement.available", (context, _) => Done(context.Return(client.Motion.IsAvailable)));
-            movement["start"] = new LuaFunction("movement.start", MovementStart);
-            movement["stop"] = new LuaFunction("movement.stop", MovementStop);
-            movement["run"] = new LuaFunction("movement.run", MovementRun);
-            movement["turn_to"] = new LuaFunction("movement.turn_to", MovementTurnTo);
-            movement["jump"] = new LuaFunction("movement.jump", MovementJump);
-            movement["face"] = new LuaFunction("movement.face", MovementFace);
-            movement["go_to"] = new LuaFunction("movement.go_to", MovementGoTo);
-            movement["follow"] = new LuaFunction("movement.follow", MovementFollow);
-            movement["following"] = new LuaFunction("movement.following", (context, _) => Done(context.Return(client.Motion.IsFollowing)));
-            movement["moving"] = new LuaFunction("movement.moving", (context, _) => Done(context.Return(client.Motion.IsMoving)));
-            movement["on_ground"] = new LuaFunction("movement.on_ground", (context, _) => Done(context.Return(client.Motion.IsOnGround)));
+            movement["available"] = World("movement.available", (context, _) => Done(context.Return(client.Motion.IsAvailable)));
+            movement["start"] = World("movement.start", MovementStart);
+            movement["stop"] = World("movement.stop", MovementStop);
+            movement["run"] = World("movement.run", MovementRun);
+            movement["turn_to"] = World("movement.turn_to", MovementTurnTo);
+            movement["jump"] = World("movement.jump", MovementJump);
+            movement["face"] = World("movement.face", MovementFace);
+            movement["go_to"] = World("movement.go_to", MovementGoTo);
+            movement["follow"] = World("movement.follow", MovementFollow);
+            movement["following"] = World("movement.following", (context, _) => Done(context.Return(client.Motion.IsFollowing)));
+            movement["moving"] = World("movement.moving", (context, _) => Done(context.Return(client.Motion.IsMoving)));
+            movement["on_ground"] = World("movement.on_ground", (context, _) => Done(context.Return(client.Motion.IsOnGround)));
             globals["movement"] = movement;
 
             var travel = new LuaTable();
-            travel["portal"] = new LuaFunction("travel.portal", TravelPortal);
-            travel["recall"] = new LuaFunction("travel.recall", TravelRecall);
+            travel["portal"] = World("travel.portal", TravelPortal);
+            travel["recall"] = World("travel.recall", TravelRecall);
+            travel["to"] = World("travel.to", TravelTo);
+            travel["route"] = World("travel.route", TravelRoute);
+            travel["recalls"] = World("travel.recalls", TravelRecalls);
+            travel["places"] = World("travel.places", TravelPlaces);
             globals["travel"] = travel;
 
             var trade = new LuaTable();
-            trade["open"] = new LuaFunction("trade.open", TradeOpen);
-            trade["current"] = new LuaFunction("trade.current", TradeCurrent);
-            trade["add"] = new LuaFunction("trade.add", TradeAdd);
-            trade["accept"] = new LuaFunction("trade.accept", TradeAccept);
-            trade["decline"] = new LuaFunction("trade.decline", (context, _) => TradeRequest(context, "trade.decline", client.Trade.DeclineAsync));
-            trade["reset"] = new LuaFunction("trade.reset", (context, _) => TradeRequest(context, "trade.reset", client.Trade.ClearAsync));
-            trade["close"] = new LuaFunction("trade.close", (context, _) => TradeRequest(context, "trade.close", client.Trade.CloseAsync));
+            trade["open"] = World("trade.open", TradeOpen);
+            trade["current"] = World("trade.current", TradeCurrent);
+            trade["add"] = World("trade.add", TradeAdd);
+            trade["accept"] = World("trade.accept", TradeAccept);
+            trade["decline"] = World("trade.decline", (context, _) => TradeRequest(context, "trade.decline", client.Trade.DeclineAsync));
+            trade["reset"] = World("trade.reset", (context, _) => TradeRequest(context, "trade.reset", client.Trade.ClearAsync));
+            trade["close"] = World("trade.close", (context, _) => TradeRequest(context, "trade.close", client.Trade.CloseAsync));
             globals["trade"] = trade;
 
             var fellowship = new LuaTable();
-            fellowship["current"] = new LuaFunction("fellowship.current", FellowshipCurrent);
-            fellowship["members"] = new LuaFunction("fellowship.members", FellowshipMembers);
-            fellowship["create"] = new LuaFunction("fellowship.create", FellowshipCreate);
-            fellowship["recruit"] = new LuaFunction("fellowship.recruit", FellowshipRecruit);
-            fellowship["dismiss"] = new LuaFunction("fellowship.dismiss", (context, _) => FellowRequest(context, "fellowship.dismiss", client.Fellowship.DismissAsync));
-            fellowship["set_leader"] = new LuaFunction("fellowship.set_leader", (context, _) => FellowRequest(context, "fellowship.set_leader", client.Fellowship.SetLeaderAsync));
-            fellowship["set_open"] = new LuaFunction("fellowship.set_open", (context, _) => FellowshipSwitch(context, "fellowship.set_open", client.Fellowship.SetOpenAsync));
-            fellowship["watch"] = new LuaFunction("fellowship.watch", (context, _) => FellowshipSwitch(context, "fellowship.watch", client.Fellowship.WatchAsync));
-            fellowship["quit"] = new LuaFunction("fellowship.quit", (context, _) => FellowshipRequest(context, "fellowship.quit", client.Fellowship.QuitAsync));
-            fellowship["disband"] = new LuaFunction("fellowship.disband", (context, _) => FellowshipRequest(context, "fellowship.disband", client.Fellowship.DisbandAsync));
+            fellowship["current"] = World("fellowship.current", FellowshipCurrent);
+            fellowship["members"] = World("fellowship.members", FellowshipMembers);
+            fellowship["create"] = World("fellowship.create", FellowshipCreate);
+            fellowship["recruit"] = World("fellowship.recruit", FellowshipRecruit);
+            fellowship["dismiss"] = World("fellowship.dismiss", (context, _) => FellowRequest(context, "fellowship.dismiss", client.Fellowship.DismissAsync));
+            fellowship["set_leader"] = World("fellowship.set_leader", (context, _) => FellowRequest(context, "fellowship.set_leader", client.Fellowship.SetLeaderAsync));
+            fellowship["set_open"] = World("fellowship.set_open", (context, _) => FellowshipSwitch(context, "fellowship.set_open", client.Fellowship.SetOpenAsync));
+            fellowship["watch"] = World("fellowship.watch", (context, _) => FellowshipSwitch(context, "fellowship.watch", client.Fellowship.WatchAsync));
+            fellowship["quit"] = World("fellowship.quit", (context, _) => FellowshipRequest(context, "fellowship.quit", client.Fellowship.QuitAsync));
+            fellowship["disband"] = World("fellowship.disband", (context, _) => FellowshipRequest(context, "fellowship.disband", client.Fellowship.DisbandAsync));
             globals["fellowship"] = fellowship;
 
             var allegiance = new LuaTable();
-            allegiance["current"] = new LuaFunction("allegiance.current", AllegianceCurrent);
-            allegiance["members"] = new LuaFunction("allegiance.members", AllegianceMembers);
-            allegiance["refresh"] = new LuaFunction("allegiance.refresh", (context, _) => AllegianceRequest(context, "allegiance.refresh", client.Allegiance.RefreshAsync));
-            allegiance["swear"] = new LuaFunction("allegiance.swear", AllegianceSwear);
-            allegiance["break_patron"] = new LuaFunction("allegiance.break_patron", (context, _) => AllegianceRequest(context, "allegiance.break_patron", client.Allegiance.BreakFromPatronAsync));
-            allegiance["break_vassal"] = new LuaFunction("allegiance.break_vassal", AllegianceBreakVassal);
+            allegiance["current"] = World("allegiance.current", AllegianceCurrent);
+            allegiance["members"] = World("allegiance.members", AllegianceMembers);
+            allegiance["refresh"] = World("allegiance.refresh", (context, _) => AllegianceRequest(context, "allegiance.refresh", client.Allegiance.RefreshAsync));
+            allegiance["swear"] = World("allegiance.swear", AllegianceSwear);
+            allegiance["break_patron"] = World("allegiance.break_patron", (context, _) => AllegianceRequest(context, "allegiance.break_patron", client.Allegiance.BreakFromPatronAsync));
+            allegiance["break_vassal"] = World("allegiance.break_vassal", AllegianceBreakVassal);
+            allegiance["set_name"] = World("allegiance.set_name", (context, _) => PlayerRequest(context, "allegiance.set_name", client.AllegianceCommands.SetNameAsync));
+            allegiance["motd"] = World("allegiance.motd", (context, _) => AllegianceAsked(context, "allegiance.motd", client.AllegianceCommands.GetMotdAsync,
+                answer => answer.Result, answer => context.Return(answer.Text, answer.SetBy)));
+            allegiance["set_motd"] = World("allegiance.set_motd", (context, _) => PlayerRequest(context, "allegiance.set_motd", client.AllegianceCommands.SetMotdAsync));
+            allegiance["clear"] = World("allegiance.clear", AllegianceClear);
+            allegiance["officers"] = World("allegiance.officers",
+                (context, _) => AllegianceListed(context, "allegiance.officers", client.AllegianceCommands.GetOfficersAsync, line => ScriptValues.FromOfficer(line)));
+            allegiance["set_officer"] = World("allegiance.set_officer", AllegianceSetOfficer);
+            allegiance["remove_officer"] = World("allegiance.remove_officer",
+                (context, _) => PlayerRequest(context, "allegiance.remove_officer", client.AllegianceCommands.RemoveOfficerAsync));
+            allegiance["officer_titles"] = World("allegiance.officer_titles",
+                (context, _) => AllegianceListed(context, "allegiance.officer_titles", client.AllegianceCommands.GetOfficerTitlesAsync, line => ScriptValues.GetOfficerTitle(line)));
+            allegiance["set_officer_title"] = World("allegiance.set_officer_title", AllegianceSetOfficerTitle);
+            allegiance["locked"] = World("allegiance.locked", (context, _) => AllegianceAsked(context, "allegiance.locked", client.AllegianceCommands.IsLockedAsync,
+                answer => answer.Result, answer => context.Return(answer.IsLocked)));
+            allegiance["lock"] = World("allegiance.lock", (context, _) => AllegianceRequest(context, "allegiance.lock", token => client.AllegianceCommands.SetLockedAsync(true, token)));
+            allegiance["unlock"] = World("allegiance.unlock", (context, _) => AllegianceRequest(context, "allegiance.unlock", token => client.AllegianceCommands.SetLockedAsync(false, token)));
+            allegiance["approved"] = World("allegiance.approved", (context, _) => AllegianceListed(context, "allegiance.approved", client.AllegianceCommands.GetApprovedAsync, line => line));
+            allegiance["approve"] = World("allegiance.approve", (context, _) => PlayerRequest(context, "allegiance.approve", client.AllegianceCommands.ApproveAsync));
+            allegiance["bans"] = World("allegiance.bans", (context, _) => AllegianceListed(context, "allegiance.bans", client.AllegianceCommands.GetBansAsync, line => line));
+            allegiance["ban"] = World("allegiance.ban", (context, _) => PlayerRequest(context, "allegiance.ban", client.AllegianceCommands.BanAsync));
+            allegiance["unban"] = World("allegiance.unban", (context, _) => PlayerRequest(context, "allegiance.unban", client.AllegianceCommands.UnbanAsync));
+            allegiance["boot"] = World("allegiance.boot", AllegianceBoot);
+            allegiance["chat_kick"] = World("allegiance.chat_kick", AllegianceChatKick);
+            allegiance["chat_gag"] = World("allegiance.chat_gag",
+                (context, _) => PlayerRequest(context, "allegiance.chat_gag", (name, token) => client.AllegianceCommands.SetGaggedAsync(name, true, token)));
+            allegiance["chat_ungag"] = World("allegiance.chat_ungag",
+                (context, _) => PlayerRequest(context, "allegiance.chat_ungag", (name, token) => client.AllegianceCommands.SetGaggedAsync(name, false, token)));
             globals["allegiance"] = allegiance;
+
+            var friend = new LuaTable();
+            friend["list"] = World("friend.list", (context, _) => Done(context.Return(ScriptValues.FromObjects(client.Friends.All, one => ScriptValues.FromFriend(one)))));
+            friend["add"] = World("friend.add", (context, _) => PlayerRequest(context, "friend.add", client.Friends.AddAsync));
+            friend["remove"] = World("friend.remove", (context, _) => PlayerRequest(context, "friend.remove", client.Friends.RemoveAsync));
+            friend["clear"] = World("friend.clear", FriendClear);
+            globals["friend"] = friend;
+
+            var squelch = new LuaTable();
+            squelch["list"] = World("squelch.list",
+                (context, _) => Done(context.Return(ScriptValues.FromObjects(client.Squelches.Characters, one => ScriptValues.FromSquelched(one)))));
+            squelch["add"] = World("squelch.add", (context, _) => SquelchPlayer(context, "squelch.add", true));
+            squelch["remove"] = World("squelch.remove", (context, _) => SquelchPlayer(context, "squelch.remove", false));
+            squelch["hidden"] = World("squelch.hidden", (context, _) => Done(context.Return(ScriptValues.FromSquelchedTypes(client.Squelches.Everyone))));
+            squelch["hide"] = World("squelch.hide", (context, _) => SquelchType(context, "squelch.hide", true));
+            squelch["show"] = World("squelch.show", (context, _) => SquelchType(context, "squelch.show", false));
+            globals["squelch"] = squelch;
+
+            var title = new LuaTable();
+            title["list"] = World("title.list", TitleList);
+            title["show"] = World("title.show", TitleShow);
+            globals["title"] = title;
+
+            var account = new LuaTable();
+            account["name"] = new LuaFunction("account.name", (context, _) => Done(context.Return(client.Session.AccountName ?? string.Empty)));
+            account["characters"] = new LuaFunction("account.characters", AccountCharacters);
+            account["character"] = new LuaFunction("account.character", AccountCharacter);
+            account["log_in"] = new LuaFunction("account.log_in", AccountLogIn);
+            account["log_out"] = new LuaFunction("account.log_out", AccountLogOut);
+            globals["account"] = account;
+
+            var server = new LuaTable();
+            server["name"] = new LuaFunction("server.name", (context, _) => Done(context.Return(client.Session.Server?.Name is string name ? name : LuaValue.Nil)));
+            server["players"] = new LuaFunction("server.players", (context, _) => Done(ReturnCount(context, client.Session.Server?.Connections)));
+            server["max_players"] = new LuaFunction("server.max_players", (context, _) => Done(ReturnCount(context, client.Session.Server?.MaxConnections)));
+            globals["server"] = server;
+
+            var file = new LuaTable();
+            file["read"] = new LuaFunction("file.read", FileRead);
+            file["lines"] = new LuaFunction("file.lines", FileLines);
+            file["write"] = new LuaFunction("file.write", (context, _) => FileChange(context, "file.write", ScriptFiles.Write));
+            file["append"] = new LuaFunction("file.append", (context, _) => FileChange(context, "file.append", ScriptFiles.Append));
+            file["delete"] = new LuaFunction("file.delete", FileDelete);
+            file["exists"] = new LuaFunction("file.exists", (context, _) => Done(context.Return(File.Exists(FilePath(context, 0, "file.exists")))));
+            file["list"] = new LuaFunction("file.list", FileList);
+            globals["file"] = file;
+
+            // Of Lua's os only the clock: the rest runs programs, ends the client and reads what is no script's business.
+            var clock = new LuaTable();
+            state.OpenOperatingSystemLibrary();
+
+            foreach (var name in new[] { "clock", "date", "difftime", "time" })
+                clock[name] = globals["os"].Read<LuaTable>()[name];
+
+            globals["os"] = clock;
+            state.LoadedModules["os"] = clock;
 
             var kept = new LuaTable();
             kept["get"] = new LuaFunction("saved.get", SavedGet);
@@ -304,6 +531,32 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// A function that is about the character or the world around it.
+        /// In a script that began at the character list there may be no character in the world, or it may leave while the function waits:
+        /// the script is then given nil and why, and goes on.
+        /// </summary>
+        private LuaFunction World(string name, Func<LuaFunctionExecutionContext, CancellationToken, ValueTask<int>> function)
+        {
+            if (!script.IsForAccount)
+                return new LuaFunction(name, function);
+
+            return new LuaFunction(name, async (context, cancellationToken) =>
+            {
+                if (!script.HasCharacter)
+                    return context.Return(LuaValue.Nil, NoCharacter);
+
+                try
+                {
+                    return await function(context, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception e) when ((e is OperationCanceledException || e is InvalidOperationException) && !script.HasCharacter && !script.StopToken.IsCancellationRequested)
+                {
+                    return context.Return(LuaValue.Nil, NoCharacter);
+                }
+            });
+        }
+
+        /// <summary>
         /// Has saved.kills = 5 fail, and say what to write. It would look as if it had saved something.
         /// </summary>
         private static void RefuseAssignment(LuaTable table, string name)
@@ -316,6 +569,23 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         // ---------------------------------------------------------------- the script itself
+
+        /// <summary>
+        /// Lua's string.rep, which could otherwise fill the memory with one call. It refuses in Lua's own words.
+        /// </summary>
+        private async ValueTask<int> StringRep(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (context.HasArgument(1) && context.GetArgument(0).TryRead<string>(out var text) && context.GetArgument(1).TryRead<double>(out var times))
+            {
+                var separator = context.HasArgument(2) && context.GetArgument(2).TryRead<string>(out var given) ? given.Length : 0;
+
+                // A character takes two bytes.
+                if ((text.Length + separator) * times * 2 > script.Limits.MaxMemory)
+                    throw new LuaRuntimeException(context.State, "resulting string too large", 1);
+            }
+
+            return context.Return(await context.State.CallAsync(repeatString, context.Arguments.ToArray(), cancellationToken).ConfigureAwait(false));
+        }
 
         private ValueTask<int> Print(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
@@ -335,7 +605,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!(seconds >= 0) || seconds > TimeSpan.MaxValue.TotalSeconds / 2)
                 throw Bad(context, 0, "sleep", "a number of seconds, 0 or more");
 
-            await script.WaitOutOfTurnAsync(async token =>
+            await script.WaitAnywhereAsync(async token =>
             {
                 await Task.Delay(TimeSpan.FromSeconds(seconds), timeProvider, token).ConfigureAwait(false);
                 return true;
@@ -723,27 +993,132 @@ namespace Mag_ACClient.Core.Scripting
             if (spells == null && context.GetArgument(0).Type == LuaValueType.String)
                 return Done(context.Return(LuaValue.Nil, "a spell's name needs the dat files"));
 
-            // Without the dat files, only the spell itself.
-            SpellBase spell = null;
-            spells?.TryGet(spellId, out spell);
-
-            var longest = 0.0;
-
-            foreach (var enchantment in client.Character.GetEnchantmentsInEffect())
-            {
-                if (enchantment.SpellId == spellId || spell != null && enchantment.SpellCategory == spell.Category && enchantment.PowerLevel >= spell.Power)
-                    longest = Math.Max(longest, client.Character.GetTimeLeft(enchantment) ?? double.PositiveInfinity);
-            }
-
-            return Done(context.Return(longest));
+            return Done(context.Return(client.Spellcasting.GetTimeLeft(spellId, client.Session.CharacterId)));
         }
 
-        private ValueTask<int> CharacterOption(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        /// <summary>
+        /// magic.best(spell, options): the strongest spell of a kind that the character knows, has the mana and the components for and is good enough
+        /// to cast, or nil and why there is none. The kind is named by any of its spells, or by a spell's name without its level.
+        /// The options may say how likely it has to be to come off, and how much mana it may cost.
+        /// </summary>
+        private ValueTask<int> MagicBest(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var options = Options(context, 1, "magic.best");
+            var chance = DefaultCastChance;
+
+            if (options != null && options["chance"].Type != LuaValueType.Nil && (!options["chance"].TryRead(out chance) || !(chance >= 0 && chance <= 1)))
+                throw Bad(context, 1, "magic.best", "chance as a number from 0 to 1");
+
+            double? mana = null;
+            if (options != null && options["mana"].Type != LuaValueType.Nil)
+                mana = options["mana"].TryRead<double>(out var most) ? most : throw Bad(context, 1, "magic.best", "mana as a number");
+
+            if (!TryGetSpell(context, 0, "magic.best", out var spellId, out var problem, isKind: true))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            var best = client.Spellcasting.FindBest(spellId, chance, mana, out problem);
+            return Done(best == 0 ? context.Return(LuaValue.Nil, problem) : context.Return(ScriptValues.FromSpell(best, FindSpell(best))));
+        }
+
+        /// <summary>
+        /// magic.chance(spell) and magic.range(spell): a number that depends on how good the character is, or nil and why.
+        /// </summary>
+        private ValueTask<int> MagicNumber(LuaFunctionExecutionContext context, string function, Func<uint, double?> get)
+        {
+            if (!TryGetSpell(context, 0, function, out var spellId, out var problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            if (get(spellId) is double number)
+                return Done(context.Return(number));
+
+            return Done(context.Return(LuaValue.Nil, client.Spellcasting.Spells == null ? "the spells are in the dat files" : $"no spell has the number {spellId}"));
+        }
+
+        /// <summary>
+        /// magic.time_left(spell, target): for how many more seconds the target has what the spell does, as far as the character has cast it there.
+        /// Without a target it is the character itself. A name without a level is for a spell of any level.
+        /// </summary>
+        private ValueTask<int> MagicTimeLeft(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetSpell(context, 0, "magic.time_left", out var spellId, out var problem, isKind: true))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            if (client.Spellcasting.Spells == null)
+                return Done(context.Return(LuaValue.Nil, "the spells are in the dat files"));
+
+            var targetId = client.Session.CharacterId;
+            if (context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil
+                && !TryGetItem(context, 1, "magic.time_left", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            return Done(context.Return(client.Spellcasting.GetTimeLeft(spellId, targetId)));
+        }
+
+        /// <summary>
+        /// magic.components(name): how many the character has of a spell component. Without a name, it lists all that the character has.
+        /// </summary>
+        private ValueTask<int> MagicComponents(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil ? Text(context, 0, "magic.components") : null;
+
+            if (client.Spellcasting.Spells == null)
+                return Done(context.Return(LuaValue.Nil, "the spells are in the dat files"));
+
+            var names = client.Spellcasting.Spells.ComponentNames;
+            var carried = client.Spellcasting.CountComponents();
+
+            if (name == null)
+            {
+                return Done(context.Return(ScriptValues.FromObjects(carried.OrderBy(one => names[one.Key], StringComparer.Ordinal).ToList(), one =>
+                {
+                    var table = new LuaTable();
+                    table["name"] = names[one.Key];
+                    table["count"] = one.Value;
+                    return table;
+                })));
+            }
+
+            var meant = names.Where(one => ObjectSearch.FitsPattern(one.Value, name)).ToList();
+
+            return Done(meant.Count == 0
+                ? context.Return(LuaValue.Nil, $"no spell component is called '{name}'")
+                : context.Return(meant.Sum(one => carried.GetValueOrDefault(one.Key))));
+        }
+
+        /// <summary>
+        /// magic.needs(spell) lists the components that one cast of a spell takes, with how many the character has of each.
+        /// </summary>
+        private ValueTask<int> MagicNeeds(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetSpell(context, 0, "magic.needs", out var spellId, out var problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            if (client.Spellcasting.Spells == null)
+                return Done(context.Return(LuaValue.Nil, "the spells are in the dat files"));
+
+            return Done(context.Return(ScriptValues.FromObjects(client.Spellcasting.GetComponents(spellId), ScriptValues.FromComponent)));
+        }
+
+        /// <summary>
+        /// character.option(name) returns whether an option is on, and character.option(name, value) turns it on or off.
+        /// </summary>
+        private async ValueTask<int> CharacterOption(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             if (!CharacterOptionNames.TryParse(Text(context, 0, "character.option"), out var first, out var second))
                 throw Bad(context, 0, "character.option", "an option's name as /config takes it, such as 'AutoRepeatAttack'");
 
-            return Done(context.Return(first != 0 ? client.Character.HasOption(first) : client.Character.HasOption(second)));
+            if (!context.HasArgument(1) || context.GetArgument(1).Type == LuaValueType.Nil)
+                return context.Return(first != 0 ? client.Character.HasOption(first) : client.Character.HasOption(second));
+
+            if (!context.GetArgument(1).TryRead<bool>(out var on))
+                throw Bad(context, 1, "character.option", "true or false");
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (first != 0 ? client.Settings.Set(first, on) : client.Settings.Set(second, on))
+                return context.Return(true);
+
+            return context.Return(false, "the server hasn't described the character yet");
         }
 
         private ValueTask<int> CharacterOptions(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -757,6 +1132,278 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             return Done(context.Return(table));
+        }
+
+        /// <summary>
+        /// character.property(name): one of the character's properties, by ACE's name for it, or nil when it doesn't have it.
+        /// </summary>
+        private ValueTask<int> CharacterProperty(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var value = client.Character.GetProperty(Text(context, 0, "character.property"), out var isProperty);
+
+            return isProperty ? Done(context.Return(ScriptValues.FromProperty(value))) : throw Bad(context, 0, "character.property", "a property's name as ACE spells it, such as 'NumDeaths'");
+        }
+
+        /// <summary>
+        /// character.properties(): all that the server has told of the character, by ACE's names.
+        /// </summary>
+        private ValueTask<int> CharacterProperties(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var table = new LuaTable();
+
+            foreach (var (name, value) in client.Character.GetProperties())
+                table[name] = ScriptValues.FromProperty(value);
+
+            return Done(context.Return(table));
+        }
+
+        /// <summary>
+        /// character.burden(): how much the character carries, and how much it can before it slows down.
+        /// </summary>
+        private ValueTask<int> CharacterBurden(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var capacity = EnchantmentRules.GetCarryingCapacity(client.Character, client.Character.GetEnchantments());
+            return Done(context.Return(client.Character.GetInt(PropertyInt.EncumbranceVal) ?? 0, capacity));
+        }
+
+        // ---------------------------------------------------------------- the account
+
+        private ValueTask<int> AccountCharacters(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var shown = CharacterChoice.InRetailOrder(client.Session.Characters.GetValueOrDefault().Characters);
+            var list = new LuaTable(shown.Count, 0);
+
+            for (var place = 0; place < shown.Count; place++)
+                list[place + 1] = ScriptValues.FromCharacter(shown[place], place);
+
+            return Done(context.Return(list));
+        }
+
+        private ValueTask<int> AccountCharacter(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(script.HasCharacter && client.CurrentCharacter is CharacterIdentity one ? context.Return(ScriptValues.FromCharacter(one)) : context.Return(LuaValue.Nil));
+        }
+
+        /// <summary>
+        /// account.log_in(character, { timeout = 120 }) has one of the account's characters enter the world, after the one that is in it has left.
+        /// While the server still has the character from before, or is busy, it asks again until the time is up.
+        /// </summary>
+        private async ValueTask<int> AccountLogIn(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "account.log_in", DefaultLogInTimeout);
+            var began = script.Elapsed;
+            var who = OrNil(context, 0);
+            var name = who.Type == LuaValueType.String ? who.Read<string>() : null;
+            var id = name == null ? ObjectId(who) ?? throw Bad(context, 0, "account.log_in", "a character's name, or one of account.characters()") : 0;
+
+            if (!script.IsForAccount)
+                return context.Return(false, OneCharacter);
+
+            CharacterIdentity? found = null;
+
+            foreach (var one in client.Session.Characters.GetValueOrDefault().Characters)
+            {
+                if (name == null ? one.Id == id : string.Equals(one.Name.TrimStart('+'), name.TrimStart('+'), StringComparison.OrdinalIgnoreCase))
+                    found = one;
+            }
+
+            if (found is not CharacterIdentity character)
+                return context.Return(false, name == null ? "the account has no such character" : $"the account has no character named '{name}'");
+
+            if (character.SecondsGreyedOut != 0)
+                return context.Return(false, $"{character.Name} is waiting to be deleted");
+
+            while (true)
+            {
+                if (script.HasCharacter && client.Session.CharacterId == character.Id)
+                    return context.Return(true);
+
+                if (await LeaveWorldAsync().ConfigureAwait(false) is string problem)
+                    return context.Return(false, problem);
+
+                try
+                {
+                    // It isn't called off when the script is stopped: the server has been asked, and lets the character in.
+                    await script.WaitAnywhereAsync(async token =>
+                    {
+                        await Unhurried(client.EnterWorldAsync(character.Id)).WaitAsync(token).ConfigureAwait(false);
+                        return true;
+                    }).ConfigureAwait(false);
+
+                    return context.Return(true);
+                }
+                catch (LoginRejectedException e) when (e.MayPass && script.Elapsed - began + logInRetry < timeout)
+                {
+                    logger.LogInformation("{Character} can't enter the world yet: {Reason}", character.Name, e.Message);
+                }
+                catch (Exception e) when (e is LoginRejectedException || e is TimeoutException || e is ClientConnectionException || e is InvalidOperationException)
+                {
+                    return context.Return(false, e.Message);
+                }
+
+                await script.WaitAnywhereAsync(async token =>
+                {
+                    await Task.Delay(logInRetry, timeProvider, token).ConfigureAwait(false);
+                    return true;
+                }).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// account.log_out() takes the character out of the world, back to the list of characters, and the script goes on.
+        /// </summary>
+        private async ValueTask<int> AccountLogOut(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!script.IsForAccount)
+                return context.Return(false, OneCharacter);
+
+            return await LeaveWorldAsync().ConfigureAwait(false) is string problem ? context.Return(false, problem) : context.Return(true);
+        }
+
+        /// <summary>
+        /// Has the character leave the world, if one is in it. Returns why it is still there, or null.
+        /// </summary>
+        private async ValueTask<string> LeaveWorldAsync()
+        {
+            if (client.Session.State == ClientSessionState.CharacterSelect)
+                return null;
+
+            if (client.Session.State != ClientSessionState.InWorld)
+                return "a character is on its way into the world or out of it";
+
+            try
+            {
+                await script.WaitAnywhereAsync(async token =>
+                {
+                    await Unhurried(client.LeaveWorldAsync()).WaitAsync(token).ConfigureAwait(false);
+                    return true;
+                }).ConfigureAwait(false);
+
+                return null;
+            }
+            catch (Exception e) when (e is TimeoutException || e is ClientConnectionException || e is LoginRejectedException || e is InvalidOperationException)
+            {
+                return e.Message;
+            }
+        }
+
+        /// <summary>
+        /// Something that goes on whether or not anybody waits for it to the end. How it fails then is nobody's concern.
+        /// </summary>
+        private static Task Unhurried(Task task)
+        {
+            _ = task.ContinueWith(failed => failed.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return task;
+        }
+
+        /// <summary>
+        /// One of the server's counts, which are below 0 when it doesn't tell.
+        /// </summary>
+        private static int ReturnCount(LuaFunctionExecutionContext context, long? count)
+        {
+            return Return(context, count >= 0 ? count : null);
+        }
+
+        // ---------------------------------------------------------------- files
+
+        /// <summary>
+        /// Where the file is that the script names.
+        /// </summary>
+        private string FilePath(LuaFunctionExecutionContext context, int index, string function)
+        {
+            if (files.TryGetPath(Text(context, index, function), out var path))
+                return path;
+
+            throw Bad(context, index, function, "a file's name inside the files folder, such as 'notes.txt' or 'lists/mules.txt',");
+        }
+
+        private ValueTask<int> FileRead(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(TryReadFile(context, "file.read", out var text, out var problem) ? context.Return(text) : context.Return(LuaValue.Nil, problem));
+        }
+
+        private ValueTask<int> FileLines(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryReadFile(context, "file.lines", out var text, out var problem))
+                return Done(context.Return(LuaValue.Nil, problem));
+
+            var list = new LuaTable();
+
+            using (var reader = new StringReader(text))
+            {
+                for (var count = 1; reader.ReadLine() is string line; count++)
+                    list[count] = line;
+            }
+
+            return Done(context.Return(list));
+        }
+
+        private bool TryReadFile(LuaFunctionExecutionContext context, string function, out string text, out string problem)
+        {
+            var path = FilePath(context, 0, function);
+            text = null;
+            problem = null;
+
+            try
+            {
+                text = ScriptFiles.Read(path);
+                return true;
+            }
+            catch (Exception e) when (e is FileNotFoundException || e is DirectoryNotFoundException)
+            {
+                problem = $"there is no file '{Text(context, 0, function)}'";
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                problem = e.Message;
+            }
+
+            return false;
+        }
+
+        private ValueTask<int> FileChange(LuaFunctionExecutionContext context, string function, Action<string, string> change)
+        {
+            var path = FilePath(context, 0, function);
+            var text = Text(context, 1, function);
+
+            try
+            {
+                change(path, text);
+                return Done(context.Return(true));
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return Done(context.Return(false, e.Message));
+            }
+        }
+
+        private ValueTask<int> FileDelete(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var path = FilePath(context, 0, "file.delete");
+
+            try
+            {
+                return Done(ScriptFiles.Delete(path) ? context.Return(true) : context.Return(false, $"there is no file '{Text(context, 0, "file.delete")}'"));
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return Done(context.Return(false, e.Message));
+            }
+        }
+
+        /// <summary>
+        /// file.list(folder) lists the files in a folder, or in the folder of all files, by the names the other functions take.
+        /// </summary>
+        private ValueTask<int> FileList(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var isInside = OrNil(context, 0).Type != LuaValueType.Nil;
+            var path = isInside ? FilePath(context, 0, "file.list") : null;
+            var list = new LuaTable();
+
+            foreach (var name in files.List(isInside ? Text(context, 0, "file.list") : null, path))
+                list[list.ArrayLength + 1] = name;
+
+            return Done(context.Return(list));
         }
 
         // ---------------------------------------------------------------- the world
@@ -791,12 +1438,37 @@ namespace Mag_ACClient.Core.Scripting
             if (!client.Objects.TryGet(ObjectId(context, 0, "world.get"), out var known))
                 return Done(context.Return(LuaValue.Nil));
 
-            var player = client.Objects.Player;
-            float? distance = null;
-            if (player != null && player.Position.IsInWorld && known.Position.IsInWorld && known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0)
-                distance = WorldGeometry.GetDistance(player.Position, known.Position);
+            var hasPlace = known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0;
+            return Done(context.Return(ScriptValues.FromObject(known, hasPlace ? client.Objects.GetDistance(known) : null)));
+        }
 
-            return Done(context.Return(ScriptValues.FromObject(known, distance)));
+        /// <summary>
+        /// world.position(object): where something in the world is, or nil for what the client doesn't know or somebody has.
+        /// </summary>
+        private ValueTask<int> WorldPlace(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var isThere = client.Objects.TryGet(ObjectId(context, 0, "world.position"), out var known) && known.IsInWorld && known.Position.IsInWorld;
+
+            return Done(context.Return(isThere ? ScriptValues.FromPosition(known.Position) : LuaValue.Nil));
+        }
+
+        /// <summary>
+        /// world.select(object) selects something, as a player does by clicking on it, and world.select(nil) selects nothing.
+        /// </summary>
+        private async ValueTask<int> WorldSelect(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var id = OrNil(context, 0).Type == LuaValueType.Nil ? 0 : ObjectId(context, 0, "world.select");
+
+            if (id != 0 && !client.Objects.Contains(id))
+                return context.Return(false, NotKnown);
+
+            if (id != client.Combat.SelectedId)
+            {
+                await script.PaceAsync().ConfigureAwait(false);
+                client.Combat.Select(id);
+            }
+
+            return context.Return(true);
         }
 
         /// <summary>
@@ -881,7 +1553,7 @@ namespace Mag_ACClient.Core.Scripting
                     }
                 }).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (!script.IsCutShort)
             {
                 return null;
             }
@@ -906,7 +1578,41 @@ namespace Mag_ACClient.Core.Scripting
 
             var timeout = Timeout(context, 2, "use", DefaultUseTimeout);
 
-            return await ReturnUseAsync(context, timeout, token => hasTarget ? client.ItemUse.UseAsync(id, targetId, token) : client.ItemUse.UseAsync(id, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => hasTarget ? client.ItemUse.UseAsync(id, targetId, token) : client.ItemUse.UseAsync(id, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// craft(tool, target, options) uses one thing on another to make or change something, and waits until it is known what came of it.
+        /// When the server says that it may fail, it goes on only from the chance the options ask for, in percent: 100 without one.
+        /// It returns whether it came off, what the server said of it or why it didn't, and the chance if the server gave one.
+        /// </summary>
+        private async ValueTask<int> Craft(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var options = Options(context, 2, "craft");
+            var timeout = Timeout(context, 2, "craft", DefaultCraftTimeout);
+            var chance = (double)DefaultCraftChance;
+
+            if (options != null && options["chance"].Type != LuaValueType.Nil && (!options["chance"].TryRead(out chance) || !(chance >= 0 && chance <= 100)))
+                throw Bad(context, 2, "craft", "chance as a number from 0 to 100");
+
+            if (!TryGetItem(context, 0, "craft", ThingsToUse, "nothing carried or nearby", out var toolId, out var problem)
+                || !TryGetItem(context, 1, "craft", ThingsToUse, "nothing carried or nearby", out var targetId, out problem))
+                return context.Return(false, problem);
+
+            return await DoAsync(context, ActionKind.Use, async () =>
+            {
+                try
+                {
+                    var result = await WaitAtMostAsync(timeout, token => client.Crafting.CraftAsync(toolId, targetId, (int)Math.Ceiling(chance), token)).ConfigureAwait(false);
+                    var said = result.Succeeded ? result.Text : result.Answer.Message ?? Describe(result.Answer.Error);
+
+                    return result.Chance is int given ? context.Return(result.Succeeded, said, given) : context.Return(result.Succeeded, said);
+                }
+                catch (OperationCanceledException) when (!script.IsCutShort)
+                {
+                    return context.Return(false, "timed out");
+                }
+            }).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -939,6 +1645,10 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "unlock", NearbyDoorsAndChests, "no door or chest nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
+            // It may take many uses, with time for something else between them.
+            if (WhyNotNow(ActionKind.Use) is string refusal)
+                return await RefuseAsync(context, refusal).ConfigureAwait(false);
+
             return await ReturnUseAsync(context, timeout, token => client.Locks.UnlockAsync(id, toolId, tries, token)).ConfigureAwait(false);
         }
 
@@ -958,7 +1668,7 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// cast(spell, target, options) casts a spell the character knows, by its name or its number, and waits until the character is done with it.
         /// The target is looked for as use looks for one. A spell that takes no target, or only the caster, is cast whatever is given.
-        /// It returns whether the character got the spell off, and if not why.
+        /// It returns whether the character got the spell off, and if not why. For one that came off it also returns what the server has said it did.
         /// </summary>
         private async ValueTask<int> Cast(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
@@ -972,14 +1682,20 @@ namespace Mag_ACClient.Core.Scripting
                 && !TryGetItem(context, 1, "cast", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
                 return context.Return(false, problem);
 
+            if (WhyNotNow(ActionKind.Other) is string busy)
+                return await RefuseAsync(context, busy).ConfigureAwait(false);
+
+            if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
+                return context.Return(false, refusal);
+
             await SelectCreatureAsync(targetId).ConfigureAwait(false);
-            return await ReturnUseAsync(context, timeout, token => client.Spellcasting.CastAsync(spellId, targetId, token)).ConfigureAwait(false);
+            return await ReturnCastAsync(context, timeout, token => client.Spellcasting.CastAsync(spellId, targetId, token)).ConfigureAwait(false);
         }
 
         /// <summary>
         /// cast_wand(target, options) casts the spell that is in the wand, orb or staff the character holds, and waits until it is done with it.
         /// Without a target it is cast on the character itself, if it can be.
-        /// It returns whether the character got the spell off, and if not why.
+        /// It returns what cast does.
         /// </summary>
         private async ValueTask<int> CastWand(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
@@ -990,8 +1706,14 @@ namespace Mag_ACClient.Core.Scripting
                 && !TryGetItem(context, 0, "cast_wand", ThingsToUse, "nothing carried or nearby", out targetId, out var problem))
                 return context.Return(false, problem);
 
+            if (WhyNotNow(ActionKind.Other) is string busy)
+                return await RefuseAsync(context, busy).ConfigureAwait(false);
+
+            if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
+                return context.Return(false, refusal);
+
             await SelectCreatureAsync(targetId).ConfigureAwait(false);
-            return await ReturnUseAsync(context, timeout, token => client.Spellcasting.CastHeldAsync(targetId, token)).ConfigureAwait(false);
+            return await ReturnCastAsync(context, timeout, token => client.Spellcasting.CastHeldAsync(targetId, token)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1008,12 +1730,17 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// A spell as a script names it: by its number, or by its name, in which a * stands for any run of characters.
+        /// A spell as a script names it: by the table that a function returned for it, by its number, or by its name, in which a * stands for any run
+        /// of characters.
         /// </summary>
-        private bool TryGetSpell(LuaFunctionExecutionContext context, int index, string function, out uint spellId, out string problem)
+        /// <param name="isKind">Whether the name may lack the level, and then stands for all the spells of the kind.</param>
+        private bool TryGetSpell(LuaFunctionExecutionContext context, int index, string function, out uint spellId, out string problem, bool isKind = false)
         {
             var value = context.HasArgument(index) ? context.GetArgument(index) : LuaValue.Nil;
             problem = null;
+
+            if (value.TryRead<LuaTable>(out var table))
+                value = table["spell"];
 
             if (value.Type == LuaValueType.Number && value.TryRead<double>(out var number) && number >= 0 && number <= uint.MaxValue)
             {
@@ -1026,21 +1753,91 @@ namespace Mag_ACClient.Core.Scripting
 
             // Without the dat files the client has no names, and casts nothing, whichever spell it is: Spellcasting says so.
             var name = value.Read<string>();
-            spellId = client.Spellcasting.Spells?.Find(name, client.Character.GetSpells()) ?? 0;
+            var spells = client.Spellcasting.Spells;
+            var known = client.Character.GetSpells();
+            spellId = spells == null ? 0 : isKind ? spells.FindKind(name, known) : spells.Find(name, known);
 
-            if (spellId == 0 && client.Spellcasting.Spells != null)
+            if (spellId == 0 && spells != null)
                 problem = $"no spell is called '{name}'";
 
             return problem == null;
         }
 
         /// <summary>
-        /// Sends a use or a cast in its turn, waits for the server's answer, and returns true, or false and why.
+        /// Why the character can't begin something else just now, or null.
+        /// What it does first stands, whichever piece of the script or key of the player's it came from, and nothing is sent for the second.
+        /// The retail client itself refuses only item requests, by what this says of them. It sends the rest, and shows the server's "You're too busy!".
+        /// But by then the character has stopped, and what it was doing may be over.
+        /// retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest, ClientMagicSystem::CastSpell, ClientCombatSystem::ExecuteAttack
+        /// </summary>
+        private string WhyNotNow(ActionKind kind)
+        {
+            var isForItem = kind != ActionKind.Other;
+
+            if (isForItem && (itemRequests > 0 || client.Inventory.IsRequestPending))
+                return OneItemAtATime;
+
+            if (isForItem && client.Combat.IsAttackCharging)
+                return "You cannot move or use an item while attacking";
+
+            return actions > 0 || client.ItemUse.IsBusy || client.Inventory.IsBusy || client.Combat.IsAttackCharging ? TooBusy : null;
+        }
+
+        /// <summary>
+        /// Refuses a request, at the pace of one that is sent: a script may ask again and again.
+        /// </summary>
+        private async ValueTask<int> RefuseAsync(LuaFunctionExecutionContext context, string refusal)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+            return context.Return(false, refusal);
+        }
+
+        /// <summary>
+        /// Has the character do something in its turn, and returns what comes of it, or false and why the character can't just now.
+        /// </summary>
+        private async ValueTask<int> DoAsync(LuaFunctionExecutionContext context, ActionKind kind, Func<ValueTask<int>> action)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (WhyNotNow(kind) is string refusal)
+                return context.Return(false, refusal);
+
+            // The script's other pieces only run once this waits, so they find it counted.
+            var isItemRequest = kind == ActionKind.ItemRequest;
+            actions++;
+            itemRequests += isItemRequest ? 1 : 0;
+
+            try
+            {
+                return await action().ConfigureAwait(false);
+            }
+            finally
+            {
+                actions--;
+                itemRequests -= isItemRequest ? 1 : 0;
+            }
+        }
+
+        /// <summary>
+        /// Has the character do something that is answered as a use is, unless it is busy, and returns true, or false and why.
+        /// </summary>
+        private ValueTask<int> ReturnActionAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<UseResult>> request,
+            ActionKind kind = ActionKind.Use)
+        {
+            return DoAsync(context, kind, () => AnswerAsync(context, timeout, request));
+        }
+
+        /// <summary>
+        /// Sends a request in its turn, waits for the server's answer, and returns true, or false and why.
         /// </summary>
         private async ValueTask<int> ReturnUseAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<UseResult>> request)
         {
             await script.PaceAsync().ConfigureAwait(false);
+            return await AnswerAsync(context, timeout, request).ConfigureAwait(false);
+        }
 
+        private async ValueTask<int> AnswerAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<UseResult>> request)
+        {
             try
             {
                 var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
@@ -1050,10 +1847,33 @@ namespace Mag_ACClient.Core.Scripting
 
                 return context.Return(false, result.Message ?? Describe(result.Error));
             }
-            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (!script.IsCutShort)
             {
                 return context.Return(false, "timed out");
             }
+        }
+
+        /// <summary>
+        /// Casts in its turn, waits for the server's answer, and returns true and what the spell did, if the server has said, or false and why.
+        /// </summary>
+        private ValueTask<int> ReturnCastAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<CastResult>> request)
+        {
+            return DoAsync(context, ActionKind.Other, async () =>
+            {
+                try
+                {
+                    var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
+
+                    if (!result.Succeeded)
+                        return context.Return(false, result.Answer.Message ?? Describe(result.Answer.Error));
+
+                    return result.Outcome == CastOutcome.Unknown ? context.Return(true) : context.Return(true, result.Outcome.ToString().ToLowerInvariant());
+                }
+                catch (OperationCanceledException) when (!script.IsCutShort)
+                {
+                    return context.Return(false, "timed out");
+                }
+            });
         }
 
         /// <summary>
@@ -1209,7 +2029,7 @@ namespace Mag_ACClient.Core.Scripting
                 return context.Return(false, problem);
 
             IReadOnlyList<GameEventSalvageOperationsResult> reports = null;
-            var count = await ReturnUseAsync(context, timeout, async token =>
+            var count = await ReturnActionAsync(context, timeout, async token =>
             {
                 var outcome = await client.Salvaging.SalvageAsync(ids, token).ConfigureAwait(false);
                 if (outcome.Result.Succeeded)
@@ -1232,7 +2052,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!context.HasArgument(index) || context.GetArgument(index).Type == LuaValueType.Nil)
                 return true;
 
-            if (!TryGetItem(context, index, function, () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out problem))
+            if (!TryGetItem(context, index, function, PacksToFill, "neither a pack nor the open container", out var id, out problem))
                 return false;
 
             pack = id;
@@ -1294,8 +2114,8 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "inventory.equip", () => ObjectSearch.GetPacked(client.Objects), "nothing in the pack", out var id, out var problem))
                 return context.Return(false, problem);
 
-            await script.PaceAsync().ConfigureAwait(false);
-            return Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.EquipAsync(id, inLeftHand).WaitAsync(token)).ConfigureAwait(false));
+            return await DoAsync(context, ActionKind.ItemRequest, async () =>
+                Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.EquipAsync(id, inLeftHand).WaitAsync(token)).ConfigureAwait(false))).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1315,6 +2135,242 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// inventory.outfit() lists what the character wears and wields, to keep and to give to inventory.wear.
         /// </summary>
+        // ---------------------------------------------------------------- books and quests
+
+        private async ValueTask<int> BookRead(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "book.read", DefaultReadTimeout);
+
+            if (!TryGetItem(context, 0, "book.read", ThingsToUse, "nothing carried or nearby", out var id, out var problem))
+                return context.Return(LuaValue.Nil, problem);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (WhyNotNow(ActionKind.Use) is string refusal)
+                return context.Return(LuaValue.Nil, refusal);
+
+            try
+            {
+                var (answer, book) = await WaitAtMostAsync(timeout, token => client.Books.ReadAsync(id, token)).ConfigureAwait(false);
+
+                return book != null ? context.Return(ScriptValues.FromBook(book)) : context.Return(LuaValue.Nil, answer.Message ?? Describe(answer.Error));
+            }
+            catch (OperationCanceledException) when (!script.IsCutShort)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        private async ValueTask<int> ContractAbandon(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "contract.abandon", DefaultUseTimeout);
+            uint id;
+
+            if (context.HasArgument(0) && context.GetArgument(0).Type == LuaValueType.String)
+            {
+                // What was done for the wrong one would be lost, so a name has to fit just one.
+                var name = context.GetArgument(0).Read<string>();
+                var fitting = client.Contracts.GetAll().FindAll(contract => contract.Contract != null && ObjectSearch.FitsPattern(contract.Contract.ContractName, name));
+
+                if (fitting.Count != 1)
+                    return context.Return(false, fitting.Count == 0 ? $"no contract is called '{name}'" : $"{fitting.Count} contracts are called '{name}'");
+
+                id = fitting[0].Id;
+            }
+            else
+            {
+                id = ObjectId(context, 0, "contract.abandon");
+            }
+
+            return await ReturnUseAsync(context, timeout, token => client.Contracts.AbandonAsync(id, token)).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> QuestList(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 0, "quest.list", DefaultUseTimeout);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var (answer, quests) = await WaitAtMostAsync(timeout, token => client.Quests.ListAsync(token)).ConfigureAwait(false);
+
+                return quests != null
+                    ? context.Return(ScriptValues.FromObjects(quests, quest => ScriptValues.FromQuest(quest, timeProvider.GetUtcNow())))
+                    : context.Return(LuaValue.Nil, answer.Message);
+            }
+            catch (OperationCanceledException) when (!script.IsCutShort)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        // ---------------------------------------------------------------- the character's house
+
+        private async ValueTask<int> HouseSign(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "house.sign", DefaultContainerTimeout);
+
+            if (!TryGetSign(context, "house.sign", out var id, out var problem))
+                return context.Return(LuaValue.Nil, problem);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (WhyNotNow(ActionKind.Use) is string refusal)
+                return context.Return(LuaValue.Nil, refusal);
+
+            try
+            {
+                var (answer, profile) = await WaitAtMostAsync(timeout, token => client.Housing.ReadSignAsync(id, token)).ConfigureAwait(false);
+
+                return profile is HouseProfile house ? context.Return(ScriptValues.FromHouseSign(id, house)) : context.Return(LuaValue.Nil, answer.Message ?? Describe(answer.Error));
+            }
+            catch (OperationCanceledException) when (!script.IsCutShort)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        private async ValueTask<int> HousePayRent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "house.pay_rent", DefaultContainerTimeout);
+            var forOthers = Options(context, 1, "house.pay_rent")?["others"].ToBoolean() ?? false;
+
+            if (!TryGetSign(context, "house.pay_rent", out var id, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Housing.PayRentAsync(id, forOthers, token)).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> HouseGuests(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 0, "house.guests", DefaultUseTimeout);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var (answer, access) = await WaitAtMostAsync(timeout, token => client.Housing.GetAccessAsync(token)).ConfigureAwait(false);
+
+                return access is HouseAccess list ? context.Return(ScriptValues.FromHouseAccess(list)) : context.Return(LuaValue.Nil, answer.Message ?? Describe(answer.Error));
+            }
+            catch (OperationCanceledException) when (!script.IsCutShort)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        private async ValueTask<int> HouseGuest(LuaFunctionExecutionContext context, string function, bool isAllowed)
+        {
+            var name = context.HasArgument(0) && context.GetArgument(0).TryRead<LuaTable>(out var player) ? player["name"].ToString() : Text(context, 0, function);
+            var timeout = Timeout(context, 1, function, DefaultUseTimeout);
+            var storage = Options(context, 1, function)?["storage"] ?? LuaValue.Nil;
+
+            // To lose the chests alone, a guest is added without them.
+            return await ReturnUseAsync(context, timeout, async token =>
+            {
+                var result = await client.Housing.SetGuestAsync(name, isAllowed, token).ConfigureAwait(false);
+
+                return result.Succeeded && isAllowed && storage.Type != LuaValueType.Nil
+                    ? await client.Housing.SetStorageAsync(name, storage.ToBoolean(), token).ConfigureAwait(false)
+                    : result;
+            }).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> HouseAllegiance(LuaFunctionExecutionContext context, string function, bool isAllowed)
+        {
+            var timeout = Timeout(context, 0, function, DefaultUseTimeout);
+            var storage = Options(context, 0, function)?["storage"] ?? LuaValue.Nil;
+
+            return await ReturnUseAsync(context, timeout, async token =>
+            {
+                var result = await client.Housing.SetAllegianceAsync(isAllowed, token).ConfigureAwait(false);
+
+                return result.Succeeded && isAllowed && storage.Type != LuaValueType.Nil
+                    ? await client.Housing.SetAllegianceStorageAsync(storage.ToBoolean(), token).ConfigureAwait(false)
+                    : result;
+            }).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> HouseSwitch(LuaFunctionExecutionContext context, string function, Func<bool, CancellationToken, Task<UseResult>> request)
+        {
+            if (!context.HasArgument(0) || !context.GetArgument(0).TryRead<bool>(out var isOn))
+                throw Bad(context, 0, function, "true or false");
+
+            var timeout = Timeout(context, 1, function, DefaultUseTimeout);
+
+            return await ReturnUseAsync(context, timeout, token => request(isOn, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The sign of a house that a script names, or with none that of the character's own.
+        /// </summary>
+        private bool TryGetSign(LuaFunctionExecutionContext context, string function, out uint id, out string problem)
+        {
+            if (context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil)
+                return TryGetItem(context, 0, function, ThingsToUse, "nothing nearby", out id, out problem);
+
+            id = client.Housing.FindOwnSign()?.Id ?? 0;
+            problem = id == 0 ? "the sign of the character's own house isn't near" : null;
+            return id != 0;
+        }
+
+        // ---------------------------------------------------------------- the character's own corpses
+
+        private ValueTask<int> CorpseDeaths(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(ScriptValues.FromObjects(client.Corpses.Deaths,
+                death => ScriptValues.FromDeath(death, timeProvider.GetElapsedTime(death.Timestamp), client.Objects))));
+        }
+
+        private ValueTask<int> CorpseLastOutside(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(client.Corpses.LastOutside is WorldPosition place ? ScriptValues.FromPosition(place) : LuaValue.Nil));
+        }
+
+        /// <summary>
+        /// corpse.recover(options): goes back to the last corpse, takes everything and puts on again what the character wore.
+        /// </summary>
+        private async ValueTask<int> CorpseRecover(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var options = Options(context, 0, "corpse.recover");
+            var timeout = Timeout(context, 0, "corpse.recover", DefaultRecoverTimeout);
+            var finding = Finding(context, options, "corpse.recover", 0);
+            var unlocks = false;
+
+            if (options != null && options["unlock"].Type != LuaValueType.Nil && !options["unlock"].TryRead(out unlocks))
+                throw Bad(context, 0, "corpse.recover", "unlock as true or false");
+
+            return await ReturnRecoveryAsync(context, timeout, token => client.Corpses.RecoverAsync(timeout, finding, unlocks, token)).ConfigureAwait(false);
+        }
+
+        private async ValueTask<int> CorpsePermission(LuaFunctionExecutionContext context, string function, Func<string, CancellationToken, Task<UseResult>> request)
+        {
+            var name = context.HasArgument(0) && context.GetArgument(0).TryRead<LuaTable>(out var player) ? player["name"].ToString() : Text(context, 0, function);
+            var timeout = Timeout(context, 1, function, DefaultPermitTimeout);
+
+            return await ReturnUseAsync(context, timeout, token => request(name, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Returns true and how many things were taken, or false, why, and how many were.
+        /// </summary>
+        private async ValueTask<int> ReturnRecoveryAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<CancellationToken, Task<RecoveryResult>> request)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var result = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
+
+                return result.Succeeded ? context.Return(true, result.Taken) : context.Return(false, result.Problem, result.Taken);
+            }
+            catch (OperationCanceledException) when (!script.IsCutShort)
+            {
+                return context.Return(false, "timed out");
+            }
+        }
+
         private ValueTask<int> InventoryOutfit(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             return Done(context.Return(ScriptValues.FromObjects(client.Inventory.GetOutfit(), item => ScriptValues.FromOutfitItem(item, client.Objects))));
@@ -1370,7 +2426,7 @@ namespace Mag_ACClient.Core.Scripting
                 if (id == null)
                     throw Wrong();
 
-                names[id.Value] = client.Objects.TryGet(id.Value, out var known) ? known.Name : name ?? $"0x{id.Value:X8}";
+                names[id.Value] = client.Objects.TryGet(id.Value, out var known) ? known.Weenie.Name : name ?? $"0x{id.Value:X8}";
                 outfit.Add(new OutfitItem(id.Value, inLeftHand));
             }
 
@@ -1380,11 +2436,11 @@ namespace Mag_ACClient.Core.Scripting
             {
                 foreach (var (id, result) in await WaitAtMostAsync(timeout, token => client.Inventory.WearAsync(outfit, token)).ConfigureAwait(false))
                 {
-                    var name = names.TryGetValue(id, out var given) ? given : client.Objects.TryGet(id, out var known) ? known.Name : $"0x{id:X8}";
+                    var name = names.TryGetValue(id, out var given) ? given : client.Objects.TryGet(id, out var known) ? known.Weenie.Name : $"0x{id:X8}";
                     problems.Add($"{name}: {result.Message ?? Describe(result.Error)}");
                 }
             }
-            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (!script.IsCutShort)
             {
                 problems.Add("timed out");
             }
@@ -1400,25 +2456,26 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "inventory.dequip", () => ObjectSearch.GetWielded(client.Objects), "nothing worn", out var id, out var problem))
                 return context.Return(false, problem);
 
-            await script.PaceAsync().ConfigureAwait(false);
-            return Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.UnequipAsync(id).WaitAsync(token)).ConfigureAwait(false));
+            return await DoAsync(context, ActionKind.ItemRequest, async () =>
+                Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.UnequipAsync(id).WaitAsync(token)).ConfigureAwait(false))).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Asks in its turn for an item to be moved, waits for the server's answer, and returns true, or false and why.
         /// </summary>
-        private async ValueTask<int> ReturnMoveAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<Task<EquipResult>> request)
+        private ValueTask<int> ReturnMoveAsync(LuaFunctionExecutionContext context, TimeSpan timeout, Func<Task<EquipResult>> request)
         {
-            await script.PaceAsync().ConfigureAwait(false);
-
-            try
+            return DoAsync(context, ActionKind.ItemRequest, async () =>
             {
-                return Return(context, await WaitAtMostAsync(timeout, token => request().WaitAsync(token)).ConfigureAwait(false));
-            }
-            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
-            {
-                return context.Return(false, "timed out");
-            }
+                try
+                {
+                    return Return(context, await WaitAtMostAsync(timeout, token => request().WaitAsync(token)).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (!script.IsCutShort)
+                {
+                    return context.Return(false, "timed out");
+                }
+            });
         }
 
         private static int Return(LuaFunctionExecutionContext context, EquipResult result)
@@ -1429,7 +2486,7 @@ namespace Mag_ACClient.Core.Scripting
                     return context.Return(true);
 
                 case InventoryOutcome.Busy:
-                    return context.Return(false, "busy: the server hasn't answered the last item request yet");
+                    return context.Return(false, OneItemAtATime);
 
                 case InventoryOutcome.Declined:
                     return context.Return(false, result.Message);
@@ -1452,7 +2509,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "container.open", NearbyContainers, "no container nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
-            return await ReturnUseAsync(context, timeout, token => client.Container.OpenAsync(id, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Container.OpenAsync(id, token)).ConfigureAwait(false);
         }
 
         private ValueTask<int> ContainerCurrent(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -1460,17 +2517,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!client.Objects.TryGet(client.Container.OpenId, out var open))
                 return Done(context.Return(LuaValue.Nil));
 
-            return Done(context.Return(ScriptValues.FromObject(open, DistanceTo(open))));
-        }
-
-        /// <summary>
-        /// How far an object is from the character, or null when one of them has no place in the world.
-        /// </summary>
-        private float? DistanceTo(KnownObject known)
-        {
-            var player = client.Objects.Player;
-
-            return player != null && player.Position.IsInWorld && known.Position.IsInWorld ? WorldGeometry.GetDistance(player.Position, known.Position) : null;
+            return Done(context.Return(ScriptValues.FromObject(open, client.Objects.GetDistance(open))));
         }
 
         private ValueTask<int> ContainerItems(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -1497,6 +2544,16 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// container.close(options) closes the container that is open. With none open there is nothing to do, and that is as good.
         /// </summary>
+        /// <summary>
+        /// container.take_all(options): takes everything out of the open container, and returns how many things it took after whether it was all.
+        /// </summary>
+        private async ValueTask<int> ContainerTakeAll(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 0, "container.take_all", DefaultTakeAllTimeout);
+
+            return await ReturnRecoveryAsync(context, timeout, token => client.Container.TakeAllAsync(token)).ConfigureAwait(false);
+        }
+
         private async ValueTask<int> ContainerClose(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var timeout = Timeout(context, 0, "container.close", DefaultContainerTimeout);
@@ -1504,12 +2561,22 @@ namespace Mag_ACClient.Core.Scripting
             if (client.Container.OpenId == 0)
                 return context.Return(true);
 
-            return await ReturnUseAsync(context, timeout, token => client.Container.CloseAsync(token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Container.CloseAsync(token)).ConfigureAwait(false);
         }
 
         /// <summary>
         /// The containers around the character, nearest first.
         /// </summary>
+        private List<KnownObject> PacksToFill()
+        {
+            var packs = ObjectSearch.GetCarried(client.Objects);
+
+            if (client.Objects.TryGet(client.Container.OpenId, out var open))
+                packs.Add(open);
+
+            return packs;
+        }
+
         private List<KnownObject> NearbyContainers()
         {
             var containers = new List<KnownObject>();
@@ -1557,20 +2624,62 @@ namespace Mag_ACClient.Core.Scripting
             }
 
             lootRules = rules;
+            lootProfile = null;
             return Done(context.Return());
         }
 
         /// <summary>
+        /// loot.load(file) has loot.check go by a loot profile of Virindi Tank's, a .utl file in the files folder.
+        /// What in it does nothing in this client is told in the log.
+        /// </summary>
+        private ValueTask<int> LootLoad(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var path = FilePath(context, 0, "loot.load");
+            var name = Text(context, 0, "loot.load");
+
+            try
+            {
+                var profile = LootProfileCache.Load(path);
+
+                foreach (var problem in profile.Problems)
+                    logger.LogWarning("{File}: {Problem}", name, problem);
+
+                if (client.Spellcasting.Spells == null && profile.CountRulesForDats() is > 0 and var count)
+                    logger.LogWarning("{File}: {Count} of its rules ask for a spell's name, a skill or a color. That takes the dat files, so nothing fits them.", name, count);
+
+                lootProfile = profile;
+                lootRules = null;
+                return Done(context.Return(true));
+            }
+            catch (Exception e) when (e is FileNotFoundException || e is DirectoryNotFoundException)
+            {
+                return Done(context.Return(false, $"there is no file '{name}'"));
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is FormatException)
+            {
+                return Done(context.Return(false, e.Message));
+            }
+        }
+
+        /// <summary>
         /// loot.check(item) returns what the rules say to do with an item and the number of the rule, or "leave" when none fits.
+        /// A loot profile's rules have names, and the rule's is the third value.
         /// It has the item examined only when a rule can't be decided without.
         /// </summary>
         private async ValueTask<int> LootCheck(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var id = ObjectId(context, 0, "loot.check");
-            var rules = lootRules ?? throw new LuaRuntimeException(context.State, "loot.check needs rules: set them with loot.rules first", 1);
+
+            if (lootRules == null && lootProfile == null)
+                throw new LuaRuntimeException(context.State, "loot.check needs rules: set them with loot.rules or loot.load first", 1);
 
             if (!client.Objects.TryGet(id, out var item))
-                return context.Return(LuaValue.Nil, "the client doesn't know that object");
+                return context.Return(LuaValue.Nil, NotKnown);
+
+            if (lootProfile != null)
+                return await CheckByProfileAsync(context, item).ConfigureAwait(false);
+
+            var rules = lootRules;
 
             AppraisedItem appraisal = null;
 
@@ -1601,6 +2710,44 @@ namespace Mag_ACClient.Core.Scripting
             return context.Return(LootRule.Leave);
         }
 
+        private async ValueTask<int> CheckByProfileAsync(LuaFunctionExecutionContext context, KnownObject item)
+        {
+            var profile = lootProfile;
+            var found = profile.Find(new ProfiledItem(item, null, client));
+
+            if (found == null)
+            {
+                if (await AskForAppraisalAsync(item.Id).ConfigureAwait(false) is not GameEventIdentifyObjectResponse answer)
+                    return context.Return(LuaValue.Nil, NotAnswered);
+
+                found = profile.Find(new ProfiledItem(item, new AppraisedItem(answer), client));
+            }
+
+            if (found is not >= 0)
+                return context.Return(LootRule.Leave);
+
+            var rule = profile.Rules[found.Value];
+            string action;
+
+            switch (rule.Action)
+            {
+                case LootProfileAction.NoLoot:
+                    action = LootRule.Leave;
+                    break;
+
+                // Virindi Tank leaves the thing when there are enough, and tries no further rule.
+                case LootProfileAction.KeepUpTo:
+                    action = CountCarried(item) < rule.UpTo ? "keep" : LootRule.Leave;
+                    break;
+
+                default:
+                    action = Enum.IsDefined(rule.Action) ? rule.Action.ToString().ToLowerInvariant() : LootRule.Leave;
+                    break;
+            }
+
+            return context.Return(action, found.Value + 1, rule.Name);
+        }
+
         /// <summary>
         /// How many of a thing the character has besides that one, by its name. One that doesn't stack counts as one.
         /// </summary>
@@ -1610,7 +2757,7 @@ namespace Mag_ACClient.Core.Scripting
 
             foreach (var carried in ObjectSearch.GetCarried(client.Objects))
             {
-                if (carried.Id != item.Id && ObjectSearch.IsNamed(carried, item.Name))
+                if (carried.Id != item.Id && ObjectSearch.IsNamed(carried, item.Weenie.Name))
                     count += Math.Max(1, carried.StackSize);
             }
 
@@ -1630,7 +2777,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "vendor.open", () => NearbyOf(ObjectClass.Vendor), "no vendor nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
-            return await ReturnUseAsync(context, timeout, token => client.Shop.OpenAsync(id, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Shop.OpenAsync(id, token)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1641,7 +2788,7 @@ namespace Mag_ACClient.Core.Scripting
             if (client.Shop.Profile is not VendorProfile profile || !client.Objects.TryGet(client.Shop.VendorId, out var open))
                 return Done(context.Return(LuaValue.Nil));
 
-            var table = ScriptValues.FromObject(open, DistanceTo(open));
+            var table = ScriptValues.FromObject(open, client.Objects.GetDistance(open));
             table["money"] = client.Shop.Money;
 
             if (profile.CurrencyClassId != 0)
@@ -1684,7 +2831,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "vendor.buy", ShopObjects, "nothing in the shop", out var id, out var problem))
                 return context.Return(false, client.Shop.VendorId == 0 ? "No shop is open" : problem);
 
-            return await ReturnUseAsync(context, timeout, token => client.Shop.BuyAsync(new[] { new ItemProfile(amount, id) }, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Shop.BuyAsync(new[] { new ItemProfile(amount, id) }, token), ActionKind.ItemRequest).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1703,10 +2850,10 @@ namespace Mag_ACClient.Core.Scripting
                 if (ids.Count != 1)
                     throw Bad(context, 0, "vendor.sell", "one item, for an amount of it");
 
-                return await ReturnUseAsync(context, timeout, token => client.Shop.SellPartAsync(ids[0], part, token)).ConfigureAwait(false);
+                return await ReturnActionAsync(context, timeout, token => client.Shop.SellPartAsync(ids[0], part, token), ActionKind.ItemRequest).ConfigureAwait(false);
             }
 
-            return await ReturnUseAsync(context, timeout, token => client.Shop.SellAsync(ids, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.Shop.SellAsync(ids, token), ActionKind.ItemRequest).ConfigureAwait(false);
         }
 
         private ValueTask<int> VendorClose(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -1800,6 +2947,114 @@ namespace Mag_ACClient.Core.Scripting
                 return ReturnMoved(context, false);
 
             return client.Motion.Jump((float)power) ? context.Return(true) : context.Return(false, "the character can't jump now");
+        }
+
+        /// <summary>
+        /// rest(posture) has the character sit down, crouch, lie down or stand up.
+        /// rest(options) has it lie down until it has recovered, and get up then, or when it is attacked.
+        /// </summary>
+        private async ValueTask<int> Rest(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (context.HasArgument(0) && context.GetArgument(0).Type == LuaValueType.String)
+            {
+                if (!TryGetPosture(context.GetArgument(0), out var wanted))
+                    throw Bad(context, 0, "rest", "'sit', 'crouch', 'lie' or 'stand'");
+
+                await script.PaceAsync().ConfigureAwait(false);
+
+                if (client.Motion.Posture == null)
+                    return ReturnMoved(context, false);
+
+                return ReturnUnless(context, await script.WaitOutOfTurnAsync(token => client.Resting.TakePostureAsync(wanted, token)).ConfigureAwait(false));
+            }
+
+            var options = Options(context, 0, "rest");
+            var timeout = Timeout(context, 0, "rest", DefaultRestTimeout);
+            var health = PartOf(context, options, "health");
+            var stamina = PartOf(context, options, "stamina");
+            var mana = PartOf(context, options, "mana");
+            var posture = MotionCommand.Sleeping;
+
+            if (options != null && options["posture"].Type != LuaValueType.Nil && (!TryGetPosture(options["posture"], out posture) || posture == MotionCommand.Ready))
+                throw Bad(context, 0, "rest", "posture as 'sit', 'crouch' or 'lie'");
+
+            // These are what resting is for.
+            if (health == null && stamina == null && mana == null)
+                health = stamina = 1;
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (client.Motion.Posture == null)
+                return ReturnMoved(context, false);
+
+            return ReturnUnless(context, await script.WaitOutOfTurnAsync(token =>
+                client.Resting.RestAsync(health ?? 0, stamina ?? 0, mana ?? 0, posture, timeout, token)).ConfigureAwait(false));
+        }
+
+        private static double? PartOf(LuaFunctionExecutionContext context, LuaTable options, string vital)
+        {
+            if (options == null || options[vital].Type == LuaValueType.Nil)
+                return null;
+
+            if (options[vital].TryRead<double>(out var part) && part > 0 && part <= 1)
+                return part;
+
+            throw Bad(context, 0, "rest", vital + " as a number from 0 to 1");
+        }
+
+        private static bool TryGetPosture(LuaValue value, out MotionCommand posture)
+        {
+            posture = MotionCommand.Ready;
+
+            if (!value.TryRead<string>(out var name))
+                return false;
+
+            switch (name.ToLowerInvariant())
+            {
+                case "stand":
+                    return true;
+
+                case "crouch":
+                    posture = MotionCommand.Crouch;
+                    return true;
+
+                case "sit":
+                    posture = MotionCommand.Sitting;
+                    return true;
+
+                case "lie":
+                    posture = MotionCommand.Sleeping;
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        private static string Describe(MotionCommand posture)
+        {
+            switch (posture)
+            {
+                case MotionCommand.Crouch:
+                    return "crouch";
+
+                case MotionCommand.Sitting:
+                    return "sit";
+
+                case MotionCommand.Sleeping:
+                    return "lie";
+
+                default:
+                    return "stand";
+            }
+        }
+
+        /// <summary>
+        /// Returns true, or false and why not.
+        /// </summary>
+        private static int ReturnUnless(LuaFunctionExecutionContext context, string refusal)
+        {
+            return refusal == null ? context.Return(true) : context.Return(false, refusal);
         }
 
         /// <summary>
@@ -1906,7 +3161,8 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// The "path" of a table of options: how a way around what is in between is looked for.
         /// </summary>
-        private static PathFinding Finding(LuaFunctionExecutionContext context, LuaTable options, string function)
+        /// <param name="index">Which of the function's arguments the options are.</param>
+        private static PathFinding Finding(LuaFunctionExecutionContext context, LuaTable options, string function, int index = 1)
         {
             if (options == null || options["path"].Type == LuaValueType.Nil)
                 return PathFinding.Walk;
@@ -1926,7 +3182,7 @@ namespace Mag_ACClient.Core.Scripting
                 }
             }
 
-            throw Bad(context, 1, function, "path as \"walk\", \"sweep\" or \"straight\"");
+            throw Bad(context, index, function, "path as \"walk\", \"sweep\" or \"straight\"");
         }
 
         private int Return(LuaFunctionExecutionContext context, PursuitOutcome outcome)
@@ -2012,19 +3268,50 @@ namespace Mag_ACClient.Core.Scripting
                     throw Bad(context, 0, "combat.mode", "'peace', 'melee', 'missile' or 'magic'");
             }
 
+            client.IdlePeace.Forget();
+
             if (client.Combat.Mode == wanted)
                 return context.Return(true);
 
             await script.PaceAsync().ConfigureAwait(false);
 
-            var refusal = client.Combat.SetMode(wanted);
-            return refusal == null ? context.Return(true) : context.Return(false, refusal);
+            var refusal = await script.WaitOutOfTurnAsync(token => client.Combat.SetModeAsync(wanted, token)).ConfigureAwait(false);
+            return ReturnUnless(context, refusal);
+        }
+
+        /// <summary>
+        /// combat.peace_when_idle(seconds) has the character go into peace mode when it hasn't fought for that long, and
+        /// combat.peace_when_idle(false) ends that. The next attack or spell takes the weapon up again.
+        /// </summary>
+        private ValueTask<int> CombatPeaceWhenIdle(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (context.HasArgument(0) && context.GetArgument(0).TryRead<bool>(out var isOn) && !isOn)
+            {
+                client.IdlePeace.After = null;
+                return Done(context.Return(true));
+            }
+
+            if (!context.HasArgument(0) || !context.GetArgument(0).TryRead<double>(out var seconds) || !(seconds >= 1 && seconds <= 86400))
+                throw Bad(context, 0, "combat.peace_when_idle", "a number of seconds, 1 or more, or false");
+
+            client.IdlePeace.After = TimeSpan.FromSeconds(seconds);
+            return Done(context.Return(true));
+        }
+
+        /// <summary>
+        /// Draws the weapon again that was put away because nothing went on. Returns null, or why that can't be.
+        /// </summary>
+        private async ValueTask<string> TakeUpWeaponAsync()
+        {
+            return await script.WaitOutOfTurnAsync(client.IdlePeace.TakeUpAsync).ConfigureAwait(false);
         }
 
         /// <summary>
         /// combat.attack(target, options) attacks a creature, in melee or missile mode, and waits until the attack is over.
         /// It returns whether a blow was struck, the server's last word, how many blows the server reported on, landed or evaded, and how many
         /// missiles hit something else.
+        /// In melee the character stays where it is, unless the options have it chase: then it goes to the creature first, and again when that moves
+        /// off, until one of the two is dead.
         /// The timeout is how long the attack may go on with no blow reported: a fight that is going on is left to go on.
         /// </summary>
         private async ValueTask<int> CombatAttack(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
@@ -2034,6 +3321,7 @@ namespace Mag_ACClient.Core.Scripting
             var height = AttackHeight.Medium;
             var power = 0.5;
             var timeout = DefaultAttackTimeout;
+            var chases = false;
 
             if (options != null)
             {
@@ -2052,7 +3340,19 @@ namespace Mag_ACClient.Core.Scripting
 
                 if (options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
                     throw Bad(context, 1, "combat.attack", "timeout as a number of seconds");
+
+                if (options["chase"].Type != LuaValueType.Nil && !options["chase"].TryRead(out chases))
+                    throw Bad(context, 1, "combat.attack", "chase as true or false");
             }
+
+            if (WhyNotNow(ActionKind.Other) is string busy)
+            {
+                await script.PaceAsync().ConfigureAwait(false);
+                return context.Return([false, busy, 0, 0]);
+            }
+
+            if (await TakeUpWeaponAsync().ConfigureAwait(false) is string refusal)
+                return context.Return([false, refusal, 0, 0]);
 
             // As a player selects a creature before attacking it: the server then says how its health goes.
             if (client.Combat.SelectedId != id)
@@ -2061,9 +3361,61 @@ namespace Mag_ACClient.Core.Scripting
                 client.Combat.Select(id);
             }
 
-            await script.PaceAsync().ConfigureAwait(false);
+            var blows = 0;
+            var misses = 0;
+            var vain = 0;
+            var isFirst = true;
 
-            var attack = client.Combat.AttackAsync(id, height, (float)power);
+            while (true)
+            {
+                if (chases && client.Combat.Mode == CombatMode.Melee && client.Combat.IsOutOfReach(id))
+                {
+                    var outcome = await script.WaitOutOfTurnAsync(token =>
+                        client.Motion.GoToAsync(id, (float)DefaultGoToDistance, TimeSpan.FromSeconds(timeout), cancellationToken: token)).ConfigureAwait(false);
+
+                    if (outcome != PursuitOutcome.Done)
+                        return context.Return([blows > 0, PursuitWording.Describe(outcome), blows, misses]);
+                }
+
+                await script.PaceAsync().ConfigureAwait(false);
+
+                // A fight that is going on isn't given up for a stone or a potion that another piece of the script uses between two blows.
+                while (!isFirst && WhyNotNow(ActionKind.Other) != null)
+                    await script.WaitOutOfTurnAsync(async token =>
+                    {
+                        await Task.Delay(busyCheck, timeProvider, token).ConfigureAwait(false);
+                        return true;
+                    }).ConfigureAwait(false);
+
+                if (WhyNotNow(ActionKind.Other) is string busyNow)
+                    return context.Return([false, busyNow, 0, 0]);
+
+                isFirst = false;
+
+                var (result, why) = await AttackOnceAsync(id, height, (float)power, chases, timeout).ConfigureAwait(false);
+                blows += result.Blows;
+                misses += result.Misses;
+
+                vain = result.Blows > 0 ? 0 : vain + 1;
+
+                // ACE ends the attack when the creature is out of reach or behind something at the end of a swing, by its own measure.
+                // So whatever the client makes of the distance, the character goes on, unless the attack was called off or nothing comes of it.
+                var goesOn = chases && why == null && result.Outcome == AttackOutcome.Done && !result.IsCancelled && vain < MostVainAttacks
+                    && client.Combat.Mode == CombatMode.Melee && client.Combat.RepeatsAttacks && client.Combat.SelectedHealth != 0
+                    && client.Objects.TryGet(id, out _);
+
+                if (!goesOn)
+                    return context.Return([blows > 0, why ?? result.Message ?? result.Error.ToString(), blows, misses]);
+            }
+        }
+
+        /// <summary>
+        /// Attacks, and waits until the attack is over, or has gone on for the timeout with no blow. Returns what came of it, and why it was stopped
+        /// if it was.
+        /// </summary>
+        private async ValueTask<(AttackResult Result, string Why)> AttackOnceAsync(uint id, AttackHeight height, float power, bool chases, double timeout)
+        {
+            var attack = client.Combat.AttackAsync(id, height, power, chases);
             var blows = 0;
 
             try
@@ -2074,17 +3426,7 @@ namespace Mag_ACClient.Core.Scripting
                     {
                         var result = await script.WaitOutOfTurnAsync(token => attack.WaitAsync(TimeSpan.FromSeconds(timeout), timeProvider, token)).ConfigureAwait(false);
 
-                        switch (result.Outcome)
-                        {
-                            case AttackOutcome.Busy:
-                                return context.Return([false, "busy: the last attack isn't over yet", 0, 0]);
-
-                            case AttackOutcome.Declined:
-                                return context.Return([false, result.Message, 0, 0]);
-
-                            default:
-                                return context.Return([result.Blows > 0, result.Error.ToString(), result.Blows, result.Misses]);
-                        }
+                        return (result, result.Outcome == AttackOutcome.Busy ? TooBusy : null);
                     }
                     catch (TimeoutException)
                     {
@@ -2096,8 +3438,7 @@ namespace Mag_ACClient.Core.Scripting
                             continue;
                         }
 
-                        var stopped = await StopAttackAsync(attack).ConfigureAwait(false);
-                        return context.Return([stopped.Blows > 0, "timed out", stopped.Blows, stopped.Misses]);
+                        return (await StopAttackAsync(attack).ConfigureAwait(false), "timed out");
                     }
                 }
             }
@@ -2227,20 +3568,149 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "travel.portal", () => NearbyOf(ObjectClass.Portal), "no portal nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
+            // It may be a long way to it, with time for something else.
+            if (WhyNotNow(ActionKind.Use) is string refusal)
+                return await RefuseAsync(context, refusal).ConfigureAwait(false);
+
             return await ReturnUseAsync(context, timeout, token => client.Travel.GoThroughAsync(id, timeout, token)).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// travel.recall(place, options) recalls the character, and waits until it has arrived.
+        /// travel.recall(name, options) recalls the character, and waits until it has arrived. The name is one of the retail client's places, or that of
+        /// a spell the character knows or an item it carries.
         /// </summary>
         private async ValueTask<int> TravelRecall(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var timeout = Timeout(context, 1, "travel.recall", DefaultRecallTimeout);
 
-            if (!recallPlaces.TryGetValue(Text(context, 0, "travel.recall"), out var place))
-                throw Bad(context, 0, "travel.recall", $"one of {string.Join(", ", recallPlaces.Keys)}");
+            var name = Text(context, 0, "travel.recall");
 
-            return await ReturnUseAsync(context, timeout, token => client.Travel.RecallAsync(place, token)).ConfigureAwait(false);
+            if (recallPlaces.TryGetValue(name, out var place))
+                return await ReturnActionAsync(context, timeout, token => client.Travel.RecallAsync(place, token), ActionKind.Other).ConfigureAwait(false);
+
+            var recall = client.Recalls.GetAll().Find(one => one.Place == null && ObjectSearch.FitsPattern(one.Name, name));
+            if (recall == null)
+                return context.Return(false, $"the character has no recall called '{name}', and it is none of {string.Join(", ", recallPlaces.Keys)}");
+
+            return await ReturnActionAsync(context, timeout, token => client.Recalls.UseAsync(recall, token), ActionKind.Other).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// travel.recalls() lists the ways the character has to recall itself, and where each leads when that is known.
+        /// </summary>
+        private ValueTask<int> TravelRecalls(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            return Done(context.Return(ScriptValues.FromObjects(client.Recalls.GetAll(), ScriptValues.FromRecall)));
+        }
+
+        /// <summary>
+        /// travel.to(place, options) takes the character to a place anywhere in the world, through portals and by recalls, and waits until it is
+        /// there.
+        /// </summary>
+        private async ValueTask<int> TravelTo(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "travel.to", DefaultJourneyTimeout);
+            var options = GetRouteOptions(context, "travel.to");
+
+            if (!TryGetGoal(context, "travel.to", out var goal, out var problem))
+                return context.Return(false, problem);
+
+            return await ReturnUseAsync(context, timeout, token => client.Navigator.GoAsync(goal, options, token)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// travel.route(place, options) returns the steps of the way that travel.to would take, or nil and why there is none.
+        /// </summary>
+        private async ValueTask<int> TravelRoute(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "travel.route", DefaultContainerTimeout);
+            var options = GetRouteOptions(context, "travel.route");
+
+            if (!TryGetGoal(context, "travel.route", out var goal, out var problem))
+                return context.Return(LuaValue.Nil, problem);
+
+            try
+            {
+                var (answer, route) = await WaitAtMostAsync(timeout, token => client.Navigator.PlanAsync(goal, options, token)).ConfigureAwait(false);
+
+                return route != null ? context.Return(ScriptValues.FromRoute(route)) : context.Return(LuaValue.Nil, answer.Message);
+            }
+            catch (OperationCanceledException) when (!script.IsCutShort)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        /// <summary>
+        /// travel.places() returns the names of the towns and other places that travel.to knows besides the portals'.
+        /// </summary>
+        private ValueTask<int> TravelPlaces(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var names = new LuaTable();
+
+            foreach (var name in RouteGoal.PlaceNames)
+                names[names.ArrayLength + 1] = name;
+
+            return Done(context.Return(names));
+        }
+
+        /// <summary>
+        /// Where a journey is to go: a town, what a portal of that name leads to, the map's coordinates or a position.
+        /// </summary>
+        private static bool TryGetGoal(LuaFunctionExecutionContext context, string function, out RouteGoal goal, out string problem)
+        {
+            goal = null;
+            problem = null;
+
+            var isText = context.HasArgument(0) && context.GetArgument(0).Type == LuaValueType.String;
+
+            if (isText && !WorldGeometry.TryParseMapCoordinates(context.GetArgument(0).Read<string>(), out _, out _))
+            {
+                var name = context.GetArgument(0).Read<string>();
+
+                if (!RouteGoal.TryFind(name, out goal))
+                    problem = $"no place called '{name}'";
+
+                return goal != null;
+            }
+
+            if (!TryGetPlace(context, 0, function, out var place, out var isHeightKnown))
+                throw Bad(context, 0, function, "the name of a place, coordinates such as '42.1N, 33.5E' or a position");
+
+            if (!place.IsInWorld)
+            {
+                problem = "that isn't on the map";
+                return false;
+            }
+
+            goal = RouteGoal.At(place, isHeightKnown);
+            return true;
+        }
+
+        private static RouteOptions GetRouteOptions(LuaFunctionExecutionContext context, string function)
+        {
+            var options = Options(context, 1, function);
+            var usual = new RouteOptions();
+            var usesRecalls = usual.UsesRecalls;
+            var usesQuestPortals = usual.UsesQuestPortals;
+            var usesItemsUp = usual.UsesItemsUp;
+
+            if (options != null && options["recalls"].Type != LuaValueType.Nil && !options["recalls"].TryRead(out usesRecalls))
+                throw Bad(context, 1, function, "recalls as true or false");
+
+            if (options != null && options["quest_portals"].Type != LuaValueType.Nil && !options["quest_portals"].TryRead(out usesQuestPortals))
+                throw Bad(context, 1, function, "quest_portals as true or false");
+
+            if (options != null && options["gems"].Type != LuaValueType.Nil && !options["gems"].TryRead(out usesItemsUp))
+                throw Bad(context, 1, function, "gems as true or false");
+
+            return new RouteOptions
+            {
+                Within = Within(context, options, function, usual.Within),
+                UsesRecalls = usesRecalls,
+                UsesItemsUp = usesItemsUp,
+                UsesQuestPortals = usesQuestPortals,
+            };
         }
 
         // ---------------------------------------------------------------- trading
@@ -2255,7 +3725,7 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "trade.open", () => NearbyOf(ObjectClass.Player), "no player nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
-            return await ReturnUseAsync(context, timeout, token => client.ItemUse.OpenTradeAsync(id, token)).ConfigureAwait(false);
+            return await ReturnActionAsync(context, timeout, token => client.ItemUse.OpenTradeAsync(id, token)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2288,7 +3758,7 @@ namespace Mag_ACClient.Core.Scripting
             await script.PaceAsync().ConfigureAwait(false);
 
             var refusal = client.Trade.Accept();
-            return refusal == null ? context.Return(true) : context.Return(false, refusal);
+            return ReturnUnless(context, refusal);
         }
 
         /// <summary>
@@ -2324,7 +3794,7 @@ namespace Mag_ACClient.Core.Scripting
             fellows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
 
             return Done(context.Return(ScriptValues.FromObjects(fellows, fellow =>
-                ScriptValues.FromFellow(fellow, leaderId, client.Objects.TryGet(fellow.CharacterId, out var known) ? DistanceTo(known) : null))));
+                ScriptValues.FromFellow(fellow, leaderId, client.Objects.TryGet(fellow.CharacterId, out var known) ? client.Objects.GetDistance(known) : null))));
         }
 
         /// <summary>
@@ -2435,7 +3905,7 @@ namespace Mag_ACClient.Core.Scripting
 
             return Done(context.Return(ScriptValues.FromObjects(members, member =>
             {
-                var table = ScriptValues.FromAllegianceMember(member, client.Objects.TryGet(member.CharacterId, out var known) ? DistanceTo(known) : null);
+                var table = ScriptValues.FromAllegianceMember(member, client.Objects.TryGet(member.CharacterId, out var known) ? client.Objects.GetDistance(known) : null);
                 table["monarch"] = member.CharacterId == monarchId;
                 table["patron"] = member.CharacterId == patronId;
                 table["vassal"] = IsVassal(member);
@@ -2490,6 +3960,234 @@ namespace Mag_ACClient.Core.Scripting
         private ValueTask<int> AllegianceRequest(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<UseResult>> request)
         {
             return ReturnUseAsync(context, Timeout(context, 0, function, DefaultUseTimeout), request);
+        }
+
+        /// <summary>
+        /// allegiance.clear(what, options) takes away the allegiance's name, its message of the day, its officers, their titles or the list of approved
+        /// vassals: "name", "motd", "officers", "officer_titles" or "approved".
+        /// </summary>
+        private ValueTask<int> AllegianceClear(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            Func<CancellationToken, Task<UseResult>> request = Text(context, 0, "allegiance.clear").ToLowerInvariant() switch
+            {
+                "name" => client.AllegianceCommands.ClearNameAsync,
+                "motd" => client.AllegianceCommands.ClearMotdAsync,
+                "officers" => client.AllegianceCommands.ClearOfficersAsync,
+                "officer_titles" => client.AllegianceCommands.ClearOfficerTitlesAsync,
+                "approved" => client.AllegianceCommands.ClearApprovedAsync,
+                _ => throw Bad(context, 0, "allegiance.clear", "'name', 'motd', 'officers', 'officer_titles' or 'approved'"),
+            };
+
+            return ReturnUseAsync(context, Timeout(context, 1, "allegiance.clear", DefaultUseTimeout), request);
+        }
+
+        /// <summary>
+        /// allegiance.set_officer(name, level, options) makes a member an officer, of level 1, 2 or 3.
+        /// </summary>
+        private ValueTask<int> AllegianceSetOfficer(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "allegiance.set_officer");
+            var level = OfficerLevel(context, 1, "allegiance.set_officer");
+
+            return ReturnUseAsync(context, Timeout(context, 2, "allegiance.set_officer", DefaultUseTimeout),
+                token => client.AllegianceCommands.SetOfficerAsync(name, level, token));
+        }
+
+        /// <summary>
+        /// allegiance.set_officer_title(level, title, options) names a level of officers.
+        /// </summary>
+        private ValueTask<int> AllegianceSetOfficerTitle(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var level = OfficerLevel(context, 0, "allegiance.set_officer_title");
+            var title = Text(context, 1, "allegiance.set_officer_title");
+
+            return ReturnUseAsync(context, Timeout(context, 2, "allegiance.set_officer_title", DefaultUseTimeout),
+                token => client.AllegianceCommands.SetOfficerTitleAsync(level, title, token));
+        }
+
+        private static uint OfficerLevel(LuaFunctionExecutionContext context, int index, string function)
+        {
+            if (context.HasArgument(index) && WholeNumber(context.GetArgument(index)) is int level
+                && level >= AllegianceCommands.LowestOfficer && level <= AllegianceCommands.HighestOfficer)
+                return (uint)level;
+
+            throw Bad(context, index, function, "an officer's level, 1, 2 or 3");
+        }
+
+        /// <summary>
+        /// allegiance.boot(name, options) puts a member out of the allegiance, and with account = true all characters of the member's account.
+        /// </summary>
+        private ValueTask<int> AllegianceBoot(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "allegiance.boot");
+            var wholeAccount = Options(context, 1, "allegiance.boot") is LuaTable options && options["account"].ToBoolean();
+
+            return ReturnUseAsync(context, Timeout(context, 1, "allegiance.boot", DefaultUseTimeout),
+                token => client.AllegianceCommands.BootAsync(name, wholeAccount, token));
+        }
+
+        /// <summary>
+        /// allegiance.chat_kick(name, reason, options) puts a member out of the allegiance's chat for a time.
+        /// </summary>
+        private ValueTask<int> AllegianceChatKick(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var name = Text(context, 0, "allegiance.chat_kick");
+            var reason = context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil ? Text(context, 1, "allegiance.chat_kick") : null;
+
+            return ReturnUseAsync(context, Timeout(context, 2, "allegiance.chat_kick", DefaultUseTimeout),
+                token => client.AllegianceCommands.KickFromChatAsync(name, reason, token));
+        }
+
+        /// <summary>
+        /// Asks for a list, and returns it, or nil and why the server didn't give it.
+        /// </summary>
+        private ValueTask<int> AllegianceListed(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<AllegianceList>> request,
+            Func<string, LuaValue> convert)
+        {
+            return AllegianceAsked(context, function, request, answer => answer.Result, answer =>
+            {
+                var table = new LuaTable();
+
+                for (var i = 0; i < answer.Lines.Count; i++)
+                    table[i + 1] = convert(answer.Lines[i]);
+
+                return context.Return(table);
+            });
+        }
+
+        /// <summary>
+        /// Asks the server something about the allegiance, and returns the answer, or nil and why there is none.
+        /// </summary>
+        private async ValueTask<int> AllegianceAsked<T>(LuaFunctionExecutionContext context, string function, Func<CancellationToken, Task<T>> request,
+            Func<T, UseResult> getResult, Func<T, int> returnAnswer)
+        {
+            var timeout = Timeout(context, 0, function, DefaultUseTimeout);
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var answer = await WaitAtMostAsync(timeout, request).ConfigureAwait(false);
+                var result = getResult(answer);
+
+                return result.Succeeded ? returnAnswer(answer) : context.Return(LuaValue.Nil, result.Message ?? Describe(result.Error));
+            }
+            catch (OperationCanceledException) when (!script.IsCutShort)
+            {
+                return context.Return(LuaValue.Nil, "timed out");
+            }
+        }
+
+        // ---------------------------------------------------------------- friends, squelches and titles
+
+        /// <summary>
+        /// Asks for something that takes a player's name, or one other text, and options.
+        /// </summary>
+        private ValueTask<int> PlayerRequest(LuaFunctionExecutionContext context, string function, Func<string, CancellationToken, Task<UseResult>> request)
+        {
+            var name = Text(context, 0, function);
+            return ReturnUseAsync(context, Timeout(context, 1, function, DefaultUseTimeout), token => request(name, token));
+        }
+
+        /// <summary>
+        /// friend.clear() takes everyone off the friends list.
+        /// </summary>
+        private async ValueTask<int> FriendClear(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+            client.Friends.Clear();
+            return context.Return(true);
+        }
+
+        /// <summary>
+        /// squelch.add(name, options) keeps the character from hearing a player, and squelch.remove(name, options) ends that.
+        /// With type = "Speech" it is only for that kind of text, and with account = true for every character of the player's account.
+        /// </summary>
+        private ValueTask<int> SquelchPlayer(LuaFunctionExecutionContext context, string function, bool isSquelched)
+        {
+            var name = Text(context, 0, function);
+            var options = Options(context, 1, function);
+            var timeout = Timeout(context, 1, function, DefaultUseTimeout);
+            var type = options == null || options["type"].Type == LuaValueType.Nil ? ChatMessageType.AllChannels
+                : SquelchedType(options["type"]) ?? throw Bad(context, 1, function, SquelchedTypes("type as one of "));
+
+            if (options == null || !options["account"].ToBoolean())
+                return ReturnUseAsync(context, timeout, token => client.Squelches.SetCharacterAsync(name, type, isSquelched, token));
+
+            if (type != ChatMessageType.AllChannels)
+                throw Bad(context, 1, function, "account or type and not both: an account is squelched for every type");
+
+            return ReturnUseAsync(context, timeout, token => client.Squelches.SetAccountAsync(name, isSquelched, token));
+        }
+
+        /// <summary>
+        /// squelch.hide(type, options) leaves out a kind of text whoever it is from, and squelch.show(type, options) ends that.
+        /// </summary>
+        private ValueTask<int> SquelchType(LuaFunctionExecutionContext context, string function, bool isHidden)
+        {
+            var type = (context.HasArgument(0) ? SquelchedType(context.GetArgument(0)) : null) ?? throw Bad(context, 0, function, SquelchedTypes("one of "));
+            return ReturnUseAsync(context, Timeout(context, 1, function, DefaultUseTimeout), token => client.Squelches.SetEveryoneAsync(type, isHidden, token));
+        }
+
+        /// <summary>
+        /// A kind of text by ACE's name for it, which chat events have, or by the retail client's: "CombatEnemy" or "combat_enemy".
+        /// </summary>
+        private static ChatMessageType? SquelchedType(LuaValue value)
+        {
+            if (!value.TryRead<string>(out var name))
+                return null;
+
+            name = name.Replace("_", string.Empty);
+
+            foreach (var type in Squelches.Types)
+            {
+                if (string.Equals(type.ToString(), name, StringComparison.OrdinalIgnoreCase))
+                    return type;
+            }
+
+            return null;
+        }
+
+        private static string SquelchedTypes(string before)
+        {
+            return $"{before}'{string.Join("', '", Squelches.Types)}'";
+        }
+
+        /// <summary>
+        /// title.list() lists the character's titles in order of name, each with whether it is the one shown.
+        /// </summary>
+        private ValueTask<int> TitleList(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var shown = client.Titles.Shown;
+            var titles = client.Titles.All.Select(id => (Id: id, Name: client.Titles.GetName(id)))
+                .OrderBy(title => title.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+            return Done(context.Return(ScriptValues.FromObjects(titles, title => ScriptValues.FromTitle(title.Id, title.Name, title.Id == shown))));
+        }
+
+        /// <summary>
+        /// title.show(title, options) shows one of the character's titles, by its name or its number.
+        /// </summary>
+        private async ValueTask<int> TitleShow(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var timeout = Timeout(context, 1, "title.show", DefaultUseTimeout);
+            uint id;
+
+            if (context.HasArgument(0) && WholeNumber(context.GetArgument(0)) is int number)
+            {
+                id = (uint)number;
+            }
+            else
+            {
+                var name = Text(context, 0, "title.show");
+                var fitting = client.Titles.All.Where(one => ObjectSearch.FitsPattern(client.Titles.GetName(one), name)).ToList();
+
+                if (fitting.Count == 0)
+                    return context.Return(false, $"the character has no title '{name}'");
+
+                id = fitting[0];
+            }
+
+            return await ReturnUseAsync(context, timeout, token => client.Titles.ShowAsync(id, token)).ConfigureAwait(false);
         }
 
         // ---------------------------------------------------------------- what outlasts the script, and what the program's scripts share

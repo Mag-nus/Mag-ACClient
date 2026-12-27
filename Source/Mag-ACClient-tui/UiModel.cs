@@ -36,6 +36,16 @@ namespace Mag_ACClient.Tui
 
         public int CharacterCursor { get; set; }
 
+        /// <summary>
+        /// Whether a command is being typed under the list of characters.
+        /// </summary>
+        public bool IsTyping { get; set; }
+
+        /// <summary>
+        /// Whether the newest lines of the log and the chat are under the list: from the first command that is typed there.
+        /// </summary>
+        public bool ShowsLines { get; set; }
+
         // The game screen.
         public FocusedPane Focus { get; set; } = FocusedPane.Dashboard;
 

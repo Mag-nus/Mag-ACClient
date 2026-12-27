@@ -21,7 +21,7 @@ namespace Mag_ACClient.Tui.Views
             switch (model.Screen)
             {
                 case AppScreen.Selection:
-                    SelectionView.Draw(buffer, model);
+                    cursor = SelectionView.Draw(buffer, model);
                     break;
 
                 case AppScreen.Game:

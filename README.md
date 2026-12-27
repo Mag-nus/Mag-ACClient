@@ -2,6 +2,8 @@
 
 A client for Asheron's Call, written in C#, for connecting to [ACEmulator (ACE)](https://github.com/ACEmulator/ACE) servers.
 
+**The site: <https://mag-nus.github.io/Mag-ACClient/>** has how to get started, a page for each client, and the scripting guide.
+
 It reuses ACE's shared libraries for the parts a client and server have in common: reading the game's `.dat` files, the game's data types and enums, the network protocol, and the physics that moves a character.
 
 > **Status:** early. The headless and terminal clients log in, enter the world, chat, fight, move and run scripts. Of movement, going to an object has been tried against a live server, and little else. The graphical client logs in, lists an account's characters, makes and deletes them, and enters the world, where it shows the ground and the objects around the character as plain shapes, with a console; nothing moves the character yet. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
@@ -33,9 +35,9 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/Mag-ACClient-cli.Tests/` | Tests for it, which use the Core tests' helpers |
 | `Source/Mag-ACClient-tui/` | The terminal client: character selection, and the world in eight windows that `tui.json` arranges. It runs a Lua script too. |
 | `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the Core tests' helpers |
-| `Source/Mag-ACClient/` | The graphical client, on Silk.NET and OpenGL: logging in, the character list, character creation, deleting a character, and the world with its console. Its screens are its own design, in `Screens/`; `Ui/` has the widgets, `World/` builds the view of the world and `Rendering/` draws both. The font in `Fonts/` is Liberation Sans, under the licence beside it. |
-| `Source/Mag-ACClient.Tests/` | Tests for it, which use the Core tests' helpers: the screens against a scripted server with no window, and a picture of each drawn off-screen |
-| `scripts/` | Lua scripts: four of Mag-Tools' macros in `macros/`, a sample hunting script in `hunting/`, and scripts for trying a server or a build in `testing/`. `docs/Scripting.md` lists what a script can do. |
+| `Source/Mag-ACClient/` | The graphical client, on Silk.NET and OpenGL, made to look and play as the retail client does. Its parts are in `Mag-ACClient.UI`, `.Render`, `.Assets`, `.Audio` and `.Physics`, and mods in `Mods/`. |
+| `Source/Mag-ACClient.UI.Tests/` and others | Tests for the graphical client's parts, `.Assets.Tests`, `.Audio.Tests`, `.Physics.Tests` and `.Mods.Tests` |
+| `scripts/` | Lua scripts: four of Mag-Tools' macros in `macros/`, a sample hunting script in `hunting/`, and scripts for trying a server or a build in `testing/`. [The scripting guide](site/scripting/index.md) lists what a script can do. |
 | `scripts/loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. It loads `scripts/macros/AutoRecharge.lua`. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
@@ -46,8 +48,9 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/ACE.Physics/` | From ACE: the retail client's physics, which moves the character. `Source/ACE.Physics.Tests/` has no tests yet, in ACE either. |
 | `Source/Mag-ACClient.Core/` | What the three clients share: `GameClient`, the session, the objects it knows, its character's state and movement, chat, item requests, and the Lua script engine |
 | `Source/Mag-ACClient.Core.Tests/` | Tests for it, including runs over retail packet captures |
-| `docs/` | [TODO list](docs/TODO.md), [networking](docs/ACE.Networking.md), [movement](docs/ACE.Physics.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script reference](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
-| `tools/` | `acpcap.py`: summarizes AC transport behavior (flags, checksums, cadence, header values) in packet captures. Python 3, standard library only. |
+| `site/` | The source of [the site](https://mag-nus.github.io/Mag-ACClient/), the guide for users: getting started, each client, and scripting. `.github/workflows/site.yml` publishes it with GitHub Pages when a change to it reaches `main`. |
+| `docs/` | For working on the code: [TODO list](docs/TODO.md), [networking](docs/ACE.Networking.md), [movement](docs/ACE.Physics.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script engine](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [how the graphical client differs](docs/GRAPHICAL-CLIENT-DIFFERENCES.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
+| `tools/` | `acpcap.py`: summarizes AC transport behavior (flags, checksums, cadence, header values) in packet captures. `portals.py`: makes the list of portals. `site-artwork.py` and `terminal-picture.py`: draw the site's artwork and the pictures of the clients. Python 3, standard library only. |
 
 ## Requirements
 
@@ -66,12 +69,23 @@ dotnet run --project Source/Mag-ACClient-cli
 
 Or open `Source/Mag-ACClient-cli.slnx` in Visual Studio. The terminal and graphical clients have their own solutions, `Source/Mag-ACClient-tui.slnx` and `Source/Mag-ACClient.slnx`.
 
+To build the programs for use:
+
+```sh
+git clone https://github.com/Mag-nus/Mag-ACClient.git
+cd Mag-ACClient
+dotnet build -c Release Source/Mag-ACClient-tui
+dotnet build -c Release Source/Mag-ACClient-cli
+```
+
+They are then in `Source/Mag-ACClient-tui/bin/Release/net10.0` and `Source/Mag-ACClient-cli/bin/Release/net10.0`.
+
 ## Platform notes
 
 The solution builds on both Windows and Linux. Texture decoding in `ACE.DatLoader` (`FileTypes/Texture.cs`) uses `System.Drawing`, which modern .NET supports only on Windows, so texture export will fail at runtime on other platforms.
 
 ## Credits and license
 
-The libraries under `Source/ACE.*` come from [ACEmulator](https://github.com/ACEmulator/ACE), by the ACEmulator team and contributors.
+The libraries under `Source/ACE.*` come from [ACEmulator](https://github.com/ACEmulator/ACE), by the ACEmulator team and contributors. The list of portals in `Source/Mag-ACClient.Core/Routes` is taken from their [world database](https://github.com/ACEmulator/ACE-World-16PY-Patches).
 
 Mag-ACClient is licensed under the GNU Affero General Public License v3.0, the same license as ACE. See [LICENSE](LICENSE).

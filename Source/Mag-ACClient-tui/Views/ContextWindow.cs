@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using ACE.Networking.Common.Messages.GameEvents;
+
 using Mag_ACClient.Tui.Drawing;
 using Mag_ACClient.Tui.Layout;
 
@@ -19,7 +20,7 @@ namespace Mag_ACClient.Tui.Views
             "[Enter] type a line, [Esc] stop typing",
             "[1] to [5] the dashboard's tabs",
             "[Up] [Down] [PgUp] [PgDn] move or scroll",
-            "[A] examine what the cursor is on",
+            "[E] examine what the cursor is on",
             "[Ctrl+Q] leave the client",
             "",
             "A line that starts with / is a command:",

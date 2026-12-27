@@ -13,6 +13,7 @@ using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -67,7 +68,7 @@ namespace Mag_ACClient.Core.Tests
                     local common = require('common')
                     print(common.double(21), require('common') == common)
                     print(require('lib.quiet'), require('lib.quiet'), loaded)
-                    print(dofile, loadfile, io, os)");
+                    print(dofile, loadfile, io, os.execute, os.exit, os.getenv)");
 
                 await script.Completion.WaitAsync(timeout);
 
@@ -81,7 +82,7 @@ namespace Mag_ACClient.Core.Tests
                     "[script] Information: 1342177281\tTester",
                     "[script] Information: 42\ttrue",
                     "[script] Information: true\ttrue\t1",
-                    "[script] Information: nil\tnil\tnil\tnil",
+                    "[script] Information: nil\tnil\tnil\tnil\tnil\tnil",
                     "[script] Information: Script main.lua finished",
                 }, log.Entries);
 
@@ -208,7 +209,7 @@ namespace Mag_ACClient.Core.Tests
                 var left = new ConcurrentQueue<GameEventCharacterConfirmationRequest>();
                 var script = Start(client, log, "leave.lua", @"
                     on('confirmation', function(q)
-                        if q.kind == 'CraftInteraction' then return true end
+                        if q.kind == 'Augmentation' then return true end
                         if q.kind == 'Yes_No' then return false end
                     end)
                     print('ready')");
@@ -218,10 +219,10 @@ namespace Mag_ACClient.Core.Tests
 
                 // The handler returns nothing for an invitation, so the script sends no answer to it.
                 await server.SendAsync(TestMessages.ConfirmationRequest(Character, 2, ConfirmationType.Fellowship, 7, "Asheron"));
-                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 3, ConfirmationType.CraftInteraction, 8, "Sure?"));
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 3, ConfirmationType.Augmentation, 8, "Sure?"));
                 await server.SendAsync(TestMessages.ConfirmationRequest(Character, 4, ConfirmationType.Yes_No, 9, "Really?"));
 
-                Assert.AreEqual("05000000" + "08000000" + "01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+                Assert.AreEqual("06000000" + "08000000" + "01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
                 Assert.AreEqual("07000000" + "09000000" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
                 CollectionAssert.AreEqual(new[] { new GameEventCharacterConfirmationRequest(ConfirmationType.Fellowship, 7, "Asheron") }, left.ToArray());
 
@@ -533,7 +534,9 @@ namespace Mag_ACClient.Core.Tests
                     await FailAsync(client, "every.lua", "every(0, print)"));
                 Assert.AreEqual("delay.lua:1: bad argument #1 to 'command_delay' (a number of seconds, from 0 to 3600 expected, got number)",
                     await FailAsync(client, "delay.lua", "command_delay(-1)"));
-                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'chat', 'confirmation', 'death', 'fellowship', 'kill', 'team', 'teleport', 'trade'; 'tell' isn't, and expected, got string)",
+                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'allegiance', 'appear', 'appraise', 'avoid', 'change', 'chat', 'close', " +
+                    "'confirmation', 'death', 'fellowship', 'friend', 'hit', 'hurt', 'kill', 'leave', 'login', 'logout', 'miss', 'move', 'open', 'portal', " +
+                    "'property', 'select', 'team', 'teleport', 'title', 'trade', 'update'; 'tell' isn't, and expected, got string)",
                     await FailAsync(client, "event.lua", "on('tell', print)"));
                 Assert.AreEqual("kind.lua:1: bad argument #1 to 'world.nearest' (a kind of object, such as 'npc' or 'portal'; 'dog' isn't one, and expected, got string)",
                     await FailAsync(client, "kind.lua", "world.nearest('dog')"));

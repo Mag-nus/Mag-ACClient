@@ -7,6 +7,7 @@ using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
@@ -48,6 +49,11 @@ namespace Mag_ACClient.Core
             public bool IsCast;
 
             /// <summary>
+            /// Whether the character has teleported since, which ends what it was doing. The answer to the use of a portal mostly comes after that.
+            /// </summary>
+            public bool IsLeftBehind;
+
+            /// <summary>
             /// The last error the server reported while this was waiting for its answer.
             /// </summary>
             public WeenieError Error;
@@ -86,6 +92,31 @@ namespace Mag_ACClient.Core
             this.trade = trade;
             this.timeProvider = timeProvider;
             startTimestamp = timeProvider.GetTimestamp();
+        }
+
+        /// <summary>
+        /// Whether the server has yet to say that a use, a cast, a purchase or a sale is over, and the character hasn't teleported since.
+        /// The retail client only shows the busy cursor meanwhile. retail: ClientUISystem::m_cBusy
+        /// </summary>
+        public bool IsBusy
+        {
+            get
+            {
+                lock (gate)
+                    return pending.Exists(request => !request.IsLeftBehind);
+            }
+        }
+
+        /// <summary>
+        /// Whether the server has yet to say that a spell is over.
+        /// </summary>
+        public bool IsCastPending
+        {
+            get
+            {
+                lock (gate)
+                    return pending.Exists(request => request.IsCast);
+            }
         }
 
         /// <summary>
@@ -206,15 +237,6 @@ namespace Mag_ACClient.Core
                 return UseResult.Declined(problem);
 
             return await TradeWithAsync(playerId, cancellationToken).ConfigureAwait(false);
-        }
-
-        public bool IsBusy
-        {
-            get
-            {
-                lock (gate)
-                    return pending.Count > 0;
-            }
         }
 
         /// <summary>
@@ -341,6 +363,8 @@ namespace Mag_ACClient.Core
                 Note((WeenieError)reportedWithText.Error);
             else if (message.TryReadEvent(out GameEventUseDone done))
                 Answer(done.Error);
+            else if ((GameMessageOpcode)message.Opcode == GameMessageOpcode.PlayerTeleport)
+                LeaveBehind();
         }
 
         /// <summary>
@@ -369,6 +393,15 @@ namespace Mag_ACClient.Core
             {
                 if (pending.Count > 0)
                     pending[error == WeenieError.YoureTooBusy ? pending.Count - 1 : 0].Error = error;
+            }
+        }
+
+        private void LeaveBehind()
+        {
+            lock (gate)
+            {
+                foreach (var request in pending)
+                    request.IsLeftBehind = true;
             }
         }
 

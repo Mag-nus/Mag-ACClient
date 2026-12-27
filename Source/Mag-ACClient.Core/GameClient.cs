@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
@@ -13,8 +15,10 @@ using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Routes;
 
 using CharacterOption = ACE.Entity.Enum.CharacterOption;
 
@@ -37,6 +41,11 @@ namespace Mag_ACClient.Core
         // The appraisals asked for and not yet answered, by the object examined.
         private readonly Lock appraisalGate = new Lock();
         private readonly Dictionary<uint, TaskCompletionSource<GameEventIdentifyObjectResponse>> appraisals = new Dictionary<uint, TaskCompletionSource<GameEventIdentifyObjectResponse>>();
+
+        private volatile StayInWorld stay;
+
+        // The first byte of a palette's ID.
+        private const uint PaletteFiles = 0x04;
 
         /// <param name="timeProvider">
         /// The clock, which tests replace.
@@ -72,8 +81,12 @@ namespace Mag_ACClient.Core
             Trade = new Trade(Session, Objects, world, this.timeProvider);
             Fellowship = new Fellowship(Session, Objects, Character);
             Allegiance = new Allegiance(Session, Objects, Character);
+            AllegianceCommands = new AllegianceCommands(Session);
+            Friends = new Friends(Session);
+            Squelches = new Squelches(Session);
+            Titles = new Titles(Session, options.Physics?.Titles);
             Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
-            Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world);
+            Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world, this.timeProvider);
             Salvaging = new Salvaging(Session, Objects, Character, Trade, this.timeProvider);
             Advancement = new Advancement(Session, Character, options.Physics?.Experience, options.Physics?.Skills);
             Motion = new Motion(world);
@@ -82,17 +95,29 @@ namespace Mag_ACClient.Core
             if (world != null)
                 world.Combat = Combat;
 
-            Container = new GroundContainer(Session, Objects, world, this.timeProvider);
+            Container = new GroundContainer(Session, Objects, Inventory, world, this.timeProvider);
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, Trade, this.timeProvider);
             Container.Use = ItemUse.UseAsync;
+            IdlePeace = new IdlePeace(Combat, ItemUse, this.timeProvider);
+            Resting = new Resting(Motion, Combat, IdlePeace, Character, MaximumVitals, this.timeProvider);
             Shop = new Shop(Objects, Character, Inventory, ItemUse, world, this.timeProvider);
 
             // retail: ClientUISystem::SetGroundObject
             Container.Changed = () => Shop.Close();
-            Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells);
+            Spellcasting = new Spellcasting(Session, Objects, Character, Combat, ItemUse, world, options.Physics?.Spells, options.Physics?.Skills, this.timeProvider);
 
             Travel = new Travel(Session, Objects, ItemUse, Motion, this.timeProvider);
             Locks = new Locks(Objects, ItemUse, AppraiseAsync, this.timeProvider);
+            Crafting = new Crafting(Session, Objects, Character, ItemUse, this.timeProvider);
+            Corpses = new Corpses(Session, Objects, Character, Inventory, Container, Motion, this.timeProvider);
+            Settings = new CharacterSettings(Session, Character);
+            Books = new Books(Session, Objects, ItemUse, this.timeProvider);
+            Contracts = new Contracts(Session, options.Physics?.Contracts, this.timeProvider);
+            Quests = new QuestLog(Chat, this.timeProvider);
+            Housing = new Housing(Session, Objects, Inventory, ItemUse, Trade, this.timeProvider);
+
+            Recalls = new Recalls(Objects, Character, Combat, Inventory, ItemUse, Spellcasting, Travel, Housing);
+            Navigator = new Navigator(Session, Objects, Character, Motion, Travel, Recalls, options.Physics?.Routes, this.timeProvider);
 
             if (world != null)
             {
@@ -100,8 +125,38 @@ namespace Mag_ACClient.Core
                 world.Unlock = async (objectId, cancellationToken) => (await Locks.UnlockAsync(objectId, cancellationToken: cancellationToken).ConfigureAwait(false)).Succeeded;
             }
 
+            if (options.Physics != null)
+                Palettes = id => id >> 24 == PaletteFiles ? options.Physics.Data.PortalDat.ReadFromDat<Palette>(id) : null;
+
             ending = EndWithSessionAsync();
         }
+
+        /// <summary>
+        /// A character's stay in the world, from the request to enter it.
+        /// </summary>
+        private sealed class StayInWorld
+        {
+            public CharacterIdentity Character;
+            public volatile bool HasBegun;
+            public volatile bool IsLeaving;
+        }
+
+        /// <summary>
+        /// Raised when a character begins to enter the world, is in it, begins to leave it, and is back at the character list, whoever asked for it.
+        /// It is raised with what the session's state is by then, on the thread that did it.
+        /// The connection's end isn't told here: <see cref="ClientSession.Completion"/> is.
+        /// </summary>
+        public event Action<ClientSessionState> StateChanged;
+
+        /// <summary>
+        /// Raised with each of the server's answers to an examination, whoever asked, on the thread that takes the server's messages.
+        /// </summary>
+        internal event Action<GameEventIdentifyObjectResponse> Appraised;
+
+        /// <summary>
+        /// The character that is in the world, or on its way in or out, as the account's list has it, or null.
+        /// </summary>
+        public CharacterIdentity? CurrentCharacter => stay?.Character;
 
         /// <summary>
         /// The session with the server.
@@ -160,6 +215,16 @@ namespace Mag_ACClient.Core
         public Combat Combat { get; }
 
         /// <summary>
+        /// Puts the character at peace when nothing goes on, if it is asked to.
+        /// </summary>
+        public IdlePeace IdlePeace { get; }
+
+        /// <summary>
+        /// Has the character sit or lie down to recover.
+        /// </summary>
+        public Resting Resting { get; }
+
+        /// <summary>
         /// Moves the character about.
         /// </summary>
         public Motion Motion { get; }
@@ -195,14 +260,84 @@ namespace Mag_ACClient.Core
         public Allegiance Allegiance { get; }
 
         /// <summary>
+        /// Runs the allegiance, for those who have the rank for it.
+        /// </summary>
+        public AllegianceCommands AllegianceCommands { get; }
+
+        /// <summary>
+        /// The character's friends list.
+        /// </summary>
+        public Friends Friends { get; }
+
+        /// <summary>
+        /// Whom and what the character doesn't want to hear.
+        /// </summary>
+        public Squelches Squelches { get; }
+
+        /// <summary>
+        /// The titles the character has earned.
+        /// </summary>
+        public Titles Titles { get; }
+
+        /// <summary>
         /// Takes the character through portals and recalls it.
         /// </summary>
         public Travel Travel { get; }
 
         /// <summary>
+        /// All the ways the character has to recall itself, by command, by spell and with an item.
+        /// </summary>
+        public Recalls Recalls { get; }
+
+        /// <summary>
+        /// The ways through the whole world, on foot, through portals and by recalls.
+        /// </summary>
+        public Navigator Navigator { get; }
+
+        /// <summary>
         /// Unlocks doors and chests with the character's keys and lockpicks.
         /// </summary>
         public Locks Locks { get; }
+
+        /// <summary>
+        /// Crafts and tinkers.
+        /// </summary>
+        public Crafting Crafting { get; }
+
+        /// <summary>
+        /// The corpses that the character leaves.
+        /// </summary>
+        public Corpses Corpses { get; }
+
+        /// <summary>
+        /// Changes the character's options.
+        /// </summary>
+        public CharacterSettings Settings { get; }
+
+        /// <summary>
+        /// Reads books.
+        /// </summary>
+        public Books Books { get; }
+
+        /// <summary>
+        /// The contracts the character has taken.
+        /// </summary>
+        public Contracts Contracts { get; }
+
+        /// <summary>
+        /// The quests the character has done, on an ACE server.
+        /// </summary>
+        public QuestLog Quests { get; }
+
+        /// <summary>
+        /// The character's house, and who may come into it.
+        /// </summary>
+        public Housing Housing { get; }
+
+        /// <summary>
+        /// Reads a palette from the dat files, by its ID, or null without them.
+        /// </summary>
+        internal Func<uint, Palette> Palettes { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -229,16 +364,36 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Enters the world as one of the account's characters, and returns once the client has told the server it is in.
         /// </summary>
-        public Task EnterWorldAsync(uint characterId, CancellationToken cancellationToken = default)
+        public async Task EnterWorldAsync(uint characterId, CancellationToken cancellationToken = default)
         {
+            if (Session.State != ClientSessionState.CharacterSelect)
+                throw new InvalidOperationException("Entering the world needs a client that is at the character list.");
+
             // What the server sends from here on is about a new world session.
-            Objects.Reset(characterId);
-            Character.Reset(characterId);
-            Social.Reset();
-            Chat.Reset();
-            ForgetRequests();
+            ForgetWorld(characterId);
             characterOptionsChangedAt = null;
-            return Session.EnterWorldAsync(characterId, cancellationToken);
+
+            var entering = new StayInWorld { Character = Session.Characters.GetValueOrDefault().Characters.FirstOrDefault(one => one.Id == characterId) };
+            stay = entering;
+            var entry = Session.EnterWorldAsync(characterId, cancellationToken);
+            StateChanged?.Invoke(ClientSessionState.EnteringWorld);
+
+            try
+            {
+                await entry.ConfigureAwait(false);
+            }
+            catch
+            {
+                stay = null;
+
+                if (Session.State == ClientSessionState.CharacterSelect)
+                    StateChanged?.Invoke(ClientSessionState.CharacterSelect);
+
+                throw;
+            }
+
+            entering.HasBegun = true;
+            StateChanged?.Invoke(ClientSessionState.InWorld);
         }
 
         /// <summary>
@@ -717,7 +872,31 @@ namespace Mag_ACClient.Core
             await Inventory.WhenIdleAsync(cancellationToken).ConfigureAwait(false);
             SaveChangedCharacterOptions();
 
-            var characters = await Session.LeaveWorldAsync(cancellationToken).ConfigureAwait(false);
+            var leaving = stay;
+            var leave = Session.LeaveWorldAsync(cancellationToken);
+
+            if (leaving != null)
+                leaving.IsLeaving = true;
+
+            if (Session.State == ClientSessionState.LeavingWorld)
+                StateChanged?.Invoke(ClientSessionState.LeavingWorld);
+
+            GameMessageCharacterList characters;
+
+            try
+            {
+                characters = await leave.ConfigureAwait(false);
+            }
+            catch
+            {
+                if (leaving != null)
+                    leaving.IsLeaving = false;
+
+                if (Session.State == ClientSessionState.InWorld)
+                    StateChanged?.Invoke(ClientSessionState.InWorld);
+
+                throw;
+            }
 
             Session.Logger.LogInformation("Back at character selection, {Count} characters: {Characters}", characters.Characters.Count,
                 CharacterChoice.DescribePlaces(characters.Characters));
@@ -726,13 +905,20 @@ namespace Mag_ACClient.Core
             Shop.Close();
 
             // What the client knew of the world was about that world session.
-            Objects.Reset(0);
-            Character.Reset(0);
+            stay = null;
+            ForgetWorld(0);
+            StateChanged?.Invoke(ClientSessionState.CharacterSelect);
+
+            return characters;
+        }
+
+        private void ForgetWorld(uint characterId)
+        {
+            Objects.Reset(characterId);
+            Character.Reset(characterId);
             Social.Reset();
             Chat.Reset();
             ForgetRequests();
-
-            return characters;
         }
 
         /// <summary>
@@ -797,19 +983,48 @@ namespace Mag_ACClient.Core
             Salvaging.Process(message);
             Advancement.Process(message);
             Combat.Process(message);
+            IdlePeace.Process(message);
+            Resting.Process(message);
+
+            // Before the answer to a cast: whoever waits for it finds what the spell did.
+            Spellcasting.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
             Social.Process(message);
             Fellowship.Process(message);
             Allegiance.Process(message);
+            AllegianceCommands.Process(message);
+            Friends.Process(message);
+            Squelches.Process(message);
+            Titles.Process(message);
             Travel.Process(message);
+            Navigator.Process(message);
             Locks.Process(message);
+            Corpses.Process(message);
+            Books.Process(message);
+            Contracts.Process(message);
+            Quests.Process(message);
+            Housing.Process(message);
             TakeAppraisal(message);
+
+            // The server has taken the character out of the world without being asked.
+            var isTakenOut = message.Opcode == (uint)GameMessageOpcode.CharacterLogOff && stay is { HasBegun: true, IsLeaving: false };
+
+            // The question about a craft is answered there, and nobody is to answer it again.
+            if (Crafting.Process(message))
+                return;
 
             if (handler != null)
                 handler(message);
             else
                 messages.Writer.TryWrite(message.Keep());
+
+            if (!isTakenOut)
+                return;
+
+            stay = null;
+            ForgetWorld(0);
+            StateChanged?.Invoke(ClientSessionState.CharacterSelect);
         }
 
         /// <summary>
@@ -854,6 +1069,9 @@ namespace Mag_ACClient.Core
             // The object is the event's first field.
             var objectId = isRead ? appraisal.ObjectId : message.FirstEventField();
 
+            if (isRead)
+                Appraised?.Invoke(appraisal);
+
             lock (appraisalGate)
             {
                 if (!appraisals.Remove(objectId, out request))
@@ -877,11 +1095,24 @@ namespace Mag_ACClient.Core
             Container.Reset();
             Shop.Reset();
             Combat.Reset();
+            IdlePeace.Reset();
             ItemUse.Reset();
+            Spellcasting.Reset();
             Trade.Reset();
             Fellowship.Reset();
             Allegiance.Reset();
+            AllegianceCommands.Reset();
+            Friends.Reset();
+            Squelches.Reset();
+            Titles.Reset();
             Travel.Reset();
+            Recalls.Reset();
+            Crafting.Reset();
+            Corpses.Reset();
+            Books.Reset();
+            Contracts.Reset();
+            Quests.Reset();
+            Housing.Reset();
 
             lock (appraisalGate)
             {

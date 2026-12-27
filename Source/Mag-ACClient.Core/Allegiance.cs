@@ -10,6 +10,7 @@ using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
@@ -47,6 +48,10 @@ namespace Mag_ACClient.Core
         private readonly List<Request> pending = new List<Request>();
 
         private GameEventAllegianceUpdate? current;
+
+        // Whether the server has told of the allegiance in this stay, be it that there is none.
+        private bool isTold;
+
         private bool isPanelOpen;
         private int updates;
 
@@ -56,6 +61,11 @@ namespace Mag_ACClient.Core
             this.objects = objects;
             character.InstanceIdChanged += OnInstanceIdChanged;
         }
+
+        /// <summary>
+        /// Raised on the thread that takes the server's messages.
+        /// </summary>
+        public event Action<AllegianceChange> Changed;
 
         /// <summary>
         /// The allegiance as the server last told of it, or null when the character is in none. It doesn't change afterwards.
@@ -254,6 +264,7 @@ namespace Mag_ACClient.Core
             lock (gate)
             {
                 current = null;
+                isTold = false;
                 isPanelOpen = false;
                 abandoned = pending.ToArray();
                 pending.Clear();
@@ -268,8 +279,13 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void OnUpdate(in GameEventAllegianceUpdate update)
         {
+            var before = Members;
+            bool isFirst;
+
             lock (gate)
             {
+                isFirst = !isTold;
+                isTold = true;
                 current = update.Profile.Hierarchy.Monarch == null ? null : update;
                 updates++;
             }
@@ -279,8 +295,35 @@ namespace Mag_ACClient.Core
                 if (request.IsDone())
                     request.Answer.TrySetResult(UseResult.Done);
             }
+
+            if (isFirst || Changed == null)
+                return;
+
+            var after = Members;
+            RaiseMissing(AllegianceChangeKind.Left, before, after);
+            RaiseMissing(AllegianceChangeKind.Joined, after, before);
         }
 
+        /// <summary>
+        /// Raises a change for each of the first members who isn't one of the second. The character itself isn't told of.
+        /// </summary>
+        private void RaiseMissing(AllegianceChangeKind kind, IReadOnlyList<AllegianceData> members, IReadOnlyList<AllegianceData> others)
+        {
+            foreach (var member in members)
+            {
+                var isAmongOthers = false;
+
+                foreach (var other in others)
+                    isAmongOthers |= other.CharacterId == member.CharacterId;
+
+                if (!isAmongOthers && member.CharacterId != objects.PlayerId)
+                    Changed?.Invoke(new AllegianceChange(kind, member.CharacterId, member.Name));
+            }
+        }
+
+        /// <summary>
+        /// retail: gmAllegianceUI::RecvNotice_AllegianceLogin, which tells its player only of a member whose name it knows.
+        /// </summary>
         private void OnLogin(uint playerId, bool isLoggedIn)
         {
             AllegianceData WithLogin(AllegianceData data) =>
@@ -288,23 +331,33 @@ namespace Mag_ACClient.Core
 
             lock (gate)
             {
-                if (current is not GameEventAllegianceUpdate now)
-                    return;
-
-                var hierarchy = now.Profile.Hierarchy;
-                var monarch = hierarchy.Monarch;
-                if (monarch?.CharacterId == playerId)
-                    monarch = WithLogin(monarch.Value);
-
-                var records = new List<AllegianceRecord>(hierarchy.Records);
-                for (var i = 0; i < records.Count; i++)
+                if (current is GameEventAllegianceUpdate now)
                 {
-                    if (records[i].Data.CharacterId == playerId)
-                        records[i] = records[i] with { Data = WithLogin(records[i].Data) };
-                }
+                    var hierarchy = now.Profile.Hierarchy;
+                    var monarch = hierarchy.Monarch;
+                    if (monarch?.CharacterId == playerId)
+                        monarch = WithLogin(monarch.Value);
 
-                current = now with { Profile = now.Profile with { Hierarchy = hierarchy with { Monarch = monarch, Records = records } } };
+                    var records = new List<AllegianceRecord>(hierarchy.Records);
+                    for (var i = 0; i < records.Count; i++)
+                    {
+                        if (records[i].Data.CharacterId == playerId)
+                            records[i] = records[i] with { Data = WithLogin(records[i].Data) };
+                    }
+
+                    current = now with { Profile = now.Profile with { Hierarchy = hierarchy with { Monarch = monarch, Records = records } } };
+                }
             }
+
+            string name = null;
+
+            foreach (var member in Members)
+            {
+                if (member.CharacterId == playerId)
+                    name = member.Name;
+            }
+
+            Changed?.Invoke(new AllegianceChange(isLoggedIn ? AllegianceChangeKind.Online : AllegianceChangeKind.Offline, playerId, name));
         }
 
         /// <summary>

@@ -3,6 +3,7 @@ using System;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core

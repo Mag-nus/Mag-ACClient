@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using ACE.Networking.Client;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core

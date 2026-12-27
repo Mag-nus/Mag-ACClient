@@ -6,7 +6,7 @@
 -- It loads macros/AutoRecharge.lua, which keeps what the character wears filled with mana. So the macros folder has to be beside
 -- this file.
 --
--- docs/Scripting.md lists every function used here.
+-- site/scripting/ lists every function used here.
 
 ---------------------------------------------------------------- settings
 

@@ -27,7 +27,7 @@ namespace Mag_ACClient.Core.Scripting
         // What the server tells of an item before anybody examines it.
         private static readonly Dictionary<string, Func<LuaValue, Condition>> described = new Dictionary<string, Func<LuaValue, Condition>>(StringComparer.Ordinal)
         {
-            { "name", value => HasText(value, null, (item, _) => new[] { item.Name }) },
+            { "name", value => HasText(value, null, (item, _) => new[] { item.Weenie.Name }) },
             { "type", HasType },
             { "wcid", HasClass },
             { "material", value => HasText(value, Enum.GetNames<MaterialType>(), (item, _) => Known(item.Weenie.Material ?? MaterialType.Unknown, MaterialType.Unknown)) },

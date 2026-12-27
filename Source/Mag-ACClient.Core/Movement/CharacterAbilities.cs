@@ -82,8 +82,7 @@ namespace Mag_ACClient.Core.Movement
             version = current;
 
             var enchantments = character.GetEnchantments();
-            var capacity = EncumbranceSystem.EncumbranceCapacity(EnchantmentRules.GetAttribute(character, PropertyAttribute.Strength, enchantments),
-                character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
+            var capacity = EnchantmentRules.GetCarryingCapacity(character, enchantments);
 
             load = EncumbranceSystem.GetBurden(capacity, character.GetInt(PropertyInt.EncumbranceVal) ?? 0);
 

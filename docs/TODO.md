@@ -53,7 +53,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] A run long enough to show whether memory settles, and more than 300 sessions once characters can move apart.
 - [ ] Spend less on each object a session sees when the dat files are loaded: 11 KB for a character in view, against 2.3 KB without the files, and ten times the CPU ([measured](Mag-ACClient-cli.md#milestones)). Most of it is the bodies and their parts.
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
-- [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
+- [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [the scripting guide](../site/scripting/index.md).
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `scripts/loadtest.lua`.
 - [x] Movement, for scripts and when the server moves the character to its target, on ACE's physics library: [ACE.Physics.md](ACE.Physics.md).
 - [ ] Let the load test attack further off than 4 m, once the server's moves have been tried.
@@ -65,13 +65,21 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: portals and recalls (`travel.portal`, `travel.recall`), a `teleport` event, and `hunt.lua` trips by them and back from a death. Run against an ACE server (2026-12-24).
 - [x] Scripts: values kept from run to run (`saved`), and the scripts of one CLI working together (`team`). Run against an ACE server (2026-12-25).
 - [x] Scripts: a weapon in each hand, outfits (`inventory.outfit`, `wear`), and `unlock` for doors and chests, also on the way (`unlock` of `go_to`). Run against an ACE server (2026-12-25).
-- [ ] Scripts: a way planned over the whole map, with portals.
+- [x] Scripts: crafting and tinkering (`craft`), by the chance the server says. Run against an ACE server (2026-12-25).
+- [x] Scripts: the best spell of a kind, its chance and range, components, and what a spell did (`magic`), and a mage in `hunt.lua`. Run against an ACE server (2026-12-25).
+- [x] Scripts: back to the character's own corpse (`corpse.recover`), letting others loot it (`corpse.permit`), and changing the character's options. Run against an ACE server (2026-12-25).
+- [x] Scripts: reading books (`book.read`), contracts (`contract.list`, `contract.abandon`), and the quests that can be done again (`quest.list`). Books and contracts run against an ACE server (2026-12-25).
+- [ ] Run `quest.list` against an ACE server that has `quest_info_enabled` on.
+- [x] Scripts: a way planned over the whole map, with portals and recalls (`travel.to`). Run against an ACE server (2026-12-25).
+- [x] Scripts: recall spells and items on such a way (`travel.recalls`). Run against an ACE server (2026-12-25).
+- [x] Scripts: attacks that hold the character's ground, with chasing as an option, and peace mode when idle.
+- [x] Scripts: sitting, crouching and lying down, and resting until recovered (`rest`, `character.posture`). Run against an ACE server (2026-12-25).
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
-- [ ] Run the macros against an ACE server: a tinker, `LogOutOnDeath.lua`, an item low on mana. `AutoTradeAccept.lua` ran there on 2026-12-24.
+- [x] Run the macros against an ACE server (2026-12-24, 2026-12-25).
 - [x] Scripts: `give` and `cast`.
 - [x] Run `give` and `cast` against an ACE server (2026-12-24).
-- [ ] Run against an ACE server: `give` of part of a stack that is taken and to a player, `follow`.
+- [x] Run against an ACE server: `give` of part of a stack and to a player, `follow`, a fellowship and an allegiance of three, a chase (2026-12-25).
 - [x] Scripts: corpses and chests, the `kill` event, the most each vital can be, enchantments and their time left, and `scripts/hunting/hunt.lua`.
 - [x] Run against an ACE server: looting a corpse and a chest, `character.time_left`, and `scripts/hunting/hunt.lua` (2026-12-24).
 - [ ] Run against an ACE server: a corpse the character may not loot.
@@ -82,8 +90,16 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: fellowships, and the rest of trading (opening a trade, offering, declining, closing), each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
-- [ ] Scripts: events for objects appearing and leaving.
+- [x] Scripts: events for what appears and leaves, hits, and the character's own changes. Run against an ACE server (2026-12-25).
 - [x] Scripts: rules for loot (`loot.rules`, `loot.check`), and an item's damage, bonuses and armor from `appraise`. `hunt.lua` goes by them. Run against an ACE server (2026-12-25).
+- [x] Scripts: events for hits, misses, what moves, changes, opens or is selected, and the character's properties, and what goes with them (`world.select`, `character.property`, `server.*`). Run against an ACE server (2026-12-25).
+- [x] Scripts: files (`file.*`), and Virindi Tank's loot profiles (`loot.load`). Run against an ACE server (2026-12-25).
+- [x] Scripts: starting at the character list, and going through the account's characters (`account.*`). Run against an ACE server (2026-12-25).
+- [x] Scripts: competing actions are refused, as by the retail client and the server ("You're too busy!"). Run against an ACE server (2026-12-26).
+- [ ] Scripts: a buff bot in `scripts/`, which casts the buffs that a player asks for in a tell, and says what it can cast.
+- [ ] Scripts: a trade bot, which trades what it has at prices from a list, and turns down any other offer.
+- [ ] Scripts: a portal bot, which summons the portal that a player asks for in a tell. It says where its ties lead.
+- [ ] Scripts: check a loot profile's color rules against Virindi Tank itself.
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
 - [ ] Milestone 5 in the plan: the remaining commands.
 
@@ -95,6 +111,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] The mouse, colors in `tui.json`, a filter for the nearby list, and keys to wield an item or move it between packs.
 - [x] Scripting, with the CLI: `--script`, and `/script` on the input line.
 - [ ] `/mt` lines on the input line, over the script functions.
+- [ ] RynthSuite's plugins, without their windows: see [RynthSuite](#rynthsuite).
 
 ## Entering the world
 
@@ -120,7 +137,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Player state: properties, attributes, skills and vitals, kept up to date (`CharacterState`).
 - [x] Player state: spells and enchantments, kept up to date.
 - [x] Player state: the most each vital can be (`MaximumVitals`, with the dats), and how long an enchantment has left.
-- [ ] Player state: attributes and skills with enchantments applied. The run and jump skills have them (`CharacterAbilities`).
+- [x] Player state: attributes and skills with enchantments applied (`SkillRules`).
 - [x] Position and movement updates, when there are dat files (`CharacterWorld`).
 - [x] Chat: read and write every chat message (`ChatMessage`, `Chat`).
 - [x] Chat: the retail client's command words, and the commands that send something (`Chat.Submit`).
@@ -135,7 +152,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: use, alone or on a target (`GameClient.ItemUse`).
 - [x] Containers: open a corpse or a chest, take from it and close it (`GameClient.Container`).
 - [x] Locks: keys and lockpicks on doors and chests (`GameClient.Locks`).
-- [ ] Containers: hooks and a house's storage.
+- [x] Scripts: the character's house: its chests and hooks, its rent and its guests (`house.*`). Run against an ACE server (2026-12-25).
 - [x] Vendors: open a shop, buy and sell (`GameClient.Shop`).
 - [x] Use: the retail client's use that skips the double-click's rules (for a wielded caster).
 - [x] Item moves: the retail client's refusals for something offered in a trade, in mid air, and while an attack is beginning.
@@ -145,10 +162,22 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Items: salvage (`GameClient.Salvaging`).
 - [x] Character: raise attributes, vitals and skills, train skills (`GameClient.Advancement`), and skills with the enchantments on them (`SkillRules`).
 - [x] Allegiances: swear, break with the patron or a vassal, and list the members (`GameClient.Allegiance`).
+- [x] Running an allegiance: its name, message, officers, lock, bans and chat room (`GameClient.AllegianceCommands`), and the friends list, squelches and titles (`Friends`, `Squelches`, `Titles`). Run against an ACE server (2026-12-25).
+- [ ] The retail client's typed commands for these (`@allegiance`, `@friends`, `@squelch`, `@filter`) in the TUI's input line and `chat.send`.
 - [x] Combat: melee and missile attacks (`GameClient.Combat`).
 - [x] Combat: before a melee attack, stop the character and wait until it is ready and the power bar has filled, as the retail client does and as our missile attacks do.
 - [x] Spellcasting (`GameClient.Spellcasting`).
 - [x] The spells a wand casts when it is used.
+
+## RynthSuite
+
+[RynthSuite](https://github.com/tombohar/RynthSuite) (MIT) has plugins for fighting, buffing, looting, navigation and maps. They run in [RynthCore](https://aelrynth.com/git/rynth/RynthCore) (MIT), which has RynthHost for clients other than the retail one: a program of its own that a client connects to on the same computer, over a protocol called RynthLink. Read in its source, not tried. RynthHost is experimental, and runs on 64-bit Windows only.
+
+- [ ] Core: speak RynthLink, once for all clients. `RynthLinkClient.cs` in RynthCore is the client's side, and needs nothing but .NET.
+  - To RynthHost: every message from the server, where the character is, the server's time, the actions and the selection of the player, and the typed lines that are its plugins'.
+  - From it: actions to send, movement keys, a selection, and lines for the chat. An action goes through Core's own calls, so it is refused while the character is busy (`ActionStatus.Busy`), and nothing that retail wouldn't send goes out.
+- [ ] Terminal client: connect to it, with the plugins' commands on the input line (`/ra start`) and their lines in the chat. Leaving out the capability `ui` leaves out the windows.
+- [ ] Graphical client: the same, and then the plugins' windows (`ui`, drawn by RynthHost and sent as triangles) and what they draw in the world (`draw3d`).
 
 ## Rendering and UI
 
@@ -162,6 +191,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] The console: selecting and copying text, and the retail commands `Chat.Submit` doesn't do yet.
 - [ ] Enter the world at once as a character just made, as retail does. The client goes back to the list.
 - [ ] Draw the character on the looks page, which now chooses the face and hair by number.
+- [ ] A way for its player to run a script, with Core's `Script` as in the other clients: also at the character list, and in a team. Now only the live bridge starts one.
+- [ ] Its mods act through the same rule for competing actions as scripts. Now they call Core directly.
 - [ ] Restore a deleted character: retail's list has it (`0xF7D9`), and Core has no call for it yet.
 - [ ] The first screens' text field: a caret that moves, as the console's line has.
 - [ ] Try the graphical client on a scaled display (Windows at 125% or more, or two pixels to a unit). The window takes the display's scale for its fonts, its layout and its first size; that is written and has only been seen in a test's picture.

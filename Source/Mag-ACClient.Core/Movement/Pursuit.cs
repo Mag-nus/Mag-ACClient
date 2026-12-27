@@ -196,6 +196,11 @@ namespace Mag_ACClient.Core.Movement
         public bool Unlocks { get; init; }
 
         /// <summary>
+        /// The portals of the world, which the ways keep clear of.
+        /// </summary>
+        public IReadOnlyList<PhysicsObj> Portals { get; init; } = Array.Empty<PhysicsObj>();
+
+        /// <summary>
         /// How many searches for a way it has made.
         /// </summary>
         public int Searches => searches;
@@ -413,7 +418,7 @@ namespace Mag_ACClient.Core.Movement
             }
             else if (now - movedAt >= LooksForAWayAfter)
             {
-                (walk ??= new WalkProbe(player)).HeldUpAt(place);
+                (walk ??= NewWalk(player)).HeldUpAt(place);
                 return BeginToLook(commands);
             }
 
@@ -476,7 +481,7 @@ namespace Mag_ACClient.Core.Movement
             if (!Footing.TryStand(player, out var from))
                 return true;
 
-            walk ??= new WalkProbe(player);
+            walk ??= NewWalk(player);
 
             if (IsFree(from, player, target))
             {
@@ -495,6 +500,11 @@ namespace Mag_ACClient.Core.Movement
 
             ended = BeginToLook(commands);
             return false;
+        }
+
+        private WalkProbe NewWalk(PhysicsObj player)
+        {
+            return new WalkProbe(player) { Portals = Portals, TargetId = TargetId };
         }
 
         /// <summary>
@@ -528,7 +538,7 @@ namespace Mag_ACClient.Core.Movement
             if (length < PhysicsGlobals.Epsilon)
                 return null;
 
-            walk ??= new WalkProbe(player);
+            walk ??= NewWalk(player);
 
             var met = walk.Meets(player.Position, player.CurCell, line * (Math.Min(length, OpensADoorFrom) / length));
 
@@ -634,7 +644,7 @@ namespace Mag_ACClient.Core.Movement
                 return false;
 
             // Of a place on the map it isn't known on which floor it is, or on which side of a wall.
-            return !target.IsHeightKnown || (walk ??= new WalkProbe(player)).Sees(place, cell, target);
+            return !target.IsHeightKnown || (walk ??= NewWalk(player)).Sees(place, cell, target);
         }
 
         /// <summary>
@@ -685,11 +695,11 @@ namespace Mag_ACClient.Core.Movement
                 if (!Footing.TryStand(player, out var from))
                     return null;
 
-                walk ??= new WalkProbe(player);
+                walk ??= NewWalk(player);
                 searchSweeps = sweeps;
                 searches++;
 
-                search = SearchWith(searchSweeps ? sweep ??= new SweepProbe(player) : walk, from, player, target);
+                search = SearchWith(searchSweeps ? sweep ??= new SweepProbe(player) { Portals = Portals, TargetId = TargetId } : walk, from, player, target);
             }
 
             var found = search.Advance(MetersAFrame);

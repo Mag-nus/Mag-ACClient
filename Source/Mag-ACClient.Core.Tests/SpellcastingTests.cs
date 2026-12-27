@@ -10,6 +10,7 @@ using ACE.Entity.Enum;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -224,7 +225,7 @@ namespace Mag_ACClient.Core.Tests
                     await ReportAsync(server, WeenieError.YoureTooBusy);
 
                 await FinishAsync(server, isReportedFirst ? WeenieError.None : WeenieError.YoureTooBusy);
-                Assert.AreEqual(new UseResult(true, WeenieError.YoureTooBusy, null) { Reported = isReportedFirst }, await second.WaitAsync(timeout));
+                Assert.AreEqual(new UseResult(true, WeenieError.YoureTooBusy, null) { Reported = isReportedFirst }, (await second.WaitAsync(timeout)).Answer);
                 Assert.IsFalse(first.IsCompleted);
 
                 // The same for something used in the middle of a cast.
@@ -237,7 +238,7 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual(new UseResult(true, WeenieError.YoureTooBusy, null) { Reported = isReportedFirst }, await use.WaitAsync(timeout));
 
                 await FinishAsync(server);
-                Assert.AreEqual(new UseResult(true, WeenieError.None, null), await first.WaitAsync(timeout));
+                Assert.AreEqual(new UseResult(true, WeenieError.None, null), (await first.WaitAsync(timeout)).Answer);
 
                 await client.DisposeAsync();
             }

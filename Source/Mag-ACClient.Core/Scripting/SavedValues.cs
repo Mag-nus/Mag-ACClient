@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace Mag_ACClient.Core.Scripting
 {
     /// <summary>
-    /// What the scripts of one character keep from one run to the next: values by name, in a file of the character's own.
+    /// What the scripts of one character, or of one account, keep from one run to the next: values by name, in a file of its own.
     /// The file is read when a script first asks for a value, and written whenever one changes.
     /// It is plain JSON, for its owner to read and to change while no script runs.
     /// One script uses it, one piece of its code at a time.
@@ -22,14 +22,27 @@ namespace Mag_ACClient.Core.Scripting
         private SortedDictionary<string, JsonElement> values;
         private bool isUnsaved;
 
-        /// <param name="folder">Where the files of all characters are, in a folder for each server.</param>
-        /// <param name="characterId">Tells the character from an earlier one of the same name.</param>
-        public SavedValues(string folder, string serverName, string characterName, uint characterId)
+        private SavedValues(string path)
         {
-            Path = System.IO.Path.Combine(folder, FileName(serverName), $"{FileName(characterName)} {characterId:X8}.json");
+            Path = path;
         }
 
         public string Path { get; }
+
+        /// <param name="folder">Where the files of all characters are, in a folder for each server.</param>
+        /// <param name="characterId">Tells the character from an earlier one of the same name.</param>
+        public static SavedValues ForCharacter(string folder, string serverName, string characterName, uint characterId)
+        {
+            return new SavedValues(System.IO.Path.Combine(folder, FileName(serverName), $"{FileName(characterName)} {characterId:X8}.json"));
+        }
+
+        /// <summary>
+        /// Those of the scripts that begin at the character list.
+        /// </summary>
+        public static SavedValues ForAccount(string folder, string serverName, string account)
+        {
+            return new SavedValues(System.IO.Path.Combine(folder, FileName(serverName), $"account {FileName(account)}.json"));
+        }
 
         /// <summary>
         /// Every value by its name.

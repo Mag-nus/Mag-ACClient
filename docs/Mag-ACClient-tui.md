@@ -41,11 +41,11 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 - **Fewer tabs and keys.** There is no trade or party tab, no combat mode, and no approach, follow, use or open. A script can change the combat mode, go to an object, follow one and use one; the dashboard has no keys for them.
 - **No mouse.**
 - **Movement.** Holtburger can approach and follow from its dashboard. This client's character moves when a script or the server has it move, and a script can have it go to an object or follow one; the dashboard has no keys for it yet.
-- **Scripting.** Holtburger runs JavaScript. This client runs Lua, as the CLI does: one script at a time ([Scripting.md](Scripting.md)).
+- **Scripting.** Holtburger runs JavaScript. This client runs Lua, as the CLI does: one script at a time ([the scripting guide](../site/scripting/index.md)).
 
 ## What it shows
 
-**The selection screen:** the account's characters, with the cursor on one. Enter goes into the world as it. A character named with `--character` or `--character-index` is entered as without asking, the first time. Creating and deleting characters wait until something needs them, as in the CLI.
+**The selection screen:** the account's characters, with the cursor on one. Enter goes into the world as it. A character named with `--character` or `--character-index` is entered as without asking, the first time. `/` opens a line for a command: `/script <file>` runs a script at the list, which can go through the characters, and `/script -stop` and `/quit` do what they do in the world. The newest lines of the log and the chat are then under the list. Creating and deleting characters wait until something needs them, as in the CLI.
 
 **The game screen**, eight windows:
 
@@ -88,8 +88,8 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 | Esc | Leaves the input line. Elsewhere it forgets the object that was examined |
 | Up, Down, PgUp, PgDn, Home, End | Move the dashboard's cursor, or scroll the chat or context window |
 | 1 to 5 | The dashboard's tabs, when it has the keyboard. In chat, 1 to 3 are its views |
-| A | Examines the row the cursor is on |
-| P, D | Picks up an item nearby; drops one that is carried |
+| E | Examines the row the cursor is on |
+| F, D | Picks up an item nearby; drops one that is carried. E and F are the retail client's keys (keymap `0x14000000` in the portal dat), which has none for dropping |
 | Up, Down on the input line | Lines sent before |
 | Ctrl+Q, Ctrl+D, Ctrl+C | Asks whether to leave |
 
@@ -99,12 +99,12 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
 ## Scripts
 
-The character runs one Lua script at a time, the same scripts the CLI runs. [Scripting.md](Scripting.md) says what one can do.
+The character runs one Lua script at a time, the same scripts the CLI runs. [The scripting guide](../site/scripting/index.md) says what one can do.
 
 - `--script <file>` starts it when the character enters the world. `/script <file>` on the input line starts another in its place, `/script -stop` stops it, and `/script` alone says how it is doing.
 - What it prints is in the log view, under `<account>/script`, with how it started and ended.
 - A script with a handler for the server's questions gets them first, and no box is shown for one it answers. One its handler returns nothing for is put to the player.
-- A script that calls `logout()` gets what `/logout` does. Leaving the world, or losing the connection, stops the script.
+- A script that calls `logout()` gets what `/logout` does. Leaving the world, or losing the connection, stops the script. One that was started at the list goes on there, and after a lost connection starts again from its top.
 
 ## The windows file
 

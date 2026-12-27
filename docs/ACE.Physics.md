@@ -43,6 +43,8 @@ In `Source/Mag-ACClient.Core/Movement/`, with `Motion` (`GameClient.Motion`) as 
     - When the object moves more than 3 m, the way is kept while the walk from its end to the object can be made. A follower that finds no way looks again after 5 s, and twice as long each time up to a minute while the object stays within 3 m.
 - **`CharacterAbilities`** works out the run and jump skills as `CACQualities::InqRunRate` and `InqJumpVelocity` do: attributes, ranks, augmentations, enchantments, vitae, burden and stamina.
 - **The object table** takes the character's own place from here, and everything else's from the server.
+- **Parts put in place of an object's own** (`ObjDescEvent`, and those it arrives with) are taken only for an object that collides by its parts' models (`HasPhysicsBSP`). Retail takes them for every object, since it draws them. In 161 captures 34,548 objects in the world came with such parts. 167 of them collide by models, and each of those was sent the parts it had already. The 2,496 different parts would take 92 MB.
+- **An item taken out of a pack** (`InventoryRemoveObject`) is kept for 25 s without a holder, as retail keeps it. In those captures the server said something more about 1 of 3,344 within that time.
 
 **Not done:** a way planned over the whole map; ways through portals; the poses; a moving object's place in the object table, which stays what the server last said.
 

@@ -4,6 +4,7 @@ using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.DatLoader.FileTypes;
+
 using Mag_ACClient.Core.Movement;
 
 namespace Mag_ACClient.Core.Tests.Helpers

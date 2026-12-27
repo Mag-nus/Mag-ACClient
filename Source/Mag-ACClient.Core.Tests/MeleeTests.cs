@@ -9,6 +9,7 @@ using ACE.Entity.Enum;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
@@ -43,10 +44,7 @@ namespace Mag_ACClient.Core.Tests
 
                 await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout);
                 Assert.IsTrue(clock.Elapsed >= TimeSpan.FromSeconds(0.49), clock.Elapsed.ToString());
-                Assert.IsFalse(client.Combat.IsAttackInProgress, "Nothing is held back until the server says the blow begins.");
-
-                await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.CombatCommenceAttack));
-                await WorldScript.WaitForAsync(() => client.Combat.IsAttackInProgress, "the blow to begin");
+                Assert.IsTrue(client.Combat.IsAttackInProgress);
 
                 await FinishAsync(server);
                 Assert.AreEqual(new AttackResult(AttackOutcome.Done, WeenieError.ActionCancelled, 0, 0, 0, null), await striking.WaitAsync(timeout));
@@ -65,7 +63,7 @@ namespace Mag_ACClient.Core.Tests
 
                 var striking = client.Combat.AttackAsync(Olthoi, power: 0.3f);
                 client.Combat.CancelAttack();
-                Assert.AreEqual(AttackResult.Declined("The attack was cancelled before it was sent."), await striking.WaitAsync(timeout));
+                Assert.AreEqual(AttackResult.Declined("The attack was cancelled before it was sent.") with { IsCancelled = true }, await striking.WaitAsync(timeout));
 
                 striking = client.Combat.AttackAsync(Olthoi, power: 0.3f);
                 Assert.IsNull(client.Combat.SetMode(CombatMode.NonCombat));

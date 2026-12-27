@@ -6,6 +6,7 @@ using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core;
 using Mag_ACClient.Tui.Drawing;
 

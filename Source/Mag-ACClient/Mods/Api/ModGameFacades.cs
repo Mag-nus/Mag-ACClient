@@ -1247,8 +1247,8 @@ namespace Mag_ACClient.Mods
                 _ = targetId != 0 ? use?.CastTargetedSpellAsync(targetId, spellId) : use?.CastUntargetedSpellAsync(spellId);
             }
             public void SetCombatMode(int combatMode) => ModRuntimeBridge.GameClient?.Combat.SetMode((CombatMode)combatMode);
-            public void MeleeAttack(uint targetId, ModAttackHeight height = ModAttackHeight.Medium, float power = 0.5f) { _ = ModRuntimeBridge.GameClient?.Combat.AttackAsync(targetId, (AttackHeight)height, Math.Clamp(power, 0f, 1f)); }
-            public void MissileAttack(uint targetId, ModAttackHeight height = ModAttackHeight.Medium, float accuracy = 0.5f) { _ = ModRuntimeBridge.GameClient?.Combat.AttackAsync(targetId, (AttackHeight)height, Math.Clamp(accuracy, 0f, 1f)); }
+            public void MeleeAttack(uint targetId, ModAttackHeight height = ModAttackHeight.Medium, float power = 0.5f) { _ = ModRuntimeBridge.GameClient?.Combat.AttackAsync(targetId, (AttackHeight)height, Math.Clamp(power, 0f, 1f), chases: true); }
+            public void MissileAttack(uint targetId, ModAttackHeight height = ModAttackHeight.Medium, float accuracy = 0.5f) { _ = ModRuntimeBridge.GameClient?.Combat.AttackAsync(targetId, (AttackHeight)height, Math.Clamp(accuracy, 0f, 1f), chases: true); }
             public void CancelAttack() => ModRuntimeBridge.GameClient?.Combat.CancelAttack();
             public void AddSpellBarEntry(uint spellId, uint slotIndex, uint barIndex) => ModRuntimeBridge.GameClient?.AddSpellFavorite(spellId, slotIndex, barIndex);
             public void RemoveSpellBarEntry(uint spellId, uint barIndex) => ModRuntimeBridge.GameClient?.RemoveSpellFavorite(spellId, barIndex);

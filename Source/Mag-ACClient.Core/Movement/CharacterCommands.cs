@@ -7,6 +7,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Physics.Client;
 using ACE.Physics.Common;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core.Movement
@@ -91,6 +92,18 @@ namespace Mag_ACClient.Core.Movement
         {
             combat?.FinishJump();
             base.FinishJump();
+        }
+
+        /// <summary>
+        /// Presses the key of a posture, or the one that gets the character to its feet.
+        /// </summary>
+        /// <returns>None, or why the character won't.</returns>
+        public WeenieError TakePosture(MotionCommand posture)
+        {
+            LastRefusal = WeenieError.None;
+            HandleKeyboardCommand((uint)posture, start: true);
+
+            return LastRefusal;
         }
 
         /// <summary>

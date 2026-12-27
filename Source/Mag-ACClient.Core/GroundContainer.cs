@@ -7,6 +7,7 @@ using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 
@@ -26,8 +27,13 @@ namespace Mag_ACClient.Core
         // ACE answers at once, and closes a chest when its lid is half down.
         private static readonly TimeSpan afterAnswer = TimeSpan.FromSeconds(1);
 
+        // ACE refuses for up to some 2 s while the character still stands up from taking something.
+        private static readonly TimeSpan beforeNextTry = TimeSpan.FromSeconds(0.5);
+        private const int MostTries = 10;
+
         private readonly ClientSession session;
         private readonly ObjectTable objects;
+        private readonly Inventory inventory;
         private readonly ObjectRangeWatch range;
         private readonly TimeProvider timeProvider;
         private readonly Lock gate = new Lock();
@@ -37,6 +43,9 @@ namespace Mag_ACClient.Core
 
         // What the server has listed, or null until it does.
         private uint[] listed;
+
+        // Whether everything listed has been described, and the listeners have been told that the container is open.
+        private bool isShown;
 
         // For whoever waits for the container to open: set when it has, and everything listed has been described.
         private TaskCompletionSource<bool> opened;
@@ -48,10 +57,11 @@ namespace Mag_ACClient.Core
         private string line;
 
         /// <param name="world">The world with the client's physics, or null for a client without the dat files.</param>
-        internal GroundContainer(ClientSession session, ObjectTable objects, CharacterWorld world, TimeProvider timeProvider)
+        internal GroundContainer(ClientSession session, ObjectTable objects, Inventory inventory, CharacterWorld world, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
+            this.inventory = inventory;
             this.timeProvider = timeProvider;
             range = new ObjectRangeWatch(objects, world, timeProvider, OnOutOfReach);
         }
@@ -65,6 +75,17 @@ namespace Mag_ACClient.Core
         /// Told when another container is the character's, or none is any more.
         /// </summary>
         internal Action Changed { get; set; }
+
+        /// <summary>
+        /// Raised with a container that has opened, once what is in it is known, whether a script or the player opened it.
+        /// It is raised on the thread that takes the server's messages, with no lock of this class held.
+        /// </summary>
+        internal event Action<uint> Opened;
+
+        /// <summary>
+        /// Raised with a container that was open and isn't any more.
+        /// </summary>
+        internal event Action<uint> Closed;
 
         /// <summary>
         /// The container that is open, or 0.
@@ -147,6 +168,52 @@ namespace Mag_ACClient.Core
                     if (ReferenceEquals(opened, waiting))
                         opened = null;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Takes everything out of the container that is open, one thing after the other. A pack in it is taken with what is in it.
+        /// </summary>
+        /// <param name="cancellationToken">Leaves the rest where it is.</param>
+        public async Task<RecoveryResult> TakeAllAsync(CancellationToken cancellationToken = default)
+        {
+            var containerId = OpenId;
+            if (containerId == 0)
+                return new RecoveryResult(0, "No container is open");
+
+            var taken = 0;
+            var problems = new List<string>();
+
+            foreach (var item in objects.GetContents(containerId))
+            {
+                var result = await TakeAsync(item.Id, cancellationToken).ConfigureAwait(false);
+
+                if (result.Outcome == InventoryOutcome.Moved)
+                    taken++;
+                else if (OpenId != containerId)
+                    return new RecoveryResult(taken, "It was closed before everything was taken");
+                else
+                    problems.Add($"{item.Name}: {result.Message ?? result.Error.ToString()}");
+            }
+
+            return new RecoveryResult(taken, problems.Count == 0 ? null : string.Join("; ", problems));
+        }
+
+        /// <summary>
+        /// Takes one thing, and asks again while the character is busy with something else.
+        /// </summary>
+        private async Task<EquipResult> TakeAsync(uint itemId, CancellationToken cancellationToken)
+        {
+            for (var tries = 1; ; tries++)
+            {
+                await inventory.WhenIdleAsync(cancellationToken).ConfigureAwait(false);
+
+                var result = await inventory.PickUpAsync(itemId).WaitAsync(cancellationToken).ConfigureAwait(false);
+
+                if (result.Outcome != InventoryOutcome.Busy && result.Error != WeenieError.YoureTooBusy || tries == MostTries)
+                    return result;
+
+                await Task.Delay(beforeNextTry, timeProvider, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -327,9 +394,11 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void CheckDescribed()
         {
+            uint shown;
+
             lock (gate)
             {
-                if (opened == null || listed == null)
+                if (listed == null || (isShown && opened == null))
                     return;
 
                 foreach (var id in listed)
@@ -338,8 +407,16 @@ namespace Mag_ACClient.Core
                         return;
                 }
 
-                opened.TrySetResult(true);
+                opened?.TrySetResult(true);
+
+                if (isShown)
+                    return;
+
+                isShown = true;
+                shown = groundId;
             }
+
+            Opened?.Invoke(shown);
         }
 
         /// <summary>
@@ -348,6 +425,7 @@ namespace Mag_ACClient.Core
         private void SetGround(uint containerId, bool askServer)
         {
             uint left;
+            bool wasShown;
 
             lock (gate)
             {
@@ -355,8 +433,10 @@ namespace Mag_ACClient.Core
                     return;
 
                 left = groundId;
+                wasShown = isShown;
                 groundId = containerId;
                 listed = null;
+                isShown = false;
                 range.Stop();
 
                 closed?.TrySetResult(true);
@@ -372,6 +452,9 @@ namespace Mag_ACClient.Core
 
             if (askServer)
                 session.SendAction(new GameActionNoLongerViewingContents(left));
+
+            if (wasShown)
+                Closed?.Invoke(left);
         }
 
         /// <summary>

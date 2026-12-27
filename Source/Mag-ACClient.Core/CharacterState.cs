@@ -8,6 +8,7 @@ using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
@@ -81,6 +82,9 @@ namespace Mag_ACClient.Core
         private long version;
         private long staleUpdates;
 
+        // What has happened to the character since the listeners were last told.
+        private readonly List<CharacterChange> changes = new List<CharacterChange>();
+
         /// <param name="timeProvider">The clock the enchantments run by. By default, the system's.</param>
         internal CharacterState(TimeProvider timeProvider = null)
         {
@@ -94,6 +98,13 @@ namespace Mag_ACClient.Core
         /// retail: QualityChangeHandler
         /// </summary>
         internal event Action<PropertyInstanceId> InstanceIdChanged;
+
+        /// <summary>
+        /// Raised when something about the character has changed: its vitals, its level, what it has learned, the enchantments on it, a property.
+        /// What its description brings isn't told, since that is what it already was.
+        /// It is raised on the thread that takes the server's messages, with no lock of this class held.
+        /// </summary>
+        internal event Action<CharacterChange> Changed;
 
         /// <summary>
         /// The description the server sent on entering the world, as it was then, or null if it hasn't come.
@@ -197,7 +208,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// The character's options, the ones the retail client's options panel shows, as its last description gave them.
+        /// The character's options, the ones the retail client's options panel shows. <see cref="CharacterSettings"/> changes them.
         /// A server that changes them sends a new description, as ACE does for its /config command.
         /// retail: PlayerModule::options_
         /// </summary>
@@ -305,6 +316,31 @@ namespace Mag_ACClient.Core
                     Generic = description?.Options.Generic,
                     GameplayOptions = description?.Options.GameplayOptions ?? ReadOnlyMemory<byte>.Empty
                 };
+            }
+        }
+
+        /// <summary>
+        /// Turns an option on or off here, and returns the character's options as they are then: null when the server hasn't described the character.
+        /// </summary>
+        /// <param name="first">The option, or 0 when it is <paramref name="second"/>.</param>
+        internal PlayerOptions? SetOption(CharacterOptions1 first, CharacterOptions2 second, bool on)
+        {
+            lock (gate)
+            {
+                if (description is not { } described)
+                    return null;
+
+                var options = described.Options;
+                var options2 = options.Options2 ?? DefaultOptions2;
+
+                options = options with
+                {
+                    Options1 = on ? options.Options1 | first : options.Options1 & ~first,
+                    Options2 = on ? options2 | second : options2 & ~second,
+                };
+
+                description = described with { Options = options };
+                return options;
             }
         }
 
@@ -697,6 +733,66 @@ namespace Mag_ACClient.Core
         public long BarberVersion => Interlocked.Read(ref barberVersion);
 
         /// <summary>
+        /// One of the character's properties by its name in ACE's enums: a number, text, or true or false; or null when it doesn't have it.
+        /// </summary>
+        /// <param name="isProperty">Whether there is such a property at all.</param>
+        public object GetProperty(string name, out bool isProperty)
+        {
+            isProperty = false;
+            object found = null;
+
+            lock (gate)
+            {
+                Look(ints, name, ref found, ref isProperty);
+                Look(int64s, name, ref found, ref isProperty);
+                Look(bools, name, ref found, ref isProperty);
+                Look(floats, name, ref found, ref isProperty);
+                Look(strings, name, ref found, ref isProperty);
+            }
+
+            return found;
+        }
+
+        private static void Look<TProperty, TValue>(Dictionary<TProperty, TValue> values, string name, ref object found, ref bool isProperty) where TProperty : struct, Enum
+        {
+            if (!Enum.TryParse<TProperty>(name, true, out var property) || !Enum.IsDefined(property))
+                return;
+
+            isProperty = true;
+
+            if (found == null && values.TryGetValue(property, out var value))
+                found = value;
+        }
+
+        /// <summary>
+        /// The character's properties, each with its name in ACE's enums and its value: a number, text, or true or false.
+        /// </summary>
+        public List<KeyValuePair<string, object>> GetProperties()
+        {
+            var all = new List<KeyValuePair<string, object>>();
+
+            lock (gate)
+            {
+                foreach (var (property, value) in ints)
+                    all.Add(new KeyValuePair<string, object>(property.ToString(), value));
+
+                foreach (var (property, value) in int64s)
+                    all.Add(new KeyValuePair<string, object>(property.ToString(), value));
+
+                foreach (var (property, value) in bools)
+                    all.Add(new KeyValuePair<string, object>(property.ToString(), value));
+
+                foreach (var (property, value) in floats)
+                    all.Add(new KeyValuePair<string, object>(property.ToString(), value));
+
+                foreach (var (property, value) in strings)
+                    all.Add(new KeyValuePair<string, object>(property.ToString(), value));
+            }
+
+            return all;
+        }
+
+        /// <summary>
         /// Starts over for a new world session.
         /// </summary>
         internal void Reset(uint newCharacterId)
@@ -708,6 +804,7 @@ namespace Mag_ACClient.Core
                 options1Override = null;
                 options2Override = null;
                 sequences.Clear();
+                changes.Clear();
                 ClearValues();
             }
 
@@ -721,6 +818,28 @@ namespace Mag_ACClient.Core
 
         internal void Process(ArrivedMessage message, double nowSeconds)
         {
+            Take(message, nowSeconds);
+
+            if (Changed == null)
+                return;
+
+            CharacterChange[] news;
+
+            lock (gate)
+            {
+                if (changes.Count == 0)
+                    return;
+
+                news = changes.ToArray();
+                changes.Clear();
+            }
+
+            foreach (var one in news)
+                Changed?.Invoke(one);
+        }
+
+        private void Take(ArrivedMessage message, double nowSeconds)
+        {
             switch (message.EventType())
             {
                 case GameEventType.PlayerDescription:
@@ -729,18 +848,27 @@ namespace Mag_ACClient.Core
 
                 case GameEventType.MagicUpdateSpell:
                     if (message.TryReadEvent(out GameEventMagicUpdateSpell added))
-                        Apply(() => spells.Add(IdOf(added.SpellId, added.Layer)));
+                    {
+                        Apply(() =>
+                        {
+                            if (spells.Add(IdOf(added.SpellId, added.Layer)) && Changed != null)
+                                changes.Add(new CharacterChange(CharacterChangeKind.SpellLearned, SpellId: added.SpellId));
+                        });
+                    }
 
                     break;
 
                 case GameEventType.MagicRemoveSpell:
                     if (message.TryReadEvent(out GameEventMagicRemoveSpell removed))
+                    {
                         Apply(() =>
                         {
                             var fullId = IdOf(removed.SpellId, removed.Layer);
-                            spells.Remove(fullId);
+                            if (spells.Remove(fullId) && Changed != null)
+                                changes.Add(new CharacterChange(CharacterChangeKind.SpellForgotten, SpellId: removed.SpellId));
                             RemoveSpellFromAllBarsLocked(fullId);
                         });
+                    }
 
                     break;
 
@@ -788,21 +916,13 @@ namespace Mag_ACClient.Core
 
                 // retail: CEnchantmentRegistry::PurgeEnchantments keeps the permanent ones, whose duration is -1.
                 case GameEventType.MagicPurgeEnchantments:
-                    Apply(() =>
-                    {
-                        RemoveMatchingEnchantments(multiplicative, one => one.Duration != -1.0);
-                        RemoveMatchingEnchantments(additive, one => one.Duration != -1.0);
-                    });
+                    Apply(() => RemoveEnchantments(one => one.Duration != -1.0));
 
                     break;
 
                 // retail: CEnchantmentRegistry::PurgeBadEnchantments keeps those too, and the ones that do the character good.
                 case GameEventType.MagicPurgeBadEnchantments:
-                    Apply(() =>
-                    {
-                        RemoveMatchingEnchantments(multiplicative, IsBadAndTemporary);
-                        RemoveMatchingEnchantments(additive, IsBadAndTemporary);
-                    });
+                    Apply(() => RemoveEnchantments(IsBadAndTemporary));
 
                     break;
 
@@ -1091,6 +1211,8 @@ namespace Mag_ACClient.Core
             if (!(isMultiplicative ^ isAdditive ^ isCooldown))
                 return;
 
+            Note(CharacterChangeKind.EnchantmentBegun, enchantment);
+
             if ((type & EnchantmentTypeFlags.Vitae) != 0)
             {
                 vitae = enchantment;
@@ -1153,17 +1275,6 @@ namespace Mag_ACClient.Core
             list.Insert(0, enchantment);
         }
 
-        private void RemoveMatchingEnchantments(List<Enchantment> list, Predicate<Enchantment> match)
-        {
-            for (var i = list.Count - 1; i >= 0; i--)
-            {
-                if (match(list[i]))
-                {
-                    list.RemoveAt(i);
-                }
-            }
-        }
-
         private void RemoveEnchantments(IReadOnlyList<LayeredSpell> ended)
         {
             foreach (var one in ended)
@@ -1177,12 +1288,37 @@ namespace Mag_ACClient.Core
         {
             if (vitae is Enchantment penalty && IdOf(penalty) == id)
             {
+                Note(CharacterChangeKind.EnchantmentEnded, penalty);
                 vitae = null;
                 return;
             }
 
             if (!RemoveFirst(cooldowns, id) && !RemoveFirst(multiplicative, id))
                 RemoveFirst(additive, id);
+        }
+
+        private void RemoveEnchantments(Predicate<Enchantment> ended)
+        {
+            foreach (var one in multiplicative.FindAll(ended))
+                Note(CharacterChangeKind.EnchantmentEnded, one);
+
+            foreach (var one in additive.FindAll(ended))
+                Note(CharacterChangeKind.EnchantmentEnded, one);
+
+            multiplicative.RemoveAll(ended);
+            additive.RemoveAll(ended);
+        }
+
+        private void Note(CharacterChangeKind kind, in Enchantment enchantment)
+        {
+            if (Changed != null)
+                changes.Add(new CharacterChange(kind, Enchantment: enchantment));
+        }
+
+        private void Note(CharacterChangeKind kind, long before, long now, string name = null)
+        {
+            if (Changed != null && before != now)
+                changes.Add(new CharacterChange(kind, before, now, Name: name));
         }
 
         private static bool Replace(List<Enchantment> list, Enchantment enchantment)
@@ -1202,12 +1338,13 @@ namespace Mag_ACClient.Core
             return replaced;
         }
 
-        private static bool RemoveFirst(List<Enchantment> list, uint id)
+        private bool RemoveFirst(List<Enchantment> list, uint id)
         {
             for (var i = 0; i < list.Count; i++)
             {
                 if (IdOf(list[i]) == id)
                 {
+                    Note(CharacterChangeKind.EnchantmentEnded, list[i]);
                     list.RemoveAt(i);
                     return true;
                 }
@@ -1292,23 +1429,29 @@ namespace Mag_ACClient.Core
             switch (update.Kind)
             {
                 case PropertyUpdateKind.Int:
-                    ints[(PropertyInt)update.Property] = (int)update.Integer;
+                    if (update.Property == (uint)PropertyInt.Level)
+                        Note(CharacterChangeKind.Level, ints.GetValueOrDefault(PropertyInt.Level), update.Integer);
+
+                    SetProperty(ints, (PropertyInt)update.Property, (int)update.Integer);
                     break;
 
                 case PropertyUpdateKind.Int64:
-                    int64s[(PropertyInt64)update.Property] = update.Integer;
+                    if (update.Property == (uint)PropertyInt64.TotalExperience)
+                        Note(CharacterChangeKind.Experience, int64s.GetValueOrDefault(PropertyInt64.TotalExperience), update.Integer);
+
+                    SetProperty(int64s, (PropertyInt64)update.Property, update.Integer);
                     break;
 
                 case PropertyUpdateKind.Bool:
-                    bools[(PropertyBool)update.Property] = update.Integer != 0;
+                    SetProperty(bools, (PropertyBool)update.Property, update.Integer != 0);
                     break;
 
                 case PropertyUpdateKind.Float:
-                    floats[(PropertyFloat)update.Property] = update.Float;
+                    SetProperty(floats, (PropertyFloat)update.Property, update.Float);
                     break;
 
                 case PropertyUpdateKind.String:
-                    strings[(PropertyString)update.Property] = update.Text;
+                    SetProperty(strings, (PropertyString)update.Property, update.Text);
                     break;
 
                 case PropertyUpdateKind.DataId:
@@ -1324,7 +1467,10 @@ namespace Mag_ACClient.Core
                     break;
 
                 case PropertyUpdateKind.Skill:
+                    var had = skills.GetValueOrDefault((Skill)update.Property);
                     skills[(Skill)update.Property] = update.Skill;
+                    Note(CharacterChangeKind.Raised, had.Ranks, update.Skill.Ranks, ((Skill)update.Property).ToString());
+                    NoteTraining((Skill)update.Property, had.Advancement, update.Skill.Advancement);
                     break;
 
                 // retail: CACQualities::SetSkillLevel sets the levels a skill has for free.
@@ -1333,6 +1479,7 @@ namespace Mag_ACClient.Core
                     break;
 
                 case PropertyUpdateKind.SkillAdvancementClass:
+                    NoteTraining((Skill)update.Property, skills.GetValueOrDefault((Skill)update.Property).Advancement, (SkillAdvancementClass)update.Integer);
                     skills[(Skill)update.Property] = skills.GetValueOrDefault((Skill)update.Property) with
                     {
                         Advancement = (SkillAdvancementClass)update.Integer,
@@ -1340,6 +1487,8 @@ namespace Mag_ACClient.Core
                     break;
 
                 case PropertyUpdateKind.Attribute:
+                    Note(CharacterChangeKind.Raised, attributes.GetValueOrDefault((PropertyAttribute)update.Property).Ranks, update.Attribute.Ranks,
+                        ((PropertyAttribute)update.Property).ToString());
                     attributes[(PropertyAttribute)update.Property] = update.Attribute;
                     break;
 
@@ -1351,16 +1500,47 @@ namespace Mag_ACClient.Core
 
                 case PropertyUpdateKind.Vital:
                     if (TryGetVitalIndex(update.Property, out var index))
-                        vitals[index] = update.Vital;
+                        SetVital(index, update.Vital);
 
                     break;
 
                 case PropertyUpdateKind.VitalLevel:
                     if (TryGetVitalIndex(update.Property, out index))
-                        vitals[index] = vitals[index].GetValueOrDefault() with { Current = (uint)update.Integer };
+                        SetVital(index, vitals[index].GetValueOrDefault() with { Current = (uint)update.Integer });
 
                     break;
             }
+        }
+
+        private void SetVital(int index, VitalState now)
+        {
+            Note(CharacterChangeKind.Health + index, vitals[index]?.Current ?? 0, now.Current);
+            Note(CharacterChangeKind.Raised, vitals[index]?.Ranks ?? 0, now.Ranks, (CharacterChangeKind.Health + index).ToString());
+            vitals[index] = now;
+        }
+
+        private void SetProperty<TProperty, TValue>(Dictionary<TProperty, TValue> values, TProperty property, TValue value) where TProperty : struct, Enum
+        {
+            if (Changed != null)
+            {
+                var isKnown = values.TryGetValue(property, out var before);
+
+                if (!isKnown || !EqualityComparer<TValue>.Default.Equals(before, value))
+                    changes.Add(new CharacterChange(CharacterChangeKind.Property, Name: property.ToString(), OldValue: isKnown ? before : null, NewValue: value));
+            }
+
+            values[property] = value;
+        }
+
+        private void RemoveProperty<TProperty, TValue>(Dictionary<TProperty, TValue> values, TProperty property) where TProperty : struct, Enum
+        {
+            if (values.Remove(property, out var before) && Changed != null)
+                changes.Add(new CharacterChange(CharacterChangeKind.Property, Name: property.ToString(), OldValue: before));
+        }
+
+        private void NoteTraining(Skill skill, SkillAdvancementClass before, SkillAdvancementClass now)
+        {
+            Note(CharacterChangeKind.Trained, (long)before, (long)now, skill.ToString());
         }
 
         private void Remove(PropertyUpdate update)
@@ -1368,23 +1548,23 @@ namespace Mag_ACClient.Core
             switch (update.Kind)
             {
                 case PropertyUpdateKind.Int:
-                    ints.Remove((PropertyInt)update.Property);
+                    RemoveProperty(ints, (PropertyInt)update.Property);
                     break;
 
                 case PropertyUpdateKind.Int64:
-                    int64s.Remove((PropertyInt64)update.Property);
+                    RemoveProperty(int64s, (PropertyInt64)update.Property);
                     break;
 
                 case PropertyUpdateKind.Bool:
-                    bools.Remove((PropertyBool)update.Property);
+                    RemoveProperty(bools, (PropertyBool)update.Property);
                     break;
 
                 case PropertyUpdateKind.Float:
-                    floats.Remove((PropertyFloat)update.Property);
+                    RemoveProperty(floats, (PropertyFloat)update.Property);
                     break;
 
                 case PropertyUpdateKind.String:
-                    strings.Remove((PropertyString)update.Property);
+                    RemoveProperty(strings, (PropertyString)update.Property);
                     break;
 
                 case PropertyUpdateKind.DataId:

@@ -9,6 +9,7 @@ using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -51,7 +52,7 @@ namespace Mag_ACClient.Core.Tests
         public void EnterWorld()
         {
             spells = DatFiles.Physics.Spells;
-            rules = new SpellRules(spells, objects, character);
+            rules = new SpellRules(spells, DatFiles.Physics.Skills, objects, character);
 
             objects.Reset(Player);
             character.Reset(Player);

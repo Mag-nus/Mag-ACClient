@@ -97,17 +97,28 @@ namespace Mag_ACClient.Cli.Tests
             Assert.AreEqual("load0002", two.Sessions[1].Account);
         }
 
+        /// <summary>
+        /// Without a character it is the script's business who enters the world.
+        /// </summary>
+        [TestMethod]
+        public void AScriptWithoutACharacter_BeginsAtTheCharacterList()
+        {
+            Assert.IsTrue(Plan(null, "-h", "a", "-a", "bot:pw", "--script", "mules.lua").Sessions[0].BeginsAtCharacterList);
+            Assert.IsFalse(Plan(null, "-h", "a", "-a", "bot:pw", "--script", "mules.lua", "-i", "0").Sessions[0].BeginsAtCharacterList);
+            Assert.IsFalse(Plan(null, "-h", "a", "-a", "bot:pw", "--script", "mules.lua", "-c", "Bob").Sessions[0].BeginsAtCharacterList);
+        }
+
         [TestMethod]
         public void WhatCantBeRun_SaysWhy()
         {
             Assert.AreEqual("Name the server with --host.", Fail(null, "-a", "bot", "-P", "pw", "-i", "0"));
             Assert.AreEqual("Give an account with --account and its password with --password, or a file of accounts with --accounts.", Fail(null, "-h", "a", "-i", "0"));
             Assert.AreEqual("Give an account with --account and its password with --password, or a file of accounts with --accounts.", Fail(null, "-h", "a", "-a", "bot", "-i", "0"));
-            Assert.AreEqual("The account 'bot' has no character to enter the world as. Give one with --character or --character-index.", Fail(null, "-h", "a", "-a", "bot:pw"));
+            Assert.AreEqual("The account 'bot' has no character to enter the world as. Give one with --character or --character-index, or a script to run at the character list with --script.", Fail(null, "-h", "a", "-a", "bot:pw"));
 
             Assert.AreEqual("Give --account or --accounts, not both.", Fail(accounts, "-h", "a", "-a", "bot", "--accounts", "a.txt"));
             Assert.AreEqual("--clients 4: the accounts file has only 3 accounts.", Fail(accounts, "-h", "a", "--accounts", "a.txt", "-i", "0", "--clients", "4"));
-            Assert.AreEqual("The account 'load0001' has no character to enter the world as. Give one with --character or --character-index.", Fail(accounts, "-h", "a", "--accounts", "a.txt"));
+            Assert.AreEqual("The account 'load0001' has no character to enter the world as. Give one with --character or --character-index, or a script to run at the character list with --script.", Fail(accounts, "-h", "a", "--accounts", "a.txt"));
         }
 
         [TestMethod]

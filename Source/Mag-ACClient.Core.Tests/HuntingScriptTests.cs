@@ -14,6 +14,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -166,6 +167,56 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task Hunt_StaysWhereItIs_UnlessItChases_AndRestsInPeaceMode(bool chases)
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await EnterAsync(server, client);
+                await SetHealthAsync(server, client, 90);
+                await server.SendAsync(TestMessages.ItemWielded(Character, stamp++, Sword, EquipMask.MeleeWeapon));
+                await server.SendAsync(RecordingSender.Write(TestWorld.Describe(Drudge, "Drudge", TestWorld.OnTheLand + Vector3.UnitX * 10, ObjectDescriptionFlag.Attackable, instance: 1)),
+                    GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Drudge) && client.Objects.TryGet(Sword, out var sword) && sword.WielderId == Character, "the drudge");
+
+                var log = new NamedLog();
+                var script = Start(client, log, File.ReadAllText(RepoScripts.Find("hunting/hunt.lua"))
+                    .Replace("local MONSTERS = { \"*\" }", "local MONSTERS = { 'Drudge' }")
+                    .Replace("local CHASE = false", chases ? "local CHASE = true" : "local CHASE = false")
+                    .Replace("local PEACE_AFTER = 5", "local PEACE_AFTER = 1")
+                    .Replace("local DRAW_TIME = 2", "local DRAW_TIME = 0.1"));
+
+                var attack = server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack);
+
+                if (!chases)
+                {
+                    await Task.Delay(1500);
+                    Assert.IsFalse(attack.IsCompleted);
+                    Assert.AreEqual(CombatMode.NonCombat, client.Combat.Mode);
+
+                    await server.SendAsync(TestMessages.PositionUpdate(Drudge, TestWorld.Here, TestWorld.OnTheLand + Vector3.UnitX * 3, instance: 1, position: 2, teleport: 2), GameMessageGroup.SmartboxQueue);
+                }
+
+                Assert.AreEqual("51000070", TestWorld.Arguments(await attack.WaitAsync(timeout)).Substring(0, 8));
+                Assert.AreEqual(chases, client.Motion.Position.Value.Frame.Origin.X > TestWorld.OnTheLand.X + 5);
+
+                await SendEventAsync(server, GameEventType.UpdateHealth, writer =>
+                {
+                    writer.Write(Drudge);
+                    writer.Write(0f);
+                });
+                await SendEventAsync(server, GameEventType.AttackDone, writer => writer.Write((uint)WeenieError.ActionCancelled));
+                Assert.AreEqual("01000000", await ReceiveAsync(server, GameActionType.ChangeCombatMode));
+
+                Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task Hunt_ShootsFromWhereItStands_AndPutsOnMoreArrows()
         {
             using (var server = new ScriptedServer())
@@ -226,6 +277,105 @@ namespace Mag_ACClient.Core.Tests
                 await script.DisposeAsync();
                 await client.DisposeAsync();
             }
+        }
+
+        /// <summary>
+        /// A mage weakens a monster once, attacks it with bolts until it is dead, and heals itself and gets mana between two spells.
+        /// </summary>
+        [TestMethod]
+        public async Task Hunt_FightsWithSpells()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await EnterAsync(server, client);
+                await SetHealthAsync(server, client, 90);
+
+                var spells = client.Spellcasting.Spells;
+                uint Spell(string name) => spells.Find(name, Array.Empty<uint>());
+                string On(uint target, string name) => Hex(target) + Hex(Spell(name));
+
+                foreach (var name in new[] { "Flame Bolt I", "Flame Bolt II", "Imperil Other I", "Heal Self I" })
+                    await SendEventAsync(server, GameEventType.MagicUpdateSpell, writer => writer.Write(Spell(name)));
+
+                byte sequence = 1;
+                foreach (var skill in new[] { Skill.WarMagic, Skill.LifeMagic, Skill.CreatureEnchantment })
+                    await server.SendAsync(RecordingSender.Write(new GameMessagePrivateUpdateSkill(sequence++, skill, 95, 1, SkillAdvancementClass.Trained, 0, 0, 0, 0)));
+
+                // The foci of war and life magic, and iron scarabs.
+                foreach (var classId in new uint[] { 15271, 15270, 689 })
+                    await server.SendAsync(TestMessages.ItemCreate(0x80000200 + classId, $"Class {classId}", Character, stackSize: 5, maxStackSize: 100, classId: classId), GameMessageGroup.SmartboxQueue);
+
+                await server.SendAsync(TestMessages.ItemCreate(0x80000300, "Prismatic Taper", Character, stackSize: 50, maxStackSize: 100, classId: 20631), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(RecordingSender.Write(new GameMessagePrivateUpdateVital(1, PropertyAttribute2nd.MaxMana, 0, 100, 0, 100)));
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(0x80000300) && client.Character.Mana?.Current == 100, "the components and the mana");
+
+                var log = new NamedLog();
+                var script = Start(client, log, File.ReadAllText(RepoScripts.Find("hunting/hunt.lua"))
+                    .Replace("local ATTACK_SPELLS = {}", "local ATTACK_SPELLS = { 'Frost Bolt', 'Flame Bolt' }")
+                    .Replace("local WEAKEN_WITH = {}", "local WEAKEN_WITH = { 'Imperil Other' }")
+                    .Replace("local HEAL_SPELL = nil", "local HEAL_SPELL = 'Heal Self'")
+                    .Replace("local SPELLS = {}", "local SPELLS = { 'Strength Self' }")
+                    .Replace("local DRAW_TIME = 2", "local DRAW_TIME = 0.1"));
+
+                Assert.AreEqual("71000080" + "00000001", await ReceiveAsync(server, GameActionType.GetAndWieldItem));
+                await server.SendAsync(TestMessages.ItemWielded(Character, stamp++, Wand, EquipMask.Held));
+
+                Assert.AreEqual(On(Character, "Strength Self I"), await ReceiveAsync(server, GameActionType.CastTargetedSpell));
+                await SendEventAsync(server, GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, StrengthSelf, 1,
+                    EnchantmentTypeFlags.Attribute | EnchantmentTypeFlags.Additive | EnchantmentTypeFlags.Beneficial, power: 1, category: (ushort)SpellCategory.StrengthRaising));
+                await SayAsync(server, "You cast Strength Self I on yourself");
+
+                // The first is resisted, and the second isn't.
+                Assert.AreEqual(On(Olthoi, "Imperil Other I"), await ReceiveAsync(server, GameActionType.CastTargetedSpell));
+                await SayAsync(server, "Olthoi Soldier resists your spell");
+                Assert.AreEqual(On(Olthoi, "Imperil Other I"), await ReceiveAsync(server, GameActionType.CastTargetedSpell));
+                await SayAsync(server, "You cast Imperil Other I on Olthoi Soldier");
+
+                // It knows no frost bolt, and of the flame bolts it takes the stronger one.
+                Assert.AreEqual(On(Olthoi, "Flame Bolt II"), await ReceiveAsync(server, GameActionType.CastTargetedSpell));
+                await SetHealthAsync(server, client, 30);
+                await SayAsync(server, "You burn Olthoi Soldier for 31 points with Flame Bolt II.");
+
+                // It heals itself with a spell, and not with the kit.
+                Assert.AreEqual(On(Character, "Heal Self I"), await ReceiveAsync(server, GameActionType.CastTargetedSpell));
+                await SetHealthAsync(server, client, 90);
+                await SayAsync(server, "You cast Heal Self I and restore 60 points of your health.");
+
+                Assert.AreEqual(On(Olthoi, "Flame Bolt II"), await ReceiveAsync(server, GameActionType.CastTargetedSpell));
+                await SendEventAsync(server, GameEventType.UpdateHealth, writer =>
+                {
+                    writer.Write(Olthoi);
+                    writer.Write(0f);
+                });
+                await SendEventAsync(server, GameEventType.KillerNotification, writer => writer.WriteString16L("You killed Olthoi Soldier!"));
+                await SayAsync(server, "You burn Olthoi Soldier for 31 points with Flame Bolt II.");
+
+                // It leaves the dead one alone, and keeps the wand in its hand.
+                await WorldScript.WaitForAsync(() => Printed(log).Length > 1, "the kill");
+                await Task.Delay(500);
+                Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
+                CollectionAssert.AreEqual(new[] { "cast Strength Self I", "You killed Olthoi Soldier!" }, Printed(log), string.Join("\n", log.Entries));
+                Assert.IsFalse(log.Entries.Any(entry => entry.Contains("Warning")), string.Join("\n", log.Entries));
+                Assert.AreEqual(CombatMode.Magic, client.Combat.Mode);
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// Says what a spell did, and that the character is done with it.
+        /// </summary>
+        private async Task SayAsync(ScriptedServer server, string line)
+        {
+            await server.SendAsync(RecordingSender.Write(new GameMessageServerMessage(line, ChatMessageType.Magic)));
+            await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+        }
+
+        private static string Hex(uint value)
+        {
+            return Convert.ToHexString(BitConverter.GetBytes(value));
         }
 
         /// <summary>
@@ -291,7 +441,7 @@ namespace Mag_ACClient.Core.Tests
 
                 await WorldScript.WaitForAsync(() => Printed(log).Length == 5, "the salvage");
                 Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
-                CollectionAssert.AreEquivalent(new[] { "You killed Olthoi Soldier!", "took Steel Fine Sword", "took Iron Helm", "salvaged 5 units of Steel", "salvaged 5 units of Iron" }, Printed(log),
+                CollectionAssert.AreEquivalent(new[] { "You killed Olthoi Soldier!", "took Fine Sword", "took Iron Helm", "salvaged 5 units of Steel", "salvaged 5 units of Iron" }, Printed(log),
                     string.Join("\n", log.Entries));
 
                 await script.DisposeAsync();
@@ -462,8 +612,27 @@ namespace Mag_ACClient.Core.Tests
                 await WorldScript.WaitForAsync(() => log.Has("[script] Information: back at the hunt"), "the character to come back from its death");
                 Assert.IsTrue(client.Motion.Position.Value.Distance(new WorldPosition(TestWorld.Here, TestWorld.OnTheLand, Quaternion.Identity)) <= 3);
 
+                // Its own corpse is there. It takes what is on it, and closes it.
+                await server.SendAsync(Around(Corpse, "Corpse of First", 5), GameMessageGroup.SmartboxQueue);
+                Assert.AreEqual("50000080", await ReceiveAsync(server, GameActionType.Use));
+                await server.SendAsync(TestMessages.ItemCreate(Corpse + 2, "Letter", Corpse), GameMessageGroup.SmartboxQueue);
+                await SendEventAsync(server, GameEventType.ViewContents, writer =>
+                {
+                    writer.Write(Corpse);
+                    writer.Write(1);
+                    writer.Write(Corpse + 2);
+                    writer.Write(0u);
+                });
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+                Assert.AreEqual("5200008001000050" + "00000000", await ReceiveAsync(server, GameActionType.PutItemInContainer));
+                await server.SendAsync(TestMessages.ItemPutInContainer(Character, stamp++, Corpse + 2, Character));
+                Assert.AreEqual("50000080", await ReceiveAsync(server, GameActionType.Use));
+                await SendEventAsync(server, GameEventType.CloseGroundContainer, writer => writer.Write(Corpse));
+                await SendEventAsync(server, GameEventType.UseDone, writer => writer.Write(0u));
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: took 1 thing from the corpse"), "the character to get its things back");
+
                 Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
-                CollectionAssert.AreEqual(new[] { "going to a vendor", "back from the vendor", "going back to the hunt", "back at the hunt" }, Printed(log), string.Join("\n", log.Entries));
+                CollectionAssert.AreEqual(new[] { "going to a vendor", "back from the vendor", "going back to the hunt", "back at the hunt", "took 1 thing from the corpse" }, Printed(log), string.Join("\n", log.Entries));
 
                 await script.DisposeAsync();
                 await client.DisposeAsync();

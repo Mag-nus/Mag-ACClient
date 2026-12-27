@@ -21,14 +21,15 @@ namespace Mag_ACClient.Core.Movement
         /// Has an object do what the server says it does.
         /// retail: MovementManager::unpack_movement
         /// </summary>
-        public static void Apply(PhysicsObj body, in MovementData movement)
+        /// <param name="sticks">Whether it is drawn up to the object it strikes at.</param>
+        public static void Apply(PhysicsObj body, in MovementData movement, bool sticks = true)
         {
             var style = (uint)movement.CurrentStyle;
 
             switch (movement.Type)
             {
                 case MovementType.Invalid:
-                    body.ApplyInterpretedMovement(style, ToPhysics(movement.State), movement.StickyObjectId ?? 0, movement.StandingLongJump);
+                    body.ApplyInterpretedMovement(style, ToPhysics(movement.State), sticks ? movement.StickyObjectId ?? 0 : 0, movement.StandingLongJump);
                     break;
 
                 case MovementType.MoveToObject:

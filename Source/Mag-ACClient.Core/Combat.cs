@@ -8,6 +8,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 
@@ -32,11 +33,16 @@ namespace Mag_ACClient.Core
         // A draw or a reload takes a second or two. The retail client waits as long as its player holds the key.
         private static readonly TimeSpan mostUntilReady = TimeSpan.FromSeconds(10);
 
+        // How long a change of mode waits for the character to be ready for it, and for the server to show the character's new stance.
+        private static readonly TimeSpan mostUntilInPosition = TimeSpan.FromSeconds(3);
+        private static readonly TimeSpan mostUntilShown = TimeSpan.FromSeconds(1);
+
         // In the retail captures 99% of missiles were reported within 1.9 seconds of their launch.
         private static readonly TimeSpan mostInFlight = TimeSpan.FromSeconds(3);
 
         private const string OutOfAmmunition = "You are out of ammunition!";
         private const string NoTarget = "You must select a valid combat target before attacking";
+        private const string OutOfReach = "The target is out of reach";
 
         private readonly ClientSession session;
         private readonly ObjectTable objects;
@@ -48,11 +54,16 @@ namespace Mag_ACClient.Core
         private readonly Lock gate = new Lock();
 
         private CombatMode mode = CombatMode.NonCombat;
+
+        // When a change of mode was sent that the server hasn't shown the character's stance for yet.
+        private long? stanceAwaitedSince;
+
         private Attack pending;
         private bool awaitingDone;
         private bool repeating;
         private uint selectedId;
         private float? selectedHealth;
+        private float? selectedMana;
         private int kills;
         private long commenceCount;
         private long doneCount;
@@ -86,6 +97,14 @@ namespace Mag_ACClient.Core
 
             public bool IsMissile;
 
+            // The creature the character doesn't go to, or 0 if it does.
+            public uint HeldAgainst;
+
+            // The server would have had to move the character.
+            public bool IsOutOfReach;
+
+            public bool IsCancelled;
+
             // An attack is sent once the bar has filled.
             public bool IsSent;
 
@@ -108,7 +127,10 @@ namespace Mag_ACClient.Core
                 if (Reason != WeenieError.None && (error == WeenieError.None || error == WeenieError.ActionCancelled))
                     error = Reason;
 
-                Request.TrySetResult(new AttackResult(AttackOutcome.Done, error, Hits + Evaded, Hits, Misses, null));
+                Request.TrySetResult(new AttackResult(AttackOutcome.Done, error, Hits + Evaded, Hits, Misses, IsOutOfReach ? OutOfReach : null)
+                {
+                    IsCancelled = IsCancelled,
+                });
             }
         }
 
@@ -167,8 +189,21 @@ namespace Mag_ACClient.Core
         private bool IsBusy => pending != null || awaitingDone || repeating;
 
         /// <summary>
+        /// Whether an attack has been asked for that hasn't been sent, as its power bar is still filling.
+        /// </summary>
+        public bool IsAttackCharging
+        {
+            get
+            {
+                lock (gate)
+                    return pending != null && !pending.IsSent || requestInProgress && buildInProgress;
+            }
+        }
+
+        /// <summary>
         /// Whether the server has said that a blow began, and not yet that it is done. The retail client shows its busy cursor then,
         /// and moves and uses no item.
+        /// An attack asked for with <see cref="AttackAsync"/>, by a script or a mod, counts already from when it is sent.
         /// retail: ACCWeenieObject::attackInProgress
         /// </summary>
         public bool IsAttackInProgress
@@ -176,7 +211,7 @@ namespace Mag_ACClient.Core
             get
             {
                 lock (gate)
-                    return attackCommenced;
+                    return attackCommenced || awaitingDone && pending != null;
             }
         }
 
@@ -210,7 +245,12 @@ namespace Mag_ACClient.Core
         public long DoneCount => Volatile.Read(ref doneCount);
 
         /// <summary>
-        /// The creature the client last asked the server to keep it told about, or 0.
+        /// Raised with the object that has been selected, or 0 when none is any more. No lock of this class is held.
+        /// </summary>
+        internal event Action<uint> SelectionChanged;
+
+        /// <summary>
+        /// The object that is selected, or 0.
         /// </summary>
         public uint SelectedId
         {
@@ -234,22 +274,67 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Selects a creature, as the retail client's player does by clicking on one: the server is asked for its health, and goes on sending it
-        /// as it changes. Selecting nothing, with 0, tells the server to stop.
-        /// retail: gmToolbarUI::HandleSelectionChanged
+        /// Whether a creature is too far off to be struck from where the character stands.
+        /// It is false when that isn't known, as without the dat files.
+        /// </summary>
+        public bool IsOutOfReach(uint targetId)
+        {
+            return world?.GetGapTo(targetId) > CombatRules.MeleeReach;
+        }
+
+        /// <summary>
+        /// The part of its mana the selected item has left, from 0 to 1, or null if the server hasn't said, as for one that holds none.
+        /// </summary>
+        public float? SelectedMana
+        {
+            get
+            {
+                lock (gate)
+                    return selectedMana;
+            }
+        }
+
+        /// <summary>
+        /// Selects an object, as the retail client's player does by clicking on one.
+        /// The server is asked for the health of a player, a pet or something the character may attack, and goes on sending it as it changes.
+        /// Of an item that the character carries it is asked for the mana.
+        /// Selecting something else, or nothing with 0, tells the server to stop, if it had answered.
+        /// retail: ACCWeenieObject::SetSelectedObject, gmToolbarUI::HandleSelectionChanged
         /// </summary>
         public void Select(uint objectId)
         {
+            bool hadHealth;
+            bool hadMana;
+
             lock (gate)
             {
                 if (objectId == selectedId)
                     return;
 
+                hadHealth = selectedHealth != null;
+                hadMana = selectedMana != null;
                 selectedId = objectId;
                 selectedHealth = null;
+                selectedMana = null;
             }
 
-            session.SendAction(new GameActionQueryHealth(objectId));
+            if (hadHealth)
+                session.QueueAction(new GameActionQueryHealth(0));
+
+            if (hadMana)
+                session.QueueAction(new GameActionQueryItemMana(0));
+
+            // The retail client shows how many there are of a stack, and asks nothing.
+            if (objectId != 0 && objects.TryGet(objectId, out var known) && known.StackSize <= 1)
+            {
+                if ((known.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 || (known.Weenie.PetOwnerId ?? 0) != 0 || CombatRules.IsAttackable(objects, objectId))
+                    session.QueueAction(new GameActionQueryHealth(objectId));
+                else if (objects.IsOwnedByPlayer(objectId))
+                    session.QueueAction(new GameActionQueryItemMana(objectId));
+            }
+
+            session.FlushQueued();
+            SelectionChanged?.Invoke(objectId);
         }
 
         /// <summary>
@@ -307,7 +392,7 @@ namespace Mag_ACClient.Core
         /// Changes the character's combat mode, and tells the server.
         /// Returns null, or what the retail client tells its player when it won't.
         /// The retail client also puts the change off while its character is still moving into place.
-        /// This client sends at once, but for <see cref="RequestToggleMode"/>.
+        /// This client sends at once, but for <see cref="RequestToggleMode"/>. <see cref="SetModeAsync"/> waits until the character is ready.
         /// retail: ClientCombatSystem::SetCombatMode
         /// </summary>
         public string SetMode(CombatMode newMode) => SetMode(newMode, waitsUntilReady: false);
@@ -324,8 +409,9 @@ namespace Mag_ACClient.Core
                 if (newMode == mode)
                     return null;
 
+                // With nothing wielded the retail client does nothing and says nothing. Whoever asks here is told.
                 if (!IsCompatible(newMode, out var weapon))
-                    return $"You can't enter {Describe(newMode)} mode while wielding the {weapon}";
+                    return $"You can't enter {Describe(newMode)} mode " + (weapon == null ? "with no weapon for it" : $"while wielding the {weapon}");
 
                 if (session.IsTeleporting)
                     return "You can't enter combat mode while in portal space";
@@ -338,10 +424,65 @@ namespace Mag_ACClient.Core
 
                 repeating = false;
                 ChangeMode(newMode);
+                stanceAwaitedSince = timeProvider.GetTimestamp();
             }
 
             session.SendAction(new GameActionChangeCombatMode(newMode));
             return null;
+        }
+
+        /// <summary>
+        /// Changes the character's combat mode once it stands ready: after another change, a cast or a shot it first moves into its stance.
+        /// ACE puts a change that comes sooner off, and breaks off a spell that has been begun meanwhile.
+        /// Returns null, or what the retail client tells its player when it won't.
+        /// retail: ClientCombatSystem::SetCombatMode, PlayerInReadyPosition, UseTime
+        /// </summary>
+        public async Task<string> SetModeAsync(CombatMode newMode, CancellationToken cancellationToken = default)
+        {
+            var began = timeProvider.GetTimestamp();
+
+            while (Mode != newMode && !IsInPosition() && timeProvider.GetElapsedTime(began) < mostUntilInPosition)
+                await Task.Delay(readinessPoll, timeProvider, cancellationToken).ConfigureAwait(false);
+
+            return SetMode(newMode);
+        }
+
+        /// <summary>
+        /// Waits until the server has shown the character in the stance of its mode, which it does at once when nothing holds the change up.
+        /// </summary>
+        internal async Task WhenStanceIsShownAsync(CancellationToken cancellationToken)
+        {
+            while (IsStanceAwaited())
+                await Task.Delay(readinessPoll, timeProvider, cancellationToken).ConfigureAwait(false);
+        }
+
+        private bool IsInPosition()
+        {
+            return !IsStanceAwaited() && (world == null || !world.Read(body => body.MotionsPending()));
+        }
+
+        private bool IsStanceAwaited()
+        {
+            lock (gate)
+                return stanceAwaitedSince is long since && timeProvider.GetElapsedTime(since) < mostUntilShown;
+        }
+
+        private void NoteStance(ArrivedMessage message)
+        {
+            lock (gate)
+            {
+                if (stanceAwaitedSince == null)
+                    return;
+            }
+
+            if (!message.TryRead(out GameMessageMovementEvent moved) || moved.ObjectId != objects.PlayerId)
+                return;
+
+            lock (gate)
+            {
+                if ((moved.Movement.CurrentStyle == MotionStance.NonCombat) == (mode == CombatMode.NonCombat))
+                    stanceAwaitedSince = null;
+            }
         }
 
         /// <summary>
@@ -356,13 +497,21 @@ namespace Mag_ACClient.Core
         /// How far the power bar is let fill, from 0 to 1, which is the accuracy of a missile attack. A full bar takes a second.
         /// The retail client's is set to half until its player moves it.
         /// </param>
-        public Task<AttackResult> AttackAsync(uint targetId, AttackHeight height = AttackHeight.Medium, float power = 0.5f)
+        /// <param name="chases">
+        /// Whether the character goes to its target in melee: the server runs it to one out of reach, and each blow draws it up to the target.
+        /// Otherwise it stays where it is and only turns, which is this client's own: the retail client's character always goes.
+        /// </param>
+        public Task<AttackResult> AttackAsync(uint targetId, AttackHeight height = AttackHeight.Medium, float power = 0.5f, bool chases = false)
         {
             if (!(power >= 0 && power <= 1))
                 throw new ArgumentOutOfRangeException(nameof(power));
 
             if (WhyNotAttack(targetId, out var attackMode) is AttackResult refusal)
                 return Task.FromResult(refusal);
+
+            var heldAgainst = chases || attackMode == CombatMode.Missile ? 0 : targetId;
+            if (heldAgainst != 0 && IsOutOfReach(targetId))
+                return Task.FromResult(AttackResult.Declined(OutOfReach));
 
             world?.MaybeStopCompletely();
 
@@ -374,8 +523,10 @@ namespace Mag_ACClient.Core
                 if (IsBusy)
                     return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, 0, null));
 
-                attack = pending = new Attack { IsMissile = attackMode == CombatMode.Missile };
+                attack = pending = new Attack { IsMissile = attackMode == CombatMode.Missile, HeldAgainst = heldAgainst };
             }
+
+            world?.HoldAgainst(heldAgainst);
 
             _ = SendWhenChargedAsync(attack, targetId, height, power);
             return attack.Request.Task;
@@ -402,12 +553,15 @@ namespace Mag_ACClient.Core
 
                 repeating = false;
 
+                if (pending != null)
+                    pending.IsCancelled = true;
+
                 if (buildInProgress && powerBarMode == PowerBarMode.Combat)
                     HidePowerBar();
             }
 
             session.SendAction(new GameActionCancelAttack());
-            unsent?.Request.TrySetResult(AttackResult.Declined("The attack was cancelled before it was sent."));
+            unsent?.Request.TrySetResult(AttackResult.Declined("The attack was cancelled before it was sent.") with { IsCancelled = true });
         }
 
         /// <summary>
@@ -452,8 +606,19 @@ namespace Mag_ACClient.Core
                 return;
             }
 
+            // What is gone can't be selected.
+            if (message.Opcode == (uint)GameMessageOpcode.ObjectDelete)
+            {
+                if (SelectedId is not 0 and var selected && !objects.Contains(selected))
+                    Select(0);
+
+                return;
+            }
+
             if (message.Opcode == (uint)GameMessageOpcode.MovementEvent || message.Opcode == (uint)GameMessageOpcode.ServerMessage)
             {
+                NoteStance(message);
+                HoldGround(message);
                 FollowMissile(message);
                 return;
             }
@@ -523,7 +688,31 @@ namespace Mag_ACClient.Core
                     }
 
                     break;
+
+                case GameEventType.QueryItemManaResponse:
+                    if (message.TryReadEvent(out GameEventQueryItemManaResponse mana))
+                        OnItemMana(mana);
+
+                    break;
             }
+        }
+
+        /// <summary>
+        /// retail: gmToolbarUI::RecvNotice_UpdateItemMana
+        /// </summary>
+        private void OnItemMana(in GameEventQueryItemManaResponse answer)
+        {
+            lock (gate)
+            {
+                if (answer.ObjectId != selectedId)
+                    return;
+
+                if (answer.Success)
+                    selectedMana = answer.Mana;
+            }
+
+            if (!answer.Success)
+                session.SendAction(new GameActionQueryItemMana(0));
         }
 
         /// <summary>
@@ -531,6 +720,9 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void Reset()
         {
+            lock (gate)
+                stanceAwaitedSince = null;
+
             AbandonAttack();
 
             lock (gate)
@@ -543,6 +735,7 @@ namespace Mag_ACClient.Core
                 desiredPower = 0.5f;
                 selectedId = 0;
                 selectedHealth = null;
+                selectedMana = null;
                 kills = 0;
                 commenceCount = 0;
                 doneCount = 0;
@@ -591,6 +784,12 @@ namespace Mag_ACClient.Core
                 if (!CombatRules.IsAttackable(objects, targetId))
                 {
                     Drop(attack, NoTarget);
+                    return;
+                }
+
+                if (attack.HeldAgainst != 0 && IsOutOfReach(targetId))
+                {
+                    Drop(attack, OutOfReach);
                     return;
                 }
 
@@ -734,6 +933,40 @@ namespace Mag_ACClient.Core
             }
 
             attack.Request.TrySetResult(AttackResult.Declined(problem));
+        }
+
+        /// <summary>
+        /// Stops a character that is to stay where it is when the server sets it off to its target, and calls the attack off.
+        /// The server does that with a target that has moved off, or that it finds to be out of sight.
+        /// </summary>
+        private void HoldGround(ArrivedMessage message)
+        {
+            Attack attack;
+
+            lock (gate)
+            {
+                attack = pending;
+
+                if (attack == null || attack.HeldAgainst == 0 || !attack.IsSent)
+                    return;
+            }
+
+            if (!message.TryRead(out GameMessageMovementEvent moved) || moved.ObjectId != objects.PlayerId
+                || moved.Movement.Type != MovementType.MoveToObject || moved.Movement.TargetId != attack.HeldAgainst)
+                return;
+
+            lock (gate)
+                attack.IsOutOfReach = true;
+
+            // Taking the character back from the server cancels the attack too, as it does when a player moves off.
+            world?.StopCompletely();
+
+            bool isCancelled;
+            lock (gate)
+                isCancelled = attack.IsCancelled;
+
+            if (!isCancelled)
+                CancelAttack();
         }
 
         /// <summary>

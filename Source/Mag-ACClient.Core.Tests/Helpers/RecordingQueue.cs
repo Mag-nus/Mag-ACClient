@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using Microsoft.Extensions.Logging;
 
 using ACE.Networking.Common.Messages;
+
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core.Tests.Helpers

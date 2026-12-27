@@ -103,6 +103,8 @@ namespace Mag_ACClient.Core
 
         public ArmorProfile? Protection => appraisal.Armor;
 
+        public WeaponProfile? Weapon => appraisal.Weapon;
+
         /// <summary>
         /// The kinds of damage a weapon does, or a wand's spells.
         /// </summary>

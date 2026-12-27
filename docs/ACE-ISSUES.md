@@ -177,34 +177,114 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** with the panel open, a player doesn't see a vassal log in, gain a level or pass up experience until the next opening.
 - **Fix and ease:** moderate: keep what the client said last, and every 5 s look whether what it was sent has changed. Leave the closing unanswered. What looking costs for an allegiance of thousands isn't checked.
 
-## 32. A movement that may charge still walks
+## 32. A craft's use is answered before the craft is done
 
-- **Status:** Confirmed by reading both. Fixed here.
-- **ACE:** `MovementParameters.GetCommand` holds the run key only when `CanRun` is set, whatever `CanCharge` says.
-- **Retail:** `MovementParameters::get_command` (CMovementDefs.c) runs whenever `can_charge` (0x10) is set, and otherwise by the run and walk flags and the distance.
-- **Impact:** a creature or player sent with `CanCharge` and without `CanRun` is walked at any distance, lags behind the server and is pulled along by interpolation.
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and live (2026-12-25).
+- **ACE:** `RecipeManager.ShowDialog` (`RecipeManager.cs:323`) sends the question and then the answer to the use, with no error. When the player has said yes, `UseObjectOnTarget` sends the line for what came of it, and no answer. After a no, `Confirmation_CraftInteration` reports `YouChickenOut`, without an answer.
+- **Retail:** the answer waits for the player. In 1,121 captures with 186 such questions, no use was answered before the player had decided, apart from repeated ones that were refused as busy. After a yes the answer came within 0.3 s, when the craft was done. After a no, `YouChickenOut` was reported and was in the answer as well.
+- **Impact:** the retail client stops showing itself as busy while its player still decides. A client that waits for the answer doesn't know that the craft isn't done; ours waits for the line too.
+- **Fix and ease:** easy: leave the answer out of `ShowDialog`, and send it after `HandleRecipe` and with `YouChickenOut`. What a question that times out was answered with isn't in the captures.
 
-## 33. The longest physics step is half of retail's
+## 33. A quick yes to a craft is refused as busy
+
+- **Status:** Confirmed live (2026-12-25) and by reading ACE's `origin/master` at `6c95d9667`.
+- **ACE:** in `RecipeManager.UseObjectOnTarget` the question goes out in one action of a chain, and the next one sets `IsBusy` to false. `ActionQueue.RunActions` leaves that one for the next tick. A yes that arrives before it is answered with `YoureTooBusy`, and the question is used up. Live, 13 of 16 that were sent at once were refused, and none of 24 that were sent after 0.5 s.
+- **Retail:** in the captures 167 were answered yes, at least 14 of them within 0.02 s, by plugins. None was refused as busy.
+- **Impact:** Mag-Tools' automatic yes, and any other plugin's, fails most of the time on a fast connection. Our client waits 0.5 s.
+- **Fix and ease:** easy: clear `IsBusy` in the action that sends the question, before it is sent.
+
+## 34. What came of a recipe is said in another kind of line
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and live (2026-12-25).
+- **ACE:** `RecipeManager.CreateDestroyItems` sends the recipe's message as `ChatMessageType.Craft`. In the question, "5 percent is due to your augmentation." is on a line of its own.
+- **Retail:** a recipe's message is `Broadcast`, right before the answer to the use. Only a tinker's line, which everybody nearby gets, is `Craft`. The question is all on one line.
+- **Impact:** the line has another color, and goes to another chat window when the player has sorted them.
+- **Fix and ease:** easy.
+
+## 35. Taking back a looting permission from somebody who is offline throws
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, not run.
+- **ACE:** `Player.HandleActionRemovePlayerPermission` (`Player_Death.cs:784`) compares the name of a player it didn't find before it checks for null, and once more in the line that says they have no permission. The message is dropped with an error in the log, and the player gets no answer.
+- **Retail:** not in the captures. ACE's own answer to giving a permission to somebody offline is "X is not online.".
+- **Impact:** `@permit remove` does nothing, and says nothing. Our client waits until its timeout.
+- **Fix and ease:** easy: check for null first, as `HandleActionAddPlayerPermission` does.
+
+## 36. A refused looting permission has another wording
+
+- **Status:** Confirmed by captures and live (2026-12-25).
+- **ACE:** "X is not accepting corpse looting permissions from other players.", and a second permission for the same player is refused with "X already has permission to loot your corpse.".
+- **Retail:** "X is not accepting permissions at this time." (12 in the captures). A second permission is answered as the first is.
+- **Impact:** only a plugin that reads the line notices.
+- **Fix and ease:** easy.
+
+## 37. Paying rent and showing hooks are answered in another way
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, by captures, and live (2026-12-25).
+- **ACE:** `Player.HandleActionRentHouse` sends the sign's profile, then all of `HouseData`, then "Maintenance paid.". `HandleActionSetHooksVisible` says "Your hooks are set to visible.".
+- **Retail:** the line comes first, then the payments taken from the pack, `UpdateRentPayment` for the house's owner, and the sign's profile last (8 payments). The hooks change without a line (9 in the captures).
+- **Impact:** none seen: the client's house panel ends up the same.
+- **Fix and ease:** easy.
+
+## 38. A run skill over 800 gives the top speed
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, both copies of the formula, and by captures (2026-12-25).
+- **ACE:** `MovementSystem.GetRunRate`, in `ACE.Physics` and in `ACE.Server/Physics/Animation`, gives 4.5 for any skill of 800 or more.
+- **Retail:** 4.5 is for 800 exactly (`MovementSystem::GetRunRate`, acclient.c:713790). Above it the rate goes on by the formula. Retail servers did the same: they gave characters 3.221, 3.226 and 3.262, which are the formula's rates for 840, 850 and 927 without a burden.
+- **Impact:** ACE has a character with 850 run 1.4 times as fast as the retail client moves it. How ACE's checks of a player's movement take that isn't traced.
+- **Fix and ease:** trivial: compare with `==`. Fixed in this repo's copy (`MovementSystem.cs`); a new copy from ACE undoes it until ACE has it.
+
+## 39. Showing a title gives it to the character
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `6c95d9667`, not run.
+- **ACE:** `Player.HandleActionSetTitle` (`Player_Character.cs`) passes the number to `AddTitle(title, true)`, which adds a title the character doesn't have before it shows it.
+- **Retail:** the client offers only the titles the character has. What its server did with another number isn't known.
+- **Impact:** a client that sends any title's number has the title for good. Ours refuses before it sends.
+- **Fix and ease:** easy: ignore a title that isn't among the character's.
+
+## 40. The longest physics step is half of retail's
 
 - **Status:** Candidate. Values read in both; the effect isn't checked, nothing changed.
 - **ACE:** `PhysicsGlobals.MaxQuantum` is 0.1 s.
 - **Retail:** `MAX_QUANTUM` is 1.0 / 5.0, 0.2 s (CPhysicsObj.c).
 - **Impact:** unknown. A late frame is split into more steps than retail would take, which may change where a fall, jump or collision ends. Check who else reads the value before changing it.
 
-## 34. The default walk/run threshold is 1 m, retail's is 15 m
-
-- **Status:** Candidate. Values read in both; the effect isn't checked, nothing changed.
-- **ACE:** `MovementParameters.DefaultWalkRunThreshold` is 1.0.
-- **Retail:** the `MovementParameters` constructor sets `walk_run_threshhold` to 15.0 (0x41700000, CMovementManager.c).
-- **Impact:** matters only where the server's movement message doesn't set the threshold: a mover that may walk or run would then run from much closer than retail does.
-
-## 35. An action by way of the default substate counts the wrong animations
+## 41. An action by way of the default substate counts the wrong animations
 
 - **Status:** Confirmed by reading both. Nothing changed.
 - **ACE:** `MotionTable.GetObjectSequence` adds the count of the way to the default substate twice, and its comment says that retail does.
 - **Retail:** `CMotionTable::GetObjectSequence` (CMotionTable.c, `*v23 = v22 + speed_modb->num_anims`) adds the count of the way back.
 - **Impact:** when the two ways differ in length, the pending motion ends too early or too late. Not seen in play.
 - **Fix and ease:** trivial: `fromDefault.Anims.Count` for the last term.
+
+## 42. A host that draws can't play the effect scripts itself
+
+- **Status:** Confirmed, and added here.
+- **ACE:** `PhysicsWorld` plays an object's scripts whenever `AnimationHookSink` is set, and passes on none of the hooks that start a script or change the object's size or whether it is drawn.
+- **Impact:** our renderer plays the scripts itself, so they would play twice, and it would miss those changes.
+- **Fix:** `PhysicsWorld.HostPlaysScripts`, in this copy only (`PhysicsWorld.cs`, `PhysicsObj.Scripts.cs`, `README.md`).
+
+## 43. The camera's sweep stops at the step limit
+
+- **Status:** Confirmed by reading both. Fixed here.
+- **ACE:** `Transition` gives up past `MaxSteps` for everything but a sight object.
+- **Retail:** there is no step limit, and the camera's map view takes about 1500 steps.
+- **Impact:** the map view's camera stops short.
+- **Fix and ease:** trivial: leave a viewer out of the limit too.
+
+## 44. The default character options lack death messages of player killers
+
+- **Status:** Confirmed by reading the EoR client. Fixed here.
+- **ACE:** `CharacterOptions2.Default` has no `HearPKDeath`.
+- **Retail:** `PlayerModule::PlayerModule` sets it (0x02948700).
+- **Impact:** a new character, or one whose options the client hasn't been given, doesn't hear them.
+- **Fix and ease:** trivial.
+
+## 45. What only our copy of the libraries has
+
+- **Status:** Added here.
+- **`ACE.Networking`:** `ClientConnectionStatistics.PacketsRequested`, the count of packets asked for again, for the link indicator, and the opcode `DDD_PatchtimePending` (0xF7EB).
+- **`ACE.DatLoader`:** reading without caching, emptying the cache, closing the files, and freeing the directory once it is read, for patching the dat files.
+- **Impact:** a new copy from ACE drops them, and the graphical client then doesn't build.
 
 ## Checked, no issue
 

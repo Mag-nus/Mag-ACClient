@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text.Json;
 
 using Lua;
@@ -11,6 +12,8 @@ using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+
+using Mag_ACClient.Core.Routes;
 
 namespace Mag_ACClient.Core.Scripting
 {
@@ -30,13 +33,38 @@ namespace Mag_ACClient.Core.Scripting
         {
             var table = new LuaTable();
             table["id"] = known.Id;
-            table["name"] = known.Name ?? string.Empty;
+            table["name"] = known.Weenie.Name ?? string.Empty;
             table["kind"] = ObjectClasses.GetName(ObjectClasses.Of(known));
             table["wcid"] = known.Weenie.ClassId;
             table["type"] = known.Weenie.Type.ToString();
             table["stack"] = known.StackSize;
             table["value"] = known.Value;
             table["burden"] = known.Weenie.Burden ?? 0;
+            table["icon"] = known.Weenie.IconId;
+
+            if (known.Weenie.MaxStackSize is ushort most)
+                table["max_stack"] = most;
+
+            // Of a healing kit, a lockpick, a key or a gem that wears out: how often it can still be used.
+            if (known.Weenie.MaxStructure is > 0 and ushort uses)
+            {
+                table["uses"] = known.Weenie.Structure ?? 0;
+                table["max_uses"] = uses;
+            }
+
+            if (known.IsContainer)
+            {
+                table["item_slots"] = known.Weenie.ItemsCapacity ?? 0;
+                table["pack_slots"] = known.Weenie.ContainersCapacity ?? 0;
+            }
+
+            if ((known.Weenie.ObjectFlags & ObjectDescriptionFlag.Door) != 0)
+                table["open"] = known.IsOpen;
+            else if (known.IsContainer && known.IsInWorld && known.Weenie.Type != ItemType.Creature)
+                table["locked"] = known.IsLocked;
+
+            if ((known.Weenie.MonarchId ?? 0) != 0)
+                table["monarch"] = known.Weenie.MonarchId.Value;
 
             if (known.Weenie.Material is MaterialType material && material != MaterialType.Unknown)
                 table["material"] = material.ToString();
@@ -53,6 +81,14 @@ namespace Mag_ACClient.Core.Scripting
             if (known.Weenie.UseRadius is float useRadius)
                 table["use_radius"] = useRadius;
 
+            // What belongs to a house: its sign, chests, hooks and doors.
+            if ((known.Weenie.HouseOwnerId ?? 0) != 0)
+                table["house_owner"] = known.Weenie.HouseOwnerId.Value;
+
+            // Of a hook which kind it is, and of any other thing which hooks take it.
+            if ((known.Weenie.HookType ?? HookType.Undef) != HookType.Undef)
+                table["hook"] = known.Weenie.HookType.Value.ToString().ToLowerInvariant();
+
             if (known.ContainerId != 0)
                 table["container"] = known.ContainerId;
 
@@ -66,6 +102,59 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// An object by its ID, with nothing but that if the client doesn't know it any more.
+        /// </summary>
+        public static LuaTable FromObject(uint id, ObjectTable objects)
+        {
+            if (objects.TryGet(id, out var known))
+                return FromObject(known, known.IsInWorld ? objects.GetDistance(known) : null);
+
+            var table = new LuaTable();
+            table["id"] = id;
+            return table;
+        }
+
+        /// <summary>
+        /// One of the account's characters.
+        /// </summary>
+        /// <param name="place">Its place in the list that the retail client shows, as the command line counts it.</param>
+        public static LuaTable FromCharacter(CharacterIdentity character, int? place = null)
+        {
+            var table = new LuaTable();
+            table["id"] = character.Id;
+            table["name"] = (character.Name ?? string.Empty).TrimStart('+');
+
+            if (place is int index)
+                table["place"] = index;
+
+            if (character.SecondsGreyedOut != 0)
+                table["deleted_in"] = character.SecondsGreyedOut;
+
+            return table;
+        }
+
+        /// <summary>
+        /// The value of a property: a number, text, or true or false.
+        /// </summary>
+        public static LuaValue FromProperty(object value)
+        {
+            switch (value)
+            {
+                case null:
+                    return LuaValue.Nil;
+
+                case bool isSet:
+                    return isSet;
+
+                case string text:
+                    return text;
+
+                default:
+                    return Convert.ToDouble(value, CultureInfo.InvariantCulture);
+            }
+        }
+
+        /// <summary>
         /// Something the character wears or wields: enough to find it again, in another run of a script too.
         /// </summary>
         public static LuaTable FromOutfitItem(OutfitItem item, ObjectTable objects)
@@ -74,7 +163,7 @@ namespace Mag_ACClient.Core.Scripting
             table["id"] = item.ItemId;
 
             if (objects.TryGet(item.ItemId, out var known))
-                table["name"] = known.Name ?? string.Empty;
+                table["name"] = known.Weenie.Name ?? string.Empty;
 
             if (item.InLeftHand)
                 table["hand"] = "left";
@@ -130,6 +219,56 @@ namespace Mag_ACClient.Core.Scripting
             return list;
         }
 
+        public static LuaTable FromRecall(Recall recall)
+        {
+            var table = new LuaTable();
+            table["name"] = GetName(recall);
+            table["kind"] = recall.Place != null ? "command" : recall.ItemId != 0 ? "item" : "spell";
+
+            if (recall.Position is WorldPosition position)
+                table["position"] = FromPosition(position);
+
+            if (recall.ItemId != 0)
+            {
+                table["id"] = recall.ItemId;
+                table["used_up"] = recall.IsUsedUp;
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// The name that travel.recall takes.
+        /// </summary>
+        private static string GetName(Recall recall)
+        {
+            return recall.Place != null ? recall.Name.ToLowerInvariant() : recall.Name;
+        }
+
+        public static LuaTable FromRoute(Route route)
+        {
+            var steps = new LuaTable();
+
+            foreach (var step in route.Steps)
+            {
+                var table = new LuaTable();
+                table["kind"] = step.Kind.ToString().ToLowerInvariant();
+                table["position"] = FromPosition(step.Position);
+                table["seconds"] = Math.Round(step.Seconds);
+
+                if (step.Name != null)
+                    table["name"] = step.Recall != null ? GetName(step.Recall) : step.Name;
+
+                if (step.Kind == RouteStepKind.Walk)
+                    table["meters"] = Math.Round(step.Meters);
+
+                steps[steps.ArrayLength + 1] = table;
+            }
+
+            steps["seconds"] = Math.Round(route.Seconds);
+            return steps;
+        }
+
         public static LuaTable FromPosition(WorldPosition position)
         {
             var table = new LuaTable();
@@ -167,6 +306,9 @@ namespace Mag_ACClient.Core.Scripting
             table["kind"] = chat.Kind.ToString().ToLowerInvariant();
             table["text"] = chat.Text ?? string.Empty;
 
+            if (chat.Type is ChatMessageType type)
+                table["type"] = type.ToString();
+
             if (chat.SenderName != null)
                 table["sender"] = chat.SenderName;
 
@@ -194,6 +336,192 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
+        public static LuaTable FromBook(Book book)
+        {
+            var table = new LuaTable();
+            table["id"] = book.Id;
+            table["name"] = book.Name ?? string.Empty;
+            table["max_pages"] = book.MaxPages;
+
+            if (!string.IsNullOrEmpty(book.Inscription))
+                table["inscription"] = book.Inscription;
+
+            if (!string.IsNullOrEmpty(book.ScribeName))
+                table["scribe"] = book.ScribeName;
+
+            table["pages"] = FromObjects(book.Pages, page =>
+            {
+                var entry = new LuaTable();
+                entry["text"] = page.Text ?? string.Empty;
+                entry["author"] = page.AuthorName ?? string.Empty;
+                return entry;
+            });
+
+            return table;
+        }
+
+        public static LuaTable FromContract(ContractState contract)
+        {
+            var table = new LuaTable();
+            table["id"] = contract.Id;
+
+            switch (contract.Stage)
+            {
+                case ContractStage.Available:
+                    table["status"] = "available";
+                    break;
+
+                case ContractStage.DoneOrPendingRepeat:
+                    table["status"] = "done";
+                    break;
+
+                default:
+                    table["status"] = "in_progress";
+                    break;
+            }
+
+            if (contract.Stage == ContractStage.ProgressCounter)
+                table["count"] = contract.Count;
+
+            if (contract.Progress != null)
+                table["progress"] = contract.Progress;
+
+            if (contract.EndsIn is TimeSpan endsIn)
+                table["ends_in"] = endsIn.TotalSeconds;
+
+            if (contract.RepeatsIn is TimeSpan repeatsIn)
+                table["repeats_in"] = repeatsIn.TotalSeconds;
+
+            if (contract.Contract is not Contract data)
+                return table;
+
+            table["name"] = data.ContractName;
+            table["description"] = data.Description;
+            SetPlace(table, "start", data.NameNPCStart, data.LocationNPCStart);
+            SetPlace(table, "finish", data.NameNPCEnd, data.LocationNPCEnd);
+            SetPlace(table, "area", null, data.LocationQuestArea);
+
+            return table;
+        }
+
+        public static LuaTable FromQuest(SolvedQuest quest, DateTimeOffset now)
+        {
+            var table = new LuaTable();
+            var left = quest.GetTimeLeft(now);
+            table["name"] = quest.Name;
+            table["message"] = quest.Message;
+            table["solves"] = quest.Solves;
+            table["solved_ago"] = Math.Max(0, (now - quest.LastSolved).TotalSeconds);
+            table["ready"] = left == TimeSpan.Zero;
+
+            if (quest.MaxSolves is int most)
+                table["max_solves"] = most;
+
+            if (left is TimeSpan time)
+                table["ready_in"] = time.TotalSeconds;
+
+            return table;
+        }
+
+        public static LuaTable FromHouse(HouseData house, DateTimeOffset now)
+        {
+            var table = new LuaTable();
+            table["type"] = house.Type.ToString().ToLowerInvariant();
+            table["rent"] = FromObjects(house.Rent, FromHousePayment);
+            table["rent_paid"] = house.MaintenanceFree || IsPaid(house.Rent);
+            table["rent_due_in"] = (Housing.GetRentDue(house) - now).TotalSeconds;
+            table["position"] = FromPosition(house.Position);
+
+            return table;
+        }
+
+        public static LuaTable FromHouseSign(uint id, HouseProfile house)
+        {
+            var table = new LuaTable();
+            table["id"] = id;
+            table["type"] = house.Type.ToString().ToLowerInvariant();
+            table["price"] = FromObjects(house.Buy, FromHousePayment);
+            table["rent"] = FromObjects(house.Rent, FromHousePayment);
+            table["rent_paid"] = house.MaintenanceFree || IsPaid(house.Rent);
+
+            if (house.OwnerId != 0)
+            {
+                table["owner"] = house.OwnerName ?? string.Empty;
+                table["owner_id"] = house.OwnerId;
+            }
+
+            if (house.MinLevel > 0)
+                table["min_level"] = house.MinLevel;
+
+            return table;
+        }
+
+        public static LuaTable FromHouseAccess(HouseAccess access)
+        {
+            var table = FromObjects(access.Guests, guest =>
+            {
+                var entry = new LuaTable();
+                entry["id"] = guest.CharacterId;
+                entry["name"] = guest.Name ?? string.Empty;
+                entry["storage"] = guest.HasStorageAccess;
+                return entry;
+            });
+
+            table["open"] = access.Flags.HasFlag(HARBitfield.OpenHouse);
+            table["allegiance"] = access.Flags.HasFlag(HARBitfield.AllegianceGuests);
+            table["allegiance_storage"] = access.Flags.HasFlag(HARBitfield.AllegianceStorage);
+            return table;
+        }
+
+        private static LuaTable FromHousePayment(HousePayment cost)
+        {
+            var table = new LuaTable();
+            table["name"] = cost.Name ?? string.Empty;
+            table["wcid"] = cost.ClassId;
+            table["amount"] = cost.Amount;
+            table["paid"] = cost.Paid;
+            return table;
+        }
+
+        private static bool IsPaid(IReadOnlyList<HousePayment> costs)
+        {
+            foreach (var cost in costs)
+            {
+                if (cost.Paid < cost.Amount)
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Adds who or what is at a place of a contract, and the place, when the contract has them.
+        /// </summary>
+        private static void SetPlace(LuaTable table, string key, string name, ACE.DatLoader.Entity.Position place)
+        {
+            if (!string.IsNullOrEmpty(name))
+                table[key] = name;
+
+            if (place.ObjCellID != 0)
+                table[$"{key}_position"] = FromPosition(new WorldPosition(place.ObjCellID, place.Frame.Origin, place.Frame.Orientation));
+        }
+
+        /// <summary>
+        /// A death that the character hasn't been back from to its corpse.
+        /// </summary>
+        public static LuaTable FromDeath(Death death, TimeSpan ago, ObjectTable objects)
+        {
+            var table = new LuaTable();
+            table["text"] = death.Text;
+            table["ago"] = ago.TotalSeconds;
+            table["outfit"] = FromObjects(death.Outfit, item => FromOutfitItem(item, objects));
+
+            if (death.Place is WorldPosition place)
+                table["position"] = FromPosition(place);
+
+            return table;
+        }
+
         public static LuaTable FromDeath(GameEventVictimNotification death)
         {
             var table = new LuaTable();
@@ -210,9 +538,153 @@ namespace Mag_ACClient.Core.Scripting
             var table = new LuaTable();
             table["text"] = kill.Text ?? string.Empty;
 
-            if (client.Objects.TryGet(client.Combat.SelectedId, out var selected) && !string.IsNullOrEmpty(selected.Name) && kill.Text != null
-                && kill.Text.Contains(selected.Name, StringComparison.OrdinalIgnoreCase))
+            if (client.Objects.TryGet(client.Combat.SelectedId, out var selected) && !string.IsNullOrEmpty(selected.Weenie.Name) && kill.Text != null
+                && kill.Text.Contains(selected.Weenie.Name, StringComparison.OrdinalIgnoreCase))
                 SetObject(table, "creature", client.Objects, selected.Id);
+
+            return table;
+        }
+
+        /// <summary>
+        /// A hit of the character's. The server gives only the name of what it hit, so the ID is there when that is what the character has selected.
+        /// </summary>
+        public static LuaTable FromHit(in HitDealt hit, GameClient client)
+        {
+            var table = new LuaTable();
+            SetTarget(table, hit.Target, client);
+            table["damage"] = hit.Damage;
+            table["critical"] = hit.IsCritical;
+
+            if (hit.Part is double part)
+                table["part"] = part;
+
+            if (hit.Type is DamageType type)
+                table["damage_type"] = type.ToString();
+
+            if (hit.Spell != null)
+                table["spell"] = hit.Spell;
+
+            return table;
+        }
+
+        /// <summary>
+        /// An attack that did nothing, the character's own or one on it.
+        /// </summary>
+        public static LuaTable FromAvoided(in AttackAvoided avoided, GameClient client)
+        {
+            var table = new LuaTable();
+            table["kind"] = avoided.IsSpell ? "resisted" : "evaded";
+
+            if (avoided.IsOwn)
+                SetTarget(table, avoided.Other, client);
+            else
+                table["attacker"] = avoided.Other ?? string.Empty;
+
+            return table;
+        }
+
+        private static void SetTarget(LuaTable table, string name, GameClient client)
+        {
+            table["target"] = name ?? string.Empty;
+
+            if (client.Objects.TryGet(client.Combat.SelectedId, out var selected) && string.Equals(selected.Weenie.Name, name, StringComparison.OrdinalIgnoreCase))
+                table["target_id"] = selected.Id;
+        }
+
+        /// <summary>
+        /// A hit the character has taken, with the health it has left.
+        /// </summary>
+        public static LuaTable FromHit(in HitTaken hit, CharacterState character)
+        {
+            var table = new LuaTable();
+            table["attacker"] = hit.Attacker ?? string.Empty;
+            table["damage"] = hit.Damage;
+            table["critical"] = hit.IsCritical;
+
+            if (hit.Type is DamageType type)
+                table["damage_type"] = type.ToString();
+
+            if (hit.Location is DamageLocation location)
+                table["part"] = location.ToString();
+
+            if (hit.Spell != null)
+                table["spell"] = hit.Spell;
+
+            if (character.Health is VitalState health)
+                table["health"] = health.Current;
+
+            return table;
+        }
+
+        /// <summary>
+        /// A change to the number of something that the character carries.
+        /// </summary>
+        public static LuaTable FromCarriedChange(in ObjectChange change)
+        {
+            var table = new LuaTable();
+            table["kind"] = "item";
+            table["item"] = change.Object.Weenie.Name ?? string.Empty;
+            table["item_id"] = change.Object.Id;
+            table["before"] = change.Before;
+            table["now"] = change.Now;
+            return table;
+        }
+
+        /// <summary>
+        /// A change to the character itself.
+        /// </summary>
+        public static LuaTable FromCharacterChange(in CharacterChange change, GameClient client)
+        {
+            if (change.Kind == CharacterChangeKind.EnchantmentBegun || change.Kind == CharacterChangeKind.EnchantmentEnded)
+            {
+                var enchantment = FromEnchantment(change.Enchantment, client);
+                enchantment["kind"] = "enchantment";
+                enchantment["ended"] = change.Kind == CharacterChangeKind.EnchantmentEnded;
+
+                if (change.Kind == CharacterChangeKind.EnchantmentEnded)
+                    enchantment["time_left"] = LuaValue.Nil;
+
+                return enchantment;
+            }
+
+            var table = new LuaTable();
+
+            switch (change.Kind)
+            {
+                case CharacterChangeKind.SpellLearned:
+                case CharacterChangeKind.SpellForgotten:
+                    table["kind"] = "spell";
+                    table["spell"] = change.SpellId;
+                    table["learned"] = change.Kind == CharacterChangeKind.SpellLearned;
+
+                    if (client.Spellcasting.Spells != null && client.Spellcasting.Spells.TryGet(change.SpellId, out var spell))
+                        table["name"] = spell.Name;
+
+                    break;
+
+                case CharacterChangeKind.Property:
+                    table["name"] = change.Name;
+                    table["before"] = FromProperty(change.OldValue);
+                    table["now"] = FromProperty(change.NewValue);
+                    break;
+
+                case CharacterChangeKind.Trained:
+                    table["kind"] = "trained";
+                    table["name"] = change.Name;
+                    table["before"] = ((SkillAdvancementClass)change.Before).ToString().ToLowerInvariant();
+                    table["now"] = ((SkillAdvancementClass)change.Now).ToString().ToLowerInvariant();
+                    break;
+
+                default:
+                    table["kind"] = change.Kind.ToString().ToLowerInvariant();
+                    table["before"] = change.Before;
+                    table["now"] = change.Now;
+
+                    if (change.Name != null)
+                        table["name"] = change.Name;
+
+                    break;
+            }
 
             return table;
         }
@@ -275,6 +747,27 @@ namespace Mag_ACClient.Core.Scripting
             table["level"] = SpellCatalog.GetLevel(spell);
             table["mana"] = spell.BaseMana;
             table["power"] = spell.Power;
+
+            if (spell.Duration > 0)
+                table["duration"] = spell.Duration;
+
+            if (((SpellFlags)spell.Bitfield).HasFlag(SpellFlags.SelfTargeted))
+                table["target"] = "self";
+            else if (SpellCatalog.GetTargetType(spell) is var target && target != ItemType.None)
+                table["target"] = target == ItemType.Creature ? "creature" : target == ItemType.PortalMagicTarget ? "portal" : "item";
+
+            return table;
+        }
+
+        /// <summary>
+        /// A component that a spell takes: how many of it, and how many the character has.
+        /// </summary>
+        public static LuaTable FromComponent(SpellComponent component)
+        {
+            var table = new LuaTable();
+            table["name"] = component.Name;
+            table["count"] = component.Count;
+            table["carried"] = component.Carried;
             return table;
         }
 
@@ -406,10 +899,15 @@ namespace Mag_ACClient.Core.Scripting
             var most = client.MaximumVitals;
 
             var table = new LuaTable();
-            table["name"] = member.CharacterName;
-            table["id"] = client.Session.CharacterId;
             table["script"] = member.Name;
             table["me"] = isMe;
+
+            // A script that began at the character list may have no character now.
+            if (!member.HasCharacter)
+                return table;
+
+            table["name"] = member.CharacterName;
+            table["id"] = client.Session.CharacterId;
             SetNumber(table, "level", client.Character.GetInt(PropertyInt.Level));
             SetNumber(table, "health", client.Character.Health?.Current);
             SetNumber(table, "max_health", most.Health);
@@ -443,6 +941,100 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
+        public static LuaTable FromAllegianceChange(in AllegianceChange change)
+        {
+            var table = new LuaTable();
+            table["kind"] = change.Kind.ToString().ToLowerInvariant();
+            table["id"] = change.MemberId;
+
+            if (change.Name != null)
+                table["name"] = change.Name;
+
+            return table;
+        }
+
+        /// <summary>
+        /// An officer from the server's list, where a line is "Bob (Speaker)". A title may have parentheses of its own, and a name can't.
+        /// </summary>
+        public static LuaTable FromOfficer(string line)
+        {
+            var bracket = line.IndexOf(" (", StringComparison.Ordinal);
+            var isWhole = bracket > 0 && line.EndsWith(')');
+
+            var table = new LuaTable();
+            table["name"] = isWhole ? line.Substring(0, bracket) : line;
+            table["title"] = isWhole ? line.Substring(bracket + 2, line.Length - bracket - 3) : string.Empty;
+            return table;
+        }
+
+        /// <summary>
+        /// The name of a level of officers from the server's list, where a line is "1. Speaker".
+        /// </summary>
+        public static string GetOfficerTitle(string line)
+        {
+            var dot = line.IndexOf(". ", StringComparison.Ordinal);
+            return dot < 0 ? line : line.Substring(dot + 2);
+        }
+
+        public static LuaTable FromFriend(in FriendData friend)
+        {
+            var table = new LuaTable();
+            table["id"] = friend.Id;
+            table["name"] = friend.Name ?? string.Empty;
+            table["online"] = friend.IsOnline;
+            return table;
+        }
+
+        public static LuaTable FromFriendChange(in FriendChange change)
+        {
+            var table = FromFriend(change.Friend);
+            table["kind"] = change.Kind.ToString().ToLowerInvariant();
+            return table;
+        }
+
+        /// <summary>
+        /// Somebody the character has squelched, with the kinds of text by the names that chat events have for them.
+        /// </summary>
+        public static LuaTable FromSquelched(in SquelchedCharacter squelched)
+        {
+            var table = new LuaTable();
+            table["id"] = squelched.CharacterId;
+            table["name"] = squelched.Info.Name ?? string.Empty;
+            table["account"] = squelched.Info.IsAccount;
+            table["types"] = FromSquelchedTypes(squelched.Info);
+            return table;
+        }
+
+        public static LuaTable FromSquelchedTypes(in SquelchInfo info)
+        {
+            var table = new LuaTable();
+            var count = 0;
+
+            foreach (var type in Squelches.Types)
+            {
+                if (Squelches.Has(info, type))
+                    table[++count] = type.ToString();
+            }
+
+            return table;
+        }
+
+        public static LuaTable FromTitle(uint titleId, string name, bool isShown)
+        {
+            var table = new LuaTable();
+            table["id"] = titleId;
+            table["name"] = name;
+            table["shown"] = isShown;
+            return table;
+        }
+
+        public static LuaTable FromTitleChange(in TitleChange change)
+        {
+            var table = FromTitle(change.TitleId, change.Name, change.IsShown);
+            table["new"] = change.IsNew;
+            return table;
+        }
+
         /// <summary>
         /// Sets an object's ID under the name with "_id" after it, and under the name itself what the object is called, if the client knows it.
         /// </summary>
@@ -453,8 +1045,8 @@ namespace Mag_ACClient.Core.Scripting
 
             table[name + "_id"] = id;
 
-            if (objects.TryGet(id, out var known) && known.Name != null)
-                table[name] = known.Name;
+            if (objects.TryGet(id, out var known) && known.Weenie.Name != null)
+                table[name] = known.Weenie.Name;
         }
 
         /// <summary>
@@ -470,7 +1062,6 @@ namespace Mag_ACClient.Core.Scripting
             var table = new LuaTable();
             table["name"] = hierarchy.AllegianceName ?? string.Empty;
             table["size"] = allegiance.Profile.TotalMembers;
-            table["locked"] = hierarchy.IsLocked;
             table["monarch"] = monarch.Name ?? string.Empty;
             table["monarch_id"] = monarch.CharacterId;
             table["rank"] = allegiance.Rank;

@@ -11,6 +11,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
@@ -34,7 +35,8 @@ namespace Mag_ACClient.Core.Tests
 
         /// <param name="physics">The dat files, for a character that can move, or null for one that can't.</param>
         /// <param name="teleportDelay">How long the character is in portal space, or null for as long as the retail client's.</param>
-        public static GameClient NewClient(ScriptedServer server, ClientPhysics physics = null, TimeSpan? teleportDelay = null, ArrivedMessageHandler handler = null)
+        public static GameClient NewClient(ScriptedServer server, ClientPhysics physics = null, TimeSpan? teleportDelay = null,
+            ArrivedMessageHandler handler = null, TimeProvider timeProvider = null)
         {
             return new GameClient(new GameClientOptions
             {
@@ -51,7 +53,7 @@ namespace Mag_ACClient.Core.Tests
                     LoginCompleteDelay = TimeSpan.Zero,
                     TeleportCompleteDelay = teleportDelay ?? TimeSpan.FromSeconds(6.7),
                 },
-            }, handler: handler);
+            }, timeProvider, handler: handler);
         }
 
         /// <summary>

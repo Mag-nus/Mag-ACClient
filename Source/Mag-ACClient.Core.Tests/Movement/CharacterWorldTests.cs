@@ -17,8 +17,11 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Tests.Helpers;
+
+using GfxObj = ACE.Physics.Common.GfxObj;
 
 namespace Mag_ACClient.Core.Tests.Movement
 {
@@ -60,6 +63,9 @@ namespace Mag_ACClient.Core.Tests.Movement
         private static readonly WorldPosition eastDoorAt =
             new WorldPosition(0xA9B4001A, new Vector3(81.6744f, 33.6286f, 94.082f), new Quaternion(0, 0, 0.38268408f, 0.92387927f));
         private static readonly WorldPosition inTheHouse = new WorldPosition(0xA9B4016A, new Vector3(78.7f, 37, 94.005f), Quaternion.Identity);
+
+        // A model for a part of an object that nothing collides with.
+        private const uint PartToWalkThrough = 0x01000055;
 
         private readonly ManualTimeProvider clock = new ManualTimeProvider();
         private readonly RecordingQueue queue = new RecordingQueue(new ListLogger());
@@ -376,6 +382,38 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ABlow_DrawsTheCharacterToItsTarget_UnlessItHoldsItsGround(bool holds)
+        {
+            // Three meters to the east, while the character faces north.
+            Create(Other, start with { Frame = new WorldFrame(new Vector3(87, 7.1f, 94.005f), Quaternion.Identity) });
+
+            // Raising its fists alone moves it by some centimeters.
+            Send(new GameMessageMovementEvent(Character, 1, MovementSequence: 2, ServerControlSequence: 1, IsAutonomous: false, new MovementData
+            {
+                CurrentStyle = MotionStance.HandCombat,
+                State = new InterpretedMotionState { CurrentStyle = MotionStance.HandCombat },
+            }));
+            clock.Advance(3);
+
+            var before = motion.Position.Value;
+            world.HoldAgainst(holds ? Other : 0);
+
+            Send(new GameMessageMovementEvent(Character, 1, MovementSequence: 3, ServerControlSequence: 2, IsAutonomous: false, new MovementData
+            {
+                CurrentStyle = MotionStance.HandCombat,
+                State = new InterpretedMotionState { CurrentStyle = MotionStance.HandCombat },
+                StickyObjectId = Other,
+            }));
+            clock.Advance(2);
+
+            var moved = motion.Position.Value.Distance(before);
+            Assert.IsTrue(holds ? moved < 0.01f : moved > 1, $"{moved} m");
+            Assert.AreEqual(90, motion.Position.Value.Frame.GetHeading(), 3);
+        }
+
+        [TestMethod]
         public void TheCharacter_RunsIntoASolidObject()
         {
             Create(Other, start with { Frame = new WorldFrame(new Vector3(84, 12, 94.005f), Quaternion.Identity) });
@@ -439,6 +477,67 @@ namespace Mag_ACClient.Core.Tests.Movement
 
             clock.Advance(35);
             Assert.AreEqual(2, world.ObjectCount, "Its own item stays.");
+        }
+
+        [TestMethod]
+        public void AnItemTakenOutOfAPack_IsForgottenAfter25Seconds_UnlessItTurnsUpAgain()
+        {
+            Create(Item, null, holder: Character);
+            Create(Item + 1, null, holder: Character);
+            Send(new GameMessageInventoryRemoveObject(Item));
+            Send(new GameMessageInventoryRemoveObject(Item + 1));
+
+            clock.Advance(20);
+            Assert.AreEqual(3, world.ObjectCount);
+            Assert.IsNull(world.GetGapTo(Item), "It has no place in the world.");
+
+            Send(new GameMessageUpdatePosition(Item + 1, At(90, 7), null, null, true, 1, PositionSequence: 2, TeleportSequence: 1, ForcePositionSequence: 1));
+            clock.Advance(20);
+            Assert.AreEqual(2, world.ObjectCount);
+            Assert.IsNotNull(world.GetGapTo(Item + 1));
+        }
+
+        [TestMethod]
+        public void AnObjectThatCollidesByItsParts_CollidesByTheOnesPutInTheirPlace()
+        {
+            const uint NoSuchPart = 0x0100FFFF;
+            Assert.IsNull(DatFiles.Physics.Data.GetGfxObj(PartToWalkThrough).PhysicsBsp);
+            Assert.IsFalse(DatFiles.Physics.Data.PortalDat.AllFiles.ContainsKey(NoSuchPart));
+
+            CloseTheHouse();
+            var inTheWay = PartsOf(EastDoor);
+            Assert.IsTrue(inTheWay.Any(part => part.PhysicsBsp != null));
+
+            // One that the dat doesn't have, and one that comes late, change nothing.
+            Send(new GameMessageObjDescEvent(EastDoor, Look(NoSuchPart, inTheWay.Count), 1, AppearanceSequence: 3));
+            Send(new GameMessageObjDescEvent(EastDoor, Look(PartToWalkThrough, inTheWay.Count), 1, AppearanceSequence: 2));
+            CollectionAssert.AreEqual(inTheWay, PartsOf(EastDoor));
+
+            Send(new GameMessageObjDescEvent(EastDoor, Look(PartToWalkThrough, inTheWay.Count), 1, AppearanceSequence: 4));
+            Assert.IsTrue(PartsOf(EastDoor).All(part => part.Id == PartToWalkThrough));
+
+            // A change of colors leaves the parts as they are.
+            Send(new GameMessageObjDescEvent(EastDoor, default, 1, AppearanceSequence: 5));
+            Assert.IsTrue(PartsOf(EastDoor).All(part => part.Id == PartToWalkThrough));
+
+            WalkIntoTheHouse_ThroughWhatWasADoor();
+        }
+
+        [TestMethod]
+        public void AnObjectThatArrivesWithOtherParts_CollidesByThose()
+        {
+            CloseTheHouse(look: Look(PartToWalkThrough, 1));
+
+            WalkIntoTheHouse_ThroughWhatWasADoor();
+        }
+
+        private void WalkIntoTheHouse_ThroughWhatWasADoor()
+        {
+            Create(Other, inTheHouse);
+            var going = motion.GoToAsync(Other, 1.5f, TimeSpan.FromSeconds(60));
+            WaitFor(() => going.IsCompleted, seconds: 30);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.AreEqual(0, used.Count);
         }
 
         [TestMethod]
@@ -574,6 +673,38 @@ namespace Mag_ACClient.Core.Tests.Movement
             // The server is told what it is told of a player who holds the keys.
             Assert.IsTrue(queue.Sent.Skip(2).All(sent => sent is GameActionMoveToState || sent is GameActionAutonomousPosition));
             Assert.IsFalse(queue.Sent.OfType<GameActionMoveToState>().Last().State.HasMovement);
+        }
+
+        [TestMethod]
+        [DataRow(PathFinding.Walk)]
+        [DataRow(PathFinding.Sweep)]
+        public void APortalInTheWay_IsKeptClearOf(PathFinding finding)
+        {
+            // Nothing holds a body up at a portal: the server takes whoever touches it.
+            CreatePortal(Third, At(84, 14));
+
+            var going = motion.GoToPlaceAsync(At(84, 21), true, 1, TimeSpan.FromSeconds(30), finding);
+            var nearest = float.MaxValue;
+
+            for (var i = 0; i < 150 && !going.IsCompleted; i++)
+            {
+                clock.Advance(0.1);
+                nearest = Math.Min(nearest, DistanceTo(Third));
+            }
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(nearest > 1, $"It came within {nearest} m of the portal.");
+
+            // One that it is sent to is gone to.
+            going = motion.GoToAsync(Third, 0, TimeSpan.FromSeconds(30), finding);
+            WaitFor(() => going.IsCompleted, 20);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(DistanceTo(Third) < nearest, $"{DistanceTo(Third)} m");
+
+            // And from beside one it goes away.
+            going = motion.GoToPlaceAsync(At(84, 21), true, 1, TimeSpan.FromSeconds(30), finding);
+            WaitFor(() => going.IsCompleted, 20);
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
         }
 
         [TestMethod]
@@ -1549,13 +1680,14 @@ namespace Mag_ACClient.Core.Tests.Movement
         /// <summary>
         /// The server describes the two doors of the house.
         /// </summary>
-        private void CloseTheHouse(PhysicsState state = Closed, Usable usable = Usable.Remote)
+        private void CloseTheHouse(PhysicsState state = Closed, Usable usable = Usable.Remote, ObjectAppearance look = default)
         {
             foreach (var (id, place) in new[] { (WestDoor, westDoorAt), (EastDoor, eastDoorAt) })
             {
                 Send(new GameMessageObjectCreate
                 {
                     ObjectId = id,
+                    Appearance = look,
                     Physics = new PhysicsDescription
                     {
                         State = state,
@@ -1576,6 +1708,19 @@ namespace Mag_ACClient.Core.Tests.Movement
                     },
                 });
             }
+        }
+
+        /// <summary>
+        /// A look in which every part of an object is this one.
+        /// </summary>
+        private static ObjectAppearance Look(uint partId, int count)
+        {
+            return new ObjectAppearance(0, null, null, Enumerable.Range(0, count).Select(index => new AnimPartChange((byte)index, partId)).ToArray());
+        }
+
+        private List<GfxObj> PartsOf(uint objectId)
+        {
+            return world.Read(self => self.World.GetObject(objectId).PartArray.Parts.Select(part => part.GfxObj).ToList());
         }
 
         /// <summary>
@@ -1678,6 +1823,22 @@ namespace Mag_ACClient.Core.Tests.Movement
                     ObjectFlags = id == Character ? ObjectDescriptionFlag.Player : ObjectDescriptionFlag.None,
                     WielderId = holder != 0 ? holder : null,
                 },
+            });
+        }
+
+        private void CreatePortal(uint id, WorldPosition place)
+        {
+            Send(new GameMessageObjectCreate
+            {
+                ObjectId = id,
+                Physics = new PhysicsDescription
+                {
+                    State = PhysicsState.Ethereal | PhysicsState.ReportCollisions,
+                    SetupId = 0x020001B3,
+                    Position = place,
+                    Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1),
+                },
+                Weenie = new WeenieDescription { Name = "Portal", Type = ItemType.Portal, ObjectFlags = ObjectDescriptionFlag.Stuck | ObjectDescriptionFlag.Portal },
             });
         }
 

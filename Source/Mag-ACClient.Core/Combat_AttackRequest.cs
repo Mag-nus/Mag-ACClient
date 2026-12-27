@@ -396,6 +396,10 @@ namespace Mag_ACClient.Core
                     awaitingDone = false;
             }
 
+            // The player's character goes to its target, whatever a script's attack before this one did.
+            if (sends)
+                world?.HoldAgainst(0);
+
             if (target == 0)
                 Refused?.Invoke(NoTarget);
             else if (sends && sentMode == CombatMode.Melee)

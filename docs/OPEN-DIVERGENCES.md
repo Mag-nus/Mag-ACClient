@@ -3,7 +3,7 @@
 Known or suspected differences from the retail client that are not settled: they need more study, a comparison in the running retail client, or work that belongs to another area. Nothing here is approved.
 
 - When one is settled, remove its row. If the difference stays, it moves to [INTENDED-DEVIATIONS.md](INTENDED-DEVIATIONS.md), or to [RETAIL-BUGS.md](RETAIL-BUGS.md) when retail's behaviour is a defect.
-- Differences in the ported physics and networking code are in [ACE-ISSUES.md](ACE-ISSUES.md) as candidates, such as the longest physics step (24) and the walk/run threshold (25).
+- Differences in the ported physics and networking code are in [ACE-ISSUES.md](ACE-ISSUES.md) as candidates, such as the longest physics step (40).
 - A row says **Fix** when retail's behaviour is known and ours only has to follow, and **Study** when something has to be found out first.
 
 | # | Area | Retail behaviour | Mag-ACClient behaviour | What is left |
