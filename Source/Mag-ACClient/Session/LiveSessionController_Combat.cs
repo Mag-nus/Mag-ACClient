@@ -22,7 +22,6 @@ namespace Mag_ACClient
         {
             var desired = client.Character.GetDesiredComponents();
             var ownedByWcid = new Dictionary<uint, (string Name, ItemIconSpec Icon, int Count, uint SampleId)>();
-            ownedComponentWcids.Clear();
 
             // Retail ComponentTracker scans all owned containers recursively (including nested packs).
             var visitedContainers = new HashSet<uint>();
@@ -38,7 +37,6 @@ namespace Mag_ACClient
                     if ((obj.Weenie.Type & ItemType.SpellComponents) != 0)
                     {
                         var wcid = obj.Weenie.ClassId;
-                        ownedComponentWcids.Add(wcid);
                         var stack = Math.Max(1, (int)obj.StackSize);
                         if (ownedByWcid.TryGetValue(wcid, out var cur))
                             ownedByWcid[wcid] = (cur.Name, cur.Icon, cur.Count + stack, cur.SampleId);
@@ -297,26 +295,6 @@ namespace Mag_ACClient
             hud.AddChatMessage(text, ChatManager.GetChannelColor(ChatMessageType.Magic), ChatMessageType.Magic);
         }
 
-        private bool HasFocusOrInfusedMagic(MagicSchool school)
-        {
-            if (client == null)
-                return false;
-
-            if (SpellFormulaResolver.GetInfusedMagicProperty(school) is PropertyInt augProp
-                && (client.Character.GetInt(augProp) ?? 0) > 0)
-                return true;
-
-            var focusWcid = SpellFormulaResolver.GetFocusWcidForSchool(school);
-            if (focusWcid == 0)
-                return false;
-
-            // retail: ACCWeenieObject::MagicPackIsOwned, a focus takes one of the player's pack slots.
-            foreach (var pack in client.Objects.GetSubContainers(client.Objects.PlayerId))
-                if (pack.Weenie.ClassId == focusWcid)
-                    return true;
-            return false;
-        }
-
         private static bool UsableRequiresExternalTarget(Usable usable)
         {
             var targetBits = (Usable)((uint)usable >> 16);
@@ -403,77 +381,13 @@ namespace Mag_ACClient
                 return;
             }
 
-            if ((client.Character.GetBool(PropertyBool.SpellComponentsRequired) ?? true) && !HasRequiredSpellComponents(spellTable, baseSpellId, sb))
-            {
-                hud?.AddChatMessage("You do not have all of this spell's components", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                return;
-            }
+            var cast = client.Spellcasting.CastAsync(baseSpellId, selectedTargetId, false, () => EnqueueFeedback($"Casting {sb.Name}"), shutdownCts.Token);
 
-            if ((sb.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0)
-            {
-                client.Motion.MaybeStopCompletely();
-                var selfId = client.Objects.PlayerId;
-                WatchUseTask(selfId != 0
-                    ? client.ItemUse.CastTargetedSpellAsync(selfId, baseSpellId, shutdownCts.Token)
-                    : client.ItemUse.CastUntargetedSpellAsync(baseSpellId, shutdownCts.Token));
-                return;
-            }
-
-            var targetType = SpellFormulaResolver.GetFormulaTargetType(sb.Formula);
-            if (targetType == ItemType.None)
-            {
-                client.Motion.MaybeStopCompletely();
-                WatchUseTask(client.ItemUse.CastUntargetedSpellAsync(baseSpellId, shutdownCts.Token));
-                return;
-            }
-
-            if (selectedTargetId == 0)
-            {
-                EnqueueFeedback("You must select a suitable target before casting this spell");
-                return;
-            }
-
-            if (!client.Objects.TryGet(selectedTargetId, out var target))
-                return;
-
-            var compatError = SpellFormulaResolver.CheckTargetCompatibility(
-                targetType,
-                target.Weenie.Type,
-                target.Weenie.ObjectFlags,
-                target.Id == client.Objects.PlayerId,
-                target.StackSize,
-                target.Name ?? string.Empty,
-                target.Weenie.PetOwnerId);
-            if (compatError != null)
-            {
-                EnqueueFeedback(compatError);
-                return;
-            }
-
-            EnqueueFeedback($"Casting {sb.Name}");
-
-            client.Motion.MaybeStopCompletely();
-            WatchUseTask(client.ItemUse.CastTargetedSpellAsync(selectedTargetId, baseSpellId, shutdownCts.Token));
-        }
-
-        private bool HasRequiredSpellComponents(ACE.DatLoader.FileTypes.SpellTable spellTable, uint baseSpellId, ACE.DatLoader.Entity.SpellBase sb)
-        {
-            if (sb.Formula == null || sb.Formula.Count == 0)
-                return true;
-
-            var formula = HasFocusOrInfusedMagic(sb.School)
-                ? SpellFormulaResolver.ResolveScarabOnly(sb.Formula)
-                : SpellFormulaResolver.Resolve(spellTable, baseSpellId, options.Account ?? string.Empty);
-            for (var i = 0; i < formula.Count; i++)
-            {
-                var scid = formula[i];
-                if (scid == 0)
-                    continue;
-                var wcid = SpellFormulaResolver.ScidToWcid(scid);
-                if (wcid != 0 && !ownedComponentWcids.Contains(wcid))
-                    return false;
-            }
-            return true;
+            // A declined cast is answered at once. This one goes to the chat log as well as the screen.
+            if (cast.IsCompletedSuccessfully && cast.Result.Answer.Message == Spellcasting.MissingComponents)
+                hud?.AddChatMessage(Spellcasting.MissingComponents, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+            else
+                Watch(cast, result => ShowUseResult(result.Answer));
         }
 
         private void RequestUseEndowment()
@@ -505,9 +419,6 @@ namespace Mag_ACClient
             }
 
             var compTable = DatManager.PortalDat?.SpellComponentsTable;
-            var formula = HasFocusOrInfusedMagic(sb.School)
-                ? SpellFormulaResolver.ResolveScarabOnly(sb.Formula)
-                : SpellFormulaResolver.Resolve(spellTable, spellId & 0xFFFFu, options.Account ?? string.Empty);
             var schoolSkill = sb.School switch
             {
                 MagicSchool.WarMagic => Skill.WarMagic,
@@ -542,16 +453,13 @@ namespace Mag_ACClient
                 Description = sb.Desc ?? string.Empty
             };
 
-            if (compTable != null)
+            if (compTable != null && client != null)
             {
-                foreach (var compId in formula)
+                foreach (var (wcid, name) in client.Spellcasting.GetFormula(spellId & 0xFFFFu))
                 {
-                    if (compId == 0 || !compTable.SpellComponents.TryGetValue(compId, out var compBase))
-                        continue;
-                    var compName = compBase.Name ?? $"Component {compId}";
                     // retail: SpellExamineUI::ExamineSpell leaves out a component without an icon.
-                    if (compBase.Icon != 0)
-                        data.SpellComponents.Add(new SpellComponentRequirement(compName, compBase.Icon, SpellFormulaResolver.ScidToWcid(compId)));
+                    if (compTable.SpellComponents.TryGetValue(SpellFormulaResolver.WcidToScid(wcid), out var compBase) && compBase.Icon != 0)
+                        data.SpellComponents.Add(new SpellComponentRequirement(name ?? $"Component {wcid}", compBase.Icon, wcid));
                 }
             }
 

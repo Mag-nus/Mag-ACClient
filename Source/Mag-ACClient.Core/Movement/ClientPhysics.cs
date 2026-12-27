@@ -152,6 +152,7 @@ namespace Mag_ACClient.Core.Movement
             ArgumentNullException.ThrowIfNull(portal);
             ArgumentNullException.ThrowIfNull(cell);
             Data = new PhysicsData(portal, cell);
+            Spells.Reload(portal);
         }
     }
 }

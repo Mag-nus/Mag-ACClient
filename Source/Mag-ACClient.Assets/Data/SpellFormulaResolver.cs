@@ -18,23 +18,10 @@ namespace Mag_ACClient.Assets
         public const ItemType ItemEnchantableTarget = (ItemType)0x00088B8Fu;
         public const ItemType RedirectableItemTarget = (ItemType)0x00008107u;
         public const ItemType PortalMagicTarget = (ItemType)0x10010000u;
-        public const uint PrismaticTaperComponentId = 0xBCu;
         public const uint SpellComponentDidMapperId = 0x27000002u;
 
-        private static Dictionary<uint, uint> cachedScidToWcid;
         private static Dictionary<uint, uint> cachedWcidToScid;
         private static bool componentDidMapLoaded;
-
-        /// <summary>
-        /// Retail SpellComponentTable::SCIDtoWCID via DualDidMapper 0x27000002.
-        /// </summary>
-        public static uint ScidToWcid(uint scid)
-        {
-            if (scid == 0)
-                return 0;
-            EnsureComponentDidMapLoaded();
-            return cachedScidToWcid != null && cachedScidToWcid.TryGetValue(scid, out var wcid) ? wcid : 0;
-        }
 
         /// <summary>
         /// Retail SpellComponentTable::WCIDtoSCID via DualDidMapper 0x27000002.
@@ -58,56 +45,13 @@ namespace Mag_ACClient.Assets
             var map = portal.ReadFromDat<DualDidMapper>(SpellComponentDidMapperId);
             if (map?.ClientEnumToID == null || map.ClientEnumToID.Count == 0)
                 return;
-            cachedScidToWcid = new Dictionary<uint, uint>(map.ClientEnumToID.Count);
             cachedWcidToScid = new Dictionary<uint, uint>(map.ClientEnumToID.Count);
             foreach (var (scid, wcid) in map.ClientEnumToID)
             {
                 if (scid == 0 || wcid == 0)
                     continue;
-                cachedScidToWcid[scid] = wcid;
                 cachedWcidToScid.TryAdd(wcid, scid);
             }
-        }
-
-        /// <summary>
-        /// Retail CSpellBase::InqScarabOnlyFormula (0x00597050): keeps only scarab components and appends 1..4 prismatic tapers (0xBC)
-        /// based on the highest scarab power level when the player holds a matching Focus or Infused Magic augmentation.
-        /// </summary>
-        public static List<uint> ResolveScarabOnly(IReadOnlyList<uint> decryptedFormula)
-        {
-            var result = new List<uint>(8);
-            if (decryptedFormula == null)
-                return result;
-
-            var maxPower = 0u;
-            var limit = System.Math.Min(8, decryptedFormula.Count);
-            for (var i = 0; i < limit; i++)
-            {
-                var comp = decryptedFormula[i];
-                if (comp == 0)
-                    break;
-
-                var power = GetScarabPowerLevel(comp);
-                if (power > 0)
-                {
-                    result.Add(comp);
-                    if (power > maxPower)
-                        maxPower = power;
-                }
-            }
-
-            var taperCount = maxPower switch
-            {
-                1u => 1,
-                2u => 2,
-                3u or 4u or 7u => 3,
-                5u or 6u or 8u or 9u or 10u => 4,
-                _ => 0
-            };
-            for (var i = 0; i < taperCount && result.Count < 8; i++)
-                result.Add(PrismaticTaperComponentId);
-
-            return result;
         }
 
         public static uint GetScarabPowerLevel(uint componentId) => componentId switch
@@ -122,32 +66,6 @@ namespace Mag_ACClient.Assets
             0x70u => 8u,
             0xC0u => 9u,
             0xC1u => 10u,
-            _ => 0u
-        };
-
-        /// <summary>
-        /// Retail ClientMagicSystem::GetAppropriateSpellFormula Infused Magic PropertyInt mapping by school.
-        /// </summary>
-        public static ACE.Entity.Enum.Properties.PropertyInt? GetInfusedMagicProperty(MagicSchool school) => school switch
-        {
-            MagicSchool.WarMagic => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedWarMagic,
-            MagicSchool.LifeMagic => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedLifeMagic,
-            MagicSchool.ItemEnchantment => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedItemMagic,
-            MagicSchool.CreatureEnchantment => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedCreatureMagic,
-            MagicSchool.VoidMagic => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedVoidMagic,
-            _ => null
-        };
-
-        /// <summary>
-        /// Retail SpellComponentTable::SchoolOfMagic2WCID: returns the Foci WCID for a magic school.
-        /// </summary>
-        public static uint GetFocusWcidForSchool(MagicSchool school) => school switch
-        {
-            MagicSchool.WarMagic => 15271u,
-            MagicSchool.LifeMagic => 15270u,
-            MagicSchool.ItemEnchantment => 15269u,
-            MagicSchool.CreatureEnchantment => 15268u,
-            MagicSchool.VoidMagic => 43173u,
             _ => 0u
         };
 
@@ -181,14 +99,6 @@ namespace Mag_ACClient.Assets
                 return $"This spell cannot be cast on {targetName}";
 
             return null;
-        }
-
-        public static List<uint> Resolve(SpellTable spellTable, uint spellId, string accountName)
-        {
-            if (spellTable == null || !spellTable.Spells.TryGetValue(spellId, out var spell))
-                return new List<uint>();
-
-            return SpellTable.GetSpellFormula(spellTable, spellId, accountName ?? string.Empty);
         }
 
         /// <summary>

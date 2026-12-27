@@ -1033,10 +1033,8 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.ShowPanelsDock);
             Assert.AreEqual(HudPanelTab.Vitae, hud.ActiveTab);
 
-            // SpellComponent DualDidMapper SCID <-> WCID round-trips cleanly from EoR DATs.
-            var leadScarabWcid = SpellFormulaResolver.ScidToWcid(1u);
-            Assert.AreEqual(691u, leadScarabWcid);
-            Assert.AreEqual(1u, SpellFormulaResolver.WcidToScid(leadScarabWcid));
+            // The SpellComponent DualDidMapper of the EoR DATs: the lead scarab's WCID back to its SCID.
+            Assert.AreEqual(1u, SpellFormulaResolver.WcidToScid(691u));
         }
 
         [TestMethod]

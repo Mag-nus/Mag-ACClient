@@ -57,6 +57,7 @@ Only the graphical client sets them (`LiveSessionController_Pregame.cs`), and on
 ### What it calls that the others don't
 
 - **Movement:** raw keys as they go down and up (`Motion.SetKey`, `HoldRunKey`), mouse look and turning (`SetMouseLook`, `SetMouseLeft`), a jump that charges while the key is held (`BeginJump`, `CompleteJump`, `CancelJump`), and `LoseKeyboardFocus`. Scripts use `Start`, `GoToAsync` and `Jump(power)`, which take a finished intention.
+- **Casting:** the `Spellcasting.CastAsync` that takes `waitsForStance` and `aimed`, so that a cast goes out at once and "Casting" is shown, and `GetFormula` for a spell's page. Both are the branch's.
 - **Attacks:** `PressAttack`, `ReleaseAttack` and `UpdateAttackRequest` (`Combat_AttackRequest.cs`), a port of the retail client's attack request and power bar. It is stepped once a frame.
 - **Poses:** `Motion.CopySnapshots`, described under [Physics](#acephysics).
 - **State for its panels:** slot order in packs, shortcuts, spell bars and barber data, and counters that tell a panel when to draw again.
@@ -64,7 +65,6 @@ Only the graphical client sets them (`LiveSessionController_Pregame.cs`), and on
 
 ### What it does itself that Core has
 
-- **Casting:** it checks the components and the target in its own code and sends through `ItemUse.CastTargetedSpellAsync` and `CastUntargetedSpellAsync`, which only the branch has. It doesn't use `Spellcasting`.
 - **Character creation:** `CharGenModel` in `Mag-ACClient.UI` has the rules. `Creation/CharacterCreator` in Core is used by nothing but its tests, on `main` too.
 - **Settings:** `ClientPreferencesStore` in `Mag-ACClient.UI`, not Core's `UserPreferences`.
 - **Reading some messages:** where only the object's id is wanted, of an object that arrives, a position or a property update, it is read by its place in the bytes, not with the library's definitions (`LiveSessionController_Messages.cs`).

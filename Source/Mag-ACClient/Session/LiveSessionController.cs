@@ -114,7 +114,6 @@ namespace Mag_ACClient
         private uint lastAttackerId;
         private double lastAttackerTime = -100.0;
         private bool vitaeInitialized;
-        private readonly HashSet<uint> ownedComponentWcids = new HashSet<uint>();
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
         private readonly ConcurrentQueue<string> pendingFeedback = new ConcurrentQueue<string>();
         private readonly ConcurrentQueue<uint> pendingFailures = new ConcurrentQueue<uint>();

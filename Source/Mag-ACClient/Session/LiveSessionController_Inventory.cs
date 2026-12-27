@@ -527,7 +527,9 @@ namespace Mag_ACClient
                     client.RemoveShortcut(shortcut.Index);
         }
 
-        private void WatchUseTask(Task<UseResult> task) => Watch(task, res =>
+        private void WatchUseTask(Task<UseResult> task) => Watch(task, ShowUseResult);
+
+        private void ShowUseResult(UseResult res)
         {
             if (res.Succeeded || res.Reported)
                 return;
@@ -536,7 +538,7 @@ namespace Mag_ACClient
                 EnqueueFeedback(res.Message);
             else
                 pendingFailures.Enqueue((uint)res.Error);
-        });
+        }
 
         // For requests whose answer is shown as it arrives, so only what wasn't asked of the server is told here.
         private void WatchAskedTask(Task<UseResult> task) => Watch(task, ShowDeclined);

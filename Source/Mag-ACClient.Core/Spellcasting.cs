@@ -20,6 +20,11 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class Spellcasting
     {
+        /// <summary>
+        /// The words of a cast that is declined for want of a component.
+        /// </summary>
+        public const string MissingComponents = "You do not have all of this spell's components";
+
         private const string NoDatFiles = "The client has no dat files, and so doesn't know the spells.";
 
         private readonly ClientSession session;
@@ -127,6 +132,16 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// The components of one cast of a spell in their order, one for each that the spell takes, whether or not the character needs any.
+        /// </summary>
+        public List<(uint ClassId, string Name)> GetFormula(uint spellId)
+        {
+            return TryGetSpell(spellId, out var spell)
+                ? Spells.GetComponents(spellId, session.AccountName, rules.HasFocus(spell.School))
+                : new List<(uint, string)>();
+        }
+
+        /// <summary>
         /// How many the character has of each spell component, by the class of the item. <see cref="SpellCatalog.ComponentNames"/> has their names.
         /// </summary>
         public Dictionary<uint, int> CountComponents()
@@ -171,7 +186,17 @@ namespace Mag_ACClient.Core
         /// </summary>
         /// <param name="targetId">What to cast it on, or 0. A spell that takes no target, or only the caster, is cast whatever this is.</param>
         /// <param name="cancellationToken">Gives up waiting for the answer, which the retail client never does.</param>
-        public async Task<CastResult> CastAsync(uint spellId, uint targetId = 0, CancellationToken cancellationToken = default)
+        public Task<CastResult> CastAsync(uint spellId, uint targetId = 0, CancellationToken cancellationToken = default)
+        {
+            return CastAsync(spellId, targetId, true, null, cancellationToken);
+        }
+
+        /// <summary>
+        /// As <see cref="CastAsync(uint, uint, CancellationToken)"/>, for a client with a player at it.
+        /// </summary>
+        /// <param name="waitsForStance">With false the cast is sent at once, as the retail client does, whether or not the stance is shown yet.</param>
+        /// <param name="aimed">Called before the cast is sent, for a spell that is cast on what was selected, or null. retail: "Casting %hs"</param>
+        public async Task<CastResult> CastAsync(uint spellId, uint targetId, bool waitsForStance, Action aimed, CancellationToken cancellationToken = default)
         {
             if (rules == null)
                 return Declined(NoDatFiles);
@@ -184,8 +209,13 @@ namespace Mag_ACClient.Core
             if (problem != null)
                 return Declined(problem);
 
-            await combat.WhenStanceIsShownAsync(cancellationToken).ConfigureAwait(false);
+            if (waitsForStance)
+                await combat.WhenStanceIsShownAsync(cancellationToken).ConfigureAwait(false);
+
             world?.MaybeStopCompletely();
+
+            if (castOn != 0 && TryGetSpell(spellId, out var spell) && !((SpellFlags)spell.Bitfield).HasFlag(SpellFlags.SelfTargeted))
+                aimed?.Invoke();
 
             return await WatchAsync(spellId, castOn, () => castOn != 0
                 ? itemUse.CastAsync(new GameActionCastTargetedSpell(castOn, spellId), cancellationToken)

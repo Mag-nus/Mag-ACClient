@@ -32,13 +32,21 @@ namespace Mag_ACClient.Core
         /// </summary>
         private readonly record struct Kind(SpellCategory Category, MagicSchool School, SpellFlags Flags, ItemType TargetType, SpellType Type, uint Icon);
 
-        private readonly SpellTable table;
-        private readonly SpellComponentsTable components;
-        private readonly Dictionary<uint, uint> componentClasses;
-        private readonly Dictionary<uint, uint> focusClasses;
-        private readonly Lazy<Dictionary<Kind, List<uint>>> kinds;
+        private SpellTable table;
+        private SpellComponentsTable components;
+        private Dictionary<uint, uint> componentClasses;
+        private Dictionary<uint, uint> focusClasses;
+        private Lazy<Dictionary<Kind, List<uint>>> kinds;
 
         internal SpellCatalog(PortalDatDatabase portal)
+        {
+            Reload(portal);
+        }
+
+        /// <summary>
+        /// Takes the spells of the portal file opened again after the dat files were patched.
+        /// </summary>
+        internal void Reload(PortalDatDatabase portal)
         {
             table = portal.SpellTable;
             components = portal.SpellComponentsTable;
@@ -211,7 +219,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// The spell components, by the class of the item each is. retail: SpellComponentTable::WCIDtoSCID
         /// </summary>
-        public IReadOnlyDictionary<uint, string> ComponentNames { get; }
+        public IReadOnlyDictionary<uint, string> ComponentNames { get; private set; }
 
         /// <summary>
         /// The classes of the items a character needs to have to cast a spell, one for each that it takes.

@@ -108,7 +108,6 @@ namespace Mag_ACClient
             lastAttackerId = 0;
             lastAttackerTime = -100.0;
             vitaeInitialized = false;
-            ownedComponentWcids.Clear();
             lastSyncedCombatMode = CombatMode.NonCombat;
             while (pendingFeedback.TryDequeue(out _))
                 ;

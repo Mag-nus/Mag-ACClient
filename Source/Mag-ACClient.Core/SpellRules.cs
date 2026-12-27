@@ -50,7 +50,7 @@ namespace Mag_ACClient.Core
                 return $"The character doesn't know {spell.Name}.";
 
             if (!HasComponents(spellId, accountName))
-                return "You do not have all of this spell's components";
+                return Spellcasting.MissingComponents;
 
             if (((SpellFlags)spell.Bitfield).HasFlag(SpellFlags.SelfTargeted))
             {
@@ -261,7 +261,7 @@ namespace Mag_ACClient.Core
         /// Whether the character has a school's focus among its packs, or the augmentation that stands in for it.
         /// retail: ClientMagicSystem::GetAppropriateSpellFormula, ACCWeenieObject::MagicPackIsOwned
         /// </summary>
-        private bool HasFocus(MagicSchool school)
+        public bool HasFocus(MagicSchool school)
         {
             if (GetAugmentation(school) is PropertyInt augmentation && character.GetInt(augmentation) > 0)
                 return true;
