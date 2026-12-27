@@ -345,7 +345,8 @@ namespace Mag_ACClient
             var vendor = hud.Vendor;
             var missing = new List<string>();
             long totalCost = 0;
-            foreach (var (wcid, desired) in client.Character.GetDesiredComponents())
+            // retail: PlayerModule keeps them in a hash table of 256 buckets, the newest first in each, and the limit cuts off the last ones
+            foreach (var (wcid, desired) in client.Character.GetDesiredComponents().Reverse().OrderBy(component => component.Key % 256))
             {
                 // retail: gmVendorUI::FillComponentList checks the price before each further component, and takes the last entry back off.
                 if (maxToSpend != 0 && totalCost >= maxToSpend)
