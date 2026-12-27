@@ -179,7 +179,7 @@ namespace Mag_ACClient
                 SetDisplayTitleRequested = titleId =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.SetDisplayTitle(titleId);
+                        WatchAskedTask(client.Titles.ShowAsync(titleId, AnswerTimeout()));
                 },
                 CreateFellowshipRequested = (name, shareXp) =>
                 {
@@ -239,22 +239,22 @@ namespace Mag_ACClient
                 AddFriendRequested = name =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.AddFriend(name);
+                        client.Friends.Add(name);
                 },
                 RemoveFriendRequested = id =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.RemoveFriend(id);
+                        client.Friends.Remove(id);
                 },
                 SetCharacterSquelchRequested = (squelch, id, name) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.SetCharacterSquelch(squelch, id, name);
+                        client.Squelches.SetCharacter(id, name, squelch);
                 },
                 SetAccountSquelchRequested = (squelch, name) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.SetAccountSquelch(squelch, name);
+                        client.Squelches.SetAccount(name, squelch);
                 },
                 SelectWorldObjectRequested = id =>
                 {
@@ -504,11 +504,11 @@ namespace Mag_ACClient
             {
                 if (client == null || client.Session.State != ClientSessionState.InWorld || string.IsNullOrWhiteSpace(targetName))
                     return;
-                var existing = Array.Find(client.Social.GetSquelchedCharacters(), s => string.Equals(s.Info.Name, targetName, StringComparison.OrdinalIgnoreCase));
+                var existing = client.Squelches.Characters.FirstOrDefault(s => string.Equals(s.Info.Name, targetName, StringComparison.OrdinalIgnoreCase));
                 if (existing.CharacterId != 0)
-                    client.SetCharacterSquelch(false, existing.CharacterId, existing.Info.Name);
+                    client.Squelches.SetCharacter(existing.CharacterId, existing.Info.Name, false);
                 else
-                    client.SetCharacterSquelch(true, controller.SpeakTargetId, targetName);
+                    client.Squelches.SetCharacter(controller.SpeakTargetId, targetName, true);
             };
             controller.ChatSubmitted = line =>
             {
@@ -858,12 +858,14 @@ namespace Mag_ACClient
                 SyncTradeState();
             }
 
-            var characterChanged = charVer != lastCharacterVersion;
+            var titles = (client.Titles.All, client.Titles.Shown);
+            var characterChanged = charVer != lastCharacterVersion || !titles.Equals(lastTitles);
             var objectCountChanged = allObjects.Length != lastSyncedObjectCount;
             if (inventorySyncDirty || characterChanged || objectCountChanged)
             {
                 inventorySyncDirty = false;
                 lastCharacterVersion = charVer;
+                lastTitles = titles;
                 lastSyncedObjectCount = allObjects.Length;
 
                 var name = client.Character.GetString(PropertyString.Name) ?? player?.Name;
@@ -908,7 +910,7 @@ namespace Mag_ACClient
                 lastEnchantSyncTime = now;
             }
 
-            var socialState = (client.Social.Version, client.Fellowship.Current, client.Allegiance.Current, client.Allegiance.Updates);
+            var socialState = (client.Friends.All, client.Squelches.Characters, client.Fellowship.Current, client.Allegiance.Current, client.Allegiance.Updates);
             if (!socialState.Equals(lastSocialState) || charVer != lastSocialCharacterVersion || selectedTargetId != lastSocialTargetId)
             {
                 lastSocialState = socialState;

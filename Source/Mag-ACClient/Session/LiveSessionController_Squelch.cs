@@ -64,9 +64,9 @@ namespace Mag_ACClient
                     client.Session.SendAction(new GameActionModifyCharacterSquelch(squelch, 0, name, type));
             }
             else if (account)
-                client.SetAccountSquelch(squelch, name);
+                client.Squelches.SetAccount(name, squelch);
             else
-                client.SetCharacterSquelch(squelch, 0, name, type);
+                client.Squelches.SetCharacter(0, name, squelch, type);
         }
 
         // retail: ClientCommunicationSystem::PerformGlobalSquelchMod
@@ -142,7 +142,7 @@ namespace Mag_ACClient
         // retail: gmCCommunicationSystem::DoGlobalSquelchQuery
         private void ShowFilterList()
         {
-            var types = FormatSquelchedTypes(client.Social.GetGlobalSquelch()?.Filters);
+            var types = FormatSquelchedTypes(client.Squelches.Everyone.Filters);
             ShowInfo($"The following types of messages are currently being filtered globally:\n{(types.Length == 0 ? "none" : types)}\n(For a list of filter options, type @help filter)");
         }
 
@@ -150,8 +150,8 @@ namespace Mag_ACClient
         private void ShowSquelchList()
         {
             var list = new StringBuilder("(account) denotes a character whose account has also been squelched.\nFormat: Name : List of squelched message types.\n--------\n");
-            var squelched = client.Social.GetSquelchedCharacters();
-            if (squelched.Length == 0)
+            var squelched = client.Squelches.Characters;
+            if (squelched.Count == 0)
                 list.Append("none");
 
             foreach (var entry in squelched)

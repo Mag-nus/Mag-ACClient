@@ -104,6 +104,24 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Asks for a player to be put on the list, and doesn't wait: the server's words are shown as they come.
+        /// </summary>
+        public void Add(string name)
+        {
+            if (!string.IsNullOrWhiteSpace(name))
+                session.SendAction(new GameActionAddFriend(name.Trim()));
+        }
+
+        /// <summary>
+        /// Asks for a player to be taken off the list, and doesn't wait.
+        /// </summary>
+        public void Remove(uint friendId)
+        {
+            if (friendId != 0)
+                session.SendAction(new GameActionRemoveFriend(friendId));
+        }
+
+        /// <summary>
         /// Empties the list. The server doesn't answer, and the retail client doesn't wait for it.
         /// </summary>
         public void Clear()

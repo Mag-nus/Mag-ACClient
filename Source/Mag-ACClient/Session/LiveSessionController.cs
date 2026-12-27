@@ -129,7 +129,8 @@ namespace Mag_ACClient
         private int lastSyncedObjectCount = -1;
         private GameWindowContext currentContext;
         private long lastCharacterVersion = -1;
-        private (long, GameEventFellowshipFullUpdate?, GameEventAllegianceUpdate?, int) lastSocialState;
+        private (IReadOnlyList<uint>, uint) lastTitles;
+        private (IReadOnlyList<FriendData>, IReadOnlyList<SquelchedCharacter>, GameEventFellowshipFullUpdate?, GameEventAllegianceUpdate?, int) lastSocialState;
         private long lastSocialCharacterVersion = -1;
         private uint lastSocialTargetId;
         private long lastContractVersion = -1;

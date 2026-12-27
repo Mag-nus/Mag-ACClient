@@ -33,6 +33,7 @@ namespace Mag_ACClient.Core
 
         private const int BitsPerFilter = 32;
 
+        private readonly ClientSession session;
         private readonly ServerRequests requests;
         private readonly Lock gate = new Lock();
 
@@ -40,6 +41,7 @@ namespace Mag_ACClient.Core
 
         internal Squelches(ClientSession session)
         {
+            this.session = session;
             requests = new ServerRequests(session);
         }
 
@@ -128,6 +130,25 @@ namespace Mag_ACClient.Core
             };
 
             return await requests.AskAsync(new GameActionModifyGlobalSquelch(isSquelched, type), request, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Asks for one character to be squelched or heard again, and doesn't wait: the server's words are shown as they come.
+        /// </summary>
+        /// <param name="characterId">The character, or 0 when only its name is known.</param>
+        public void SetCharacter(uint characterId, string name, bool isSquelched, ChatMessageType type = ChatMessageType.AllChannels)
+        {
+            if (characterId != 0 || !string.IsNullOrWhiteSpace(name))
+                session.SendAction(new GameActionModifyCharacterSquelch(isSquelched, characterId, (name ?? string.Empty).Trim(), type));
+        }
+
+        /// <summary>
+        /// Asks for the whole account of a character to be squelched or heard again, and doesn't wait.
+        /// </summary>
+        public void SetAccount(string name, bool isSquelched)
+        {
+            if (!string.IsNullOrWhiteSpace(name))
+                session.SendAction(new GameActionModifyAccountSquelch(isSquelched, name.Trim()));
         }
 
         /// <summary>

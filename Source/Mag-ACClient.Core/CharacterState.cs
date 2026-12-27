@@ -50,8 +50,6 @@ namespace Mag_ACClient.Core
         private readonly List<uint>[] spellBars = CreateEmptySpellBars();
         private readonly Dictionary<uint, uint> desiredComponents = new Dictionary<uint, uint>();
         private SpellBookFilterOptions spellbookFilters = (SpellBookFilterOptions)PlayerOptions.DefaultSpellbookFilters;
-        private readonly HashSet<uint> titles = new HashSet<uint>();
-        private uint displayTitle;
         private GameEventSalvageOperationsResult? lastSalvageResult;
         private long salvageResultVersion;
         private GameEventStartBarber? activeBarber;
@@ -415,31 +413,6 @@ namespace Mag_ACClient.Core
         {
             lock (gate)
                 return desiredComponents.TryGetValue(componentClassId, out var amount) ? amount : 0u;
-        }
-
-        /// <summary>
-        /// The character's currently displayed title ID (0 if none).
-        /// </summary>
-        public uint DisplayTitle
-        {
-            get
-            {
-                lock (gate)
-                    return displayTitle;
-            }
-        }
-
-        /// <summary>
-        /// Snapshot of all earned title IDs for this character.
-        /// </summary>
-        public uint[] GetTitles()
-        {
-            lock (gate)
-            {
-                var copy = new uint[titles.Count];
-                titles.CopyTo(copy);
-                return copy;
-            }
         }
 
         public bool HasSpellOnBar(uint spellBar, uint spellId)
@@ -832,34 +805,6 @@ namespace Mag_ACClient.Core
                 // retail: CEnchantmentRegistry::PurgeBadEnchantments keeps those too, and the ones that do the character good.
                 case GameEventType.MagicPurgeBadEnchantments:
                     Apply(() => RemoveEnchantments(IsBadAndTemporary));
-
-                    break;
-
-                case GameEventType.CharacterTitle:
-                    if (message.TryReadEvent(out GameEventCharacterTitle titleList))
-                        Apply(() =>
-                        {
-                            displayTitle = (uint)titleList.DisplayTitle;
-                            titles.Clear();
-                            if (titleList.Titles != null)
-                                foreach (var id in titleList.Titles)
-                                    if (id != 0)
-                                        titles.Add(id);
-                            if (displayTitle != 0)
-                                titles.Add(displayTitle);
-                        });
-
-                    break;
-
-                case GameEventType.UpdateTitle:
-                    if (message.TryReadEvent(out GameEventUpdateTitle updatedTitle))
-                        Apply(() =>
-                        {
-                            if (updatedTitle.TitleId != 0)
-                                titles.Add(updatedTitle.TitleId);
-                            if (updatedTitle.SetAsDisplayTitle)
-                                displayTitle = updatedTitle.TitleId;
-                        });
 
                     break;
 
@@ -1451,8 +1396,6 @@ namespace Mag_ACClient.Core
             additive.Clear();
             cooldowns.Clear();
             vitae = null;
-            titles.Clear();
-            displayTitle = 0;
             lastSalvageResult = null;
             activeBarber = null;
         }

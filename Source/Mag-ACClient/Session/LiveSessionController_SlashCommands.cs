@@ -1061,25 +1061,24 @@ namespace Mag_ACClient
                 case "add":
                     if (target.Length == 0)
                         ShowNotice("You must specify the name of the friend you wish to add.");
-                    else if (client.Social.GetFriends().Length >= HudSocialState.MaxFriends)
+                    else if (client.Friends.All.Count >= HudSocialState.MaxFriends)
                         ShowFailure(MaxFriendsExceededCode);
                     else
-                        client.AddFriend(target);
+                        client.Friends.Add(target);
                     break;
                 case "remove":
                     if (target.Length == 0)
                         ShowNotice("You must specify the name of the friend you wish to remove.");
                     else if (target.Equals("-all", StringComparison.OrdinalIgnoreCase))
                     {
-                        client.Session.SendAction(new GameActionRemoveAllFriends());
-                        client.Social.ClearFriends();
+                        client.Friends.Clear();
                         ShowInfo("Your friends list has been cleared.");
                     }
                     else
                     {
-                        var found = Array.Find(client.Social.GetFriends(), f => string.Equals(f.Name.TrimStart('+'), target, StringComparison.OrdinalIgnoreCase));
+                        var found = client.Friends.All.FirstOrDefault(f => string.Equals(f.Name.TrimStart('+'), target, StringComparison.OrdinalIgnoreCase));
                         if (found.Id != 0)
-                            client.RemoveFriend(found.Id);
+                            client.Friends.Remove(found.Id);
                         else
                             ShowFailure(NotOnFriendsListCode);
                     }
@@ -1094,8 +1093,8 @@ namespace Mag_ACClient
         // retail: gmFriendsUI::RecvNotice_ChatCommand_DisplayFriends
         private void ShowFriends(bool onlineOnly)
         {
-            var friends = client.Social.GetFriends();
-            if (friends.Length == 0)
+            var friends = client.Friends.All;
+            if (friends.Count == 0)
             {
                 ShowInfo("Your friends list is empty!");
                 return;

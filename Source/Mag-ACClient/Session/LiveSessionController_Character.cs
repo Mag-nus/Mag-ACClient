@@ -176,10 +176,10 @@ namespace Mag_ACClient
             sheet.HeritageGenderText = string.Join(' ', new[] { genderName, heritageId > 0 ? heritageName : null }.Where(part => part != null));
 
             // retail: gmCharacterTitleUI rebuilds its list with nothing selected when the server changes the title.
-            if (sheet.DisplayTitleId != ch.DisplayTitle)
+            if (sheet.DisplayTitleId != client.Titles.Shown)
                 sheet.SelectedTitleId = 0;
-            sheet.DisplayTitleId = ch.DisplayTitle;
-            sheet.DisplayTitleName = HudCharacterSheetState.ResolveTitleName(ch.DisplayTitle);
+            sheet.DisplayTitleId = client.Titles.Shown;
+            sheet.DisplayTitleName = HudCharacterSheetState.ResolveTitleName(sheet.DisplayTitleId);
             // Retail gmStatManagementUI::UpdatePKStatus checks ACCWeenieObject PK/PKL flags (and PropertyInt.PlayerKillerStatus fallback).
             sheet.PkStatusText = HudCharacterSheetState.StatManagementText(
                 "Header_PKStatus_" + (IsPlayerCurrentlyPk() ? "PK" : IsPlayerCurrentlyPkLite() ? "PKL" : "NPK"));
@@ -340,11 +340,11 @@ namespace Mag_ACClient
             }
 
             sheet.Titles.Clear();
-            var rawTitles = ch.GetTitles();
-            var titlesTmp = new List<HudTitleEntry>(rawTitles.Length);
-            for (var i = 0; i < rawTitles.Length; i++)
+            var rawTitles = client.Titles.All;
+            var titlesTmp = new List<HudTitleEntry>(rawTitles.Count);
+            for (var i = 0; i < rawTitles.Count; i++)
                 // retail: gmCharacterTitleUI::AddTitleToList leaves out a title it has no name for.
-                if (HudCharacterSheetState.ResolveTitleName(rawTitles[i]) is { } titleName)
+                if (HudCharacterSheetState.ResolveTitleName(rawTitles[i]) is { Length: > 0 } titleName)
                     titlesTmp.Add(new HudTitleEntry(rawTitles[i], titleName));
             titlesTmp.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
             sheet.Titles.AddRange(titlesTmp);
@@ -529,8 +529,8 @@ namespace Mag_ACClient
             }
 
             s.Friends.Clear();
-            var rawFriends = client.Social.GetFriends();
-            for (var i = 0; i < rawFriends.Length; i++)
+            var rawFriends = client.Friends.All;
+            for (var i = 0; i < rawFriends.Count; i++)
             {
                 var f = rawFriends[i];
                 s.Friends.Add(new HudFriendEntry(f.Id, f.Name ?? string.Empty, f.IsOnline && !f.AppearsOffline));
@@ -542,8 +542,8 @@ namespace Mag_ACClient
             });
 
             s.Squelches.Clear();
-            var rawSquelches = client.Social.GetSquelchedCharacters();
-            for (var i = 0; i < rawSquelches.Length; i++)
+            var rawSquelches = client.Squelches.Characters;
+            for (var i = 0; i < rawSquelches.Count; i++)
             {
                 var sq = rawSquelches[i];
                 s.Squelches.Add(new HudSquelchEntry(sq.CharacterId, sq.Info.Name ?? string.Empty, sq.Info.IsAccount));

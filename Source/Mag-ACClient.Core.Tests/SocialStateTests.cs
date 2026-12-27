@@ -147,25 +147,25 @@ namespace Mag_ACClient.Core.Tests
             var f1 = new FriendData(0x50000030u, true, false, "Kael", Array.Empty<uint>(), Array.Empty<uint>());
             await SendEventAsync(server, stamp++, new GameEventFriendsListUpdate(new[] { f1 }, FriendsUpdateType.FullList));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.AreEqual(1, client.Social.GetFriends().Length);
-            Assert.AreEqual("Kael", client.Social.GetFriends()[0].Name);
+            Assert.AreEqual(1, client.Friends.All.Count);
+            Assert.AreEqual("Kael", client.Friends.All[0].Name);
 
             await SendEventAsync(server, stamp++, new GameEventFriendsListUpdate(new[] { f1 with { IsOnline = false } }, FriendsUpdateType.FriendStatusChanged));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.IsFalse(client.Social.GetFriends()[0].IsOnline);
+            Assert.IsFalse(client.Friends.All[0].IsOnline);
 
             var sqChar = new SquelchedCharacter(0x50000040u, new SquelchInfo(new[] { 1u }, "Spammer", false));
             await SendEventAsync(server, stamp++, new GameEventSetSquelchDB(new SquelchList(Array.Empty<SquelchedAccount>(), new[] { sqChar }, new SquelchInfo(Array.Empty<uint>(), string.Empty, false))));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.AreEqual(1, client.Social.GetSquelchedCharacters().Length);
-            Assert.AreEqual("Spammer", client.Social.GetSquelchedCharacters()[0].Info.Name);
+            Assert.AreEqual(1, client.Squelches.Characters.Count);
+            Assert.AreEqual("Spammer", client.Squelches.Characters[0].Info.Name);
 
-            client.AddFriend("Lyra");
+            client.Friends.Add("Lyra");
             var addFriendAct = await server.ReceiveActionAsync(GameActionType.AddFriend).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(addFriendAct, out GameActionAddFriend addFriendMsg));
             Assert.AreEqual("Lyra", addFriendMsg.FriendName);
 
-            client.SetAccountSquelch(true, "Troll");
+            client.Squelches.SetAccount("Troll", true);
             var sqAct = await server.ReceiveActionAsync(GameActionType.ModifyAccountSquelch).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(sqAct, out GameActionModifyAccountSquelch sqMsg));
             Assert.IsTrue(sqMsg.Squelch);

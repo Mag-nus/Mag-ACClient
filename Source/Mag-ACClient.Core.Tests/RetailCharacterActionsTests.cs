@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -36,8 +37,8 @@ namespace Mag_ACClient.Core.Tests
             }));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.AreEqual(42u, client.Character.DisplayTitle);
-            CollectionAssert.AreEquivalent(new[] { 42u, 99u }, client.Character.GetTitles());
+            Assert.AreEqual(42u, client.Titles.Shown);
+            CollectionAssert.AreEquivalent(new[] { 42u, 99u }, client.Titles.All.ToArray());
 
             await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.UpdateTitle, w =>
             {
@@ -46,15 +47,15 @@ namespace Mag_ACClient.Core.Tests
             }));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
 
-            Assert.AreEqual(123u, client.Character.DisplayTitle);
-            CollectionAssert.AreEquivalent(new[] { 42u, 99u, 123u }, client.Character.GetTitles());
+            Assert.AreEqual(123u, client.Titles.Shown);
+            CollectionAssert.AreEquivalent(new[] { 42u, 99u, 123u }, client.Titles.All.ToArray());
 
-            client.SetDisplayTitle(99u);
+            _ = client.Titles.ShowAsync(99u);
             var titleAct = await server.ReceiveActionAsync(GameActionType.TitleSet).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(titleAct, out GameActionTitleSet titleMsg));
             Assert.AreEqual(99u, titleMsg.TitleId);
             // The title is shown once the server answers.
-            Assert.AreEqual(123u, client.Character.DisplayTitle);
+            Assert.AreEqual(123u, client.Titles.Shown);
 
             await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.UpdateTitle, w =>
             {
@@ -62,7 +63,7 @@ namespace Mag_ACClient.Core.Tests
                 w.Write(1u);
             }));
             await TestWorld.ReadUntilEventAsync(client, stamp - 1);
-            Assert.AreEqual(99u, client.Character.DisplayTitle);
+            Assert.AreEqual(99u, client.Titles.Shown);
         }
 
         private static bool TryReadAction<T>(ReceivedMessage message, out T action) where T : struct, IGameAction<T>

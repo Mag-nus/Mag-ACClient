@@ -139,8 +139,7 @@ namespace Mag_ACClient
 
         private bool IsMessageTypeGloballySquelched(ChatMessageType type)
         {
-            var global = client?.Social.GetGlobalSquelch();
-            return global.HasValue && Mag_ACClient.Core.Chat.MaskCovers(global.Value.Filters, type);
+            return client != null && Mag_ACClient.Core.Chat.MaskCovers(client.Squelches.Everyone.Filters, type);
         }
 
         // retail: SquelchDB::IsSquelched by the speaker's ID, which a chat room asks about "all" alone and a channel line doesn't carry
@@ -151,7 +150,7 @@ namespace Mag_ACClient
                 return false;
 
             var asked = chat.Kind == ChatKind.Room ? ChatMessageType.AllChannels : type;
-            foreach (var squelched in client.Social.GetSquelchedCharacters())
+            foreach (var squelched in client.Squelches.Characters)
                 if (squelched.CharacterId == chat.SenderId)
                     return Mag_ACClient.Core.Chat.MaskCovers(squelched.Info.Filters, asked);
 

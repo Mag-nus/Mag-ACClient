@@ -71,7 +71,6 @@ namespace Mag_ACClient.Core
             Objects = new ObjectTable(options.ObjectTracking);
             Character = new CharacterState(this.timeProvider);
             MaximumVitals = new MaximumVitals(Character, options.Physics?.Data.PortalDat.SecondaryAttributeTable);
-            Social = new SocialState();
 
             CharacterWorld world = null;
             Session = new ClientSession(options.Session, OnMessage, this.timeProvider, logger, session =>
@@ -243,11 +242,6 @@ namespace Mag_ACClient.Core
         /// The character's trade with another player.
         /// </summary>
         public Trade Trade { get; }
-
-        /// <summary>
-        /// The character's friends and squelch state.
-        /// </summary>
-        public SocialState Social { get; }
 
         /// <summary>
         /// The fellowship the character is in.
@@ -491,52 +485,8 @@ namespace Mag_ACClient.Core
             Character.ClearDesiredComponents();
         }
 
-        /// <summary>
-        /// Asks the server to show a title of the character's (0x002C). It is shown once the server answers.
-        /// retail: CM_Social::Event_SetDisplayCharacterTitle
-        /// </summary>
-        public void SetDisplayTitle(uint titleId)
-        {
-            if (titleId == 0)
-                return;
-
-            Session.SendAction(new GameActionTitleSet(titleId));
-        }
-
         public void SetAllegiancePanelOpen(bool open) =>
             Session.SendAction(new GameActionAllegianceUpdateRequest(open));
-
-        public void AddFriend(string friendName)
-        {
-            if (string.IsNullOrWhiteSpace(friendName))
-                return;
-
-            Session.SendAction(new GameActionAddFriend(friendName.Trim()));
-        }
-
-        public void RemoveFriend(uint friendId)
-        {
-            if (friendId == 0)
-                return;
-
-            Session.SendAction(new GameActionRemoveFriend(friendId));
-        }
-
-        public void SetCharacterSquelch(bool squelch, uint playerId, string playerName, ACE.Entity.Enum.ChatMessageType type = ACE.Entity.Enum.ChatMessageType.AllChannels)
-        {
-            if (playerId == 0 && string.IsNullOrWhiteSpace(playerName))
-                return;
-
-            Session.SendAction(new GameActionModifyCharacterSquelch(squelch, playerId, (playerName ?? string.Empty).Trim(), type));
-        }
-
-        public void SetAccountSquelch(bool squelch, string playerName)
-        {
-            if (string.IsNullOrWhiteSpace(playerName))
-                return;
-
-            Session.SendAction(new GameActionModifyAccountSquelch(squelch, playerName.Trim()));
-        }
 
         /// <summary>
         /// Sets or clears the inscription text on an inscribable item (0x00BF).
@@ -652,7 +602,6 @@ namespace Mag_ACClient.Core
         {
             Objects.Reset(characterId);
             Character.Reset(characterId);
-            Social.Reset();
             Chat.Reset();
             ForgetRequests();
         }
@@ -726,7 +675,6 @@ namespace Mag_ACClient.Core
             Spellcasting.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
-            Social.Process(message);
             Fellowship.Process(message);
             Allegiance.Process(message);
             AllegianceCommands.Process(message);
