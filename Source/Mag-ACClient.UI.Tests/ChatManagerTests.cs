@@ -212,11 +212,11 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void FramerateDisplay_TracksAverageFpsOverQuarterSecondWindow()
+        public void FramerateDisplay_AveragesTheLastTwentyFrames()
         {
             var hud = new HudController();
             hud.ShowFramerateDisplay = true;
-            for (var i = 0; i < 15; i++)
+            for (var i = 0; i < 25; i++)
                 hud.Update(1.0 / 60.0);
             Assert.IsTrue(hud.CurrentFps >= 55f && hud.CurrentFps <= 65f, $"Expected ~60 FPS, got {hud.CurrentFps:F2}");
         }

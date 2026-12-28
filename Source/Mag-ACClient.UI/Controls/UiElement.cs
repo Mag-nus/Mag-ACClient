@@ -587,8 +587,12 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// Applies retail floaty-window LockUI border visibility (hides type 2/9 drag/resize borders when locked, or 0x060074BF..C6 locked borders when unlocked).
         /// </summary>
+        // retail: gmFloatyChatUI has no locked borders and never hears of the lock
+        public bool IgnoresUiLock { get; set; }
+
         public void ApplyFloatyLockState(bool locked)
         {
+            locked &= !IgnoresUiLock;
             if (Type == 2 || Type == 9)
                 Visible = !locked;
             else if (ImageTextureId >= 0x060074BFu && ImageTextureId <= 0x060074C6u)

@@ -324,6 +324,7 @@ namespace Mag_ACClient.UI
 
                 panel.Visible = false;
                 panel.ClipChildren = true;
+                panel.IgnoresUiLock = true;
                 panel.ApplyFloatyLockState(LockUi);
 
                 var titleEl = panel.FindById(FloatingChatTitleId);

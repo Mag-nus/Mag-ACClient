@@ -111,7 +111,7 @@ namespace Mag_ACClient.UI
                 return true;
 
             // Retail UIElement_ResizeBar (Type 9): unlocked border/corner handles resize parent panel clamped to 0x3C..0x3F.
-            if (!LockUi && windows.TryBeginResize(hit, x, y))
+            if (!IsWindowLocked(hit) && windows.TryBeginResize(hit, x, y))
                 return true;
 
             for (var cur = hit; cur != null; cur = cur.Parent)
@@ -139,9 +139,17 @@ namespace Mag_ACClient.UI
             if (FindAncestorByType(hit, UiElement.DragbarElementType) == null)
                 ToggleVitalsDisplayState(hit);
 
-            if (!LockUi && pressedElement == null && hudRepeatAction == null)
+            if (!IsWindowLocked(hit) && pressedElement == null && hudRepeatAction == null)
                 windows.BeginDrag(hit, x, y);
             return true;
+        }
+
+        private bool IsWindowLocked(UiElement element)
+        {
+            for (var cur = element; cur != null; cur = cur.Parent)
+                if (cur.IgnoresUiLock)
+                    return false;
+            return LockUi;
         }
 
         // retail: UIElementManager::MouseDownEvent hit-tests from the root, so the window in front takes the pointer.
@@ -212,6 +220,10 @@ namespace Mag_ACClient.UI
             }
 
             if (ActiveTab == HudPanelTab.Paperdoll && !IsCovered(dockPanel, x, y) && TrySelectCharacterRow(x, y))
+                return true;
+
+            // retail: gmMapUI takes a press of either button
+            if (HandleMapMouseDown(x, y))
                 return true;
 
             // The order is behaviour, as in HandleMouseDown.

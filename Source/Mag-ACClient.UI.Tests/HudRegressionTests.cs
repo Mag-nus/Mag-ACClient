@@ -960,6 +960,8 @@ namespace Mag_ACClient.UI.Tests
             hud.LinkPacketLoss = 0f;
             hud.SelectTab(HudPanelTab.Inventory);
             hud.ShowPanelsDock = true;
+            // the lamp looks every 4 s
+            hud.Update(4.1);
             var linkLamp = hud.FindElement(0x100000F8u);
             Assert.IsNotNull(linkLamp);
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);

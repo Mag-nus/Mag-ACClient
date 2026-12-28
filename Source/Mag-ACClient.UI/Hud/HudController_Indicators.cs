@@ -79,6 +79,8 @@ namespace Mag_ACClient.UI
         public bool ShowSpellDurations { get; set; } = true;
 
         public double SecondsSinceLastServerPacket { get; set; }
+        private double lastLinkStateSeconds = double.NegativeInfinity;
+        private uint checkedLinkState;
 
         public Action PingRequested { get; set; }
 

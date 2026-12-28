@@ -478,18 +478,18 @@ namespace Mag_ACClient.UI
         {
             if (linkLampEl != null)
             {
-                var silence = SecondsSinceLastServerPacket;
-                // Retail gmUIElement_LinkStatusIndicator::UseTime: <=5s Green, <=20s Yellow, <=40s Flashing, >40s Dead.
-                uint linkState;
-                if (silence > 40.0)
-                    linkState = LinkStateDead;
-                else if (silence > 20.0)
-                    linkState = ((int)(hudElapsedSeconds / 0.75) & 1) == 0 ? LinkStateYellow : LinkStateWarn;
-                else if (silence > 5.0)
-                    linkState = LinkStateYellow;
-                else
-                    linkState = LinkStateGood;
+                // Retail gmUIElement_LinkStatusIndicator::UseTime: every 4 s; <=5s Green, <=20s Yellow, <=40s Flashing, >40s Dead.
+                if (hudElapsedSeconds - lastLinkStateSeconds > 4.0)
+                {
+                    lastLinkStateSeconds = hudElapsedSeconds;
+                    var silence = SecondsSinceLastServerPacket;
+                    checkedLinkState = silence > 40.0 ? LinkStateDead
+                        : silence > 20.0 ? LinkStateWarn
+                        : silence > 5.0 ? LinkStateYellow
+                        : LinkStateGood;
+                }
 
+                var linkState = checkedLinkState == LinkStateWarn && ((int)(hudElapsedSeconds / 0.75) & 1) == 0 ? LinkStateYellow : checkedLinkState;
                 if (linkLampEl.HasState(linkState))
                     linkLampEl.SetState(linkState);
             }

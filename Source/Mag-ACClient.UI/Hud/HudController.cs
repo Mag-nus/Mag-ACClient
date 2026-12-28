@@ -112,8 +112,8 @@ namespace Mag_ACClient.UI
         public float CurrentFps { get; private set; }
         public float DegradeBias { get; set; }
         private UiElement framerateEl;
-        private double fpsAccumSeconds;
-        private int fpsAccumFrames;
+        private readonly float[] lastFrameTimes = new float[20];
+        private int nextFrameTime;
         public double ServerClockSeconds { get; set; }
         public Action<uint> SelectWorldObjectRequested { get; set; }
         // The address, and what the page is for.
@@ -251,16 +251,13 @@ namespace Mag_ACClient.UI
             hudElapsedSeconds += dt;
             dialogs.Update(dt);
             caretBlinkElapsed += dt;
-            fpsAccumSeconds += dt;
-            fpsAccumFrames++;
-            if (fpsAccumSeconds >= 0.25 - 1e-6)
-            {
-                CurrentFps = (float)(fpsAccumFrames / fpsAccumSeconds);
-                fpsAccumSeconds = 0.0;
-                fpsAccumFrames = 0;
-            }
-            else if (CurrentFps <= 0f && dt > 1e-6)
-                CurrentFps = (float)(1.0 / dt);
+            // retail: SceneTool::UpdateFPSCounter, the 20 frames before this one
+            var frameSeconds = 0.0;
+            foreach (var frameTime in lastFrameTimes)
+                frameSeconds += frameTime;
+            CurrentFps = frameSeconds > 0.0002 ? (float)(20.0 / frameSeconds) : 0f;
+            lastFrameTimes[nextFrameTime] = (float)dt;
+            nextFrameTime = (nextFrameTime + 1) % lastFrameTimes.Length;
             if (statRaiseAnswered != null)
             {
                 awaitingStatRaiseElapsed += dt;

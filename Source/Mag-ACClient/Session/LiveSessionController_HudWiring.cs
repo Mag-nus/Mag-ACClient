@@ -73,7 +73,7 @@ namespace Mag_ACClient
                         return;
 
                     var cell = (uint)LandDefs.LcoordToGid(landX, landY);
-                    client.Session.SendAction(new GameActionAdvocateTeleport(self.Weenie.Name,
+                    client.Session.SendAction(new GameActionAdvocateTeleport("",
                         new WorldPosition(cell, new Vector3(10f, 10f, 0f), Quaternion.Identity)));
                 },
                 InventoryItemClicked = item =>
