@@ -447,9 +447,7 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.DDD_ErrorMessage:
-                        dataPatch.Fail(msg.TryRead(out GameMessageDDDErrorMessage dddErr)
-                            ? $"Resource 0x{dddErr.ResourceType:X} ID 0x{dddErr.DataId:X8} (error 0x{dddErr.Error:X})"
-                            : "the server reported an error");
+                        datRecords.Refused(msg);
                         break;
 
                     case GameMessageOpcode.CharacterError:

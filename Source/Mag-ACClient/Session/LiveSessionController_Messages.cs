@@ -141,6 +141,10 @@ namespace Mag_ACClient
                         ShowDisconnected(ctx, FormatAccountBoot(boot));
                         return;
 
+                    case GameMessageOpcode.DDD_ErrorMessage:
+                        datRecords.Refused(arrived);
+                        break;
+
                     case GameMessageOpcode.DDD_DataMessage:
                         datRecords.Receive(arrived);
                         break;

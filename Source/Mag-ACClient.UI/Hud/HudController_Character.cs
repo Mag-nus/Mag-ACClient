@@ -406,10 +406,11 @@ namespace Mag_ACClient.UI
 
             var (id, isVital, spent) = (entry.Id, entry.IsVital, entry.XpSpent);
             AwaitStatRaise(raiseTen, () => CharacterSheet.Attributes.Any(a => a.Id == id && a.IsVital == isVital && a.XpSpent != spent));
+            var points = raiseTen ? Math.Min(10, entry.MaxRanks - entry.Ranks) : 1;
             if (entry.IsVital)
-                RaiseVitalRequested?.Invoke((PropertyAttribute2nd)entry.Id, raiseTen ? 10 : 1);
+                RaiseVitalRequested?.Invoke((PropertyAttribute2nd)entry.Id, points);
             else
-                RaiseAttributeRequested?.Invoke((PropertyAttribute)entry.Id, raiseTen ? 10 : 1);
+                RaiseAttributeRequested?.Invoke((PropertyAttribute)entry.Id, points);
         }
 
         private void TriggerRaiseOrTrainSelectedSkill(bool raiseTen)
@@ -429,7 +430,7 @@ namespace Mag_ACClient.UI
 
                 var (skillId, spent) = (sk.SkillId, sk.XpSpent);
                 AwaitStatRaise(raiseTen, () => CharacterSheet.Skills.Any(s => s.SkillId == skillId && s.XpSpent != spent));
-                RaiseSkillRequested?.Invoke((Skill)sk.SkillId, raiseTen ? 10 : 1);
+                RaiseSkillRequested?.Invoke((Skill)sk.SkillId, raiseTen ? Math.Min(10, sk.MaxRanks - sk.Ranks) : 1);
                 return;
             }
 

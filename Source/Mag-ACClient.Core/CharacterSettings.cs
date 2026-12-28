@@ -194,6 +194,8 @@ namespace Mag_ACClient.Core
                 case 0x31:
                 case 0x32:
                 case 0x33:
+                // HearPKDeaths, which only 11.6096 has
+                case 0x34:
                     return true;
 
                 default:

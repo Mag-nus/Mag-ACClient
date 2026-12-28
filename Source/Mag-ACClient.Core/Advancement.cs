@@ -123,6 +123,7 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Raises a stat by some points, ten at a time while there are as many and then one at a time, and waits for the server to do it.
+        /// All that is left of a stat, when that is under ten, is asked for at once.
         /// It asks for none of them unless the character has the experience for all.
         /// ACE says nothing at all when it won't raise a skill, so there should be an end to the wait.
         /// </summary>
@@ -135,7 +136,9 @@ namespace Mag_ACClient.Core
 
             while (points > 0)
             {
-                var step = points >= ManyPoints ? ManyPoints : 1;
+                // retail: the ten button asks for what is left in one when that is under ten
+                var toTheEnd = points < ManyPoints && TryRead(stat, out var ranks, out _, out var costs) && ranks + points == costs.Count - 1;
+                var step = points >= ManyPoints ? ManyPoints : toTheEnd ? points : 1;
 
                 // The server may have changed something since the last step.
                 problem = WhyNotRaised(stat, step);

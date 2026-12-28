@@ -160,6 +160,23 @@ namespace Mag_ACClient
         }
 
         /// <summary>
+        /// The server can't send a record: that one is not waited for, and nothing else comes of it.
+        /// retail: AsyncCache::OnAsyncGetFromOtherSourcesFailed
+        /// </summary>
+        public void Refused(ArrivedMessage msg)
+        {
+            if (!msg.TryRead(out GameMessageDDDErrorMessage refused))
+                return;
+
+            log.LogWarning("The server could not send record 0x{DataId:X8} (error 0x{Error:X})", refused.DataId, refused.Error);
+            if (askedAt.ContainsKey(refused.DataId))
+            {
+                askedAt[refused.DataId] = GivenUp;
+                DatManager.CellDat?.RecordsGivenUp();
+            }
+        }
+
+        /// <summary>
         /// Lets go of the dat once a frame's records are written.
         /// </summary>
         public void CloseDat()

@@ -67,6 +67,8 @@ namespace Mag_ACClient.Core.Networking
         private volatile bool worldQueriesSent;
 
         // Whether login complete has gone out in this world session, and whether the server is moving the character somewhere else.
+        // only the thread that reads the server's messages has it
+        private bool patchingDats;
         private volatile bool inWorld;
         private volatile bool teleporting;
         private volatile bool readyForLoginComplete;
@@ -684,15 +686,19 @@ namespace Mag_ACClient.Core.Networking
                     break;
 
                 case GameMessageOpcode.DDD_Interrogation:
+                    patchingDats = false;
                     AnswerDatCheck();
                     break;
 
-                // retail: the client repeats the server's end-of-check message back (CLCache::UseTime)
+                // retail: the client repeats the server's end-of-check message back only when no patch ran (CLCache::OnEndDDD);
+                // after a patch it has sent its own already, and the server's is the answer
                 case GameMessageOpcode.DDD_EndDDD:
-                    Send(new GameMessageDDDEndDDD());
+                    if (!patchingDats)
+                        Send(new GameMessageDDDEndDDD());
                     break;
 
                 case GameMessageOpcode.DDD_BeginDDD:
+                    patchingDats = options.PatchesDats;
                     if (options.PatchesDats)
                         SessionLog.DatPatchStarting(logger);
                     else
