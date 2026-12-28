@@ -169,10 +169,12 @@ namespace Mag_ACClient.UI.Tests
             {
                 Assert.IsTrue(chat.StartLogging(tmpFile));
                 chat.AddMessage("Logged greeting", ChatMessageType.Speech);
+                chat.AddMessage("Unlogged notice", (ChatMessageType)ChatManager.TransientNoticeChannel);
                 Assert.IsTrue(chat.StopLogging());
                 Assert.IsFalse(chat.StopLogging());
                 var text = File.ReadAllText(tmpFile);
                 StringAssert.Contains(text, "Logged greeting");
+                Assert.IsFalse(text.Contains("Unlogged notice"));
             }
             finally
             {

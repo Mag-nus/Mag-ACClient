@@ -290,6 +290,8 @@ namespace Mag_ACClient.UI
             var isDouble = hudElapsedSeconds - lastEndowmentClickTime <= InputSettings.DoubleClickSeconds;
             lastEndowmentClickTime = isDouble ? -10.0 : hudElapsedSeconds;
             EndowmentSelected = true;
+            // retail: gmSpellcastingUI::ListenToElementMessage deselects the tab's spell
+            SelectedSpellBarSpellId = 0;
             if (isDouble)
                 EndowmentUseRequested?.Invoke();
         }
@@ -422,8 +424,7 @@ namespace Mag_ACClient.UI
             {
                 var endow = CurrentEndowment.Value;
                 caption = $"{endow.ItemName} ({endow.SpellName})";
-                var needsTarget = endow.TargetType != ItemType.None && !endow.IsSelfTargeted;
-                if (!needsTarget)
+                if (endow.CanBeUsedOnSelf)
                 {
                     castTip = $"USE the {caption}";
                     castEnabled = true;

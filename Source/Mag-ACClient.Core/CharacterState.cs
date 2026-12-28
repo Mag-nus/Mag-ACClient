@@ -513,6 +513,7 @@ namespace Mag_ACClient.Core
         {
             lock (gate)
                 desiredComponents.Clear();
+            Interlocked.Increment(ref version);
         }
 
         public uint GetDesiredComponentLevel(uint componentClassId)

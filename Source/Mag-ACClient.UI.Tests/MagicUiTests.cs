@@ -62,7 +62,7 @@ namespace Mag_ACClient.UI.Tests
             bars[0] = new uint[] { 1001, 1002, 1003 };
             hud.SetSpellBars(bars);
 
-            hud.CurrentEndowment = new HudEndowmentInfo(0x80000100u, "Silver Wand", 1002u, "Flame Bolt II", 0x0600137Bu, new ItemIconSpec(0x06001111u), ItemType.None, true);
+            hud.CurrentEndowment = new HudEndowmentInfo(0x80000100u, "Silver Wand", 1002u, "Flame Bolt II", 0x0600137Bu, new ItemIconSpec(0x06001111u), true);
             Assert.IsTrue(hud.EndowmentSelected);
             hud.CurrentEndowment = null;
             Assert.IsFalse(hud.EndowmentSelected);
@@ -150,7 +150,7 @@ namespace Mag_ACClient.UI.Tests
             var endowEl = hud.FindElement(0x100000B1u);
             Assert.IsNotNull(endowEl);
             Assert.IsFalse(endowEl.Visible);
-            hud.CurrentEndowment = new HudEndowmentInfo(0x80000100u, "Silver Wand", 1002u, "Strength Self VIII", 0x0600137Bu, new ItemIconSpec(0x06001111u), ItemType.None, true);
+            hud.CurrentEndowment = new HudEndowmentInfo(0x80000100u, "Silver Wand", 1002u, "Strength Self VIII", 0x0600137Bu, new ItemIconSpec(0x06001111u), true);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsTrue(endowEl.Visible);
 

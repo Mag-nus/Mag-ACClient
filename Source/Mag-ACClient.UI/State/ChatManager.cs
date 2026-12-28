@@ -360,7 +360,7 @@ namespace Mag_ACClient.UI
             if (type == ChatMessageType.Tell && !string.IsNullOrWhiteSpace(tellTarget))
                 LastTellSender = tellTarget;
 
-            // retail: ClientSystem::AddTextToScroll trims line ends off the whole text and doesn't stamp a top notice.
+            // retail: ClientSystem::AddTextToScroll trims line ends off the whole text and neither stamps nor logs a top notice.
             var prefix = ShowTimestamps && (int)type != TransientNoticeChannel ? $"{(timestamp ?? DateTime.Now):H:mm:ss} " : string.Empty;
             clean = clean.Replace("\r", string.Empty);
             var trimmedStart = clean.Length - clean.TrimStart('\n').Length;
@@ -368,7 +368,7 @@ namespace Mag_ACClient.UI
                 for (var s = 0; s < parsedSpans.Count; s++)
                     parsedSpans[s] = parsedSpans[s] with { Start = parsedSpans[s].Start - trimmedStart };
             var text = clean.Trim('\n');
-            if (logWriter != null)
+            if (logWriter != null && (int)type != TransientNoticeChannel)
             {
                 try
                 {

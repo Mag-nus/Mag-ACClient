@@ -144,11 +144,17 @@ namespace Mag_ACClient.UI
                 return;
 
             scrollEl?.SyncScrollbar(infoEl.TextScroll);
+            // retail: gmEffectsUI::UpdateSelection asks the spell table, so one that another overrides still shows
+            ACE.DatLoader.Entity.SpellBase spell = null;
+            if (selectedId != 0)
+                ACE.DatLoader.DatManager.PortalDat?.SpellTable?.Spells.TryGetValue(selectedId, out spell);
             var selected = selectedId != 0 ? list.Find(e => e.SpellId == selectedId) : null;
+            var name = selected?.Name ?? spell?.Name;
+            var description = selected?.Description ?? spell?.Desc;
             var text = list.Count == 0 ? EffectsText("ID_Effects_Info_NoSpells")
-                : selected == null ? EffectsText("ID_Effects_Info_SelectASpell")
-                : string.IsNullOrEmpty(selected.Description) ? selected.Name
-                : $"{selected.Name}\n\n{selected.Description}";
+                : name == null ? EffectsText("ID_Effects_Info_SelectASpell")
+                : string.IsNullOrEmpty(description) ? name
+                : $"{name}\n\n{description}";
             if (infoEl.Text == text)
                 return;
 

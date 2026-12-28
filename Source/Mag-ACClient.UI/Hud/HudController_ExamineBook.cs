@@ -306,8 +306,8 @@ namespace Mag_ACClient.UI
                     examineSpellIconEl.ImageTextureId = ResolveIcon(CurrentExamineIcon);
                 if (examineSpellManaEl != null)
                     examineSpellManaEl.Text = CurrentExamine.SpellManaMod > 0
-                        ? $"Mana: {CurrentExamine.SpellManaCost} + {CurrentExamine.SpellManaMod} per target"
-                        : $"Mana: {CurrentExamine.SpellManaCost}";
+                        ? $"Mana: {CurrentExamine.SpellManaCost:N0} + {CurrentExamine.SpellManaMod} per target"
+                        : $"Mana: {CurrentExamine.SpellManaCost:N0}";
                 if (examineSpellDurationEl != null)
                     examineSpellDurationEl.Text = !string.IsNullOrEmpty(CurrentExamine.SpellDurationText) ? $"Duration: {CurrentExamine.SpellDurationText}" : string.Empty;
                 if (examineSpellRangeEl != null)

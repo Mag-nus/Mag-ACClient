@@ -92,20 +92,16 @@ namespace Mag_ACClient
                         continue;
 
                     var w = item.Weenie;
-                    var itemUsable = w.Usable ?? Usable.Undef;
-                    var endowSelf = itemUsable != Usable.Undef
-                        ? !UsableRequiresExternalTarget(itemUsable)
-                        : (endowSpell.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0;
                     endowment = new HudEndowmentInfo(
                         item.Id,
                         w.Name ?? "Caster",
                         endowSpellId,
                         endowSpell.Name ?? $"Spell {endowSpellId}",
                         endowSpell.Icon,
-                        new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
-                        SpellFormulaResolver.GetSpellTargetType(endowSpell),
-                        endowSelf,
-                        itemUsable);
+                        // retail: gmSpellcastingUI::UpdateEndowmentIcon lays the drag icon over the spell's
+                        new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef, ForDrag: true),
+                        UseRules.CanBeUsedOnSelf(item),
+                        UseRules.UsableOf(item));
                     break;
                 }
             }
@@ -301,11 +297,6 @@ namespace Mag_ACClient
             return (targetBits & (Usable.Wielded | Usable.Contained | Usable.Viewed | Usable.Remote)) != 0;
         }
 
-        private static bool EndowmentRequiresTarget(HudEndowmentInfo endow) =>
-            endow.ItemUsable != Usable.Undef
-                ? UsableRequiresExternalTarget(endow.ItemUsable)
-                : !endow.IsSelfTargeted && endow.TargetType != ItemType.None;
-
         private void SyncSelectedSpellTargetCompatibility()
         {
             if (hud == null || client == null)
@@ -314,8 +305,8 @@ namespace Mag_ACClient
             ItemType targetType = ItemType.None;
             if (hud.EndowmentSelected && hud.CurrentEndowment is HudEndowmentInfo endow)
             {
-                // Retail gmSpellcastingUI drives endowment targeting from the wielded caster's Usable flags.
-                var needsTarget = EndowmentRequiresTarget(endow);
+                // retail: gmSpellcastingUI::UpdateCastButtonTooltip asks about the caster as an item, not about its spell
+                var needsTarget = !endow.CanBeUsedOnSelf;
                 hud.SelectedSpellRequiresTarget = needsTarget;
                 if (!needsTarget)
                 {
@@ -327,15 +318,8 @@ namespace Mag_ACClient
                     hud.IsSelectedSpellTargetCompatible = false;
                     return;
                 }
-                var endowTargetType = endow.TargetType != ItemType.None ? endow.TargetType : ItemType.Creature;
-                hud.IsSelectedSpellTargetCompatible = SpellFormulaResolver.CheckTargetCompatibility(
-                    endowTargetType,
-                    endowTarget.Weenie.Type,
-                    endowTarget.Weenie.ObjectFlags,
-                    endowTarget.Id == client.Objects.PlayerId,
-                    endowTarget.StackSize,
-                    endowTarget.Name ?? string.Empty,
-                    endowTarget.Weenie.PetOwnerId) == null;
+                hud.IsSelectedSpellTargetCompatible = client.Objects.TryGet(endow.ItemObjectId, out var caster)
+                    && UseRules.WhyNotUsedOn(client.Objects, caster, endowTarget, client.Trade.GetOwnItems()) == null;
                 return;
             }
             else if (hud.SelectedSpellBarSpellId != 0
@@ -382,12 +366,7 @@ namespace Mag_ACClient
             }
 
             var cast = client.Spellcasting.CastAsync(baseSpellId, selectedTargetId, false, () => EnqueueFeedback($"Casting {sb.Name}"), shutdownCts.Token);
-
-            // A declined cast is answered at once. This one goes to the chat log as well as the screen.
-            if (cast.IsCompletedSuccessfully && cast.Result.Answer.Message == Spellcasting.MissingComponents)
-                hud?.AddChatMessage(Spellcasting.MissingComponents, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-            else
-                Watch(cast, result => ShowUseResult(result.Answer));
+            Watch(cast, result => ShowUseResult(result.Answer));
         }
 
         private void RequestUseEndowment()
@@ -395,7 +374,7 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud?.CurrentEndowment is not HudEndowmentInfo endow)
                 return;
 
-            var needsTarget = EndowmentRequiresTarget(endow);
+            var needsTarget = UsableRequiresExternalTarget(endow.ItemUsable);
             if (needsTarget && selectedTargetId == 0)
                 EnqueueFeedback($"Select your target before using the {endow.ItemName}");
             else

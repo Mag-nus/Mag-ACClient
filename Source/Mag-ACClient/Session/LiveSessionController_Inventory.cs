@@ -138,7 +138,7 @@ namespace Mag_ACClient
                 hud.SetSpellbookEntries(spells.OrderBy(s => s.DisplayOrder).ToList());
             }
 
-            RemoveUnknownFavorites(spellIds);
+            RemoveUnknownFavorites();
 
             hud.SpellbookFilterMask = client.Character.SpellbookFilters;
             hud.SetSpellBars(client.Character.GetSpellBars());
@@ -147,13 +147,14 @@ namespace Mag_ACClient
         }
 
         // retail: SpellCastSubMenu::UpdateFromPlayerModule takes off a bar what the character doesn't know.
-        private void RemoveUnknownFavorites(uint[] knownSpells)
+        private void RemoveUnknownFavorites()
         {
-            if (knownSpells.Length == 0 || client.Session.State != ClientSessionState.InWorld)
+            if (client.Session.State != ClientSessionState.InWorld)
                 return;
 
-            var known = new HashSet<uint>(knownSpells.Select(id => id & 0xFFFFu));
+            // The spells are read after the bars: both come in one message, so a bar can't be newer than what is known.
             var bars = client.Character.GetSpellBars();
+            var known = new HashSet<uint>(client.Character.GetSpells().Select(id => id & 0xFFFFu));
             for (var bar = 0; bar < bars.Length; bar++)
                 foreach (var spellId in bars[bar])
                     if (!known.Contains(spellId & 0xFFFFu))
@@ -343,6 +344,11 @@ namespace Mag_ACClient
             }
 
             var vendor = hud.Vendor;
+            // retail: gmVendorUI::FillComponentList first shows the vendor's spell components
+            var componentFilter = vendor.GetAvailableCategoryFilters().FindIndex(filter => filter.Mask == (uint)ItemType.SpellComponents);
+            if (componentFilter >= 0)
+                vendor.CategoryIndex = componentFilter;
+
             var missing = new List<string>();
             long totalCost = 0;
             // retail: PlayerModule keeps them in a hash table of 256 buckets, the newest first in each, and the limit cuts off the last ones

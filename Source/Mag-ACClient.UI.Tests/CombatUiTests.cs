@@ -243,7 +243,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("CAST Heal Self I on Drudge", castBtn.TooltipText);
 
             // Endowment caption shows "ItemName (SpellName)".
-            hud.CurrentEndowment = new HudEndowmentInfo(0x80001234u, "Silver Wand", 1, "Flame Bolt I", 0x06001000u, new ItemIconSpec(0x06001000u), ItemType.Creature, false);
+            hud.CurrentEndowment = new HudEndowmentInfo(0x80001234u, "Silver Wand", 1, "Flame Bolt I", 0x06001000u, new ItemIconSpec(0x06001000u), false);
             hud.SelectFirstSpellBarSelection();
             Assert.IsTrue(hud.EndowmentSelected);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);

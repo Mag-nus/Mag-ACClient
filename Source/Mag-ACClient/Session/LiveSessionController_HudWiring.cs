@@ -833,8 +833,9 @@ namespace Mag_ACClient
 
             SyncSelectedSpellTargetCompatibility();
 
+            // retail: ClientSystem::AddTextToScroll, a notice also reaches the chat windows that take its type
             while (pendingFeedback.TryDequeue(out var text))
-                hud.AddScreenNotice(text);
+                hud.AddChatMessage(text, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
 
             while (pendingFailures.TryDequeue(out var code))
                 ShowFailure(code);
