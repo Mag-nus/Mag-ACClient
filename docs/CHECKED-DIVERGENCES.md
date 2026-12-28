@@ -16,6 +16,7 @@ The client gives retail's result for any input. A difference that only other dat
 | 3 | **Target brackets behind walls** | The brackets of a selected object show through walls. | Retail's `SmartBox::GetObjectBoundingBox` tests only the view cone too. | `9c4e6c5` | |
 | 4 | **Download power bar** | A download of unknown size should show "???", and jumping or attacking should take the bar from a download. | Retail's only sender, `CellManager::PreFetchCells`, never sends a zero total, and it sends again every frame it blocks, which takes the bar back. | `b7e337a` | Retail is found to send the status from elsewhere. |
 | 5 | **Right Shift with Escape** | Right Shift+Escape should log off as left Shift+Escape does. | Retail's keymaps (`0x14000000`, `0x14000002`) list only the left Shift (scan code `0x2A`) as a modifier. We read the same. | `b7e337a` | A keymap lists `0x36` as a modifier. |
+| 6 | **`/environ` fog with distance fog off** | The override's fog is applied to the sky state whatever the distance fog setting. | The renderer drops all fog while the setting is off, so it is never seen. | `a382eb1` | Something reads the sky state's fog other than the renderer. |
 
 ## Real, but left alone
 

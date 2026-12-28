@@ -37,6 +37,12 @@ namespace Mag_ACClient.UI
             set => SetFloat("Render", "FieldOfView", Math.Clamp(value, 10f, 160f));
         }
 
+        public string AspectRatio
+        {
+            get => GetString("Render", "AspectRatio", "Normal");
+            set => SetString("Render", "AspectRatio", value);
+        }
+
         public string Resolution
         {
             get

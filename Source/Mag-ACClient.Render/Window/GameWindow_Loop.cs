@@ -61,6 +61,17 @@ namespace Mag_ACClient.Render
             return false;
         }
 
+        // retail: RenderDevice::ComputeAspectForViewport, with the display taken to be 4:3 (Normal), 16:9 (Wide) or what it is (Auto)
+        private float ViewAspect(UiRect view, int screenWidth, int screenHeight)
+        {
+            var aspect = view.Width / (float)Math.Max(1, view.Height);
+            if (string.Equals(options.AspectRatio, "Wide", StringComparison.OrdinalIgnoreCase))
+                return aspect * (16f / 9f * 0.75f);
+            if (string.Equals(options.AspectRatio, "Auto", StringComparison.OrdinalIgnoreCase))
+                return aspect * (screenWidth / (float)Math.Max(1, screenHeight) * 0.75f);
+            return aspect;
+        }
+
         private float GetVerticalFovRadians(float aspect)
         {
             if (options.FovDegrees.HasValue)
@@ -194,12 +205,14 @@ namespace Mag_ACClient.Render
                     CancelJumpPressed = cancelJumpPending,
                     MouseLookActive = hasFocus && !inPortalSpace && (rightLookActive || mouseLookBinding != null),
                     MouseLeftDown = hasFocus && !inPortalSpace && leftMouseDown,
-                    MouseTurnSpeed = hasFocus && !inPortalSpace && (rightLookActive || mouseLookBinding != null) ? mouseTurnSpeed : 0f
+                    MouseTurnSpeed = hasFocus && !inPortalSpace && (rightLookActive || mouseLookBinding != null) ? mouseTurnSpeed : 0f,
+                    MouseHeadStep = hasFocus && !inPortalSpace ? pendingHeadStep : 0
                 };
                 options.OnHostPlayerInput(lastHostKeys);
                 toggleAutoRunPending = false;
                 stopMovementPending = false;
                 cancelJumpPending = false;
+                pendingHeadStep = 0;
             }
 
             options.OnHostUpdate?.Invoke(deltaTime, hostContext);
@@ -471,7 +484,7 @@ namespace Mag_ACClient.Render
                 gl.Viewport(worldView.X, size.Y - worldView.Bottom, (uint)worldView.Width, (uint)worldView.Height);
                 if (objectLayer != null)
                     objectLayer.ViewportOrigin = (worldView.X, size.Y - worldView.Bottom);
-                var aspect = worldView.Width / (float)Math.Max(1, worldView.Height);
+                var aspect = ViewAspect(worldView, size.X, size.Y);
                 var vfov = GetVerticalFovRadians(aspect);
                 var zNear = TeleportAnim.DefaultZNear;
                 if (viewDistanceOverride is float vdist)

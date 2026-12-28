@@ -850,7 +850,8 @@ namespace Mag_ACClient.Render
             pendingLookDelta = Vector2.Zero;
             if (delta != Vector2.Zero)
                 lastMouseInputTime = elapsedSeconds;
-            else if (elapsedSeconds - lastMouseInputTime < 0.2)
+            // retail: CameraSet::MouseLookHandler takes a resting mouse only with mouse turning
+            else if (!turnWithTheMouse || elapsedSeconds - lastMouseInputTime < 0.2)
                 return;
 
             // retail: CameraSet::FilterMouseInput
@@ -881,7 +882,12 @@ namespace Mag_ACClient.Render
                     mouseTurnSpeed = MathF.CopySign(Math.Min(1.5f, MathF.Abs(x) * 2f), firstPerson ? x : -x);
             }
             else if (steersPlayer && x != 0f)
-                mouseTurnSpeed = MathF.CopySign(1f, x);
+            {
+                if (options.OnHostPlayerInput != null)
+                    pendingHeadStep = MathF.Sign(x);
+                else
+                    mouseTurnSpeed = MathF.CopySign(1f, x);
+            }
 
             if (!steersPlayer)
                 followCamera.AdjustYaw(x * FollowCamera.AdjustmentAngle);

@@ -321,6 +321,7 @@ void main()
         private bool wasJumpHeld;
         private double jumpChargeStartTime;
         private float mouseTurnSpeed;
+        private int pendingHeadStep;
         private HostPlayerInput lastHostKeys;
         private Vector2 pendingLookDelta;
         private Vector2 lastFilteredDelta;
@@ -463,7 +464,8 @@ void main()
 
         internal float GetGameViewDistance()
         {
-            var aspect = lastWorldView.Height > 0 ? lastWorldView.Width / (float)lastWorldView.Height : options.Width / (float)Math.Max(1, options.Height);
+            var (screenW, screenH) = ViewportSize;
+            var aspect = ViewAspect(lastWorldView.Height > 0 ? lastWorldView : new UiRect(0, 0, options.Width, options.Height), screenW, screenH);
             return TeleportAnim.ViewDistanceFromFov(GetVerticalFovRadians(aspect));
         }
 
@@ -1944,6 +1946,7 @@ void main()
             }
 
             options.GameFovDegrees = prefs.FieldOfView;
+            options.AspectRatio = prefs.AspectRatio;
             options.FullScreen = prefs.FullScreen;
             brightnessScale = ComputeBrightnessScale(prefs.ScreenBrightness);
             if (uiLayer != null)
@@ -2084,7 +2087,7 @@ void main()
             var ndcX = 2f * clampedX / w - 1f;
             var ndcY = 1f - 2f * clampedY / h;
 
-            var aspect = w / h;
+            var aspect = ViewAspect(viewRect, vpW, vpH);
             var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
             var projection = ObjectLayer.CreateOpenGlPerspective(GetVerticalFovRadians(aspect), aspect, 0.1f, 4000f);
             if (!Matrix4x4.Invert(view * projection, out var invViewProj))

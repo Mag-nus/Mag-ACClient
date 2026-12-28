@@ -107,7 +107,12 @@ namespace Mag_ACClient.Assets
 
             for (var i = 0; i < group.SkyObjects.Count; i++)
             {
-                if (models[i] == 0 || transparent[i] >= 100f)
+                if (models[i] == 0)
+                    continue;
+
+                // retail: GameSky::MakeObject makes a see-through object too, so its script still runs
+                var (scriptId, soundTableId, partPoses) = ResolveSetupScript(models[i]);
+                if (transparent[i] >= 100f && scriptId == 0)
                     continue;
 
                 var o = group.SkyObjects[i];
@@ -118,7 +123,6 @@ namespace Mag_ACClient.Assets
                 if (rotation != 0)
                     q = Quaternion.Concatenate(q, Quaternion.CreateFromAxisAngle(Vector3.UnitY, -rotation * MathF.PI / 180f));
 
-                var (scriptId, soundTableId, partPoses) = ResolveSetupScript(models[i]);
                 pieces.Add(new SkyPiece
                 {
                     ModelId = models[i],

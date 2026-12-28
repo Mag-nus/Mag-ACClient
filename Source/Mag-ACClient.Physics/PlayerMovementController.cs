@@ -38,6 +38,8 @@ namespace Mag_ACClient.Physics
         public bool MouseLookActive;
         public bool MouseLeftDown;
         public float MouseTurnSpeed;
+        // one 8 degree turn of the character by mouse look without mouse turning: 1 right, -1 left
+        public int MouseHeadStep;
     }
 
     public readonly struct MovementSyncEvent

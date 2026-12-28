@@ -95,6 +95,8 @@ namespace Mag_ACClient
                 client.Motion.SetKey(MotionCommand.TurnRight, input.TurnRight);
             if (input.CameraTurnLeft != input.CameraTurnRight)
                 client.Motion.TurnInHead(input.CameraTurnRight);
+            if (input.MouseHeadStep != 0)
+                client.Motion.TurnInHead(input.MouseHeadStep > 0);
             if (input.SideStepLeft != lastHostInput.SideStepLeft)
                 client.Motion.SetKey(MotionCommand.SideStepLeft, input.SideStepLeft);
             if (input.SideStepRight != lastHostInput.SideStepRight)

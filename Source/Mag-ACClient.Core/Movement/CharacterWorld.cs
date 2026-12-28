@@ -942,7 +942,8 @@ namespace Mag_ACClient.Core.Movement
                         id,
                         earlier ? entry.PrevPosition : body.Position,
                         earlier ? entry.OlderPosition : entry.HasPrevPosition ? entry.PrevPosition : body.Position,
-                        body.CurCell.Id,
+                        // the cell of the pose drawn, or an object between two would be drawn in the one it has yet to enter
+                        earlier ? entry.PrevPosition.Cell : body.CurCell.Id,
                         IsOnGround(body),
                         (ushort)body.UpdateTimes[(int)PhysicsTimeStamp.Teleport],
                         (ushort)body.UpdateTimes[(int)PhysicsTimeStamp.ForcePosition],
@@ -1600,8 +1601,15 @@ namespace Mag_ACClient.Core.Movement
             if (!body.PartArray.HasAnims())
                 body.SetPlacementFrame((int)(update.Placement ?? Placement.Default));
 
+            var from = body.Position;
             if (body.MoveOrTeleport(update.Position, update.TeleportSequence, update.IsGrounded))
+            {
                 Constrain(body, body.Position);
+
+                // Put there at once, not walked there: nothing is drawn between the two places.
+                if (!body.Position.Equals(from))
+                    moved.OlderPosition = moved.PrevPosition = body.Position;
+            }
 
             return false;
         }

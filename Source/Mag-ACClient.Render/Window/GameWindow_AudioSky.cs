@@ -65,9 +65,12 @@ namespace Mag_ACClient.Render
 
         internal void SetDistanceFogDisabled(bool disabled)
         {
+            var changed = userFogDisabled != disabled;
             userFogDisabled = disabled;
             if (objectLayer != null)
                 objectLayer.UserFogDisabled = disabled;
+            if (changed && skyOverride.Enabled && worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects && options.SkyGroup.HasValue)
+                RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
         }
 
         internal void SetWeatherEnabled(bool enabled)
@@ -97,10 +100,11 @@ namespace Mag_ACClient.Render
             var pieceIndex = -1;
             foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay))
             {
-                if (piece.IsWeather && !options.Weather)
+                // retail: GameSky::Draw leaves out everything drawn after the landscape while weather is off
+                if (!options.Weather && (piece.IsWeather || piece.After))
                     continue;
-                // Retail GameSky::Draw omits sky pieces with property bit 2 while /environ fog override is active.
-                if (skyOverride.Enabled && (piece.Properties & 2) != 0)
+                // retail: GameSky::Draw omits sky pieces with property bit 2 while an /environ fog is being drawn
+                if (skyOverride.Enabled && !userFogDisabled && (piece.Properties & 2) != 0)
                     continue;
 
                 pieceIndex++;

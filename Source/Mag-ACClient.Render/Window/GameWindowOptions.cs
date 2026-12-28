@@ -159,6 +159,10 @@ namespace Mag_ACClient.Render
         /// Retail Render.FieldOfView preference in degrees (10..160, default 90).
         /// </summary>
         public float GameFovDegrees = 90f;
+        /// <summary>
+        /// Retail Render.AspectRatio preference: Auto, Normal or Wide.
+        /// </summary>
+        public string AspectRatio = "Normal";
         public int Width = 1280;
         public int Height = 720;
         public bool FullScreen;
