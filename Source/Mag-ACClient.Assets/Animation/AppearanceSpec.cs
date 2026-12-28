@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 
 using ACE.DatLoader;
+using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.Assets
 {
@@ -110,6 +112,30 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
+        /// What a piece of clothing holds for a body. One it holds nothing for adds nothing to it, not even its colors.
+        /// retail: ClothingTable::BuildObjDesc, where the other shapes of a few races take their race's first
+        /// </summary>
+        public static bool TryGetClothingBase(ClothingTable table, uint setupId, out ClothingBaseEffect baseEffect)
+        {
+            if (table.ClothingBaseEffects.TryGetValue(setupId, out baseEffect))
+                return true;
+
+            SetupConst? standIn = (SetupConst)setupId switch
+            {
+                SetupConst.UmbraenMaleCrown or SetupConst.UmbraenMaleCrownGen or SetupConst.UmbraenMaleNoCrown or SetupConst.UmbraenMaleVoid => SetupConst.UmbraenMaleCrown,
+                SetupConst.UmbraenFemaleCrown or SetupConst.UmbraenFemaleNoCrown or SetupConst.UmbraenFemaleVoid => SetupConst.UmbraenFemaleCrown,
+                SetupConst.PenumbraenMaleCrown or SetupConst.PenumbraenMaleCrownGen or SetupConst.PenumbraenMaleNoCrown or SetupConst.PenumbraenMaleVoid => SetupConst.PenumbraenMaleCrown,
+                SetupConst.PenumbraenFemaleCrown or SetupConst.PenumbraenFemaleNoCrown or SetupConst.PenumbraenFemaleVoid => SetupConst.PenumbraenFemaleCrown,
+                SetupConst.UndeadMaleUndeadGen or SetupConst.UndeadMaleSkeleton or SetupConst.UndeadMaleSkeletonNoFlame or SetupConst.UndeadMaleZombie or SetupConst.UndeadMaleZombieNoFlame => SetupConst.UndeadMaleUndead,
+                SetupConst.UndeadFemaleUndeadGen or SetupConst.UndeadFemaleSkeleton or SetupConst.UndeadFemaleSkeletonNoFlame or SetupConst.UndeadFemaleZombie or SetupConst.UndeadFemaleZombieNoFlame => SetupConst.UndeadFemaleUndead,
+                SetupConst.AnakshayMale => SetupConst.HumanMale,
+                SetupConst.AnakshayFemale => SetupConst.HumanFemale,
+                _ => null
+            };
+            return standIn != null && table.ClothingBaseEffects.TryGetValue((uint)standIn, out baseEffect);
+        }
+
+        /// <summary>
         /// Builds an <see cref="AppearanceSpec"/> from a list of portal-dat <see cref="ClothingTable"/> items (for offline testing and previews).
         /// </summary>
         public static AppearanceSpec FromClothing(uint setupId, uint basePaletteId, IEnumerable<(uint clothingId, uint paletteTemplate, double shade)> items)
@@ -124,16 +150,16 @@ namespace Mag_ACClient.Assets
                     continue;
 
                 var clothing = DatManager.PortalDat.ReadFromDat<ClothingTable>(clothingId);
-                if (clothing.ClothingBaseEffects.TryGetValue(setupId, out var baseEffect))
-                {
-                    foreach (var objEffect in baseEffect.CloObjectEffects)
-                    {
-                        if (objEffect.ModelId != 0)
-                            partSwaps.Add(new PartSwapSpec((int)objEffect.Index, objEffect.ModelId));
+                if (!TryGetClothingBase(clothing, setupId, out var baseEffect))
+                    continue;
 
-                        foreach (var texEffect in objEffect.CloTextureEffects)
-                            textureSwaps.Add(new TextureSwapSpec((int)objEffect.Index, texEffect.OldTexture, texEffect.NewTexture));
-                    }
+                foreach (var objEffect in baseEffect.CloObjectEffects)
+                {
+                    if (objEffect.ModelId != 0)
+                        partSwaps.Add(new PartSwapSpec((int)objEffect.Index, objEffect.ModelId));
+
+                    foreach (var texEffect in objEffect.CloTextureEffects)
+                        textureSwaps.Add(new TextureSwapSpec((int)objEffect.Index, texEffect.OldTexture, texEffect.NewTexture));
                 }
 
                 if (clothing.ClothingSubPalEffects.TryGetValue(paletteTemplate, out var subPalEffect))

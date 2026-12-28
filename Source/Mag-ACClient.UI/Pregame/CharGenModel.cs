@@ -1284,17 +1284,16 @@ namespace Mag_ACClient.UI
                 return;
 
             var table = loadClothing(gearList[style].ClothingTable);
-            if (table == null)
+            if (table == null || !AppearanceSpec.TryGetClothingBase(table, setupId, out var baseEffect))
                 return;
 
-            if (table.ClothingBaseEffects.TryGetValue(setupId, out var baseEffect))
-                foreach (var objEffect in baseEffect.CloObjectEffects)
-                {
-                    if (objEffect.ModelId != 0)
-                        partSwaps.Add(new PartSwapSpec((int)objEffect.Index, objEffect.ModelId));
-                    foreach (var texEffect in objEffect.CloTextureEffects)
-                        textureSwaps.Add(new TextureSwapSpec((int)objEffect.Index, texEffect.OldTexture, texEffect.NewTexture));
-                }
+            foreach (var objEffect in baseEffect.CloObjectEffects)
+            {
+                if (objEffect.ModelId != 0)
+                    partSwaps.Add(new PartSwapSpec((int)objEffect.Index, objEffect.ModelId));
+                foreach (var texEffect in objEffect.CloTextureEffects)
+                    textureSwaps.Add(new TextureSwapSpec((int)objEffect.Index, texEffect.OldTexture, texEffect.NewTexture));
+            }
 
             var templateId = ResolvePaletteTemplateId(colorIndex, templateIds);
             if (templateId != 0 && table.ClothingSubPalEffects.TryGetValue(templateId, out var subPalEffect))

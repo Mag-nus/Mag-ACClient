@@ -153,6 +153,18 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void TryGetClothingBase_OtherShapesTakeTheirRacesFirst()
+        {
+            var table = new ACE.DatLoader.FileTypes.ClothingTable();
+            var human = new ACE.DatLoader.Entity.ClothingBaseEffect();
+            table.ClothingBaseEffects[0x02000001u] = human;
+
+            Assert.IsTrue(AppearanceSpec.TryGetClothingBase(table, 0x02001AA3u, out var found));
+            Assert.AreSame(human, found);
+            Assert.IsFalse(AppearanceSpec.TryGetClothingBase(table, 0x0200004Eu, out _));
+        }
+
+        [TestMethod]
         public void VisualHookState_AWholeObjectLuminosityReplacesAPartsOwn()
         {
             static AnimationHook Luminous(float start, float end, float time) =>
