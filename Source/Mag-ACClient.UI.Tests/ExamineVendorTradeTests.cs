@@ -866,9 +866,9 @@ namespace Mag_ACClient.UI.Tests
             // 2. EoR 11.6096 Friend & Squelch list caps raised from 50 to 100.
             Assert.AreEqual(100, Friends.MostFriends);
 
-            // 3. EoR 11.6096 ClientCommunicationSystem::IsMessageSafe rejects >256 chars, newlines, and <tell: markup.
-            Assert.IsTrue(Mag_ACClient.Core.Chat.IsMessageSafe(new string('a', 256)));
-            Assert.IsFalse(Mag_ACClient.Core.Chat.IsMessageSafe(new string('a', 257)));
+            // 3. EoR 11.6096 ClientCommunicationSystem::IsMessageSafe rejects >255 chars, newlines, and <tell: markup.
+            Assert.IsTrue(Mag_ACClient.Core.Chat.IsMessageSafe(new string('a', 255)));
+            Assert.IsFalse(Mag_ACClient.Core.Chat.IsMessageSafe(new string('a', 256)));
             Assert.IsFalse(Mag_ACClient.Core.Chat.IsMessageSafe("hello\nworld"));
             Assert.IsFalse(Mag_ACClient.Core.Chat.IsMessageSafe("click <tell:IIDString:1:Bob>here</tell>"));
 

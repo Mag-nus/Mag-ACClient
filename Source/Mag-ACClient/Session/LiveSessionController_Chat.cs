@@ -46,7 +46,9 @@ namespace Mag_ACClient
                 return;
 
             var senderName = chat.SenderName;
-            var garbled = !own && chat.Kind == ChatKind.Speech && !string.IsNullOrEmpty(senderName)
+            // retail: ClientCommunicationSystem HearDirectSpeech and HearEmote treat names as HearSpeech does; a soul emote is left alone
+            var garbled = !own && chat.Kind is ChatKind.Speech or ChatKind.Tell or ChatKind.Emote
+                && (GameMessageOpcode)arrived.Opcode != GameMessageOpcode.SoulEmote && !string.IsNullOrEmpty(senderName)
                 ? OlthoiSpeech.Garble(ref senderName, hud?.IsPlayerOlthoi == true, client.Character.GetBool(PropertyBool.NoOlthoiTalk) == true)
                 : null;
 

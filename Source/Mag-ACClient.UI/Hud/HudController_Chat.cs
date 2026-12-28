@@ -349,6 +349,7 @@ namespace Mag_ACClient.UI
                 logEl.CustomDraw = (el, list, clip) => DrawChatLogForTab(tabIdx, floatingChatScrollEls[idx], el, list, clip, recordTellLinks: true);
                 floatingChatLogEls[i] = logEl;
                 floatingChatEntries[i] = panel.FindById(ChatEntryId);
+                BindUnreadArrow(panel, tabIdx);
                 var sendBtn = panel.FindById(ChatSendBtnId);
                 if (sendBtn != null)
                     sendBtn.Clicked = _ =>
@@ -760,7 +761,8 @@ namespace Mag_ACClient.UI
         private UiElement chatInputBox;
         private readonly UiElement[] floatingChatEntries = new UiElement[4];
         private UiElement chatTargetMenuBtn;
-        private UiElement chatUnreadArrow;
+        // by chat window, the main one first
+        private readonly UiElement[] chatUnreadArrows = new UiElement[5];
         private readonly UiElement[] chatLampButtons = new UiElement[4];
         private readonly UiElement[] floatingChatPanels = new UiElement[4];
         private readonly UiElement[] floatingChatScrollEls = new UiElement[4];
@@ -817,15 +819,7 @@ namespace Mag_ACClient.UI
                 chat.ApplyFloatyLockState(LockUi);
                 chat.Scrolled = (_, delta) => Chat.ActiveTab.Scroll.StepBy(-delta);
 
-                chatUnreadArrow = chat.FindById(ChatUnreadArrowId);
-                if (chatUnreadArrow != null)
-                {
-                    chatUnreadArrow.Clicked = arrow =>
-                    {
-                        Chat.JumpActiveTabToBottom();
-                        arrow.SetState(UiElement.StateDisabled);
-                    };
-                }
+                BindUnreadArrow(chat, 0);
                 chatMaximizeBtn = chat.FindById(ChatMaximizeBtnId);
                 if (chatMaximizeBtn != null)
                     chatMaximizeBtn.Clicked = _ => ToggleChatMaximize();
@@ -863,15 +857,27 @@ namespace Mag_ACClient.UI
             }
         }
 
+        // retail: ChatInterface::PostInit, every chat window has its own arrow to the new text
+        private void BindUnreadArrow(UiElement window, int tab)
+        {
+            chatUnreadArrows[tab] = window.FindById(ChatUnreadArrowId);
+            if (chatUnreadArrows[tab] is { } unread)
+                unread.Clicked = arrow =>
+                {
+                    Chat.Tabs[tab].Scroll.MoveTo(Chat.Tabs[tab].Scroll.MaxOffset);
+                    arrow.SetState(UiElement.StateDisabled);
+                };
+        }
+
         private void SyncChatElements()
         {
             SyncChatEntries();
-            if (chatUnreadArrow != null && Chat.ActiveTab.HasNewTextBelow)
-            {
-                Chat.ActiveTab.HasNewTextBelow = false;
-                if (chatUnreadArrow.StateId != UiElement.StateNormal)
-                    chatUnreadArrow.SetState(UiElement.StateNormal);
-            }
+            for (var i = 0; i < chatUnreadArrows.Length && i < Chat.Tabs.Count; i++)
+                if (chatUnreadArrows[i] is { } arrow && Chat.Tabs[i].HasNewTextBelow)
+                {
+                    Chat.Tabs[i].HasNewTextBelow = false;
+                    arrow.SetState(UiElement.StateNormal);
+                }
             for (var i = 0; i < chatLampButtons.Length; i++)
             {
                 var lamp = chatLampButtons[i];

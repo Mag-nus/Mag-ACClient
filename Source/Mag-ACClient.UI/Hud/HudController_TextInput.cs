@@ -494,6 +494,11 @@ namespace Mag_ACClient.UI
                 case ChatEditKey.End:
                     editor.MoveCaret(multiLine ? el.GetTextLineAt(editor.CaretIndex).End : editor.Length, extendSelection);
                     break;
+                // retail: ChatInterface::OnChildAction, these move the window's chat log while its entry has the keys
+                case ChatEditKey.TextStart or ChatEditKey.TextEnd when focusedField == HudTextField.Chat && prompt == null:
+                    var log = Chat.Tabs[Chat.InputWindow].Scroll;
+                    log.MoveTo(key == ChatEditKey.TextStart ? 0 : log.MaxOffset);
+                    break;
                 case ChatEditKey.TextStart:
                     editor.MoveCaret(0, extendSelection);
                     break;
@@ -510,7 +515,9 @@ namespace Mag_ACClient.UI
                     Chat.HistoryDown();
                     break;
                 case ChatEditKey.PageUp or ChatEditKey.PageDown:
-                    if ((el ?? prompt?.InputElement) is { } paged)
+                    if (focusedField == HudTextField.Chat && prompt == null)
+                        Chat.Tabs[Chat.InputWindow].Scroll.PageBy(key == ChatEditKey.PageUp ? -1 : 1);
+                    else if ((el ?? prompt?.InputElement) is { } paged)
                         editor.MoveCaret(paged.PageText(key == ChatEditKey.PageUp ? -1 : 1), extendSelection);
                     break;
                 default:

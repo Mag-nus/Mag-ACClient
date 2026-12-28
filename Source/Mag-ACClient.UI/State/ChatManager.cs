@@ -357,7 +357,7 @@ namespace Mag_ACClient.UI
             // Only a player's name is marked as a link, so a reply never goes to anyone else.
             var tellTarget = parsedSpans != null && parsedSpans.Count > 0 ? parsedSpans[0].Target : null;
 
-            if (type == ChatMessageType.Tell && !string.IsNullOrWhiteSpace(tellTarget))
+            if (type is ChatMessageType.Tell or ChatMessageType.AdminTell && !string.IsNullOrWhiteSpace(tellTarget))
                 LastTellSender = tellTarget;
 
             // retail: ClientSystem::AddTextToScroll trims line ends off the whole text and neither stamps nor logs a top notice.
@@ -418,7 +418,8 @@ namespace Mag_ACClient.UI
                 for (var t = 0; t < tabs.Length; t++)
                 {
                     var tab = tabs[t];
-                    if (!tab.Accepts(type) && t != CommandSourceTab)
+                    // retail: ChatInterface::RecvNotice_DisplayFinalStringInfo, what a floating window's command prints stays in it
+                    if (CommandSourceTab > 0 ? t != CommandSourceTab : !tab.Accepts(type) && t != CommandSourceTab)
                         continue;
 
                     tab.AddLine(entry);
@@ -440,8 +441,6 @@ namespace Mag_ACClient.UI
             ActiveTabIndex = index;
         }
 
-        public void JumpActiveTabToBottom() => ActiveTab.Scroll.MoveTo(ActiveTab.Scroll.MaxOffset);
-
         public void Clear(bool allTabs)
         {
             if (allTabs)
@@ -453,7 +452,8 @@ namespace Mag_ACClient.UI
             }
             else
             {
-                ActiveTab.Clear();
+                // retail: ChatInterface::RecvNotice_ClearChatBuffer, the window the command was typed in
+                (CommandSourceTab >= 0 ? tabs[CommandSourceTab] : ActiveTab).Clear();
             }
         }
 

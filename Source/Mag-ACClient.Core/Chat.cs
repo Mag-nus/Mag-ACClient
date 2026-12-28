@@ -124,11 +124,11 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Retail EoR 11.6096 ClientCommunicationSystem::IsMessageSafe (0x0056FB20):
-        /// rejects messages longer than 256 characters (0x100), newlines, and raw &lt;tell: markup injection.
+        /// rejects messages over 255 characters (its length of 0x100 counts the ending NUL), newlines, and raw &lt;tell: markup injection.
         /// </summary>
         public static bool IsMessageSafe(string text)
         {
-            if (string.IsNullOrEmpty(text) || text.Length > 0x100)
+            if (string.IsNullOrEmpty(text) || text.Length >= 0x100)
                 return false;
 
             if (text.IndexOf('\n') >= 0 || text.IndexOf('\r') >= 0)
