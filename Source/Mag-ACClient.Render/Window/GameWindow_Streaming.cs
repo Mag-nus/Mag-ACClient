@@ -26,8 +26,12 @@ namespace Mag_ACClient.Render
             if (isIndoor)
             {
                 // a room on its way is asked for again in the next frame
-                if (cellId != currentIndoorCell && !DatManager.CellDat.AwaitsLandblock(cellId))
+                if (cellId != currentIndoorCell && !DatManager.CellDat.AwaitsLandblock(cellId)
+                    || indoorCellWithoutRecords && cellId == currentIndoorCell && DatManager.CellDat.IsWhole(cellId))
+                {
                     StreamIndoorCell(cellId);
+                    indoorCellWithoutRecords = !DatManager.CellDat.IsWhole(cellId);
+                }
             }
             else if (currentIndoorCell != 0)
             {
@@ -313,6 +317,7 @@ namespace Mag_ACClient.Render
                     return;
 
                 streamedRecords = records;
+                RebuildBlocksWithRecordsAtLast();
 
                 if (streamedBlockX != int.MinValue && (Math.Abs(centerX - streamedBlockX) > radius + 2 || Math.Abs(centerY - streamedBlockY) > radius + 2))
                     worldStreamer.Reset();
@@ -337,6 +342,8 @@ namespace Mag_ACClient.Render
                                 var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
                                 var prio = lodDiv == 1 ? distSq : 100 + distSq;
                                 worldStreamer.EnqueueTerrain(x, y, lodDiv, stitch, prio);
+                                if (!DatManager.CellDat.Contains((uint)(x << 24 | y << 16 | 0xFFFF)))
+                                    blocksWithoutRecords.Add((x, y));
                             }
                         }
 
@@ -354,6 +361,8 @@ namespace Mag_ACClient.Render
                                 {
                                     var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
                                     worldStreamer.EnqueueObjectBlock(x, y, includeBuildings: true, 10 + distSq);
+                                    if (!DatManager.CellDat.IsWhole((uint)(x << 24 | y << 16 | 0xFFFF)))
+                                        blocksWithoutRecords.Add((x, y));
                                 }
                             }
                 visibleLightsDirty = true;
@@ -454,6 +463,49 @@ namespace Mag_ACClient.Render
                 objectLayer.CommitBlockChanges();
             if (staticAnimChanged)
                 SyncStaticAnimatedObjects();
+        }
+
+        // retail waits for a landblock's records however long they take: a block built after they were given up is built again once they are here
+        private void RebuildBlocksWithRecordsAtLast()
+        {
+            staleBlockKeysScratch.Clear();
+            foreach (var key in blocksWithoutRecords)
+                if (!pendingTerrainBlocks.ContainsKey(key) && objectLayer?.PendingBlockUploadKey != key
+                    && DatManager.CellDat.IsWhole((uint)(key.X << 24 | key.Y << 16 | 0xFFFF)))
+                    staleBlockKeysScratch.Add(key);
+
+            if (staleBlockKeysScratch.Count == 0)
+                return;
+
+            // a job that found the records missing must not be uploaded after this
+            worldStreamer.Reset();
+
+            var objectChanged = false;
+            foreach (var key in staleBlockKeysScratch)
+            {
+                blocksWithoutRecords.Remove(key);
+                if (terrainBlocks.Remove(key, out var old))
+                {
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                }
+
+                if (!objectBlocks.Remove(key))
+                    continue;
+
+                objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
+                objectLayer.RemoveBlockBuildings(key.X, key.Y);
+                blockBuildingScenes.Remove(key);
+                blockAnimated.Remove(key);
+                blockScripts.Remove(key);
+                objectChanged = true;
+            }
+
+            if (objectChanged)
+            {
+                objectLayer.CommitBlockChanges();
+                SyncStaticAnimatedObjects();
+            }
         }
 
         private void ApplyBuiltObjectBlock(BuiltObjectBlock payload, bool deferRebuild, ref bool staticAnimChanged)

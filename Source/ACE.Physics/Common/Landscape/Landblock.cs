@@ -459,7 +459,15 @@ namespace ACE.Physics.Common
                 if (envCells.TryGetValue(cellId, out cell))
                     return cell;
 
-                cell = new EnvCell(World, this, World.Data.CellDat.ReadFromDat<DatLoader.FileTypes.EnvCell>(blockCellId));
+                // a room the server has yet to send is not kept as an empty one
+                var cellDat = World.Data.CellDat;
+                if (cellDat.RequestRecord != null && !cellDat.Contains(blockCellId))
+                {
+                    cellDat.Awaits(DatLoader.DatFileType.EnvCell, blockCellId);
+                    return null;
+                }
+
+                cell = new EnvCell(World, this, cellDat.ReadFromDat<DatLoader.FileTypes.EnvCell>(blockCellId));
 
                 envCells.TryAdd(cellId, cell);
 
@@ -524,9 +532,10 @@ namespace ACE.Physics.Common
                 }
             }
 
-            allEnvCells = cells;
+            if (Info == null || cells.Count == Info.NumCells)
+                allEnvCells = cells;
 
-            return allEnvCells;
+            return cells;
         }
 
         /// <summary>

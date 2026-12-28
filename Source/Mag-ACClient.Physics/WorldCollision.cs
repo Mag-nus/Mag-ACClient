@@ -501,7 +501,9 @@ namespace Mag_ACClient.Physics
                     lb = cellDat.ReadFromDat<CellLandblock>(id);
             }
 
-            landblocks[id] = lb;
+            // one that isn't there is looked for again: the server may still send it
+            if (lb != null)
+                landblocks[id] = lb;
             return lb;
         }
 

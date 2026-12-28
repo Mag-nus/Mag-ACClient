@@ -179,6 +179,8 @@ void main()
         private int streamedBlockX = int.MinValue;
         private int streamedBlockY = int.MinValue;
         private int streamedRecords;
+        private readonly HashSet<(int X, int Y)> blocksWithoutRecords = new HashSet<(int X, int Y)>();
+        private bool indoorCellWithoutRecords;
         private readonly Dictionary<(int X, int Y), DrawBlock> terrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
         private readonly Dictionary<(int X, int Y), DrawBlock> pendingTerrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
         private readonly List<(int X, int Y)> readyPendingKeysScratch = new List<(int X, int Y)>();

@@ -1062,7 +1062,8 @@ namespace Mag_ACClient.Assets.Tests
                 Assert.IsTrue(cellDat.AwaitsLandblock(0xA9B4FFFFu));
                 cellDat.AddRecord(0xA9B4FFFFu, Pack(new CellLandblock { HasObjects = true, Terrain = new List<ushort>(new ushort[81]), Height = new List<byte>(new byte[81]) }));
                 Assert.IsTrue(cellDat.AwaitsLandblock(0xA9B4FFFFu));
-                cellDat.AddRecord(0xA9B4FFFEu, Pack(new LandblockInfo { NumCells = 1 }));
+                var hut = new BuildInfo { Portals = new List<CBldPortal> { new CBldPortal { OtherCellId = 0x100, StabList = new List<ushort> { 0x100 } } } };
+                cellDat.AddRecord(0xA9B4FFFEu, Pack(new LandblockInfo { NumCells = 1, Buildings = new List<BuildInfo> { hut } }));
                 Assert.IsTrue(cellDat.AwaitsLandblock(0xA9B4FFFFu));
                 cellDat.AddRecord(0xA9B40100u, new byte[] { 0 });
                 Assert.IsTrue(cellDat.HasLandblock(0xA9B4FFFFu));
@@ -1074,8 +1075,22 @@ namespace Mag_ACClient.Assets.Tests
                     (DatFileType.EnvCell, 0xA9B40100u)
                 }, asked);
 
+                // outdoors only the rooms a building's portals name are awaited, indoors all of them
+                asked.Clear();
+                var house = new BuildInfo { Portals = new List<CBldPortal> { new CBldPortal { OtherCellId = 0x101, StabList = new List<ushort> { 0x101 } } } };
+                cellDat.AddRecord(0xAAB4FFFFu, Pack(new CellLandblock { HasObjects = true, Terrain = new List<ushort>(new ushort[81]), Height = new List<byte>(new byte[81]) }));
+                cellDat.AddRecord(0xAAB4FFFEu, Pack(new LandblockInfo { NumCells = 3, Buildings = new List<BuildInfo> { house } }));
+                Assert.IsTrue(cellDat.AwaitsLandblock(0xAAB4FFFFu));
+                cellDat.AddRecord(0xAAB40101u, new byte[] { 0 });
+                Assert.IsTrue(cellDat.IsWhole(0xAAB4FFFFu));
+                Assert.IsTrue(cellDat.AwaitsLandblock(0xAAB40101u));
+                CollectionAssert.AreEquivalent(new[] { 0xAAB40101u, 0xAAB40100u, 0xAAB40102u }, asked.ConvertAll(a => a.Item2).Distinct().ToArray());
+
                 cellDat.RequestRecord = (type, id) => false;
+                cellDat.AddRecord(0xABB4FFFFu, Pack(new CellLandblock { HasObjects = true, Terrain = new List<ushort>(new ushort[81]), Height = new List<byte>(new byte[81]) }));
+                Assert.IsFalse(cellDat.HasLandblock(0xABB4FFFFu), "A landblock whose info was given up is not loaded.");
                 Assert.IsFalse(cellDat.HasLandblock(0xA9B5FFFFu), "A record given up is not awaited, and the landblock is still not there.");
+                Assert.IsFalse(cellDat.IsWhole(0xA9B5FFFFu));
 
                 // one that was given up is asked for again the next time
                 cellDat.RequestRecord = (type, id) => true;

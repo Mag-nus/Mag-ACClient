@@ -395,12 +395,11 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud?.CurrentEndowment is not HudEndowmentInfo endow)
                 return;
 
-            if (!EndowmentRequiresTarget(endow))
-                WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, shutdownCts.Token));
-            else if (selectedTargetId != 0)
-                WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, selectedTargetId, shutdownCts.Token));
-            else
+            var needsTarget = EndowmentRequiresTarget(endow);
+            if (needsTarget && selectedTargetId == 0)
                 EnqueueFeedback($"Select your target before using the {endow.ItemName}");
+            else
+                Watch(client.Spellcasting.CastHeldAsync(needsTarget ? selectedTargetId : 0, shutdownCts.Token), result => ShowUseResult(result.Answer));
         }
 
         private void ExamineSpell(uint spellId)

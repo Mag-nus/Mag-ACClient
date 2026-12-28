@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 using ACE.DatLoader.FileTypes;
 
@@ -10,9 +11,9 @@ namespace ACE.DatLoader
     public class CellDatDatabase : DatDatabase
     {
         /// <summary>
-        /// Landblocks that are whole.
+        /// Landblocks that are whole, and apart from them those that have what they show from outdoors.
         /// </summary>
-        private readonly ConcurrentDictionary<uint, bool> settled = new ConcurrentDictionary<uint, bool>();
+        private readonly ConcurrentDictionary<(uint, bool), bool> settled = new ConcurrentDictionary<(uint, bool), bool>();
 
         /// <summary>
         /// Asks for a record that the dat lacks, and says whether it is still expected. Null where nothing downloads records.
@@ -30,12 +31,15 @@ namespace ACE.DatLoader
 
         /// <summary>
         /// Whether anything of a cell's landblock is still expected: its terrain, its info or one of its rooms. Asks for what is missing.
+        /// For an outdoor cell the only rooms are those the portals of the buildings name: the dungeon under the land isn't asked for.
+        /// retail: CLandBlockInfo::PreFetchCells and, indoors, CEnvCell::PreFetchCells
         /// </summary>
         public bool AwaitsLandblock(uint cellId)
         {
             var landblockId = cellId | 0xFFFF;
+            var indoors = IsIndoors(cellId);
 
-            if (RequestRecord == null || settled.ContainsKey(landblockId))
+            if (RequestRecord == null || settled.ContainsKey((landblockId, indoors)))
                 return false;
 
             // The info comes with the landblock.
@@ -56,11 +60,18 @@ namespace ACE.DatLoader
 
                 if (whole)
                 {
-                    var rooms = ReadFromDat<LandblockInfo>(infoId).NumCells;
+                    var info = ReadFromDat<LandblockInfo>(infoId);
+                    var rooms = indoors
+                        ? Enumerable.Range(0x100, (int)info.NumCells).Select(room => (uint)room)
+                        : info.Buildings.SelectMany(building => building.Portals)
+                            .SelectMany(portal => portal.StabList.Append(portal.OtherCellId))
+                            .Where(room => room >= 0x100 && room < 0x100 + info.NumCells)
+                            .Select(room => (uint)room)
+                            .Distinct();
 
-                    for (var i = 0u; i < rooms; i++)
+                    foreach (var room in rooms)
                     {
-                        var roomId = (landblockId & 0xFFFF0000) + 0x100 + i;
+                        var roomId = (landblockId & 0xFFFF0000) + room;
 
                         if (Contains(roomId))
                             continue;
@@ -72,15 +83,29 @@ namespace ACE.DatLoader
             }
 
             if (whole)
-                settled.TryAdd(landblockId, true);
+                settled.TryAdd((landblockId, indoors), true);
 
             return awaits;
         }
 
         /// <summary>
+        /// Whether the dat has all of a cell's landblock that <see cref="AwaitsLandblock"/> looks for, which is not so after records were given up.
+        /// </summary>
+        public bool IsWhole(uint cellId) => !AwaitsLandblock(cellId) && (RequestRecord == null || settled.ContainsKey((cellId | 0xFFFF, IsIndoors(cellId))));
+
+        private static bool IsIndoors(uint cellId) => (cellId & 0xFFFF) is >= 0x100 and < 0xFFFE;
+
+        /// <summary>
         /// Whether a landblock can be loaded: the dat has it and nothing more of it is expected.
         /// </summary>
-        public bool HasLandblock(uint cellId) => !AwaitsLandblock(cellId) && Contains(cellId | 0xFFFF);
+        public bool HasLandblock(uint cellId)
+        {
+            var landblockId = cellId | 0xFFFF;
+
+            // Where records are downloaded, one without the info it needs is not loaded either: it would stay without its buildings.
+            return !AwaitsLandblock(cellId) && Contains(landblockId)
+                && (RequestRecord == null || Contains(landblockId - 1) || !ReadFromDat<CellLandblock>(landblockId).HasObjects);
+        }
 
         public void ExtractLandblockContents(string path)
         {
