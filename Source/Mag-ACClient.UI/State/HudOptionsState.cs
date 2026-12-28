@@ -331,37 +331,6 @@ namespace Mag_ACClient.UI
             ChatDirty = true;
         }
 
-        /// <summary>
-        /// Retail gmChatOptionsUI 64-bit LogTextType bitmask mapping for each of the 9 chat option toggle bits.
-        /// Bits 0..8 expand into their full 64-bit ChatMessageType masks; if high bits (>= 9) are already set, the raw 64-bit mask is preserved.
-        /// </summary>
-        public static ulong ExpandChatOptionMaskToLogTextType(ulong filterMask)
-        {
-            if ((filterMask & ~0x1FFul) != 0)
-                return filterMask;
-
-            ulong result = 0ul;
-            if ((filterMask & (1ul << 0)) != 0) // General / Speech
-                result |= (1ul << 2) | (1ul << 14) | (1ul << 15) | (1ul << 16) | (1ul << 27) | (1ul << 30);
-            if ((filterMask & (1ul << 1)) != 0) // Combat
-                result |= (1ul << 6) | (1ul << 21) | (1ul << 22);
-            if ((filterMask & (1ul << 2)) != 0) // Tells
-                result |= (1ul << 3) | (1ul << 4) | (1ul << 10) | (1ul << 11) | (1ul << 31);
-            if ((filterMask & (1ul << 3)) != 0) // Allegiance
-                result |= (1ul << 18) | (1ul << 33);
-            if ((filterMask & (1ul << 4)) != 0) // Fellowship
-                result |= (1ul << 19);
-            if ((filterMask & (1ul << 5)) != 0) // Magic
-                result |= (1ul << 7);
-            if ((filterMask & (1ul << 6)) != 0) // Trade
-                result |= (1ul << 28);
-            if ((filterMask & (1ul << 7)) != 0) // LFG
-                result |= (1ul << 29);
-            if ((filterMask & (1ul << 8)) != 0) // System / Broadcast / Society / Misc
-                result |= (1ul << 0) | (1ul << 1) | (1ul << 5) | (1ul << 8) | (1ul << 9) | (1ul << 12) | (1ul << 13) | (1ul << 17) | (1ul << 20) | (1ul << 23) | (1ul << 24) | (1ul << 25) | (1ul << 32);
-            return result;
-        }
-
         public void ApplyChatOptions()
         {
             SavedChatInactiveOpacity = PendingChatInactiveOpacity;

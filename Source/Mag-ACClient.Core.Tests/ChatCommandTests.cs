@@ -162,6 +162,16 @@ namespace Mag_ACClient.Core.Tests
             }
         }
 
+        // A line that came in a room, whose sender called it Allegiance.
+        private static ChatMessage RoomLine(uint roomId)
+        {
+            var id = Convert.ToHexString(BitConverter.GetBytes(roomId));
+            var data = Convert.FromHexString("DEF70000" + "3A000000" + "01000000" + "01000000" + "01000000" + "1E000B00" + "01000000" + "1E000B00" +
+                "00000000" + "1A000000" + id + "014100" + "014100" + "0C000000" + "D60F1450" + "00000000" + "01000000");
+            Assert.IsTrue(ChatMessage.TryRead(new InboundMessage(GameMessageGroup.LoginQueue, data), out var line));
+            return line;
+        }
+
         [TestMethod]
         public async Task ChatRoomCommands_NeedTheRoom_AndAreHeldToOneASecond()
         {
@@ -184,6 +194,12 @@ namespace Mag_ACClient.Core.Tests
 
                 for (var i = 0; i < 200 && chat.Rooms.General == 0; i++)
                     await Task.Delay(10);
+
+                // The room a line came in says what it is, whatever kind its sender put on it.
+                var general = RoomLine(0x30BD);
+                Assert.IsTrue(chat.TryMatchRoom(general));
+                Assert.AreEqual(ChatType.General, general.RoomType);
+                Assert.IsFalse(chat.TryMatchRoom(RoomLine(0x1234)));
 
                 Assert.AreEqual(ChatInputOutcome.Sent, chat.Submit("/cg oh  snap").Outcome);
 

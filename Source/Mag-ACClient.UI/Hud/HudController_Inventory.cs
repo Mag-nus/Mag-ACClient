@@ -586,21 +586,31 @@ namespace Mag_ACClient.UI
             if (envPanel == null)
                 return;
 
-            // Retail gmEnvPanelUI enforces mutual exclusion by closing previously open env panels instead of masking them underneath.
-            var activeEnv = 0;
+            // retail: gmEnvPanelUI::RecvNotice_SetPanelVisibility shows the panel opened last and closes the one it takes the place of.
+            var open = 0;
             if (tradeHostedInEnvPanel && Trade.Visible)
-                activeEnv = 1;
-            else if (slumlordHostedInEnvPanel && Slumlord.IsOpen && slumlordPage != null)
-                activeEnv = 2;
-            else if (salvageHostedInEnvPanel && Salvage.IsOpen && salvagePage != null)
-                activeEnv = 3;
-            else if (Vendor.IsOpen && vendorPage != null)
-                activeEnv = 4;
-            else if (GroundContainer.IsOpen && groundContainerPage != null)
-                activeEnv = 5;
+                open |= 1 << 1;
+            if (slumlordHostedInEnvPanel && Slumlord.IsOpen && slumlordPage != null)
+                open |= 1 << 2;
+            if (salvageHostedInEnvPanel && Salvage.IsOpen && salvagePage != null)
+                open |= 1 << 3;
+            if (Vendor.IsOpen && vendorPage != null)
+                open |= 1 << 4;
+            if (GroundContainer.IsOpen && groundContainerPage != null)
+                open |= 1 << 5;
 
-            if (activeEnv != 0 && activeEnv != lastActiveEnvPanel)
+            var opened = open & ~lastOpenEnvPanels;
+            lastOpenEnvPanels = open;
+            // Without a new one the shown panel stays, and when it has closed any other still open takes over.
+            var activeEnv = opened != 0 ? BitOperations.TrailingZeroCount(opened)
+                : (open & (1 << lastActiveEnvPanel)) != 0 ? lastActiveEnvPanel
+                : open != 0 ? BitOperations.TrailingZeroCount(open)
+                : 0;
+
+            if (activeEnv != lastActiveEnvPanel && activeEnv != 0)
             {
+                if (activeEnv != 1 && (open & (1 << 1)) != 0)
+                    CloseTradePanel();
                 if (activeEnv != 2 && Slumlord.IsOpen)
                     CloseSlumlordPanel(notify: true);
                 if (activeEnv != 3 && Salvage.IsOpen)
@@ -1126,7 +1136,7 @@ namespace Mag_ACClient.UI
             }
 
             // 2. Ground container (<ENVP> -> 0x1000005D).
-            if (envPanel != null && envPanel.Visible && GroundContainer.IsOpen && envPanel.Bounds.Contains(x, y))
+            if (envPanel != null && envPanel.Visible && groundContainerPage?.Visible == true && GroundContainer.IsOpen && envPanel.Bounds.Contains(x, y))
             {
                 if (groundTopEl != null && groundTopEl.Visible && groundTopEl.Children.Count > 0 && groundTopEl.Children[0].Bounds.Contains(x, y))
                 {

@@ -56,7 +56,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// The kind of room, as the sender's client named it.
         /// </summary>
-        public ChatType RoomType { get; private set; }
+        public ChatType RoomType { get; internal set; }
 
         /// <summary>
         /// How far speech carries, if the server said, and otherwise 0.

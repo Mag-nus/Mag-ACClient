@@ -587,6 +587,18 @@ void main()
                     heldMouseBinds.Clear();
                     EndMouseLook();
                     options.Hud?.CancelItemDrag();
+
+                    // retail: CInputManager_WIN32::Activate releases every held key and button, as their releases would not arrive.
+                    foreach (var keyName in heldAttackKeys.ToArray())
+                        ReleaseBinding(keyName);
+                    rightMouseDown = false;
+                    rightLookActive = false;
+                    if (leftMouseDown)
+                    {
+                        leftMouseDown = false;
+                        leftWorldDragPending = false;
+                        ActiveScreen?.HandleMouseUp();
+                    }
                 }
             };
             window.Run();
@@ -1316,6 +1328,7 @@ void main()
         /// </summary>
         internal void ResetWorld()
         {
+            heldAttackKeys.Clear();
             inPortalSpace = false;
             viewDistanceOverride = null;
             portalRollDegrees = 0f;

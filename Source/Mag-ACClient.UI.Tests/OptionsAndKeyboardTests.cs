@@ -334,32 +334,13 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void HudOptionsState_ExpandChatOptionMaskToLogTextType_Maps64BitMasksAndSyncsTabs()
+        public void HudController_SyncChatOptions_KeepsFiltersOfTheLowTypesAsStored()
         {
-            // Compact 9-bit category mask expands to LogTextType channels.
-            var combatExpanded = HudOptionsState.ExpandChatOptionMaskToLogTextType(1ul << 1);
-            Assert.AreNotEqual(0ul, combatExpanded & (1ul << (int)ChatMessageType.Combat));
-            Assert.AreNotEqual(0ul, combatExpanded & (1ul << 21));
-            Assert.AreNotEqual(0ul, combatExpanded & (1ul << 22));
-
-            var tradeAndLfg = HudOptionsState.ExpandChatOptionMaskToLogTextType((1ul << 6) | (1ul << 7));
-            Assert.AreNotEqual(0ul, tradeAndLfg & (1ul << 28), "Trade category bit 6 must map to LogTextType 28.");
-            Assert.AreNotEqual(0ul, tradeAndLfg & (1ul << 29), "LFG category bit 7 must map to LogTextType 29.");
-
-            // Direct 64-bit LogTextType mask passes high channel bits through, the Error option's bit 26 with them.
-            var direct64 = (1ul << 27) | (1ul << 32) | (1ul << 33) | (1ul << ChatManager.TransientNoticeChannel);
-            var expanded64 = HudOptionsState.ExpandChatOptionMaskToLogTextType(direct64);
-            Assert.AreNotEqual(0ul, expanded64 & (1ul << 27));
-            Assert.AreNotEqual(0ul, expanded64 & (1ul << 32));
-            Assert.AreNotEqual(0ul, expanded64 & (1ul << 33));
-            Assert.AreNotEqual(0ul, expanded64 & (1ul << ChatManager.TransientNoticeChannel));
-
+            var tellsOnly = (1ul << (int)ChatMessageType.Tell) | (1ul << (int)ChatMessageType.OutgoingTell);
             var hud = new HudController(loadRetailLayouts: false);
-            hud.Options.PendingChatFilters[1] = (1ul << 1) | (1ul << 6);
+            hud.Options.PendingChatFilters[1] = tellsOnly;
             hud.SyncChatOptionsToManager();
-            Assert.AreNotEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 21));
-            Assert.AreNotEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 28));
-            Assert.AreEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 29));
+            Assert.AreEqual(tellsOnly, hud.Chat.Tabs[1].ChannelMask);
         }
 
         [TestMethod]

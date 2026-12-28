@@ -39,7 +39,7 @@ namespace Mag_ACClient
                 return;
 
             // retail: gmCCommunicationSystem drops a chat room line that isn't safe to show.
-            if (chat.Kind == ChatKind.Room && !Mag_ACClient.Core.Chat.IsMessageSafe(chat.Text))
+            if (chat.Kind == ChatKind.Room && (!Mag_ACClient.Core.Chat.IsMessageSafe(chat.Text) || !client.Chat.TryMatchRoom(chat)))
                 return;
 
             if (!own && chat.Kind is ChatKind.Speech or ChatKind.Emote && !IsWithinEarshot(chat))

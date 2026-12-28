@@ -368,7 +368,7 @@ namespace Mag_ACClient.Core.Scripting
 
             if (Hears(ChatEvent) && ChatMessage.TryRead(message, out var chat))
             {
-                if (!client.Squelches.Hides(chat))
+                if (client.Chat.TryMatchRoom(chat) && !client.Squelches.Hides(chat))
                     Raise(ChatEvent, ScriptValues.FromChat(chat));
 
                 return false;

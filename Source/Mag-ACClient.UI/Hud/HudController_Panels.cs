@@ -42,6 +42,7 @@ namespace Mag_ACClient.UI
 
         private HudPanelTab? previouslyShownPanelTab;
         private int lastActiveEnvPanel;
+        private int lastOpenEnvPanels;
 
         private readonly Dictionary<uint, Action<uint>> panelSubTabSelectors = new Dictionary<uint, Action<uint>>();
         private readonly Dictionary<uint, uint> activeSubPageByPanel = new Dictionary<uint, uint>();

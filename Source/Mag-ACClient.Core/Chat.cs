@@ -31,6 +31,13 @@ namespace Mag_ACClient.Core
         private static readonly char[] whitespace = { ' ', '\t', '\r', '\n' };
         private static readonly char[] wordSeparators = { ' ', '\t' };
 
+        // Two rooms can share an ID, and the first one here then names it.
+        private static readonly ChatType[] roomMatchOrder =
+        {
+            ChatType.Allegiance, ChatType.General, ChatType.Trade, ChatType.LFG, ChatType.Roleplay, ChatType.Olthoi,
+            ChatType.Society, ChatType.SocietyCelHan, ChatType.SocietyEldWeb, ChatType.SocietyRadBlo,
+        };
+
         private readonly ClientSession session;
         private readonly CharacterState character;
         private readonly TimeProvider timeProvider;
@@ -224,6 +231,30 @@ namespace Mag_ACClient.Core
             });
 
             return true;
+        }
+
+        /// <summary>
+        /// Sets a chat room line's <see cref="ChatMessage.RoomType"/> from the room it came in, and returns false for a room the character doesn't have.
+        /// Any other kind of message is left alone.<para />
+        /// The kind the message itself names is not used: the retail client's Talk Focus sends Allegiance for General, Trade and the rest.
+        /// retail: ChatRoomTracker::GetChatFormat
+        /// </summary>
+        public bool TryMatchRoom(ChatMessage chat)
+        {
+            if (chat.Kind != ChatKind.Room)
+                return true;
+
+            var list = Rooms;
+            foreach (var type in roomMatchOrder)
+            {
+                if (chat.RoomId != 0 && GetRoom(list, type) == chat.RoomId)
+                {
+                    chat.RoomType = type;
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

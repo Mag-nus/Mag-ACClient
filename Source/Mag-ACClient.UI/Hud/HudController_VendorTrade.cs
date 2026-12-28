@@ -202,13 +202,15 @@ namespace Mag_ACClient.UI
                 };
             var closeBtn = trade.FindById(TradeCloseId);
             if (closeBtn != null)
-                closeBtn.Clicked = _ =>
-                {
-                    if (TradeCloseRequested != null)
-                        TradeCloseRequested();
-                    else
-                        Trade.Visible = false;
-                };
+                closeBtn.Clicked = _ => CloseTradePanel();
+        }
+
+        private void CloseTradePanel()
+        {
+            if (TradeCloseRequested != null)
+                TradeCloseRequested();
+            else
+                Trade.Visible = false;
         }
 
         // retail: the shop list's items are objects, and clicking one selects it

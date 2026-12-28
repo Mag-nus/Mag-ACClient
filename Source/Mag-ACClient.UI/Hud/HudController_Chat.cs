@@ -157,7 +157,7 @@ namespace Mag_ACClient.UI
         public void SyncChatOptionsToManager()
         {
             for (var i = 0; i < ChatManager.TabCount && i < Options.PendingChatFilters.Length; i++)
-                Chat.Tabs[i].ChannelMask = HudOptionsState.ExpandChatOptionMaskToLogTextType(Options.PendingChatFilters[i]);
+                Chat.Tabs[i].ChannelMask = Options.PendingChatFilters[i];
         }
 
         /// <summary>
