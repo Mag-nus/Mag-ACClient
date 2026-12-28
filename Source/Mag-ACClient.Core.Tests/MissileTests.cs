@@ -119,7 +119,7 @@ namespace Mag_ACClient.Core.Tests
                 await SendAsync(server, TestMessages.ItemRemoved(WornArrows));
                 await SendEventAsync(server, GameEventType.CommunicationTransientString, writer => writer.WriteString16L("You are out of ammunition!"));
                 await SetModeAsync(server, CombatMode.NonCombat);
-                await SendEventAsync(server, GameEventType.AttackDone, writer => writer.Write(0u));
+                await SendEventAsync(server, GameEventType.AttackDone, writer => writer.Write((uint)WeenieError.ActionCancelled));
                 Assert.AreEqual(string.Empty, await ReceiveAsync(server, GameActionType.CancelAttack));
                 await Task.Delay(200);
                 Assert.IsTrue(client.Combat.IsAttackPending);
@@ -189,6 +189,38 @@ namespace Mag_ACClient.Core.Tests
                 await script.Completion.WaitAsync(timeout);
                 Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
                 CollectionAssert.AreEqual(new[] { "false\ttimed out\t0\t2", "true\tActionCancelled\t1\t0" }, Printed(log), string.Join("\n", log.Entries));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// retail: ClientCombatSystem::HandleAttackDoneEvent tells the server to stop only after an error.
+        /// </summary>
+        [TestMethod]
+        public async Task AnAttackDoneWithoutAnError_AfterTheServerEndsCombat_SendsNothing()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, @"
+                    command_delay(0)
+                    combat.mode('missile')
+                    print(combat.attack(world.nearest('monster'), { accuracy = 0 }))");
+
+                await MoveAsync(server, BowStance, Ready);
+                await ReceiveAsync(server, GameActionType.TargetedMissileAttack);
+                await SetModeAsync(server, CombatMode.NonCombat);
+                await SendEventAsync(server, GameEventType.AttackDone, writer => writer.Write(0u));
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+                var cancel = ReceiveAsync(server, GameActionType.CancelAttack);
+                await Task.Delay(300);
+                Assert.IsFalse(cancel.IsCompleted);
 
                 await client.DisposeAsync();
             }

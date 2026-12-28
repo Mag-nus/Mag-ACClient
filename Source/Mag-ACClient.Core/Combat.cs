@@ -1065,15 +1065,15 @@ namespace Mag_ACClient.Core
                 isRequested = pending == null;
 
                 // An error ends a repeating attack, and the retail client then tells the server to stop.
-                // So does the server taking the character out of combat, as it does when the ammunition is gone.
-                cancel = repeating && (error != WeenieError.None || mode != CombatMode.Melee && mode != CombatMode.Missile);
+                cancel = repeating && error != WeenieError.None;
 
                 // A character whose option was turned off during the attack isn't kept attacking, and nothing is sent for that.
                 if (cancel || !repeats)
                     repeating = false;
 
-                // Without an error a repeating attack goes on: the server begins the next blow by itself.
-                if (!repeating && pending != null && pending.IsSent && pending.DoneWith == null)
+                // Without an error a repeating attack goes on: the server begins the next blow by itself. Out of combat no blow follows,
+                // so the script's attack is over, though nothing is sent and the repeating stays on as in the retail client.
+                if ((!repeating || !IsAttackMode(mode)) && pending != null && pending.IsSent && pending.DoneWith == null)
                 {
                     pending.DoneWith = error;
 
