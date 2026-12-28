@@ -278,7 +278,9 @@ namespace Mag_ACClient.UI
                 hudRepeatElapsed += dt;
                 if (hudRepeatElapsed >= hudRepeatNextFire)
                 {
-                    if (hudRepeatElement.Visible && hudRepeatElement.Bounds.Contains(lastMouseX, lastMouseY))
+                    if (hudRepeatElement.Visible && hudRepeatElement.Enabled
+                        && (hudRepeatElement.StateId != UiElement.StateDisabled || hudRepeatElement.ButtonClickWhenDisabled)
+                        && hudRepeatElement.Bounds.Contains(lastMouseX, lastMouseY))
                     {
                         hudRepeatNextFire += hudRepeatInterval;
                         hudRepeatAction();
@@ -734,10 +736,35 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            var state = selected ? UiElement.StateSelected : UiElement.StateNormal;
-            if (el.HasState(state))
-                el.SetState(state);
+            SyncButtonState(el, selected ? UiElement.StateSelected : UiElement.StateNormal);
         }
+
+        // retail: UIElement_Button::UpdateState_ works the state out from its disabled, selected, pressed and hover flags, so a sync keeps the last two
+        private void SyncButtonState(UiElement el, uint state)
+        {
+            // disabled shows even on a held button
+            if (el == null || (ReferenceEquals(pressedElement, el) && state != UiElement.StateDisabled) || ReferenceEquals(pressedAttackButton, el) || !el.HasState(state))
+                return;
+
+            if (ReferenceEquals(hoveredElement, el))
+            {
+                var hover = HoverStateOf(state);
+                hasHoveredSavedState = hover != state && el.HasState(hover);
+                if (hasHoveredSavedState)
+                {
+                    hoveredSavedState = state;
+                    state = hover;
+                }
+            }
+            el.SetState(state);
+        }
+
+        private static uint HoverStateOf(uint state) => state switch
+        {
+            0u or UiElement.StateNormal => UiElement.StateHover,
+            UiElement.StateSelected => UiElement.StateSelectedHover,
+            _ => state,
+        };
 
         private static void BindScroll(UiElement listEl, UiElement scrollEl, ScrollState scroll)
         {
@@ -750,6 +777,9 @@ namespace Mag_ACClient.UI
                     scrollEl.Scrolled = listEl.Scrolled;
             }
             scrollEl?.BindScrollbar(scroll);
+            // a text measures itself as it is drawn, and hands the result to its bar there
+            if (listEl != null && scroll == listEl.TextScroll)
+                listEl.TextScrollbar = scrollEl;
         }
 
         private static void SyncScroll(ScrollState scroll, UiElement scrollEl, int contentSize, int step, int viewSize)
@@ -798,7 +828,9 @@ namespace Mag_ACClient.UI
                 row.Visible = row.AuthoredY + rowHeight > 0 && row.AuthoredY < listEl.AuthoredHeight;
                 if (!row.Visible)
                     continue;
-                row.SetState(isSelected(entries[i]) ? UiElement.StateSelected : row.HasState(UiElement.StateNormal) ? UiElement.StateNormal : 0u);
+                var state = isSelected(entries[i]) ? UiElement.StateSelected : row.HasState(UiElement.StateNormal) ? UiElement.StateNormal : 0u;
+                if (row.StateId != HoverStateOf(state))
+                    row.SetState(state);
                 fill(row, entries[i]);
             }
         }
@@ -830,12 +862,7 @@ namespace Mag_ACClient.UI
 
         private void SyncButtonEnabled(UiElement btn, bool enabled)
         {
-            if (btn == null || ReferenceEquals(pressedElement, btn))
-                return;
-
-            var state = enabled ? UiElement.StateNormal : UiElement.StateDisabled;
-            if (btn.HasState(state))
-                btn.SetState(state);
+            SyncButtonState(btn, enabled ? UiElement.StateNormal : UiElement.StateDisabled);
         }
     }
 }

@@ -99,11 +99,10 @@ namespace Mag_ACClient.UI
             Open(RetailDialogKind.TextInputConfirm, TextInputRootId, body, requiredWord, onDone, onCancelAction);
         }
 
-        public void ShowTextPrompt(string body, string initialText, Action<string> onDone, Action onCancelAction = null, int maxLength = 64)
+        public void ShowTextPrompt(string body, string initialText, Action<string> onDone, Action onCancelAction = null)
         {
             Open(RetailDialogKind.TextInputConfirm, TextInputRootId, body, null, null, onCancelAction);
             onConfirmText = onDone;
-            Input.MaxLength = Math.Max(1, maxLength);
             Input.SetText(initialText);
         }
 
@@ -178,6 +177,8 @@ namespace Mag_ACClient.UI
             {
                 inputBoxEl = frameEl?.FindById(TextInputBoxId);
                 inputFieldEl = inputBoxEl?.FindById(TextInputFieldId);
+                if (inputFieldEl?.MaxTextLength > 0)
+                    Input.MaxLength = inputFieldEl.MaxTextLength;
                 buttonStripEl = frameEl?.FindById(TextInputButtonsId);
                 primaryBtnEl = frameEl?.FindById(TextInputDoneBtnId);
                 secondaryBtnEl = frameEl?.FindById(TextInputCancelBtnId);
@@ -206,7 +207,8 @@ namespace Mag_ACClient.UI
             selectingInput = false;
             message = string.Empty;
             requiredInput = null;
-            Input.MaxLength = 16;
+            // retail: GlyphList::GlyphList, the longest text where the layout names none
+            Input.MaxLength = 0xFFFF;
             Input.SetText(null);
             onConfirm = null;
             onConfirmText = null;
@@ -240,6 +242,8 @@ namespace Mag_ACClient.UI
             if (frameEl.MaxHeight > 0)
                 frameH = Math.Min(frameH, frameEl.MaxHeight);
             var growth = frameH - authoredFrameHeight;
+            // retail: Dialog::UpdatePopupSizeAndPosition, the frame's pieces follow by their own edges
+            frameEl.ResizeAuthored(dialogWidth, frameH);
 
             if (bodyTextEl != null)
             {
@@ -264,12 +268,9 @@ namespace Mag_ACClient.UI
             if (buttonStripEl != null)
                 buttonStripEl.AuthoredY = authoredButtonsY + growth;
 
-            frameEl.AuthoredHeight = frameH;
             frameEl.AuthoredX = Math.Max(0, (viewportWidth - dialogWidth) / 2);
             frameEl.AuthoredY = Math.Max(0, (viewportHeight - frameH) / 2);
 
-            // Re-pin the 8 retail border pieces on frameEl to its resized width/height and size activeRoot to the full viewport.
-            SyncFrameBorders(frameEl, dialogWidth, frameH);
             activeRoot.AuthoredWidth = viewportWidth;
             activeRoot.AuthoredHeight = viewportHeight;
             if (activeRoot.Children.Count > 0)
@@ -278,24 +279,6 @@ namespace Mag_ACClient.UI
                 activeRoot.Children[0].AuthoredHeight = viewportHeight;
             }
             activeRoot.Layout(new UiRect(0, 0, viewportWidth, viewportHeight), viewportWidth, viewportHeight);
-        }
-
-        private static void SyncFrameBorders(UiElement frame, int w, int h)
-        {
-            foreach (var child in frame.Children)
-            {
-                switch (child.ElementId)
-                {
-                    case 0x100002B1u: child.AuthoredX = 0; child.AuthoredY = 0; break;
-                    case 0x100002B2u: child.AuthoredX = w - child.AuthoredWidth; child.AuthoredY = 0; break;
-                    case 0x100002B3u: child.AuthoredX = 0; child.AuthoredY = h - child.AuthoredHeight; break;
-                    case 0x100002B4u: child.AuthoredX = w - child.AuthoredWidth; child.AuthoredY = h - child.AuthoredHeight; break;
-                    case 0x100002B5u: child.AuthoredX = 13; child.AuthoredY = 0; child.AuthoredWidth = Math.Max(0, w - 26); break;
-                    case 0x1000020Bu: child.AuthoredX = 13; child.AuthoredY = h - child.AuthoredHeight; child.AuthoredWidth = Math.Max(0, w - 26); break;
-                    case 0x10000209u: child.AuthoredX = 0; child.AuthoredY = 13; child.AuthoredHeight = Math.Max(0, h - 26); break;
-                    case 0x1000020Au: child.AuthoredX = w - child.AuthoredWidth; child.AuthoredY = 13; child.AuthoredHeight = Math.Max(0, h - 26); break;
-                }
-            }
         }
 
         private void SyncButtonStates()

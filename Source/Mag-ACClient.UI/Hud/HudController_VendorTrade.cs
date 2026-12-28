@@ -465,8 +465,7 @@ namespace Mag_ACClient.UI
             if (selfTotal != null)
                 selfTotal.Text = TotalItemsText(Trade.SelfItems.Count);
             var acceptBtn = tradePanel.FindById(TradeAcceptButtonId);
-            if (acceptBtn != null && !ReferenceEquals(pressedElement, acceptBtn))
-                acceptBtn.SetState(Trade.TradeButtonState);
+            SyncButtonState(acceptBtn, Trade.TradeButtonState);
             tradePanel.FindById(TradePartnerIndicatorId)?.SetState(Trade.PartnerIndicatorState);
 
             PopulateTradeSlots(tradePartnerListEl, tradePanel.ScrollbarOf(tradePartnerListEl), tradePartnerScroll, Trade.PartnerItems, isSelfList: false);

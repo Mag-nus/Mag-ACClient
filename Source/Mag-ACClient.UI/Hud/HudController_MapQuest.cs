@@ -391,8 +391,7 @@ namespace Mag_ACClient.UI
             }
 
             // Retail keeps Contract Abandon in StateNormal (#00FF7F) even when no contract is selected; click handler guards on selection.
-            if (contractAbandonBtn != null && contractAbandonBtn.HasState(UiElement.StateNormal))
-                contractAbandonBtn.SetState(UiElement.StateNormal);
+            SyncButtonState(contractAbandonBtn, UiElement.StateNormal);
         }
 
         private void SyncJournalPage()
@@ -437,8 +436,7 @@ namespace Mag_ACClient.UI
 
             // retail: the page arrows and the First and Last links are never disabled
             foreach (var button in new[] { journalFirstBtnEl, journalPrevBtnEl, journalNextBtnEl, journalLastBtnEl })
-                if (button != null && button.HasState(UiElement.StateNormal))
-                    button.SetState(UiElement.StateNormal);
+                SyncButtonState(button, UiElement.StateNormal);
         }
 
         private void SyncPageListPage()
@@ -454,8 +452,7 @@ namespace Mag_ACClient.UI
                     SetChildText(row, PageListRowLabelId, p.Label);
                 });
             // Retail keeps Page List Delete text link in StateNormal (#00FF7F); click handler guards on selection.
-            if (pageListDeleteBtnEl != null && pageListDeleteBtnEl.HasState(UiElement.StateNormal))
-                pageListDeleteBtnEl.SetState(UiElement.StateNormal);
+            SyncButtonState(pageListDeleteBtnEl, UiElement.StateNormal);
         }
 
         private const uint MapPageId = 0x100001F6u;

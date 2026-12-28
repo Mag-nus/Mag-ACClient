@@ -74,15 +74,15 @@ namespace Mag_ACClient.UI
             var targetY = y - dragOffsetY;
             var maxX = Math.Max(0, viewportWidth - draggingElement.Bounds.Width);
             var maxY = Math.Max(0, viewportHeight - draggingElement.Bounds.Height);
-            targetX = Math.Clamp(targetX, 0, maxX);
-            targetY = Math.Clamp(targetY, 0, maxY);
-            // Retail UIElement::MouseMoveElement truncates Shift-snap to 10px multiples and skips Y snap at the bottom edge.
+            // Retail UIElement::MouseMoveElement truncates Shift-snap to 10px multiples (skipping Y at the bottom edge), then keeps to the screen.
             if (snapToGrid)
             {
                 targetX -= targetX % 10;
                 if (targetY < maxY)
                     targetY -= targetY % 10;
             }
+            targetX = Math.Clamp(targetX, 0, maxX);
+            targetY = Math.Clamp(targetY, 0, maxY);
 
             RememberDatPlacement(draggingElement);
             draggingElement.LeftEdge = 1;

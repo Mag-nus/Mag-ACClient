@@ -933,18 +933,14 @@ namespace Mag_ACClient
             if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null || payload.Item.ObjectId == 0)
                 return;
             var fromBar = payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex >= 0;
-            if (fromBar && payload.SourceSlotIndex == slotIndex)
-                return;
-
             var before = client.Character.GetShortcuts();
             var displaced = Array.Find(before, s => s.Index == (uint)slotIndex).ObjectId;
             if (fromBar)
             {
+                // retail: gmToolbarUI::HandleDropRelease, the one dropped on takes the slot the drag left
                 client.AddShortcut((uint)slotIndex, payload.Item.ObjectId, 0);
-                if (displaced != 0)
+                if (displaced != 0 && displaced != payload.Item.ObjectId)
                     client.AddShortcut((uint)payload.SourceSlotIndex, displaced, 0);
-                else
-                    client.RemoveShortcut((uint)payload.SourceSlotIndex);
                 inventorySyncDirty = true;
                 return;
             }

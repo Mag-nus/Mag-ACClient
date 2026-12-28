@@ -203,7 +203,7 @@ namespace Mag_ACClient.UI
                 radarLockBtn = radar.FindById(RadarLockBtnId);
                 if (radarLockBtn != null)
                 {
-                    radarLockBtn.SetState(LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
+                    SyncButtonState(radarLockBtn, LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
                     radarLockBtn.Clicked = _ => SetLockUi(!LockUi);
                 }
                 radarDiscEl = radar.FindById(RadarDiscId);

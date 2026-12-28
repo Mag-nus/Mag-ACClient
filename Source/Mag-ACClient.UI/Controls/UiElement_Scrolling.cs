@@ -5,6 +5,10 @@ namespace Mag_ACClient.UI
     public sealed partial class UiElement
     {
         private const uint ScrollbarThumbId = 1u;
+        private const uint ScrollbarFillLeftId = 4u;
+        private const uint ScrollbarFillAboveId = 5u;
+        private const uint ScrollbarFillRightId = 6u;
+        private const uint ScrollbarFillBelowId = 7u;
         private const uint ScrollbarDefaultDecButtonId = 0x10000072u;
         private const uint ScrollbarDefaultIncButtonId = 0x10000071u;
 
@@ -17,11 +21,16 @@ namespace Mag_ACClient.UI
 
         public UiElement ScrollbarThumb => FindById(ScrollbarThumbId);
 
+        /// <summary>A scrollbar beside this text rather than inside it, as its 0x72 names.</summary>
+        public UiElement TextScrollbar { get; set; }
+
         /// <summary>
-        /// Returns the direct vertical scrollbar child (Type 11) owned by a scrollable <c>UIElement_Text</c>, if present.
+        /// Returns <see cref="TextScrollbar"/>, or the direct vertical scrollbar child (Type 11) owned by a scrollable <c>UIElement_Text</c>, if present.
         /// </summary>
         public UiElement FindTextScrollbar()
         {
+            if (TextScrollbar != null)
+                return TextScrollbar;
             for (var i = 0; i < Children.Count; i++)
                 if (Children[i].Type == ScrollbarElementType && Children[i].AuthoredHeight >= Children[i].AuthoredWidth)
                     return Children[i];
@@ -82,7 +91,11 @@ namespace Mag_ACClient.UI
             if (ScrollbarTarget != scroll)
                 BindScrollbar(scroll);
 
-            Visible = scroll.MaxOffset > 0 || !ScrollbarHideDisabled;
+            var disabled = scroll.MaxOffset <= 0;
+            Visible = !disabled || !ScrollbarHideDisabled;
+            var ghostState = disabled ? StateDisabled : StateNormal;
+            if (ScrollbarGhostWhenDisabled && HasState(ghostState))
+                SetState(ghostState);
             var thumb = ScrollbarThumb;
             if (thumb == null)
                 return;
@@ -104,8 +117,32 @@ namespace Mag_ACClient.UI
             var position = start + (scroll.MaxOffset > 0 ? (int)(travel * Math.Min(1f, scroll.Offset / (float)scroll.MaxOffset)) : 0);
             thumb.AuthoredX = ScrollbarIsHorizontal ? position : 0;
             thumb.AuthoredY = ScrollbarIsHorizontal ? 0 : position;
-            if (Bounds.Width > 0 && Bounds.Height > 0)
-                thumb.Layout(Bounds, AuthoredWidth > 0 ? AuthoredWidth : Bounds.Width, AuthoredHeight > 0 ? AuthoredHeight : Bounds.Height);
+            Relayout(thumb);
+
+            // retail: UIElement_Scrollbar::UpdateLayout stretches the track's fills to the thumb's middle, 4 and 6 across, 5 and 7 down
+            var middleX = thumb.AuthoredX + thumb.AuthoredWidth / 2;
+            var middleY = thumb.AuthoredY + thumb.AuthoredHeight / 2;
+            Fill(ScrollbarFillLeftId, 0, 0, middleX, AuthoredHeight);
+            Fill(ScrollbarFillRightId, middleX, 0, AuthoredWidth - middleX, AuthoredHeight);
+            Fill(ScrollbarFillAboveId, 0, 0, AuthoredWidth, middleY);
+            Fill(ScrollbarFillBelowId, 0, middleY, AuthoredWidth, AuthoredHeight - middleY);
+
+            void Fill(uint id, int x, int y, int width, int height)
+            {
+                if (Children.Find(c => c.ElementId == id) is not { } fill)
+                    return;
+                fill.Visible = !disabled;
+                fill.AuthoredX = x;
+                fill.AuthoredY = y;
+                fill.ResizeAuthored(width, height);
+                Relayout(fill);
+            }
+
+            void Relayout(UiElement child)
+            {
+                if (Bounds.Width > 0 && Bounds.Height > 0)
+                    child.Layout(Bounds, AuthoredWidth > 0 ? AuthoredWidth : Bounds.Width, AuthoredHeight > 0 ? AuthoredHeight : Bounds.Height);
+            }
 
             int SizeAlong(UiElement el) => el == null ? 0 : ScrollbarIsHorizontal ? el.AuthoredWidth : el.AuthoredHeight;
         }

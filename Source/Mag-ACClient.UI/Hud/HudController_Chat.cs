@@ -880,8 +880,7 @@ namespace Mag_ACClient.UI
                 // Retail gmChatUI: lamp lights (StateSelected = 6) when its corresponding floating chat window is visible.
                 var lit = floatingChatPanels[i]?.Visible == true;
                 var desiredState = lit && lamp.HasState(UiElement.StateSelected) ? UiElement.StateSelected : UiElement.StateNormal;
-                if (lamp.StateId != desiredState && !ReferenceEquals(pressedElement, lamp))
-                    lamp.SetState(desiredState);
+                SyncButtonState(lamp, desiredState);
             }
         }
 

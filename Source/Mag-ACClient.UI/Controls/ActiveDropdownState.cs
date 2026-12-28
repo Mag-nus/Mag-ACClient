@@ -83,7 +83,10 @@ namespace Mag_ACClient.UI
                 contentHeight = RowsPerColumn * RowHeight;
 
             var listHeight = (int)Math.Min(contentHeight, (long)Math.Max(1, maxRows) * RowHeight);
-            popup.ResizeAuthored(popup.AuthoredWidth - list.AuthoredWidth + columns * width, popup.AuthoredHeight - list.AuthoredHeight + listHeight);
+            // retail: UIElement_Menu::RecalculatePopupSize, only where the list is anchored to both sides does the popup follow it
+            popup.ResizeAuthored(
+                list.LeftEdge == 1 && list.RightEdge == 1 ? popup.AuthoredWidth - list.AuthoredWidth + columns * width : popup.AuthoredWidth,
+                list.TopEdge == 1 && list.BottomEdge == 1 ? popup.AuthoredHeight - list.AuthoredHeight + listHeight : popup.AuthoredHeight);
             list.ClipChildren = true;
             for (var i = 0; i < Rows.Count; i++)
             {
@@ -94,7 +97,7 @@ namespace Mag_ACClient.UI
             }
 
             Scroll.Measure(contentHeight, RowHeight, list.AuthoredHeight);
-            Scrollbar = popup.Children.Find(c => c.Type == UiElement.ScrollbarElementType);
+            Scrollbar = popup.ScrollbarOf(list);
             popup.LeftEdge = popup.TopEdge = popup.RightEdge = popup.BottomEdge = 0;
             popup.ZLevel = DropdownZLevel;
             popup.MouseVisible = true;

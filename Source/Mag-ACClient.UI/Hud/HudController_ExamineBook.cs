@@ -330,19 +330,9 @@ namespace Mag_ACClient.UI
                 var page = Book.CurrentPage;
                 bookAuthorEl.Text = AuthorLine(page);
             }
-            if (bookPrevBtn != null && !ReferenceEquals(pressedElement, bookPrevBtn))
-            {
-                var state = Book.IsOpen && Book.CurrentPageIndex > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (bookPrevBtn.HasState(state))
-                    bookPrevBtn.SetState(state);
-            }
-            if (bookNextBtn != null && !ReferenceEquals(pressedElement, bookNextBtn))
-            {
-                var canAdvance = Book.IsOpen && Book.CurrentPageIndex < Book.MaxPages - 1;
-                var state = canAdvance ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (bookNextBtn.HasState(state))
-                    bookNextBtn.SetState(state);
-            }
+            SyncButtonState(bookPrevBtn, Book.IsOpen && Book.CurrentPageIndex > 0 ? UiElement.StateNormal : UiElement.StateDisabled);
+            var canAdvance = Book.IsOpen && Book.CurrentPageIndex < Book.MaxPages - 1;
+            SyncButtonState(bookNextBtn, canAdvance ? UiElement.StateNormal : UiElement.StateDisabled);
             if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, bookPageMenuEl) && (!Book.IsOpen || !ShowPanelsDock || ActiveTab != HudPanelTab.Book))
                 CloseDropdown();
         }

@@ -379,6 +379,7 @@ namespace Mag_ACClient.UI
             ScrollbarIncButtonId = 0;
             ScrollbarIsHorizontal = false;
             ScrollbarHideDisabled = false;
+            ScrollbarGhostWhenDisabled = false;
             ScrollbarMoveToTouched = false;
             ScrollbarProportional = false;
             ScrollbarMinThumbSize = 0;
@@ -386,8 +387,8 @@ namespace Mag_ACClient.UI
             ButtonIsCheckBox = false;
             ButtonClickWhenDisabled = false;
             ButtonHotClick = false;
-            ButtonHotClickDelay = 0.5f;
-            ButtonHotClickRepeat = 0.125f;
+            ButtonHotClickDelay = null;
+            ButtonHotClickRepeat = null;
             ShortcutNumeralTextures = null;
             ShortcutNumeralAltTextures = null;
             ShortcutNumeralEmptyTextures = null;
@@ -427,8 +428,9 @@ namespace Mag_ACClient.UI
 
         private static void MergeStateIntoVisual(StateVisual target, StateDesc state)
         {
-            if (state.PassToChildren)
-                target.PassToChildren = true;
+            // retail: StateDesc::Incorporate, where the flag is set the value replaces the base's, false too
+            if (state.UiIncorporationFlags.HasFlag(IncorporationFlags.PassToChildren))
+                target.PassToChildren = state.PassToChildren;
 
             if (state.Media.Count > 0)
                 (target.Media ??= new List<MediaDesc>()).AddRange(state.Media);
@@ -704,10 +706,17 @@ namespace Mag_ACClient.UI
                 target.ScrollbarIncButtonId = pScrollInc.ValueEnum != 0 ? pScrollInc.ValueEnum : (uint)pScrollInc.ValueInt;
             if (state.Properties.TryGetValue(0x79u, out var pScrollHideDis))
                 target.ScrollbarHideDisabled = pScrollHideDis.ValueBool;
+            if (state.Properties.TryGetValue(0x7Au, out var pScrollGhost))
+                target.ScrollbarGhostWhenDisabled = pScrollGhost.ValueBool;
             if (state.Properties.TryGetValue(0x7Bu, out var pScrollHoriz))
                 target.ScrollbarIsHorizontal = pScrollHoriz.ValueBool;
             if (state.Properties.TryGetValue(0x7Cu, out var pScrollTouch))
                 target.ScrollbarMoveToTouched = pScrollTouch.ValueBool;
+            // retail: UIElement_Scrollbar::OnSetAttribute, the page repeat of the track is the scrollbar's own hot click
+            if (state.Properties.TryGetValue(0x80u, out var pPageDelay))
+                target.ButtonHotClickDelay = pPageDelay.ValueFloat;
+            if (state.Properties.TryGetValue(0x81u, out var pPageRepeat))
+                target.ButtonHotClickRepeat = pPageRepeat.ValueFloat;
             if (state.Properties.TryGetValue(0x82u, out var pScrollProp))
                 target.ScrollbarProportional = pScrollProp.ValueBool;
             if (state.Properties.TryGetValue(0x89u, out var pScrollMinThumb) && pScrollMinThumb.ValueInt > 0)
@@ -894,6 +903,8 @@ namespace Mag_ACClient.UI
                 ScrollbarIsHorizontal = sv.ScrollbarIsHorizontal.Value;
             if (sv.ScrollbarHideDisabled.HasValue)
                 ScrollbarHideDisabled = sv.ScrollbarHideDisabled.Value;
+            if (sv.ScrollbarGhostWhenDisabled.HasValue)
+                ScrollbarGhostWhenDisabled = sv.ScrollbarGhostWhenDisabled.Value;
             if (sv.ScrollbarMoveToTouched.HasValue)
                 ScrollbarMoveToTouched = sv.ScrollbarMoveToTouched.Value;
             if (sv.ScrollbarProportional.HasValue)

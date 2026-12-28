@@ -35,7 +35,7 @@ namespace Mag_ACClient.UI
             {
                 text = tooltipText;
                 rootId = owner.TooltipRootId;
-                Root = Build(owner.TooltipLayoutId, getFont);
+                Root = Build(owner.TooltipLayoutId, getFont, viewportWidth);
                 if (Root != null)
                 {
                     Root.AuthoredX = Math.Clamp(mouseX + MouseOffset, 0, Math.Max(0, viewportWidth - Root.AuthoredWidth));
@@ -50,7 +50,7 @@ namespace Mag_ACClient.UI
             Root.EmitDraws(list, getTextureSize, getFont, clip);
         }
 
-        private UiElement Build(uint layoutId, Func<uint, UiFont> getFont)
+        private UiElement Build(uint layoutId, Func<uint, UiFont> getFont, int viewportWidth)
         {
             var root = UiElement.FromLayoutElement(layoutId, rootId);
             var textElement = root != null && root.TooltipTextId != 0 ? root.FindById(root.TooltipTextId) : null;
@@ -61,7 +61,7 @@ namespace Mag_ACClient.UI
             // retail: UIElement_Text::InqSizewMargins
             var marginsX = textElement.MarginLeft + textElement.MarginRight;
             var marginsY = textElement.MarginTop + textElement.MarginBottom;
-            var (width, height) = font.Measure(text, Math.Max(0, textElement.MaxWidth - marginsX), textElement.TextOneLine);
+            var (width, height) = font.Measure(text, Math.Max(0, (textElement.MaxWidth > 0 ? textElement.MaxWidth : viewportWidth) - marginsX), textElement.TextOneLine);
             textElement.Text = text;
             root.ResizeAuthored(
                 root.AuthoredWidth + width + marginsX - textElement.AuthoredWidth,

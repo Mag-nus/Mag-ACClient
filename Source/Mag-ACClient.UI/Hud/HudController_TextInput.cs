@@ -95,14 +95,9 @@ namespace Mag_ACClient.UI
                 HudTextField.JournalDays or HudTextField.JournalHours or HudTextField.JournalMinutes => (true, true),
                 _ => (true, false)
             };
-            // retail: UIElement_Text's longest text, as the layout gives it (the stack entry has none)
-            fieldEditor.MaxLength = GetFieldElement(field)?.MaxTextLength is int datLength and > 0 ? datLength : field switch
-            {
-                HudTextField.StackSplit => 7,
-                HudTextField.Book => Book.MaxCharactersPerPage,
-                HudTextField.ComponentKeep => 5,
-                _ => 40
-            };
+            // retail: UIElement_Text's longest text, as the layout gives it, and GlyphList's 0xFFFF where it gives none
+            fieldEditor.MaxLength = GetFieldElement(field)?.MaxTextLength is int datLength and > 0 ? datLength
+                : field == HudTextField.Book ? Book.MaxCharactersPerPage : 0xFFFF;
             fieldEditor.Edited = StoreFieldText;
             fieldEditor.SetText(GetFieldText(field) ?? field switch
             {

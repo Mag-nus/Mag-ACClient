@@ -171,11 +171,17 @@ namespace Mag_ACClient.UI
                 panelPages[tab] = page;
         }
 
+        // retail: each dock panel knows its close button by id
+        private static readonly HashSet<uint> DockCloseButtonIds =
+        [
+            0x100000FCu, 0x1000010Eu, 0x1000016Bu, 0x100001D2u, 0x100001F5u,
+            0x10000210u, 0x1000022Au, 0x10000290u, 0x100002ABu, 0x10000562u,
+        ];
+
         private void WireDockPageTabsAndClose(UiElement page)
         {
-            // Close button on every retail dock page sits at top-right (~x=276, y=0, type=1).
             foreach (var child in page.Children)
-                if (child.Type == 1 && child.AuthoredX >= 250 && child.AuthoredY <= 4 && child.AuthoredWidth <= 32)
+                if (DockCloseButtonIds.Contains(child.ElementId))
                     child.Clicked = _ => CloseDockOrRestorePrevious();
 
             // Retail tabbed pages (type 0x8) declare explicit tab->page pairs in property 46 (UIElement_Panel).

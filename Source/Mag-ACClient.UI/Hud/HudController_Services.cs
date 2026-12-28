@@ -90,9 +90,7 @@ namespace Mag_ACClient.UI
             if (salvageBtnEl != null)
             {
                 salvageBtnEl.Enabled = Salvage.CanSalvage;
-                var state = Salvage.CanSalvage ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (salvageBtnEl.HasState(state))
-                    salvageBtnEl.SetState(state);
+                SyncButtonState(salvageBtnEl, Salvage.CanSalvage ? UiElement.StateNormal : UiElement.StateDisabled);
             }
 
             if (salvageItemsListEl != null && salvageItemsListEl.Children.Count > 0)
@@ -305,18 +303,14 @@ namespace Mag_ACClient.UI
             if (slumlordBuyBtnEl != null)
             {
                 slumlordBuyBtnEl.Enabled = buyEnabled;
-                var state = buyEnabled ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (slumlordBuyBtnEl.HasState(state))
-                    slumlordBuyBtnEl.SetState(state);
+                SyncButtonState(slumlordBuyBtnEl, buyEnabled ? UiElement.StateNormal : UiElement.StateDisabled);
             }
 
             var rentEnabled = Slumlord.IsRentEnabled();
             if (slumlordMaintBtnEl != null)
             {
                 slumlordMaintBtnEl.Enabled = rentEnabled;
-                var state = rentEnabled ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (slumlordMaintBtnEl.HasState(state))
-                    slumlordMaintBtnEl.SetState(state);
+                SyncButtonState(slumlordMaintBtnEl, rentEnabled ? UiElement.StateNormal : UiElement.StateDisabled);
             }
 
             SyncHorizontalStagedList(slumlordBuyListEl, slumlordBuyScrollEl, Slumlord.BuyStagedItems, Slumlord.BuyScroll);
@@ -378,14 +372,12 @@ namespace Mag_ACClient.UI
                     if (left != null)
                     {
                         left.Enabled = false;
-                        if (left.HasState(UiElement.StateDisabled))
-                            left.SetState(UiElement.StateDisabled);
+                        SyncButtonState(left, UiElement.StateDisabled);
                     }
                     if (right != null)
                     {
                         right.Enabled = false;
-                        if (right.HasState(UiElement.StateDisabled))
-                            right.SetState(UiElement.StateDisabled);
+                        SyncButtonState(right, UiElement.StateDisabled);
                     }
                 }
                 else

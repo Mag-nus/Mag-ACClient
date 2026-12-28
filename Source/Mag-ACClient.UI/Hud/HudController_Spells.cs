@@ -464,12 +464,7 @@ namespace Mag_ACClient.UI
                 spellcastingCaptionEl.Text = caption;
             if (spellcastingCastBtn != null)
             {
-                if (!ReferenceEquals(pressedElement, spellcastingCastBtn))
-                {
-                    var state = castEnabled ? UiElement.StateNormal : UiElement.StateDisabled;
-                    if (spellcastingCastBtn.HasState(state))
-                        spellcastingCastBtn.SetState(state);
-                }
+                SyncButtonState(spellcastingCastBtn, castEnabled ? UiElement.StateNormal : UiElement.StateDisabled);
                 spellcastingCastBtn.TooltipText = castTip;
             }
         }
@@ -490,8 +485,7 @@ namespace Mag_ACClient.UI
                 }
 
                 var linkState = checkedLinkState == LinkStateWarn && ((int)(hudElapsedSeconds / 0.75) & 1) == 0 ? LinkStateYellow : checkedLinkState;
-                if (linkLampEl.HasState(linkState))
-                    linkLampEl.SetState(linkState);
+                SyncButtonState(linkLampEl, linkState);
             }
 
             if (linkStatusTextEl != null)
@@ -517,37 +511,32 @@ namespace Mag_ACClient.UI
             if (buffsLampEl != null)
             {
                 var state = beneficialEnchantments.Count > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (buffsLampEl.HasState(state))
-                    buffsLampEl.SetState(state);
+                SyncButtonState(buffsLampEl, state);
             }
 
             if (debuffsLampEl != null)
             {
                 var state = harmfulEnchantments.Count > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (debuffsLampEl.HasState(state))
-                    debuffsLampEl.SetState(state);
+                SyncButtonState(debuffsLampEl, state);
             }
 
             if (vitaeLampEl != null)
             {
                 var hasPenalty = VitaeMultiplier < 1f;
                 var state = hasPenalty ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (vitaeLampEl.HasState(state))
-                    vitaeLampEl.SetState(state);
+                SyncButtonState(vitaeLampEl, state);
             }
 
             if (burdenLampEl != null)
             {
                 var state = BurdenPercent >= 200 ? BurdenStateWayOver : BurdenPercent >= 100 ? BurdenStateOver : BurdenStateUnder;
-                if (burdenLampEl.HasState(state))
-                    burdenLampEl.SetState(state);
+                SyncButtonState(burdenLampEl, state);
             }
 
             if (miniGameLampEl != null)
             {
                 var state = MiniGameActive ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (miniGameLampEl.HasState(state))
-                    miniGameLampEl.SetState(state);
+                SyncButtonState(miniGameLampEl, state);
             }
 
             if (vitaeTextEl != null)

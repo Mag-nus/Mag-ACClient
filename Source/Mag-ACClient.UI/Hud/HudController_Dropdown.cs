@@ -61,9 +61,10 @@ namespace Mag_ACClient.UI
             for (var cur = hit; cur != null && cur != root; cur = cur.Parent)
                 if (cur.Clicked != null)
                 {
-                    cur.Clicked(cur);
                     if (cur.ButtonHotClick)
-                        StartHudRepeat(cur, () => cur.Clicked(cur), cur.ButtonHotClickDelay, cur.ButtonHotClickRepeat);
+                        PressHotClick(cur);
+                    else
+                        cur.Clicked(cur);
                     return;
                 }
         }

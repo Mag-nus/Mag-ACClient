@@ -35,7 +35,7 @@ namespace Mag_ACClient.UI
         {
             repeatElement = target;
             repeatAction = action;
-            nextRepeatAt = Environment.TickCount64 + (long)(target.ButtonHotClickDelay * 1000);
+            nextRepeatAt = Environment.TickCount64 + (long)((target.ButtonHotClickDelay ?? 0.2f) * 1000);
         }
 
         // Repeats a held arrow or page click.
@@ -49,7 +49,7 @@ namespace Mag_ACClient.UI
                 return;
 
             repeatAction();
-            nextRepeatAt = Environment.TickCount64 + (long)(repeatElement.ButtonHotClickRepeat * 1000);
+            nextRepeatAt = Environment.TickCount64 + (long)((repeatElement.ButtonHotClickRepeat ?? 0.05f) * 1000);
             if (pressedScrollView != null)
                 CommitScroll(pressedScrollView);
         }

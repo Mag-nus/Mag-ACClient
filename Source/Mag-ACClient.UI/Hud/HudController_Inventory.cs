@@ -1001,10 +1001,7 @@ namespace Mag_ACClient.UI
 
             // retail: everything but the toolbar's slots refuses a shortcut (drop flag 4), which left the bar when the drag began
             if (payload.Source == HudItemDragSource.ToolbarShortcut)
-            {
-                ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
                 return;
-            }
 
             if (isMainPackDrag)
                 return;

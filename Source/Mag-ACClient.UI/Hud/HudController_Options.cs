@@ -756,14 +756,12 @@ namespace Mag_ACClient.UI
             SyncOptionList(optionsConfigPageEl, optionsConfigListEl, optionsConfigScrollEl, optionsConfigScroll, configOptionSyncs);
         }
 
-        private static void SetButtonEnabledState(UiElement btn, bool enabled)
+        private void SetButtonEnabledState(UiElement btn, bool enabled)
         {
             if (btn == null)
                 return;
             btn.Enabled = enabled;
-            var state = enabled ? UiElement.StateNormal : UiElement.StateDisabled;
-            if (btn.HasState(state))
-                btn.SetState(state);
+            SyncButtonState(btn, enabled ? UiElement.StateNormal : UiElement.StateDisabled);
         }
 
         private void SyncKeyboardModal()
@@ -1250,9 +1248,10 @@ namespace Mag_ACClient.UI
                 {
                     if (cur.Enabled && cur.StateId != UiElement.StateDisabled)
                     {
-                        cur.Clicked(cur);
                         if (cur.ButtonHotClick)
-                            StartHudRepeat(cur, () => cur.Clicked?.Invoke(cur), cur.ButtonHotClickDelay, cur.ButtonHotClickRepeat);
+                            PressHotClick(cur);
+                        else
+                            cur.Clicked(cur);
                     }
                     return true;
                 }

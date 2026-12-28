@@ -27,8 +27,14 @@ namespace Mag_ACClient.UI
                 return false;
 
             var thumb = pressed.ScrollbarThumb;
-            if (thumb != null && thumb.Visible && thumb.Bounds.Contains(x, y))
+            var onThumb = thumb != null && thumb.Visible && thumb.Bounds.Contains(x, y);
+            if (onThumb || (thumb != null && pressed.ScrollbarMoveToTouched))
             {
+                // retail: a MoveToTouched press on the track brings the thumb's middle to the mouse, and drags from there
+                if (!onThumb)
+                    pressed.DragScrollbar(pressed.ScrollbarTarget.Offset, pressed.ScrollbarIsHorizontal
+                        ? x - (thumb.Bounds.X + thumb.Bounds.Width / 2)
+                        : y - (thumb.Bounds.Y + thumb.Bounds.Height / 2));
                 scrollbar = pressed;
                 grabX = x;
                 grabY = y;

@@ -100,7 +100,8 @@ namespace Mag_ACClient.UI
                 return;
 
             var icon = slot.FindById(ItemSlotIconChildId);
-            if (icon != null)
+            // the empty state may be the one shown already, whose picture SetState does not put back
+            if (icon != null && icon.StateId != ItemSlotEmptyState)
             {
                 icon.ImageTextureId = 0;
                 icon.SetState(ItemSlotEmptyState);

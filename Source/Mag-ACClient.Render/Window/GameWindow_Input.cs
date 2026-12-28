@@ -250,7 +250,7 @@ namespace Mag_ACClient.Render
                 var shiftHeldCombat = held.HasFlag(ModKeyModifiers.Shift);
                 var ctrlHeldCombat = held.HasFlag(ModKeyModifiers.Control);
                 var altHeldCombat = held.HasFlag(ModKeyModifiers.Alt);
-                if (ctrlHeldCombat && key == Key.C)
+                if (ctrlHeldCombat && key is Key.C or Key.Insert)
                 {
                     if (options.Hud != null && options.Hud.HasChatLogSelection)
                     {

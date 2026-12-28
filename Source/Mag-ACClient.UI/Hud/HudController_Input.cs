@@ -120,17 +120,9 @@ namespace Mag_ACClient.UI
                     if (!cur.Enabled || (cur.StateId == UiElement.StateDisabled && !cur.ButtonClickWhenDisabled))
                         return true;
                     if (cur.ButtonHotClick)
-                    {
-                        cur.Clicked(cur);
-                        StartHudRepeat(cur, () => cur.Clicked?.Invoke(cur), cur.ButtonHotClickDelay, cur.ButtonHotClickRepeat);
-                    }
+                        PressHotClick(cur);
                     else if ((cur.HasPressedState || cur.Type == UiElement.ButtonElementType) && FindTextField(cur) == HudTextField.None && cur.Type != UiElement.MenuElementType && cur.MenuPopupElementId == 0)
-                    {
-                        RestoreHoverState();
-                        pressedElement = cur;
-                        pressedSavedState = cur.StateId;
-                        ShowPressed(cur);
-                    }
+                        PressButton(cur);
                     else
                         cur.Clicked(cur);
                     break;
@@ -142,6 +134,24 @@ namespace Mag_ACClient.UI
             if (!IsWindowLocked(hit) && pressedElement == null && hudRepeatAction == null)
                 windows.BeginDrag(hit, x, y);
             return true;
+        }
+
+        private void PressButton(UiElement button)
+        {
+            RestoreHoverState();
+            pressedElement = button;
+            pressedSavedState = button.StateId;
+            ShowPressed(button);
+        }
+
+        // retail: UIElement_Button::MouseDown shows a hot click button pressed, clicks at once and repeats while it is held
+        private void PressHotClick(UiElement button)
+        {
+            PressButton(button);
+            button.Clicked?.Invoke(button);
+            var isScrollbarArrow = button.Parent?.Type == UiElement.ScrollbarElementType;
+            StartHudRepeat(button, () => button.Clicked?.Invoke(button),
+                button.ButtonHotClickDelay ?? (isScrollbarArrow ? 0.5 : 0.2), button.ButtonHotClickRepeat ?? (isScrollbarArrow ? 0.125 : 0.05));
         }
 
         private bool IsWindowLocked(UiElement element)
@@ -250,6 +260,13 @@ namespace Mag_ACClient.UI
 
         public void HandleMouseUp()
         {
+            EndMouseGesture();
+            // retail: UIElementManager::MouseUpEvent finds the element under the mouse again on every release
+            HandleMouseMove(lastMouseX, lastMouseY);
+        }
+
+        private void EndMouseGesture()
+        {
             draggingStackSlider = false;
             draggingPowerSlider = false;
             draggedOptionSlider = null;
@@ -350,7 +367,8 @@ namespace Mag_ACClient.UI
             var savedState = pressedSavedState;
             pressedElement = null;
             RestoreReleasedState(target, savedState);
-            if (target.Visible && target.Enabled && target.Bounds.Contains(lastMouseX, lastMouseY))
+            // a hot click button has clicked already
+            if (!target.ButtonHotClick && target.Visible && target.Enabled && target.Bounds.Contains(lastMouseX, lastMouseY))
             {
                 if (target.ButtonIsCheckBox)
                 {
@@ -434,7 +452,13 @@ namespace Mag_ACClient.UI
                 var dx = x - pendingItemDrag.Value.StartX;
                 var dy = y - pendingItemDrag.Value.StartY;
                 if (dx * dx + dy * dy >= 16)
-                    activeItemDrag = pendingItemDrag.Value.Payload;
+                {
+                    var payload = pendingItemDrag.Value.Payload;
+                    activeItemDrag = payload;
+                    // retail: gmToolbarUI::RecvNotice_ItemListBeginDrag
+                    if (payload.Source == HudItemDragSource.ToolbarShortcut)
+                        ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
+                }
             }
 
             if (activeItemDrag.HasValue)
@@ -493,9 +517,14 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            // retail: UIElementManager::MouseMoveHandler hovers only what is in front, so the dialogs under it see the mouse gone
+            var under = dialogs.Pressed ?? dialogs.FindAt(x, y);
             foreach (var dialog in dialogs.Open)
-                dialog.Host.HandleMouseMove(x, y);
-            if (dialogs.Pressed != null || dialogs.FindAt(x, y) != null)
+                if (dialog == under)
+                    dialog.Host.HandleMouseMove(x, y);
+                else
+                    dialog.Host.HandleMouseMove(-1, -1);
+            if (under != null)
                 return;
 
             if (activeDropdown != null && activeDropdown.Popup.Bounds.Contains(x, y))
@@ -607,7 +636,7 @@ namespace Mag_ACClient.UI
                     break;
                 }
 
-            return hudScrollbarDrag.TryPress(scrollEl, x, y, () => (lastMouseX, lastMouseY), (el, page) => StartHudRepeat(el, page));
+            return hudScrollbarDrag.TryPress(scrollEl, x, y, () => (lastMouseX, lastMouseY), (el, page) => StartHudRepeat(el, page, el.ButtonHotClickDelay ?? 0.5, el.ButtonHotClickRepeat ?? 0.125));
         }
     }
 }

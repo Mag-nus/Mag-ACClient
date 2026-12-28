@@ -135,6 +135,7 @@ namespace Mag_ACClient.UI
             public uint? ScrollbarIncButtonId;
             public bool? ScrollbarIsHorizontal;
             public bool? ScrollbarHideDisabled;
+            public bool? ScrollbarGhostWhenDisabled;
             public bool? ScrollbarMoveToTouched;
             public bool? ScrollbarProportional;
             public int? ScrollbarMinThumbSize;
@@ -185,8 +186,9 @@ namespace Mag_ACClient.UI
         public bool ButtonIsCheckBox { get; set; }
         public bool ButtonClickWhenDisabled { get; set; }
         public bool ButtonHotClick { get; set; }
-        public float ButtonHotClickDelay { get; set; } = 0.5f;
-        public float ButtonHotClickRepeat { get; set; } = 0.125f;
+        /// <summary>Unset, a scrollbar and its arrows wait 0.5 s and repeat every 0.125 s, any other button 0.2 s and 0.05 s.</summary>
+        public float? ButtonHotClickDelay { get; set; }
+        public float? ButtonHotClickRepeat { get; set; }
         public bool DrawAfterChildren { get; set; }
         public int TilingOffsetX { get; set; }
         public int TilingOffsetY { get; set; }
@@ -287,6 +289,7 @@ namespace Mag_ACClient.UI
         public uint ScrollbarIncButtonId { get; set; }
         public bool ScrollbarIsHorizontal { get; set; }
         public bool ScrollbarHideDisabled { get; set; }
+        public bool ScrollbarGhostWhenDisabled { get; set; }
         public bool ScrollbarMoveToTouched { get; set; }
         public bool ScrollbarProportional { get; set; }
         public int ScrollbarMinThumbSize { get; set; }
@@ -402,7 +405,11 @@ namespace Mag_ACClient.UI
                 next = baseVisual;
             }
 
-            if (previous != null && stateId != StateId)
+            // retail: nothing restarts when the state is the one shown
+            if (stateId == StateId)
+                return;
+
+            if (previous != null)
             {
                 RestoreOverriddenBaseProperties(previous);
                 // Back to an element with no media of its own, the state's picture goes with it.
