@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Numerics;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Mods;
 
 namespace Mag_ACClient.UI
 {
@@ -20,6 +21,8 @@ namespace Mag_ACClient.UI
         void Layout(int width, int height);
         void BuildDrawList(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> fontResolver = null, Func<ItemIconSpec, uint> iconResolver = null);
         bool HandleMouseDown(int x, int y);
+        // The modifier keys held for the mouse button about to be handled.
+        ModKeyModifiers CurrentKeyModifiers { get => ModKeyModifiers.None; set { } }
         void HandleMouseUp();
         void HandleMouseMove(int x, int y);
         bool HandleScroll(int x, int y, int delta);

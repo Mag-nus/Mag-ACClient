@@ -56,7 +56,7 @@ namespace Mag_ACClient
             var portal = DatManager.PortalDat?.Iteration ?? DatIterations.EndOfRetail.Portal;
             var cell = DatManager.CellDat?.Iteration ?? DatIterations.EndOfRetail.Cell;
             var language = DatManager.LanguageDat?.Iteration ?? DatIterations.EndOfRetail.Language;
-            return new DatIterations(portal, cell, language);
+            return new DatIterations(portal, cell, language, DatManager.HighResDat?.Iteration);
         }
 
         public void Reset()
@@ -110,7 +110,11 @@ namespace Mag_ACClient
 
         public void StageRecord(ArrivedMessage msg)
         {
-            dddReceivedBytes += Math.Max(0, msg.Data.Length - 4);
+            if (!msg.TryRead(out GameMessageDDDDataMessage record))
+                return;
+
+            // retail: DDD_DataMessage::GetCompressedSize counts the file's bytes and nothing around them
+            dddReceivedBytes += record.Data.Length;
             var nowTicks = Environment.TickCount64;
             var remainingBytes = Math.Max(0L, dddTotalBytes - dddReceivedBytes);
             if (remainingBytes > 0 && nowTicks - dddLastDiskCheckTicks >= 60_000)
@@ -123,9 +127,6 @@ namespace Mag_ACClient
                 }
             }
 
-            if (!msg.TryRead(out GameMessageDDDDataMessage record))
-                return;
-
             try
             {
                 datPatchApplier.StageData(record.FileType, record.FileId, record.DataId, record.Iteration, record.IsCompressed, record.Data.Span);
@@ -136,7 +137,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            Progress?.Invoke(DataPatchPhase.Progress, dddReceivedBytes, Math.Max(dddTotalBytes, dddReceivedBytes));
+            Progress?.Invoke(DataPatchPhase.Progress, dddReceivedBytes, dddTotalBytes);
             if (datPatchApplier.IsBeginDddComplete)
                 Finish();
         }

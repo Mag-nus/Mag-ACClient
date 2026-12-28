@@ -12,6 +12,7 @@ using ACE.Entity.Enum;
 using LayoutDesc = ACE.DatLoader.FileTypes.LayoutDesc;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Mods;
 
 namespace Mag_ACClient.UI
 {
@@ -234,6 +235,7 @@ namespace Mag_ACClient.UI
         public Action<CharacterSlotInfo> RestoreCharacterRequested { get; set; }
         public Action ExitRequested { get; set; }
         public Action EpilogueDone { get; set; }
+        public ModKeyModifiers CurrentKeyModifiers { get; set; }
         public Action IntroCompleted { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
         public Func<uint, int, int, byte[], uint> DynamicTextureUploader { get; set; }
@@ -488,7 +490,8 @@ namespace Mag_ACClient.UI
             });
 
             creditsBtnEl = root.FindById(CharSelectCreditsBtnId);
-            RegisterButton(creditsBtnEl, () => ShowCredits());
+            // retail: gmCreditsUI opens the other credits for Ctrl+Alt without Shift
+            RegisterButton(creditsBtnEl, () => ShowCredits(CurrentKeyModifiers == (ModKeyModifiers.Control | ModKeyModifiers.Alt)));
 
             exitBtnEl = root.FindById(CharSelectExitBtnId);
             RegisterButton(exitBtnEl, RequestExitConfirmation);
@@ -1271,7 +1274,7 @@ namespace Mag_ACClient.UI
             if (font == null)
                 return;
 
-            // Render retail scrolling concept-art picture column once without looping (gmCreditsUI::ScrollPictures).
+            // retail: gmCreditsUI::GetNextPictureID starts over after the last picture, for as long as the roll lasts
             if (creditsPictureFieldEl != null && creditsPictures != null && creditsPictures.Length > 0)
             {
                 creditsPictureFieldEl.Layout(fullClip, creditsDesignWidth, creditsDesignHeight);
@@ -1279,14 +1282,15 @@ namespace Mag_ACClient.UI
                 if (!picArea.IsEmpty)
                 {
                     var y = picArea.Bottom - (int)creditsScrollOffset;
-                    for (var i = 0; i < creditsPictures.Length && y < picArea.Bottom; i++)
+                    for (var i = 0; y < picArea.Bottom; i++)
                     {
-                        var (tw, th) = getTextureSize(creditsPictures[i]);
+                        var picture = creditsPictures[i % creditsPictures.Length];
+                        var (tw, th) = getTextureSize(picture);
                         if (tw <= 0 || th <= 0)
                             (tw, th) = (picArea.Width, Math.Max(120, picArea.Width * 3 / 4));
                         // retail: gmCreditsUI::CreateAndAddPicture puts each at the field's left edge, at its own size
                         if (y + th > picArea.Y)
-                            list.AddImage(creditsPictures[i], new UiRect(picArea.X, y, tw, th), new Vector4(0f, 0f, 1f, 1f), UiColor.White, picArea);
+                            list.AddImage(picture, new UiRect(picArea.X, y, tw, th), new Vector4(0f, 0f, 1f, 1f), UiColor.White, picArea);
                         y += th + 1;
                     }
                 }

@@ -711,6 +711,8 @@ void main()
                         var mods = GetCurrentKeyModifiers();
                         if (options.Hud != null)
                             options.Hud.CurrentKeyModifiers = mods;
+                        if (ActiveScreen != null)
+                            ActiveScreen.CurrentKeyModifiers = mods;
                         // a keyboard page cell that waits takes the button, on its release
                         // any other press forgets one whose release never came
                         capturedButton = options.Hud != null && options.Hud.IsAwaitingKeybind && MouseBindName(button) != null ? button : null;
@@ -773,6 +775,8 @@ void main()
                         var mods = GetCurrentKeyModifiers();
                         if (options.Hud != null)
                             options.Hud.CurrentKeyModifiers = mods;
+                        if (ActiveScreen != null)
+                            ActiveScreen.CurrentKeyModifiers = mods;
                         var taken = false;
                         if (MouseBindName(button) is string released)
                         {

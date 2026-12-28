@@ -1015,7 +1015,8 @@ namespace Mag_ACClient.UI
                 RandomizeStartArea(rng);
             }
             RandomizeAppearance(rng);
-            RandomizeClothing(rng);
+            // retail: CharGenState::RandomizeCharacter may leave the head bare
+            RandomizeClothing(rng, excludeCurrentHeadgear: false);
         }
 
         public void RandomizeHeritageGroup(Random rng)
@@ -1105,17 +1106,17 @@ namespace Mag_ACClient.UI
             AppearanceVersion++;
         }
 
-        public void RandomizeClothing(Random rng)
+        public void RandomizeClothing(Random rng, bool excludeCurrentHeadgear = true)
         {
             rng ??= Random.Shared;
             var sx = CurrentSex;
             if (sx == null || IsOlthoi || IsGearKnight)
                 return;
 
-            // Retail CharGenState::RandomizeHeadgear picks uniformly across (-1 .. Count - 1), excluding current.
+            // Retail CharGenState::RandomizeHeadgear picks uniformly across (-1 .. Count - 1), excluding current if asked.
             if (sx.HeadgearList.Count > 0)
             {
-                var nextHg = NextExcluding(rng, sx.HeadgearList.Count + 1, HeadgearStyle + 1) - 1;
+                var nextHg = (excludeCurrentHeadgear ? NextExcluding(rng, sx.HeadgearList.Count + 1, HeadgearStyle + 1) : rng.Next(sx.HeadgearList.Count + 1)) - 1;
                 SetHeadgearStyle(nextHg);
             }
             if (headgearPaletteTemplateIds.Count > 0)
