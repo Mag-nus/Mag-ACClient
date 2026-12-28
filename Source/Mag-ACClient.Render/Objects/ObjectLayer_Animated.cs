@@ -351,8 +351,8 @@ namespace Mag_ACClient.Render
                     float? diffuseOverride = hooks.PartDiffuse.TryGetValue(i, out var pDiff) && pDiff.Active ? pDiff.Value : hooks.CurrentDiffuse;
                     if (obj.ClickFlashRemaining > 0.0)
                     {
-                        // retail: UIElement_SmartBoxWrapper::ApplyLighting flashes a clicked object bright and dim, 0.2 s each, five times over
-                        var bright = ((int)((1.0 - obj.ClickFlashRemaining) / 0.2) & 1) == 0;
+                        // retail: UIElement_SmartBoxWrapper::ApplyLighting flashes a clicked object bright and dim, 0.2 s each, twice over
+                        var bright = ((int)((0.8 - obj.ClickFlashRemaining) / 0.2) & 1) == 0;
                         emissiveOverride = bright ? 0.99f : 0f;
                         diffuseOverride = bright ? 1f : 0.35f;
                     }

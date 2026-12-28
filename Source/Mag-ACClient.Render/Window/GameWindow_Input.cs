@@ -182,16 +182,21 @@ namespace Mag_ACClient.Render
 
             if (key == Key.Escape)
             {
-                var keyboard = Keyboard;
-                var shiftHeld = keyboard != null && (keyboard.IsKeyPressed(Key.ShiftLeft) || (options.Hud == null && keyboard.IsKeyPressed(Key.ShiftRight)));
+                var held = GetBindModifiers();
+                string escapeAction = null;
+                options.Hud?.Keyboard.TryResolveAction("Escape", held.HasFlag(ModKeyModifiers.Shift), held.HasFlag(ModKeyModifiers.Control),
+                    held.HasFlag(ModKeyModifiers.Alt), out escapeAction);
                 var endsSession = options.Hud == null
-                    ? shiftHeld
-                    : options.Hud.Keyboard.TryResolveAction("Escape", shiftHeld, false, false, out var escapeAction) && escapeAction == "EndSession";
+                    ? GetCurrentKeyModifiers().HasFlag(ModKeyModifiers.Shift)
+                    : escapeAction == "EndSession";
                 if (endsSession && options.OnLogoffRequested != null)
                 {
                     options.OnLogoffRequested();
                     return;
                 }
+
+                if (escapeAction != null && DispatchKeyboardAction("Escape", escapeAction))
+                    return;
 
                 if (options.Hud != null && options.Hud.TryDismissEscapeModal())
                     return;
@@ -511,6 +516,8 @@ namespace Mag_ACClient.Render
                         followCamera?.ToggleMapMode();
                     return true;
                 // retail: the camera looks around for as long as the key or button is down
+                // retail: CameraManager::OnAction, the alternate camera key holds mouse look too
+                case "CameraAlternate":
                 case "CameraMouseLook":
                     if (!inPortalSpace && input != null && input.Mice.Count > 0)
                     {
@@ -804,13 +811,18 @@ namespace Mag_ACClient.Render
 
             lastWorldHoverPickTime = elapsedSeconds;
             var (mx, my) = ToFramebufferPoint(lastMouse);
-            // asked again here: a mod window can open or close under a still mouse
-            if (options.IsOverModUi?.Invoke(mx, my) != true && (ActiveScreen == null || !ActiveScreen.ContainsPoint(mx, my)))
+            var (viewportW, viewportH) = ViewportSize;
+            // retail: SmartBox::find_object picks wherever the cursor is in the 3D view, whatever lies over it, and nothing outside it
+            if (WorldViewRect(viewportW, viewportH).Contains(mx, my))
             {
                 var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
                 options.OnWorldHover(rayOrigin, rayDir);
             }
-            else if (options.Hud != null)
+            else
+                options.OnWorldHoverLeft?.Invoke();
+
+            // asked again here: a mod window can open or close under a still mouse
+            if (options.Hud != null && (options.IsOverModUi?.Invoke(mx, my) == true || ActiveScreen?.ContainsPoint(mx, my) == true))
                 options.Hud.WorldHoverTooltip = null;
         }
 

@@ -14,6 +14,8 @@ The client gives retail's result for any input. A difference that only other dat
 | 1 | **First-run graphics settings** | The static values in retail's data (Trilinear, building detail on, High) differ from our first-run ones. | `Render::Startup` calls `SetOverallGraphicsQuality(3)` before it registers the preferences, which replaces the static values with ours. The Default button has values of its own. | `9c4e6c5` | |
 | 2 | **Emote squelch and nameless senders** | An emote with sender 0, such as the player's own pose, passes the global emote squelch. | Retail's `gmCCommunicationSystem::CanHear` answers yes for sender 0 before it looks at any squelch. | `9c4e6c5` | |
 | 3 | **Target brackets behind walls** | The brackets of a selected object show through walls. | Retail's `SmartBox::GetObjectBoundingBox` tests only the view cone too. | `9c4e6c5` | |
+| 4 | **Download power bar** | A download of unknown size should show "???", and jumping or attacking should take the bar from a download. | Retail's only sender, `CellManager::PreFetchCells`, never sends a zero total, and it sends again every frame it blocks, which takes the bar back. | `b7e337a` | Retail is found to send the status from elsewhere. |
+| 5 | **Right Shift with Escape** | Right Shift+Escape should log off as left Shift+Escape does. | Retail's keymaps (`0x14000000`, `0x14000002`) list only the left Shift (scan code `0x2A`) as a modifier. We read the same. | `b7e337a` | A keymap lists `0x36` as a modifier. |
 
 ## Real, but left alone
 

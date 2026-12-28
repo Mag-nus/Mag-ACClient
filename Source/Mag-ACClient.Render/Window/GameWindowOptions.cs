@@ -217,6 +217,7 @@ namespace Mag_ACClient.Render
         public LocalViewerSweepHandler OnLocalViewerSweep;
         public Action<Vector3, Vector3, WorldClickKind> OnWorldClick;
         public Action<Vector3, Vector3> OnWorldHover;
+        public Action OnWorldHoverLeft;
         public Action<Vector3, Vector3, int, int> OnWorldDragStart;
         public Action<SelectionKeyAction> OnSelectionKey;
         public Action OnExamineSelected;

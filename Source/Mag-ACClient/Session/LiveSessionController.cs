@@ -74,6 +74,7 @@ namespace Mag_ACClient
 
         private ClientPhysics clientPhysics;
         private uint lastHoveredWorldObjectId;
+        private uint flashingObjectId;
 
         private bool playerBodyInitialized;
         private ushort lastPlayerTeleportSeq;
@@ -217,6 +218,7 @@ namespace Mag_ACClient
             viewerOptions.OnLocalViewerSweep = OnLocalViewerSweep;
             viewerOptions.OnWorldClick = OnWorldClick;
             viewerOptions.OnWorldHover = OnWorldHover;
+            viewerOptions.OnWorldHoverLeft = ClearWorldHover;
             viewerOptions.OnWorldDragStart = OnWorldDragStart;
             viewerOptions.OnSelectionKey = OnSelectionKey;
             // retail: ClientUISystem::OnAction. The keys do as the toolbar's buttons, and the examine key also closes the examine panel.

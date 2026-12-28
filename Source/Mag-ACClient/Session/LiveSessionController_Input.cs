@@ -147,6 +147,13 @@ namespace Mag_ACClient
                 return;
             }
 
+            EndClickFlash(pickedId);
+            if (bridge.TryGetVisual(pickedId, out var clickedVisual))
+            {
+                clickedVisual.ClickFlashRemaining = 0.8;
+                flashingObjectId = pickedId;
+            }
+
             if (hud.IsUseTargetMode && kind != WorldClickKind.RightExamine)
             {
                 var targetState = hud.UseTarget.Value;
@@ -156,8 +163,6 @@ namespace Mag_ACClient
             }
 
             SelectTarget(pickedId, known);
-            if (bridge.TryGetVisual(pickedId, out var clickedVisual))
-                clickedVisual.ClickFlashRemaining = 1.0;
 
             if (kind == WorldClickKind.Use)
                 RequestUse(pickedId);
@@ -186,9 +191,7 @@ namespace Mag_ACClient
         {
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null)
             {
-                lastHoveredWorldObjectId = 0;
-                if (hud != null)
-                    hud.WorldHoverTooltip = null;
+                ClearWorldHover();
                 return;
             }
 
@@ -198,15 +201,34 @@ namespace Mag_ACClient
                 || !client.Objects.TryGet(pickedId, out var known)
                 || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
             {
-                lastHoveredWorldObjectId = 0;
-                hud.WorldHoverTooltip = null;
+                ClearWorldHover();
                 return;
             }
 
+            EndClickFlash(pickedId);
             lastHoveredWorldObjectId = pickedId;
             hud.WorldHoverTooltip = hud.ShowTooltips && client.Character.HasOption(CharacterOption.Display3dTooltips)
                 ? known.AppropriateName
                 : null;
+        }
+
+        private void ClearWorldHover()
+        {
+            EndClickFlash(0);
+            lastHoveredWorldObjectId = 0;
+            if (hud != null)
+                hud.WorldHoverTooltip = null;
+        }
+
+        // retail: UIElement_SmartBoxWrapper::RecvNotice_SmartBoxObjectFound ends a flash once the cursor finds anything else
+        private void EndClickFlash(uint hoveredId)
+        {
+            if (flashingObjectId == 0 || flashingObjectId == hoveredId)
+                return;
+
+            if (bridge.TryGetVisual(flashingObjectId, out var visual))
+                visual.ClickFlashRemaining = 0;
+            flashingObjectId = 0;
         }
 
         private void UpdateLiveCursor(GameWindowContext ctx)

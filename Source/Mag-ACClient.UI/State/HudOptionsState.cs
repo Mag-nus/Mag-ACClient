@@ -712,7 +712,7 @@ namespace Mag_ACClient.UI
         };
 
         // retail: QualifiedControl::IsBetterMatch, a binding applies when its modifiers are among those held, and the one asking for most wins.
-        // Between equals, the map of the mode that is on wins.
+        // Between equals, the map of the mode that is on wins, then Shift over Ctrl over Alt.
         public bool TryResolveAction(string keyName, bool shift, bool ctrl, bool alt, out string actionKey)
         {
             actionKey = null;
@@ -737,7 +737,8 @@ namespace Mag_ACClient.UI
                         || (reqShift && !shift) || (reqCtrl && !ctrl) || (reqAlt && !alt))
                         continue;
 
-                    var rank = ((reqShift ? 1 : 0) + (reqCtrl ? 1 : 0) + (reqAlt ? 1 : 0)) * 2 + mapRank;
+                    var rank = (((reqShift ? 1 : 0) + (reqCtrl ? 1 : 0) + (reqAlt ? 1 : 0)) * 2 + mapRank) * 8
+                        + (reqShift ? 4 : 0) + (reqCtrl ? 2 : 0) + (reqAlt ? 1 : 0);
                     if (rank > best)
                     {
                         best = rank;
