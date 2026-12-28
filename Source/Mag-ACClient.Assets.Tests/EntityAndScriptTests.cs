@@ -267,6 +267,22 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void PhysicsScriptRunner_EmitterOnLandOutOfViewIsDegraded()
+        {
+            var emitterInfo = MakeEmitterInfo(hwGfxId: 0x01000005u, swGfxId: 0u, birthrate: 0.1, initial: 1, max: 4, total: 4);
+            var script = MakeParticleScript(emitterInfoId: 0x32000001u, emitterId: 7u, partIndex: 0u);
+            var runner = new PhysicsScriptRunner(loadScript: _ => script, loadEmitterInfo: _ => emitterInfo);
+            runner.QueueScript(0x33000001u);
+
+            runner.Update(0.05, Vector3.Zero, Quaternion.Identity, landInView: _ => false);
+            Assert.IsTrue(runner.Emitters[0].DegradedOut);
+
+            // an indoor cell is always in view
+            runner.Update(0.05, Vector3.Zero, Quaternion.Identity, indoor: true, landInView: _ => false);
+            Assert.IsFalse(runner.Emitters[0].DegradedOut);
+        }
+
+        [TestMethod]
         public void ObjectBuilder_CollectsRealStaticScriptsAndDefaultPlacementIsDefault()
         {
             var dats = FindDatsFolder();

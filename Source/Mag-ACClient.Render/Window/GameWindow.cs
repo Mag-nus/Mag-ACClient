@@ -165,6 +165,9 @@ void main()
         private Matrix4x4 lastView = Matrix4x4.Identity;
         private Matrix4x4 lastProjection = Matrix4x4.Identity;
         private RenderOrigin lastRenderOrigin;
+        // the parts of the screen the world outside was last seen through
+        private readonly List<ScreenRect> outdoorViews = new List<ScreenRect>();
+        private readonly Vector4[] landViewPlanes = new Vector4[6];
         // where in the window the world was last drawn
         private UiRect lastWorldView;
 

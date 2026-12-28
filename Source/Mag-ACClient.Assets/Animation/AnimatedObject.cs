@@ -251,17 +251,17 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        public void Update(double dt, Vector3? viewerOrigin = null, bool drawParticles = true) =>
-            Update(dt, viewerOrigin, drawParticles, attached: false);
+        public void Update(double dt, Vector3? viewerOrigin = null, bool drawParticles = true, Predicate<Vector3> landInView = null) =>
+            Update(dt, viewerOrigin, drawParticles, attached: false, landInView);
 
-        private void Update(double dt, Vector3? viewerOrigin, bool drawParticles, bool attached)
+        private void Update(double dt, Vector3? viewerOrigin, bool drawParticles, bool attached, Predicate<Vector3> landInView)
         {
             if (ClickFlashRemaining > 0.0)
                 ClickFlashRemaining = Math.Max(0.0, ClickFlashRemaining - dt);
             // retail: CPhysicsObj::UpdateChild moves a held object and runs its particles and scripts, not its animation or hooks
             if (!attached)
                 Sequencer.Update(dt);
-            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles, attached);
+            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles, attached, landInView);
             foreach (var child in Children)
             {
                 var (childOrigin, childRot) = GetChildWorldTransform(child.Location, WorldOrigin, WorldOrientation, Scale);
@@ -269,7 +269,7 @@ namespace Mag_ACClient.Assets
                 child.Child.WorldOrientation = childRot;
                 child.Child.Indoor = Indoor;
                 child.Child.CellId = CellId;
-                child.Child.Update(dt, viewerOrigin, drawParticles, attached: true);
+                child.Child.Update(dt, viewerOrigin, drawParticles, attached: true, landInView);
             }
         }
 

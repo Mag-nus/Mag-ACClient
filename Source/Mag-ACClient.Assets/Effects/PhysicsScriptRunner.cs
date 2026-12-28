@@ -106,7 +106,8 @@ namespace Mag_ACClient.Assets
             Func<int, (Vector3 Origin, Quaternion Orientation)?> getPartPose = null,
             Vector3? viewerOrigin = null,
             bool drawParticles = true,
-            bool attached = false)
+            bool attached = false,
+            Predicate<Vector3> landInView = null)
         {
             if (dt > 0.0)
             {
@@ -141,6 +142,9 @@ namespace Mag_ACClient.Assets
                     i++;
             }
 
+            // retail: CPhysicsObj::ShouldDrawParticles also asks whether the object's cell is in view, which an indoor cell always is
+            var cellInView = indoor || landInView == null || emitters.Count == 0 || landInView(parentOrigin);
+
             for (var i = emitters.Count - 1; i >= 0; i--)
             {
                 var emitter = emitters[i];
@@ -153,8 +157,8 @@ namespace Mag_ACClient.Assets
                     emitOrigin = partOrigin;
                     emitRot = partRot;
                 }
-                var shouldDraw = drawParticles
-                    && (!viewerOrigin.HasValue || emitter.DegradeDistance <= 0f
+                var shouldDraw = drawParticles && cellInView
+                    && (!viewerOrigin.HasValue
                         || Vector3.DistanceSquared(viewerOrigin.Value, emitOrigin) <= emitter.DegradeDistance * emitter.DegradeDistance);
                 emitter.Update(dt, emitOrigin, emitRot, shouldDraw);
                 if (emitter.IsFinished)

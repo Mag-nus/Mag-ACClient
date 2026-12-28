@@ -245,15 +245,16 @@ namespace Mag_ACClient.Render
             objectLayer?.Update((float)deltaTime);
             TickSkyLighting();
             var drawParticles = !options.SkipWorldRender;
+            Predicate<Vector3> landInView = IsLandCellInView;
             foreach (var animated in options.AnimatedObjects)
-                animated.Update(deltaTime, position, drawParticles);
+                animated.Update(deltaTime, position, drawParticles, landInView);
             for (var i = 0; i < combinedStaticAnimated.Count; i++)
-                combinedStaticAnimated[i].Update(deltaTime, position, drawParticles);
+                combinedStaticAnimated[i].Update(deltaTime, position, drawParticles, landInView);
             foreach (var (key, list) in blockScripts)
                 foreach (var (runner, placement) in RunsBlockScripts(key) ? list : [])
-                    runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles);
+                    runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles, landInView: landInView);
             foreach (var (runner, placement) in indoorScripts)
-                runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles);
+                runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles, landInView: landInView);
             if (PlayerOutside && !inPortalSpace)
             {
                 for (var i = 0; i < weatherScripts.Count; i++)
@@ -271,7 +272,7 @@ namespace Mag_ACClient.Render
                 var (runner, getOrigin, getRot, indoor, getCellId) = options.ScriptRunners[i];
                 var cellId = getCellId != null ? getCellId() : 0u;
                 var isIndoor = cellId != 0 ? DatWorldCollision.IsIndoor(cellId) : indoor;
-                runner.Update(deltaTime, getOrigin(), getRot(), isIndoor, cellId, viewerOrigin: position, drawParticles: drawParticles);
+                runner.Update(deltaTime, getOrigin(), getRot(), isIndoor, cellId, viewerOrigin: position, drawParticles: drawParticles, landInView: landInView);
                 if (options.OnHostUpdate != null && !runner.IsActive)
                     options.ScriptRunners.RemoveAt(i);
             }
@@ -543,6 +544,15 @@ namespace Mag_ACClient.Render
                     objectLayer?.UpdateFrameLights(renderOrigin, playerRelPos);
                     var allEmitters = CollectAllEmitters();
                     var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
+                    outdoorViews.Clear();
+                    if (renderOutdoor)
+                    {
+                        if (indoorVis == null || indoorVis.VisibleOutsidePortals.Count == 0)
+                            outdoorViews.Add(ScreenRect.Full);
+                        else
+                            foreach (var (_, _, doorway) in indoorVis.VisibleOutsidePortals)
+                                outdoorViews.Add(doorway);
+                    }
                     if (renderOutdoor)
                     {
                         var pSky0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -843,16 +853,19 @@ namespace Mag_ACClient.Render
         }
 
         // Six normalized planes of the OpenGL NDC [-1, +1] view frustum (a, b, c, d with normal pointing in), from the row-vector view projection.
-        private static void FillFrustumPlanes(Matrix4x4 m, Vector4[] planes)
+        private static void FillFrustumPlanes(Matrix4x4 m, Vector4[] planes) => FillFrustumPlanes(m, planes, ScreenRect.Full);
+
+        // the same, through a part of the screen
+        private static void FillFrustumPlanes(Matrix4x4 m, Vector4[] planes, in ScreenRect view)
         {
             var w = new Vector4(m.M14, m.M24, m.M34, m.M44);
             var x = new Vector4(m.M11, m.M21, m.M31, m.M41);
             var y = new Vector4(m.M12, m.M22, m.M32, m.M42);
             var z = new Vector4(m.M13, m.M23, m.M33, m.M43);
-            planes[0] = NormalizePlane(w + x);
-            planes[1] = NormalizePlane(w - x);
-            planes[2] = NormalizePlane(w + y);
-            planes[3] = NormalizePlane(w - y);
+            planes[0] = NormalizePlane(x - view.MinX * w);
+            planes[1] = NormalizePlane(view.MaxX * w - x);
+            planes[2] = NormalizePlane(y - view.MinY * w);
+            planes[3] = NormalizePlane(view.MaxY * w - y);
             planes[4] = NormalizePlane(w + z);
             planes[5] = NormalizePlane(w - z);
         }
@@ -866,8 +879,45 @@ namespace Mag_ACClient.Render
         private static bool InFrustum(Vector4[] planes, DrawBlock block, RenderOrigin origin)
         {
             var offset = origin.BlockOffset(block.BlockX, block.BlockY);
-            var min = block.Min + offset;
-            var max = block.Max + offset;
+            return InFrustum(planes, block.Min + offset, block.Max + offset);
+        }
+
+        // retail: CLandCell::IsInView, by the views last drawn, one for each way out seen from indoors. LScape::landcell_check takes the cell's
+        // column from under the block's lowest ground to well above its highest, and the whole block where the ground is coarse.
+        private bool IsLandCellInView(Vector3 world)
+        {
+            if (outdoorViews.Count == 0)
+                return false;
+
+            var at = RenderOrigin.FromWorld(world);
+            if (!terrainBlocks.TryGetValue((at.BlockX, at.BlockY), out var block))
+                return true;
+
+            var min = block.Min;
+            var max = block.Max;
+            if (!block.Coarse)
+            {
+                min.X = MathF.Floor(at.Local.X / TerrainBuilder.CellLength) * TerrainBuilder.CellLength;
+                min.Y = MathF.Floor(at.Local.Y / TerrainBuilder.CellLength) * TerrainBuilder.CellLength;
+                max.X = min.X + TerrainBuilder.CellLength;
+                max.Y = min.Y + TerrainBuilder.CellLength;
+            }
+            min.Z -= 1f;
+            max.Z += 200f;
+
+            var offset = lastRenderOrigin.BlockOffset(block.BlockX, block.BlockY);
+            foreach (var view in outdoorViews)
+            {
+                FillFrustumPlanes(lastView * lastProjection, landViewPlanes, view);
+                if (InFrustum(landViewPlanes, min + offset, max + offset))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool InFrustum(Vector4[] planes, Vector3 min, Vector3 max)
+        {
             for (var i = 0; i < planes.Length; i++)
             {
                 var plane = planes[i];
