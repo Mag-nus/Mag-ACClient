@@ -934,9 +934,12 @@ void main()
             var src = draw.BaseSrc;
             var dst = draw.BaseDst;
             var alphaTest = draw.BaseAlphaTest;
-            if (alphaOverride.HasValue)
+            // retail: an object that isn't translucent keeps its surfaces' own drawing (CPhysicsPart::SetTranslucency).
+            // Its material's alpha takes the place of a textured surface's translucency, while a solid colour has that in its texture.
+            if (alphaOverride < 1f)
             {
-                alpha *= alphaOverride.Value;
+                var textured = (surface.Flags & (SurfaceType.Base1Image | SurfaceType.Base1ClipMap)) != 0;
+                alpha = textured ? alphaOverride.Value : surface.Alpha * alphaOverride.Value;
                 if (!blend || alphaTest)
                 {
                     src = BlendingFactor.SrcAlpha;
