@@ -254,11 +254,11 @@ namespace Mag_ACClient.UI
             if (boardId != BoardId)
                 return null;
 
-            // retail: an aborted game ends without a line
+            // retail: an aborted game only says how to join one
             if (winner == -2)
             {
                 ResetToIdle();
-                return null;
+                return StatusText;
             }
 
             string msg;

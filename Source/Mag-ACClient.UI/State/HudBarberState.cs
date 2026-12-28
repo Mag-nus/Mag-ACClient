@@ -384,9 +384,8 @@ namespace Mag_ACClient.UI
             var mouthTex = GetStripTexture(mouthOd, useSkeletonStrip, oldTexture: false, initial.MouthTextureId);
             var defMouthTex = GetStripTexture(mouthOd, useSkeletonStrip, oldTexture: true, initial.DefaultMouthTextureId);
 
+            // retail: a shade past the end sends no skin palette
             var skinPal = ResolvePaletteFromSet(sexData.SkinPalSet, SkinShade);
-            if (skinPal == 0)
-                skinPal = initial.SkinPaletteId;
 
             var hairPal = HairColorIndex >= 0 && HairColorIndex < sexData.HairColorList.Count
                 ? ResolvePaletteFromSet(sexData.HairColorList[HairColorIndex], HairShade)
@@ -443,8 +442,9 @@ namespace Mag_ACClient.UI
             if (ShowNoseAndMouth && MouthIndex >= 0 && MouthIndex < sexData.MouthStripList.Count)
                 CharGenModel.MergeObjDesc(sexData.MouthStripList[MouthIndex].ObjDesc, subPalettes, textureSwaps, partSwaps);
 
-            if (finish.SkinPaletteId != 0)
-                subPalettes.Add(new SubPaletteSpec(finish.SkinPaletteId, 0x00, 0xC0));
+            var skinPalette = finish.SkinPaletteId != 0 ? finish.SkinPaletteId : initial.SkinPaletteId;
+            if (skinPalette != 0)
+                subPalettes.Add(new SubPaletteSpec(skinPalette, 0x00, 0xC0));
             if (finish.HairPaletteId != 0)
                 subPalettes.Add(new SubPaletteSpec(finish.HairPaletteId, 0xC0, 0x40));
             if (finish.EyesPaletteId != 0)
@@ -603,7 +603,7 @@ namespace Mag_ACClient.UI
         private (int Index, double Shade) FindPaletteInSetList(List<uint> palSetIds, uint paletteId)
         {
             if (palSetIds == null || palSetIds.Count == 0 || paletteId == 0)
-                return (0, 0.5);
+                return (0, 0.0);
 
             for (var i = 0; i < palSetIds.Count; i++)
             {
@@ -612,12 +612,9 @@ namespace Mag_ACClient.UI
                     continue;
                 var idx = set.PaletteList.IndexOf(paletteId);
                 if (idx >= 0)
-                {
-                    var shade = set.PaletteList.Count > 1 ? idx / (double)(set.PaletteList.Count - 1) : 0.5;
-                    return (i, shade);
-                }
+                    return (i, (idx + 1) / (double)set.PaletteList.Count);
             }
-            return (0, 0.5);
+            return (0, 0.0);
         }
 
         private static int FindDirectPaletteIndex(List<uint> paletteIds, uint paletteId)
@@ -629,20 +626,21 @@ namespace Mag_ACClient.UI
             return idx >= 0 ? idx : 0;
         }
 
+        // retail: ACCharGenData::GetSkinShadeFromID. A palette the set lacks gives a shade past the end, which names no palette.
         private double FindShadeInPaletteSet(uint palSetId, uint paletteId)
         {
             if (palSetId == 0 || paletteId == 0)
-                return 0.5;
+                return 0.0;
 
             var set = loadPaletteSet(palSetId);
             if (set == null || set.PaletteList.Count == 0)
-                return 0.5;
+                return 0.0;
 
             var idx = set.PaletteList.IndexOf(paletteId);
             if (idx < 0)
-                return 0.5;
+                idx = set.PaletteList.Count;
 
-            return set.PaletteList.Count > 1 ? idx / (double)(set.PaletteList.Count - 1) : 0.5;
+            return (idx + 1) / (double)set.PaletteList.Count;
         }
 
         private uint ResolvePaletteFromSet(uint paletteSetId, double shade)
@@ -650,7 +648,7 @@ namespace Mag_ACClient.UI
             if (paletteSetId == 0)
                 return 0u;
             var set = loadPaletteSet(paletteSetId);
-            return set != null ? set.GetPaletteID(Math.Clamp(shade, 0.0, 1.0)) : 0u;
+            return set != null ? set.GetPaletteID(shade) : 0u;
         }
 
         private static PaletteSet DefaultLoadPaletteSet(uint id) =>

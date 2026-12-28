@@ -219,7 +219,7 @@ namespace Mag_ACClient.UI
             Add("Innates", innateStrength, innateEndurance, innateCoordination, innateQuickness, innateFocus, innateSelf);
 
             text.Append('\n');
-            Add("Chess", IntVal(PropertyInt.ChessRank, 1400).ToString("N0", CultureInfo.InvariantCulture));
+            Add("Chess", IntVal(PropertyInt.ChessRank, 1400));
             Add("Fishing", IntVal(PropertyInt.FakeFishingSkill));
 
             text.Append('\n');
@@ -365,7 +365,7 @@ namespace Mag_ACClient.UI
             for (var i = 1; i < parts.Count; i++)
             {
                 if (i <= values.Length)
-                    text.Append(values[i - 1]);
+                    text.Append(values[i - 1] is int number ? number.ToString("N0", CultureInfo.InvariantCulture) : values[i - 1]);
                 text.Append(parts[i]);
             }
 

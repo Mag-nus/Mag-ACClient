@@ -202,7 +202,7 @@ namespace Mag_ACClient.UI.Tests
                 "Aura of the Specialist. Your Seer grants you an increase to all Specialized skills of 8.",
                 "You have augmented your Innate Strength 5 times.",
                 "You have specialized Salvaging using the Ciandra's Essence Augmentation Gem.",
-                "You are currently overburdened by 2000 burden units.",
+                "You are currently overburdened by 2,000 burden units.",
                 "You have been augmented 3 times with the Might of the Seventh Mule. This has increased your carrying capacity by 60%."
             })
                 StringAssert.Contains(summary, line);

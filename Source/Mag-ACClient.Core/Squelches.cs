@@ -20,6 +20,9 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class Squelches
     {
+        // retail: gmSquelchUI::UpdateButtons, nothing more can be squelched from the panel at this many entries
+        public const int MostSquelches = 100;
+
         /// <summary>
         /// The kinds of text that can be squelched. <see cref="ChatMessageType.AllChannels"/> stands for all of them.
         /// retail: LogTextTypeEnumMapper::IsLegalChannel

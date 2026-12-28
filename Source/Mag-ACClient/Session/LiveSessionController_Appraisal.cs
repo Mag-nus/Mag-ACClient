@@ -48,9 +48,19 @@ namespace Mag_ACClient
             appraisalIsRefresh = true;
         }
 
+        // retail: gmExaminationUI::RecvNotice_ServerSaysMoveItem, an item that is picked up or leaves changes whether it can be inscribed
+        private void RefreshInscriptionEditable()
+        {
+            if (hud?.CurrentExamine is { IsInscribable: true } examined)
+                examined.CanEditInscription = IsObjectOwnedByPlayer(examined.ObjectId)
+                    && (string.IsNullOrEmpty(examined.ScribeName)
+                        || string.Equals(examined.ScribeName, hud.CharacterName, StringComparison.OrdinalIgnoreCase));
+        }
+
         private void PollAppraisalResult()
         {
             RefreshExamine();
+            RefreshInscriptionEditable();
             if (appraisalTask == null || !appraisalTask.IsCompleted)
                 return;
 
@@ -64,11 +74,8 @@ namespace Mag_ACClient
             var examData = ToAppraisalData(task.Result, known, client?.Character, client?.Titles);
             if (known?.Weenie.CooldownId is uint cooldown && cooldown != 0 && client.SharedCooldownLeft(cooldown) is var left && left > 0)
                 examData.CooldownRemaining = left;
-            examData.CanEditInscription = examData.IsInscribable
-                && IsObjectOwnedByPlayer(targetId)
-                && (string.IsNullOrEmpty(examData.ScribeName)
-                    || string.Equals(examData.ScribeName, hud.CharacterName, StringComparison.OrdinalIgnoreCase));
             hud.CurrentExamine = examData;
+            RefreshInscriptionEditable();
             hud.CurrentExamineIcon = known != null
                 ? new ItemIconSpec(known.Weenie.IconId, OverlayId: known.Weenie.IconOverlayId ?? 0, UnderlayId: known.Weenie.IconUnderlayId ?? 0, known.Weenie.Type, known.Weenie.UiEffects ?? UiEffects.Undef)
                 : default;

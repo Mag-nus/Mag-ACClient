@@ -446,7 +446,7 @@ namespace Mag_ACClient.UI
 
             var canRemove = s.SelectedSquelchIndex >= 0;
             squelchRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, squelchRemoveBtn), ReferenceEquals(pressedElement, squelchRemoveBtn));
-            var canSquelch = s.SquelchNameInput.Trim().Length > 0;
+            var canSquelch = s.SquelchNameInput.Trim().Length > 0 && s.Squelches.Count < Squelches.MostSquelches;
             squelchCharBtn?.SyncButtonState(canSquelch, ReferenceEquals(hoveredElement, squelchCharBtn), ReferenceEquals(pressedElement, squelchCharBtn));
             squelchAccountBtn?.SyncButtonState(canSquelch, ReferenceEquals(hoveredElement, squelchAccountBtn), ReferenceEquals(pressedElement, squelchAccountBtn));
         }
@@ -589,7 +589,7 @@ namespace Mag_ACClient.UI
         private void TriggerAddSquelch(bool account)
         {
             var name = Social.SquelchNameInput.Trim();
-            if (string.IsNullOrEmpty(name))
+            if (string.IsNullOrEmpty(name) || Social.Squelches.Count >= Squelches.MostSquelches)
                 return;
 
             if (account)

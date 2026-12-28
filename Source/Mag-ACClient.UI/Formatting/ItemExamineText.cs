@@ -789,7 +789,7 @@ namespace Mag_ACClient.UI
             if (int64s.TryGetValue(PropertyInt64.AugmentationCost, out var augmentation))
             {
                 var cost = UiElement.FormatStringTableText(ExamineStringTableId, SpellTable.ComputeHash(AugmentationCostToken),
-                    augmentation.ToString(CultureInfo.InvariantCulture), null);
+                    augmentation.ToString("N0", CultureInfo.InvariantCulture), null);
                 if (cost != null)
                     Add(cost.Trim('\n'));
             }
