@@ -47,7 +47,7 @@ namespace Mag_ACClient.Render
         }
 
         /// <summary>
-        /// Collects the lights of the frame: the player's own first, then those of the live objects in the lit cells.
+        /// Collects the lights of the frame: the player's own and those of the live objects in the lit cells, nearest the camera first.
         /// </summary>
         public void UpdateFrameLights(RenderOrigin cameraOrigin, Vector3? playerRelPos)
         {
@@ -58,18 +58,19 @@ namespace Mag_ACClient.Render
             foreach (var light in worldStaticLights)
                 staticLights.Add(light with { Position = cameraOrigin.ToRelativeWorld(light.Position) });
 
-            var playerPos = playerRelPos ?? Vector3.Zero;
+            // positions are relative to the camera, so their length is the distance retail sorts by (Render::insert_light)
+            var viewerLightPos = playerRelPos is { } player ? player + new Vector3(0f, 0f, ViewerLightHeight) : Vector3.Zero;
             lightScratch.Clear();
             lightScratch.Add((new PointLight
             {
-                Position = playerRelPos.HasValue ? playerPos + new Vector3(0f, 0f, ViewerLightHeight) : Vector3.Zero,
+                Position = viewerLightPos,
                 Color = Vector3.One,
                 Intensity = ViewerLightIntensity,
                 Falloff = ViewerLightFalloff
-            }, 0f));
+            }, viewerLightPos.LengthSquared()));
             foreach (var obj in animatedObjects)
                 if (obj.Indoor && (obj.CellId == 0 || litCells == null || litCells.Contains(obj.CellId)))
-                    CollectAnimatedDynamicLights(obj, ResolveAnimatedOrigin(obj), obj.WorldOrientation, playerPos);
+                    CollectAnimatedDynamicLights(obj, ResolveAnimatedOrigin(obj), obj.WorldOrientation);
             TakeNearestLights(dynamicLights, MaxDynamicLights);
         }
 
@@ -81,7 +82,7 @@ namespace Mag_ACClient.Render
                 target.Add(lightScratch[i].Light);
         }
 
-        private void CollectAnimatedDynamicLights(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, Vector3 playerPos)
+        private void CollectAnimatedDynamicLights(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation)
         {
             if (obj == null)
                 return;
@@ -100,13 +101,13 @@ namespace Mag_ACClient.Render
                         Color = new Vector3((c >> 16 & 0xFF) / 255f, (c >> 8 & 0xFF) / 255f, (c & 0xFF) / 255f),
                         Intensity = info.Intensity,
                         Falloff = info.Falloff
-                    }, Vector3.DistanceSquared(pos, playerPos)));
+                    }, pos.LengthSquared()));
                 }
 
             foreach (var attached in obj.Children)
             {
                 var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
-                CollectAnimatedDynamicLights(attached.Child, childOrigin, childRot, playerPos);
+                CollectAnimatedDynamicLights(attached.Child, childOrigin, childRot);
             }
         }
 

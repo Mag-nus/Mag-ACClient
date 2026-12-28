@@ -98,7 +98,7 @@ namespace Mag_ACClient
                 sheet.SelectedTitleId = 0;
             sheet.DisplayTitleId = client.Titles.Shown;
             sheet.DisplayTitleName = client.Titles.FindName(sheet.DisplayTitleId);
-            // Retail gmStatManagementUI::UpdatePKStatus checks ACCWeenieObject PK/PKL flags (and PropertyInt.PlayerKillerStatus fallback).
+            // retail: gmStatManagementUI::UpdatePKStatus
             sheet.PkStatusText = HudCharacterSheetState.StatManagementText(
                 "Header_PKStatus_" + (IsPlayerCurrentlyPk() ? "PK" : IsPlayerCurrentlyPkLite() ? "PKL" : "NPK"));
 

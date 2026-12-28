@@ -71,11 +71,31 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void HudController_ScreenNoticeRowsExpireByTheLayout()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("retail dats not found");
+            var hud = new HudController(loadRetailLayouts: true);
+            for (var i = 1; i <= 6; i++)
+                hud.AddScreenNotice($"Notice {i}");
+
+            Assert.AreEqual(4, hud.ScreenNotices.Count);
+            Assert.AreSame(hud.ScreenNotices[0].Row, hud.ScreenNotices[0].Row.Parent.Children[0]);
+            var list = hud.ScreenNotices[0].Row.Parent;
+
+            hud.Update(4.9);
+            Assert.AreEqual(4, list.Children.Count);
+            hud.Update(0.2);
+            Assert.AreEqual(0, hud.ScreenNotices.Count);
+            Assert.AreEqual(0, list.Children.Count);
+        }
+
+        [TestMethod]
         public void HudController_ScreenNoticesStackAndExpire()
         {
             var hud = new HudController(loadRetailLayouts: false);
             for (var i = 1; i <= 7; i++)
-                hud.AddScreenNotice($"Notice {i}", durationSeconds: 5.0);
+                hud.AddScreenNotice($"Notice {i}");
 
             // Four lines, newest on top, and a repeat of the top one adds nothing.
             hud.AddScreenNotice("Notice 7");

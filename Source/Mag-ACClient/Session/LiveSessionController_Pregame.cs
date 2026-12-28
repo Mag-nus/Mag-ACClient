@@ -423,14 +423,17 @@ namespace Mag_ACClient
                         // Retail routes 0xF7E0 ServerMessage strictly to in-world chat, not Character Select.
                         break;
 
+                    // retail: gmDataPatchUI::OnDDDEvent, which keeps its text once patching has begun
                     case GameMessageOpcode.DDD_Interrogation:
+                        if (dataPatch.PatchStarted)
+                            break;
                         pregame?.SetConnectProgress(1f);
                         pregame?.SetPatchState(DataPatchPhase.LookingForData);
                         break;
 
                     // retail: the server's place in the patch line, shown on the data patch screen
                     case GameMessageOpcode.DDD_PatchtimePending:
-                        if (data.Length >= 8)
+                        if (data.Length >= 8 && !dataPatch.PatchStarted)
                             pregame?.SetPatchState(DataPatchPhase.Queued, queuePosition: (int)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)));
                         break;
 

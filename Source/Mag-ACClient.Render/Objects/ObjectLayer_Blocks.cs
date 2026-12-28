@@ -626,7 +626,7 @@ namespace Mag_ACClient.Render
                 if (draw.Surface != null && textures.TryGetValue(draw.Surface, out var texEntry))
                 {
                     var nextRef = Math.Max(0, texEntry.RefCount - 1);
-                    textures[draw.Surface] = (texEntry.Handle, nextRef, nextRef == 0 ? frameCounter : 0, texEntry.MaxMipLevel);
+                    textures[draw.Surface] = (texEntry.Handle, nextRef, nextRef == 0 ? frameCounter : 0);
                 }
             }
         }

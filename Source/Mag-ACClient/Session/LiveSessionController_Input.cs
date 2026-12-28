@@ -573,7 +573,8 @@ namespace Mag_ACClient
             }
 
             if (!string.IsNullOrEmpty(pose.MyEmote))
-                controller?.AddChatMessage("You " + pose.MyEmote, ChatManager.GetChannelColor(ChatMessageType.Emote), ChatMessageType.Emote);
+                controller?.AddChatMessage(ChatLineFormatter.Format(ChatKind.Emote, pose.MyEmote, "You", 0, own: false).Line,
+                    ChatManager.GetChannelColor(ChatMessageType.Emote), ChatMessageType.Emote);
         }
 
         private void TryAutoSelectCombatTarget()

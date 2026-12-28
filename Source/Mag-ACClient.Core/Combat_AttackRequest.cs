@@ -1,6 +1,8 @@
 using System;
 
+using ACE.DatLoader;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.GameActions;
 
 namespace Mag_ACClient.Core
@@ -268,7 +270,13 @@ namespace Mag_ACClient.Core
 
         private bool IsReady(bool considerAttackingReady)
         {
-            return Motion.IsPlayerInReadyPosition(Mode, considerAttackingReady);
+            return (Mode != CombatMode.Melee || HasCombatTable()) && Motion.IsPlayerInReadyPosition(Mode, considerAttackingReady);
+        }
+
+        // retail: ClientCombatSystem::PlayerInReadyPosition, which in melee also asks for the character's combat table
+        private bool HasCombatTable()
+        {
+            return character.GetDataId(PropertyDataId.CombatTable) is { } table && DatManager.PortalDat?.AllFiles.ContainsKey(table) != false;
         }
 
         private uint GetAttackableTarget()

@@ -84,7 +84,8 @@ namespace Mag_ACClient.UI
     {
         public string Text { get; init; }
         public UiColor Color { get; init; }
+        /// <summary>The line built from the layout's template; null without one, when the time is counted down here.</summary>
+        public UiElement Row { get; init; }
         public double RemainingSeconds { get; set; }
-        public double TotalSeconds { get; init; }
     }
 }

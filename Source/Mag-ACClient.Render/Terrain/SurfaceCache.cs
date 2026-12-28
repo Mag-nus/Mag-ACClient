@@ -416,10 +416,13 @@ namespace Mag_ACClient.Render
             }
         }
 
+        // retail: ImgTex::CreateD3DTexture makes no texture, terrain or object, with more levels
+        internal const int MaxMipLevels = 4;
+
         internal static int ComputeMipLevels(int dim)
         {
             var levels = 1;
-            while (dim > 1)
+            while (dim > 1 && levels < MaxMipLevels)
             {
                 dim >>= 1;
                 levels++;

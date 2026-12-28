@@ -1482,11 +1482,6 @@ namespace Mag_ACClient.UI
                     AdvanceIntroFrame();
                 return true;
             }
-            else if (Mode == PregameScreenMode.Login && c == '\x1B')
-            {
-                ExitRequested?.Invoke();
-                return true;
-            }
 
             return false;
         }

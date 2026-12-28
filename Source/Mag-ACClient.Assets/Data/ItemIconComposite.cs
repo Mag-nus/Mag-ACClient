@@ -165,7 +165,7 @@ namespace Mag_ACClient.Assets
                 ? SpellFormulaResolver.GetScarabPowerLevel(spellBase.Formula[0])
                 : 0u;
             uint powerBgId = 0u;
-            if (cachedSpellPowerBackgrounds != null && powerLevel != 0u)
+            if (cachedSpellPowerBackgrounds != null)
                 cachedSpellPowerBackgrounds.TryGetValue(powerLevel, out powerBgId);
 
             var reversalKey = (spellBase.Bitfield & 0x10u) != 0 ? 1u : 2u;

@@ -295,9 +295,11 @@ namespace Mag_ACClient.UI
             UpdateChatWindowOpacities();
             for (var i = screenNotices.Count - 1; i >= 0; i--)
             {
-                screenNotices[i].RemainingSeconds -= dt;
+                // a line from the layout is ended by its media instead
+                if (screenNotices[i].Row == null)
+                    screenNotices[i].RemainingSeconds -= dt;
                 if (screenNotices[i].RemainingSeconds <= 0.0)
-                    screenNotices.RemoveAt(i);
+                    RemoveScreenNotice(screenNotices[i]);
             }
 
             if (windows.IsMovingOrSizing || hudScrollbarDrag.IsActive || pressedElement != null || activeSpellDrag.HasValue || dialogs.FindAt(lastMouseX, lastMouseY) != null || !ShowTooltips)

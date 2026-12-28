@@ -175,8 +175,9 @@ namespace Mag_ACClient.Render
                         continue;
                     if (portal.Shell is { } shell)
                     {
-                        var shellSortCenter = eye + (shell.SortCenter - viewerInBlock);
-                        var (band, _) = SelectDegradeBand(shell.Bands, shellSortCenter, shellSortCenter, eye, shell.ScaleZ, byLandCell: false);
+                        // relative to the camera; the eye field is only set once a pass has begun
+                        var shellSortCenter = shell.SortCenter - viewerInBlock;
+                        var (band, _) = SelectDegradeBand(shell.Bands, shellSortCenter, shellSortCenter, Vector3.Zero, shell.ScaleZ, byLandCell: false);
                         if (!shell.GfxWithOpenings.Contains(band.GfxId))
                             continue;
                     }

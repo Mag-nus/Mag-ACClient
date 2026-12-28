@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.Structures;
@@ -41,6 +42,9 @@ namespace Mag_ACClient.Core.Tests
             await server.SendAsync(TestMessages.ObjectCreate(Monster, TestWorld.Here, new Vector3(5, 0, 0), Quaternion.Identity,
                 new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1), "Drudge", ItemType.Creature, ObjectDescriptionFlag.Attackable), GameMessageGroup.SmartboxQueue);
             await WorldScript.WaitForAsync(() => client.Objects.Contains(Monster), "the creature");
+            // Nobody is ready for a blow without a combat table.
+            await server.SendAsync(TestMessages.PrivateUpdate((uint)GameMessageOpcode.PrivateUpdatePropertyDataID, 1, (uint)PropertyDataId.CombatTable, writer => writer.Write(0x30000000u)));
+            await WorldScript.WaitForAsync(() => client.Character.GetDataId(PropertyDataId.CombatTable) != null, "the combat table");
 
             // A second one with the test's own clock, for the client's own goes by the real time.
             combat = new Combat(client.Session, client.Objects, client.Character, null, clock) { Motion = client.Motion, AttackTarget = () => selected };

@@ -379,7 +379,7 @@ namespace Mag_ACClient.Core
                 string heldName = null;
                 foreach (var item in objects.GetWielded(objects.PlayerId))
                     if ((item.WieldLocation & EquipMask.Held) != 0)
-                        heldName = item.Name;
+                        heldName = item.AppropriateName;
                 return heldName != null
                     ? $"You can't enter combat mode while wielding the {heldName}"
                     : "You can't enter combat mode right now";

@@ -265,7 +265,7 @@ namespace Mag_ACClient.Core.Movement
                         return !player.MotionsPending();
 
                     case CombatMode.Melee:
-                        // retail also asks for a combat table, which a player always has
+                        // Combat.IsReady asks for the combat table, as retail does here
                         return considerAttackingReady || !player.MotionsPending();
 
                     case CombatMode.Missile:

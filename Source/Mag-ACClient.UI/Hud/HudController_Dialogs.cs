@@ -109,7 +109,10 @@ namespace Mag_ACClient.UI
                 dialogs.Respond(top, accepted, enteredText ?? top.Host.Input.Text);
         }
 
-        private const int MaxScreenNotices = 4;
+        // the stock layout's values, for a HUD without one
+        private const int StockScreenNoticeLines = 4;
+        private const double StockScreenNoticeSeconds = 5.0;
+        private const uint ScreenNoticeExpiredMessage = 0x10000003u;
         private UiElement screenNoticeList;
         private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
         private const int MaxNoticeHistory = 50;
@@ -160,31 +163,57 @@ namespace Mag_ACClient.UI
             }, queue: DialogQueueNone);
         }
 
-        public void AddScreenNotice(string text, UiColor? color = null, double durationSeconds = 5.0)
+        public void AddScreenNotice(string text, UiColor? color = null)
         {
             if (string.IsNullOrWhiteSpace(text))
                 return;
 
             var trimmed = text.Trim();
-            var dur = Math.Max(0.5, durationSeconds);
             noticeHistory.Enqueue(trimmed);
             if (noticeHistory.Count > MaxNoticeHistory)
                 noticeHistory.Dequeue();
 
             // retail: gmSpewBoxUI::Update puts the newest on top in place of an equal one, whose time so starts again, and drops the oldest.
             if (screenNotices.Count > 0 && string.Equals(screenNotices[0].Text, trimmed, StringComparison.Ordinal))
-                screenNotices.RemoveAt(0);
+                RemoveScreenNotice(screenNotices[0]);
 
-            screenNotices.Insert(0, new HudScreenNotice
+            var notice = new HudScreenNotice
             {
                 Text = trimmed,
                 Color = color ?? new UiColor(255, 255, 0, 255),
-                RemainingSeconds = dur,
-                TotalSeconds = dur
-            });
-            // The layout's line count (dat property 0x10000028).
-            while (screenNotices.Count > MaxScreenNotices)
-                screenNotices.RemoveAt(screenNotices.Count - 1);
+                Row = screenNoticeList == null ? null : UiElement.FromLayoutElement(0x21000011u, 0x1000004Au),
+                RemainingSeconds = StockScreenNoticeSeconds
+            };
+            screenNotices.Insert(0, notice);
+            if (notice.Row is { } row)
+            {
+                // placed by the list rather than by anchors
+                row.LeftEdge = row.TopEdge = row.RightEdge = row.BottomEdge = 0;
+                row.AuthoredWidth = screenNoticeList.AuthoredWidth;
+                row.Text = notice.Text;
+                row.TextColor = notice.Color;
+                PassMouseThrough(row);
+                // retail: the row's media says when its time is over
+                row.MediaMessage = (_, message) =>
+                {
+                    if (message == ScreenNoticeExpiredMessage)
+                        notice.RemainingSeconds = 0.0;
+                };
+                screenNoticeList.InsertChild(0, row);
+            }
+
+            // retail: gmSpewBoxUI::PostInit, the list's line count, 1 when it has none
+            var lines = screenNoticeList == null ? StockScreenNoticeLines
+                : screenNoticeList.GameIntegers?.GetValueOrDefault(0x10000028u, 1) ?? 1;
+            while (screenNotices.Count > lines)
+                RemoveScreenNotice(screenNotices[^1]);
+        }
+
+        private void RemoveScreenNotice(HudScreenNotice notice)
+        {
+            screenNotices.Remove(notice);
+            if (notice.Row != null)
+                screenNoticeList.Children.Remove(notice.Row);
         }
 
         private void MountScreenNotices()
@@ -192,33 +221,15 @@ namespace Mag_ACClient.UI
             screenNoticeList = worldViewEl?.FindById(ScreenNoticeBoxId)?.FindById(0x10000049u);
         }
 
-        // retail: gmSpewBoxUI::Update, a line per notice from the layout's template, as high as its wrapped text
+        // retail: gmSpewBoxUI::Update, a line per notice, as high as its wrapped text
         private void SyncScreenNotices()
         {
-            if (screenNoticeList == null)
-                return;
-
-            var rows = screenNoticeList.Children;
-            if (rows.Count > screenNotices.Count)
-                rows.RemoveRange(screenNotices.Count, rows.Count - screenNotices.Count);
             var y = 0;
-            for (var i = 0; i < screenNotices.Count; i++)
+            foreach (var notice in screenNotices)
             {
-                if (i == rows.Count)
-                {
-                    var created = UiElement.FromLayoutElement(0x21000011u, 0x1000004Au);
-                    if (created == null)
-                        return;
-                    // placed by the list rather than by anchors
-                    created.LeftEdge = created.TopEdge = created.RightEdge = created.BottomEdge = 0;
-                    created.AuthoredWidth = screenNoticeList.AuthoredWidth;
-                    PassMouseThrough(created);
-                    screenNoticeList.AddChild(created);
-                }
+                if (notice.Row is not { } row)
+                    continue;
 
-                var row = rows[i];
-                row.Text = screenNotices[i].Text;
-                row.TextColor = screenNotices[i].Color;
                 var font = ResolveFontCached(row.FontId);
                 row.AuthoredY = y;
                 row.AuthoredHeight = font?.Measure(row.Text, row.AuthoredWidth).Height ?? row.AuthoredHeight;

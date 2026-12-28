@@ -916,23 +916,12 @@ namespace Mag_ACClient
             return true;
         }
 
-        private bool IsPlayerCurrentlyPk()
-        {
-            var flags = client?.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
-            if ((flags & ObjectDescriptionFlag.PlayerKiller) != 0)
-                return true;
-            var status = (PlayerKillerStatus)(client?.Character.GetInt(PropertyInt.PlayerKillerStatus) ?? 0);
-            return status.HasFlag(PlayerKillerStatus.PK);
-        }
+        // retail: ACCWeenieObject::IsPK and IsPKLite read the object's flags alone, which a new killer status rewrites
+        private bool IsPlayerCurrentlyPk() => PlayerHasFlag(ObjectDescriptionFlag.PlayerKiller);
 
-        private bool IsPlayerCurrentlyPkLite()
-        {
-            var flags = client?.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
-            if ((flags & ObjectDescriptionFlag.PkLiteStatus) != 0)
-                return true;
-            var status = (PlayerKillerStatus)(client?.Character.GetInt(PropertyInt.PlayerKillerStatus) ?? 0);
-            return status.HasFlag(PlayerKillerStatus.PKLite);
-        }
+        private bool IsPlayerCurrentlyPkLite() => PlayerHasFlag(ObjectDescriptionFlag.PkLiteStatus);
+
+        private bool PlayerHasFlag(ObjectDescriptionFlag flag) => ((client?.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None) & flag) != 0;
 
         private bool HandlePkLiteSlashCommand(HudController controller, string[] parts)
         {

@@ -89,7 +89,7 @@ namespace Mag_ACClient.UI
         public static (string SelfVerb, string EnemyVerb) GetHitVerbs(DamageType damageType, double percent)
         {
             if (percent < 0.0)
-                return ("hit", "hits");
+                return ("", "");
 
             var bucket = percent <= 0.10 ? 0 : percent <= 0.25 ? 1 : percent <= 0.50 ? 2 : 3;
             return damageType switch

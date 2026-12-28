@@ -330,7 +330,7 @@ void main()
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
-        private readonly Dictionary<ObjectSurface, (uint Handle, int RefCount, long UnusedSinceFrame, int MaxMipLevel)> textures = new Dictionary<ObjectSurface, (uint, int, long, int)>();
+        private readonly Dictionary<ObjectSurface, (uint Handle, int RefCount, long UnusedSinceFrame)> textures = new Dictionary<ObjectSurface, (uint, int, long)>();
         private readonly Dictionary<uint, bool> textureWrap = new Dictionary<uint, bool>();
         private readonly List<ObjectSurface> unusedTextureScratch = new List<ObjectSurface>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
@@ -584,6 +584,7 @@ void main()
             gl.BindTexture(TextureTarget.Texture2D, handle);
             fixed (byte* p = rgba)
                 gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMaxLevel, SurfaceCache.MaxMipLevels - 1);
             gl.GenerateMipmap(TextureTarget.Texture2D);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
@@ -676,12 +677,12 @@ void main()
             if (textures.TryGetValue(draw.Surface, out var texEntry))
             {
                 texture = texEntry.Handle;
-                textures[draw.Surface] = (texture, texEntry.RefCount + 1, 0, texEntry.MaxMipLevel);
+                textures[draw.Surface] = (texture, texEntry.RefCount + 1, 0);
             }
             else
             {
-                texture = Upload(draw.Surface, out var maxMip);
-                textures[draw.Surface] = (texture, 1, 0, maxMip);
+                texture = Upload(draw.Surface);
+                textures[draw.Surface] = (texture, 1, 0);
             }
 
             var surface = draw.Surface;
@@ -763,7 +764,7 @@ void main()
             trilinear = enableTrilinear;
             anisotropicFiltering = enableAnisotropic;
             var minFilter = (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest);
-            foreach (var entry in textures.Values)
+            foreach (var (surface, entry) in textures)
             {
                 gl.BindTexture(TextureTarget.Texture2D, entry.Handle);
                 gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, minFilter);
@@ -787,11 +788,21 @@ void main()
                 return;
 
             envTextureMipSkip = clamped;
-            foreach (var entry in textures.Values)
+            foreach (var (surface, entry) in textures)
             {
                 gl.BindTexture(TextureTarget.Texture2D, entry.Handle);
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureBaseLevel, Math.Min(envTextureMipSkip, entry.MaxMipLevel));
+                ApplyMipRange(surface);
             }
+        }
+
+        // retail: ImgTex::CreateD3DTexture, which scales no texture below 8 (ImgTex::min_tex_size) and keeps the levels from the scaled size on
+        private void ApplyMipRange(ObjectSurface surface)
+        {
+            var smallest = (uint)Math.Max(1, Math.Min(surface.Width, surface.Height));
+            var baseLevel = Math.Min(envTextureMipSkip, Math.Max(0, BitOperations.Log2(smallest) - 3));
+            var lastLevel = BitOperations.Log2((uint)Math.Max(1, Math.Max(surface.Width, surface.Height)));
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureBaseLevel, baseLevel);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMaxLevel, Math.Min(lastLevel, baseLevel + SurfaceCache.MaxMipLevels - 1));
         }
 
         // Retail get_degrade (0x51EFC0) + calc_draw_frame billboarding (modes 2..5).
@@ -1124,17 +1135,16 @@ void main()
             currentFrameDrawCalls++;
         }
 
-        private uint Upload(ObjectSurface surface, out int maxMipLevel)
+        private uint Upload(ObjectSurface surface)
         {
             var id = gl.GenTexture();
             gl.BindTexture(TextureTarget.Texture2D, id);
             fixed (byte* p = surface.Rgba)
                 gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)surface.Width, (uint)surface.Height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
 
-            var maxDim = Math.Max(1, Math.Max(surface.Width, surface.Height));
-            maxMipLevel = BitOperations.Log2((uint)maxDim);
+            ApplyMipRange(surface);
+            // after the range, which says how many levels are made
             gl.GenerateMipmap(TextureTarget.Texture2D);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureBaseLevel, Math.Min(envTextureMipSkip, maxMipLevel));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);

@@ -198,17 +198,17 @@ namespace Mag_ACClient.Render
                 if (escapeAction != null && DispatchKeyboardAction("Escape", escapeAction))
                     return;
 
-                if (options.Hud != null && options.Hud.TryDismissEscapeModal())
-                    return;
-
                 // Retail ClientUISystem::OnAction (UI.c:914-974):
-                // 1) cancel charging jump, 2) cancel active drag, 3) interrupt auto-run / attack, 4) exit use-target mode,
-                // 5) clear current selected target, 6) toggle Options panel (0x1000001B -> 0x10000202).
+                // 1) cancel charging jump, 2) close what has the focus, 3) cancel active drag, 4) interrupt auto-run / attack,
+                // 5) exit use-target mode, 6) clear current selected target, 7) toggle Options panel (0x1000001B -> 0x10000202).
                 if (wasJumpHeld && !cancelJumpPending)
                 {
                     cancelJumpPending = true;
                     return;
                 }
+
+                if (options.Hud != null && options.Hud.TryDismissEscapeModal())
+                    return;
 
                 if (options.Hud != null && (options.Hud.IsDraggingItem || options.Hud.IsDraggingSpell))
                 {
