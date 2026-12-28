@@ -217,6 +217,7 @@ namespace Mag_ACClient.UI
         private float meterAnimStart;
         private double meterAnimElapsed;
         private List<MediaDesc> media;
+        public MediaDesc CursorMedia { get; private set; }
         private int mediaIndex;
         private double mediaElapsed;
         private double? mediaPause;

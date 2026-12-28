@@ -267,6 +267,7 @@ void main()
         private string mouseLookBinding;
         private IMouse lookMouse;
         private readonly Dictionary<uint, RawImage> cursorImageCache = new Dictionary<uint, RawImage>();
+        private (uint TextureId, int HotspotX, int HotspotY) defaultCursor;
         private uint lastCursorTextureId;
         private int lastCursorHotspotX;
         private int lastCursorHotspotY;
@@ -1472,8 +1473,16 @@ void main()
 
         internal uint CursorTextureId => lastCursorTextureId;
 
-        internal void SetCursor(uint textureId, int hotspotX, int hotspotY)
+        internal void SetCursor(uint textureId, int hotspotX, int hotspotY) => defaultCursor = (textureId, hotspotX, hotspotY);
+
+        private void ApplyCursor()
         {
+            var element = ActiveScreen?.ElementCursor;
+            var (textureId, hotspotX, hotspotY) = element != null ? (element.File, (int)element.XHotspot, (int)element.YHotspot) : defaultCursor;
+            // retail: gmUIFlow sets UICURSOR 1 as the pointer of every screen that sets none
+            if (textureId == 0)
+                textureId = CursorResolver.ResolveCursorTextureId(1);
+
             if (textureId == lastCursorTextureId && hotspotX == lastCursorHotspotX && hotspotY == lastCursorHotspotY)
                 return;
 

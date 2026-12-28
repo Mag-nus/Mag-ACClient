@@ -32,6 +32,8 @@ namespace Mag_ACClient.UI
             this.root = root;
         }
 
+        public UiElement HeldElement => resizingHandle ?? draggingElement;
+
         public bool IsMovingOrSizing => draggingElement != null || resizingPanel != null;
 
         public void BeginDrag(UiElement hit, int x, int y)

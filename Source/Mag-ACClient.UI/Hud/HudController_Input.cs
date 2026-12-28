@@ -1,3 +1,4 @@
+using ACE.DatLoader.Entity;
 using System;
 using System.Collections.Generic;
 
@@ -349,6 +350,9 @@ namespace Mag_ACClient.UI
                 target.Clicked?.Invoke(target);
             }
         }
+
+        // retail: UIElementManager::CheckCursor, the held element's cursor before the one of the element under the mouse
+        public MediaDesc ElementCursor => (windows.HeldElement ?? pressedElement)?.CursorMedia ?? mouseOverElement?.CursorMedia;
 
         public void HandleMouseMove(int x, int y)
         {

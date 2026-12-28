@@ -300,7 +300,7 @@ namespace Mag_ACClient.Render
                 {
                     var draw = meshDraws[j];
                     draw.Indoor = obj.Indoor;
-                    DrawOne(draw, useDetailOverride: obj.IsBuilding && !draw.BaseBlend, forceWrap: scrolls);
+                    DrawOne(draw, useDetailOverride: obj.IsBuilding, forceWrap: scrolls);
                 }
             }
             ResetPart();

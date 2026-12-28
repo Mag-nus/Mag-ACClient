@@ -216,6 +216,7 @@ namespace Mag_ACClient.Render
             }
 
             options.OnHostUpdate?.Invoke(deltaTime, hostContext);
+            ApplyCursor();
             if (ActiveScreen is CharGenController activeCharGen)
                 activeCharGen.Update(deltaTime);
             audioBackend?.SetListener(position, Forward, Up);

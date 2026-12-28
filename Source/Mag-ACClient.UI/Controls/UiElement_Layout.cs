@@ -641,7 +641,7 @@ namespace Mag_ACClient.UI
         }
 
         // retail: MediaMachine::Update (0x00465BA0), which runs a state's media as a list of steps.
-        // Cursors and masks are read when the element is built, movies by the intro screen.
+        // Masks are read when the element is built, movies by the intro screen.
         private void RunMedia()
         {
             while (mediaIndex < media.Count)
@@ -655,6 +655,10 @@ namespace Mag_ACClient.UI
                     case MediaType.Image:
                         ImageTextureId = step.File;
                         ImageDrawMode = step.DrawMode;
+                        break;
+                    case MediaType.Cursor:
+                        // retail: MediaMachine::Update_Cursor, the cursor shown while the mouse is over this element
+                        CursorMedia = step;
                         break;
                     case MediaType.Animation:
                         var played = step.Duration > 0f ? Math.Min((float)(mediaElapsed / step.Duration), 1f) : 0f;

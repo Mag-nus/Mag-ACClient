@@ -748,10 +748,11 @@ void main()
                 BaseSrc = src,
                 BaseDst = dst,
                 BaseAlphaTest = alphaTest,
-                IsClipMap = flags.HasFlag(SurfaceType.Base1ClipMap) && !flags.HasFlag(SurfaceType.Translucent) && !hasAdditive,
+                // retail: D3DPolyRender::ConstructMesh puts a surface with alpha or additive blending in the alpha list, clip-mapped or not
+                IsClipMap = flags.HasFlag(SurfaceType.Base1ClipMap) && (flags & (SurfaceType.Alpha | SurfaceType.InvAlpha | SurfaceType.Additive)) == 0,
                 HasAdditive = hasAdditive,
                 HasBakedLights = hasBaked,
-                UseDetail = (draw.IsBuilding || draw.IsEnvCell) && !blend,
+                UseDetail = draw.IsBuilding || draw.IsEnvCell,
                 Tiled = draw.Tiled || flags.HasFlag(SurfaceType.Stippled),
                 AlphaTestRef = surface.Paletted ? 100f / 255f : 200f / 255f
             };
@@ -968,10 +969,11 @@ void main()
             var useEnvDetail = draw.IsEnvCell && envDetailTexture != 0;
             var targetDetailTex = useEnvDetail ? envDetailTexture : detailTexture;
             var targetDetailTiling = useEnvDetail ? envDetailTiling : detailTiling;
+            var detailed = !skyMode && BuildingDetailEnabled && targetDetailTex != 0 && (useDetailOverride ?? draw.UseDetail);
             if (!skyMode)
             {
                 // Retail D3DPolyRender (byte_81EF96 MultiPassAlpha): clip-mapped meshes draw a depth-writing alpha-tested core in pass 1 and the whole surface alpha-blended in pass 2.
-                var multiPass = MultiPassAlpha && alphaTest && draw.IsClipMap;
+                var multiPass = MultiPassAlpha && draw.IsClipMap;
                 if (flushingAlphaLists)
                 {
                     if (multiPass)
@@ -982,10 +984,10 @@ void main()
                         depthWrite = false;
                     }
                 }
-                // retail draws the surfaces of a cell at once while it has a detail texture
-                else if (blend && !(draw.IsEnvCell && BuildingDetailEnabled && targetDetailTex != 0))
+                // retail: D3DPolyRender::DrawMesh defers nothing while a building or a cell has a detail texture
+                else if (blend && !detailed)
                 {
-                    var list = alphaTest ? clipList : alphaList;
+                    var list = draw.IsClipMap ? clipList : alphaList;
                     list.Add(new QueuedDraw(draw, currentModel, currentUvOffset, alphaOverride, emissiveOverride, diffuseOverride, forceWrap, currentScissor, currentDistSq, list.Count));
                     if (!multiPass)
                         return;
@@ -1034,8 +1036,7 @@ void main()
                 SetUvOffset(piece.TexVelocity != Vector2.Zero && texTotals.TryGetValue(piece.ModelId, out var t) ? t : Vector2.Zero);
             }
 
-            var wantDetail = !skyMode && BuildingDetailEnabled && (useDetailOverride ?? draw.UseDetail);
-            if (wantDetail && targetDetailTex != 0)
+            if (detailed)
             {
                 if (boundDetailTexture != targetDetailTex)
                 {
@@ -1062,7 +1063,7 @@ void main()
             var pointLit = draw.Indoor && !flushingAlphaLists;
             var useSun = pointLit ? 0 : 1;
             var lightCount = pointLit && !skyMode ? activeLights.Count : 0;
-            var detailEnabled = wantDetail && targetDetailTex != 0 ? 1 : 0;
+            var detailEnabled = detailed ? 1 : 0;
             var alphaTestRef = draw.AlphaTestRef;
             var fogEnabled = (!skyMode || skyFogOverrideActive) && !draw.HasAdditive && !UserFogDisabled && !SuppressFog ? 1 : 0;
 

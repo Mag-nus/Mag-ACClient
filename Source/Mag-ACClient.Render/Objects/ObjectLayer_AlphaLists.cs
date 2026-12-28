@@ -73,8 +73,11 @@ namespace Mag_ACClient.Render
         {
             var scissor = currentScissor;
             flushingAlphaLists = true;
+            // retail draws surfaces with D3DCMP_LESS, so the second pass of a clip-mapped one leaves the core lit by the first
+            gl.DepthFunc(DepthFunction.Less);
             FlushAlphaList(clipList, clipStart);
             FlushAlphaList(alphaList, alphaStart);
+            gl.DepthFunc(DepthFunction.Lequal);
             flushingAlphaLists = false;
             if (currentScissor != scissor)
                 SetScissor(scissor);
