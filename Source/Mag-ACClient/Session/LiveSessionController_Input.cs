@@ -496,7 +496,7 @@ namespace Mag_ACClient
         // retail: ACCmdInterp::OnAction only sets the motion for an emote key, with no emote text.
         private void PerformEmoteKey(MotionCommand motion)
         {
-            if (phase != Phase.InWorld || inPortalSpace || client == null)
+            if (phase != Phase.InWorld || client == null)
                 return;
 
             client.Motion.SetKey(motion, true);
@@ -540,7 +540,9 @@ namespace Mag_ACClient
 
         private void TryAutoSelectCombatTarget()
         {
-            if (client == null || IsValidCombatTarget(selectedTargetId))
+            // retail: GetAttackTarget gives nothing for oneself, though oneself passes ObjectIsAttackable
+            var target = client == null ? 0 : GetAttackTarget();
+            if (client == null || target != 0 && IsValidCombatTarget(target))
                 return;
 
             // Retail AutoTarget prefers CurrentAttacker (IID 0x0B) within 15s, else closest compass item.

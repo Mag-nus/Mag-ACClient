@@ -151,14 +151,17 @@ namespace Mag_ACClient
                 return;
 
             // Retail gmGamePlayUI.c:361-380 blocks logoff while airborne (transient_state & CONTACT_TS == 0) with transient notice (channel 0x1A).
-            if (playerBodyInitialized && !playerBody.InContact)
+            if (playerBodyInitialized && !client.Motion.IsInContact)
             {
                 hud?.AddChatMessage("Cannot log off while in mid-air.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;
             }
 
             phase = Phase.LoggingOff;
-            client.Motion.StopAll();
+            // retail: CPlayerSystem::RequestLogOff disables the interpreter, which tells the server once that the character stops
+            client.Motion.HandleLogOff();
+            ResetHostInputTracking();
+            hadHostFocus = false;
             logoffFadeStarted = false;
             var isPk = IsPlayerCurrentlyPk() || IsPlayerCurrentlyPkLite();
             // Retail CPlayerSystem::RequestLogOff waits 3 s (+20 s if PK) so the server's logout animation plays before WorldFadeOut.

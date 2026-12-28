@@ -145,10 +145,10 @@ namespace Mag_ACClient.Render
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
             {
-                // retail lets go of the keys only when the window loses focus. While a text field or portal space
-                // has the input, a held key stays held until it is let go, and no new one is taken.
+                // retail lets go of the keys only when the window loses focus. While a text field has the input,
+                // a held key stays held until it is let go, and no new one is taken. Portal space takes no keys away.
                 var hasFocus = TakesInput;
-                var typing = chatFocused || inPortalSpace;
+                var typing = chatFocused;
                 bool Held(bool down, bool wasDown) => hasFocus && down && (!typing || wasDown);
 
                 if (!hasFocus || inPortalSpace)

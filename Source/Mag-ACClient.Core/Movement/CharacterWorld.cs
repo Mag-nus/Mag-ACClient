@@ -1029,12 +1029,12 @@ namespace Mag_ACClient.Core.Movement
                 world.CurrentTime = now;
                 PlaceWaiting();
                 var stepped = world.UpdateObjects();
-                if (!stepped)
-                    return false;
-
-                olderStepTime = prevStepTime;
-                prevStepTime = lastStepTime;
-                lastStepTime = now;
+                if (stepped)
+                {
+                    olderStepTime = prevStepTime;
+                    prevStepTime = lastStepTime;
+                    lastStepTime = now;
+                }
 
                 if (jumpAt is double jumpTime && now >= jumpTime)
                 {
@@ -1042,7 +1042,7 @@ namespace Mag_ACClient.Core.Movement
                     commands.DoJump();
                 }
 
-                if (pursuit != null)
+                if (stepped && pursuit != null)
                 {
                     var outcome = pursuit.Step(commands, DestinationOf(pursuit), now, doors);
                     doorToUse = pursuit.TakeDoorToUse();
@@ -1068,7 +1068,7 @@ namespace Mag_ACClient.Core.Movement
                 if (now - lastSweep >= SweepInterval)
                     ForgetWhatIsOutOfView(now);
 
-                return true;
+                return stepped;
             }
             catch (Exception e)
             {

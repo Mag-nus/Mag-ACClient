@@ -182,7 +182,7 @@ namespace Mag_ACClient
                     SelectTarget(target, known);
             }
 
-            if (selectedTargetId == 0 && client.Character.HasOption(CharacterOptions1.AutoTarget))
+            if (client.Character.HasOption(CharacterOptions1.AutoTarget))
                 TryAutoSelectCombatTarget();
         }
 

@@ -402,7 +402,7 @@ namespace Mag_ACClient
 
             // retail: ClientUISystem::UseTime logs an idle player off, unless it is an admin or a PSR; a scripted run gives no input
             if (options.Automation == null && options.LiveBridge == null && ctx.ElapsedSeconds - ctx.LastInputSeconds > IdleLogoffSeconds
-                && !IsPlayerPsr() && (!playerBodyInitialized || playerBody.InContact))
+                && !IsPlayerPsr() && (!playerBodyInitialized || client.Motion.IsInContact))
             {
                 BeginLogoff(ctx);
                 return;
