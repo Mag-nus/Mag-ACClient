@@ -235,20 +235,20 @@ namespace Mag_ACClient.UI
                 return null;
 
             foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
-                if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
+                if (!IsCovered(combPanel, x, y) && HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
                 {
                     owner = slot ?? worldViewEl;
                     return $"{sb.Name}\nDouble-click to cast this spell";
                 }
 
-            if (TryFindAttributeRowAt(x, y, out var attrIdx))
+            if (!IsCovered(dockPanel, x, y) && TryFindAttributeRowAt(x, y, out var attrIdx))
             {
                 var attr = CharacterSheet.Attributes[attrIdx];
                 owner = charAttrListEl.Children[attrIdx];
                 return string.IsNullOrEmpty(attr.Description) ? attr.Name : attr.Description;
             }
 
-            if (TryFindSkillRowAt(x, y, out var sk))
+            if (!IsCovered(dockPanel, x, y) && TryFindSkillRowAt(x, y, out var sk))
             {
                 owner = charSkillListEl.Children[DockRowAt(HudPanelTab.Paperdoll, charSkillPageEl, charSkillListEl, x, y)];
                 if (string.IsNullOrEmpty(sk.FormulaText))

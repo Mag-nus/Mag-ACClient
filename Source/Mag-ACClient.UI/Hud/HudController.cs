@@ -726,7 +726,7 @@ namespace Mag_ACClient.UI
 
         private void SyncButtonSelected(UiElement el, bool selected)
         {
-            if (el == null || ReferenceEquals(pressedElement, el))
+            if (el == null || ReferenceEquals(pressedElement, el) || ReferenceEquals(pressedAttackButton, el))
                 return;
 
             if (el.HasState(UiElement.StateTabSelected) || el.HasState(UiElement.StateTabUnselected))

@@ -67,14 +67,15 @@ namespace Mag_ACClient.UI
             }
 
             // The order is behaviour: the first handler that takes the press ends it.
-            if (HandleStackSliderMouseDown(x, y)
-                || HandleCombatPanelMouseDown(x, y)
-                || HandleSalvageListMouseDown(x, y)
-                || HandleVendorListMouseDown(x, y)
-                || HandleSpellbarMouseDown(x, y)
-                || HandleDockMouseDown(x, y)
-                || HandleExaminePortraitMouseDown(x, y)
-                || HandlePaperdollModelMouseDown(x, y)
+            // Most go by their own bounds, so each is asked only when no other window is over it.
+            if ((!IsCovered(targetStackSliderEl, x, y) && HandleStackSliderMouseDown(x, y))
+                || (!IsCovered(combPanel, x, y) && HandleCombatPanelMouseDown(x, y))
+                || (!IsCovered(salvageItemsListEl, x, y) && HandleSalvageListMouseDown(x, y))
+                || (!IsCovered(vendorPage, x, y) && HandleVendorListMouseDown(x, y))
+                || (!IsCovered(combPanel, x, y) && HandleSpellbarMouseDown(x, y))
+                || (!IsCovered(dockPanel, x, y) && HandleDockMouseDown(x, y))
+                || (!IsCovered(examineCreatureViewportEl, x, y) && HandleExaminePortraitMouseDown(x, y))
+                || (!IsCovered(paperdollViewportEl, x, y) && HandlePaperdollModelMouseDown(x, y))
                 || HandleMapMouseDown(x, y)
                 || HandleRadarMouseDown(x, y)
                 || HandleItemSlotMouseDown(x, y))
@@ -126,12 +127,7 @@ namespace Mag_ACClient.UI
                         RestoreHoverState();
                         pressedElement = cur;
                         pressedSavedState = cur.StateId;
-                        var pressedState = cur.StateId >= UiElement.StateSelected && cur.StateId <= UiElement.StateSelectedPressed
-                            ? UiElement.StateSelectedPressed
-                            : UiElement.StatePressed;
-                        // retail: UIElement_Button::UpdateState_, a disabled button that takes clicks still looks disabled
-                        if (pressedSavedState != UiElement.StateDisabled && cur.HasState(pressedState))
-                            cur.SetState(pressedState);
+                        ShowPressed(cur);
                     }
                     else
                         cur.Clicked(cur);
@@ -144,6 +140,30 @@ namespace Mag_ACClient.UI
             if (!LockUi && pressedElement == null && hudRepeatAction == null)
                 windows.BeginDrag(hit, x, y);
             return true;
+        }
+
+        // retail: UIElementManager::MouseDownEvent hit-tests from the root, so the window in front takes the pointer.
+        private bool IsCovered(UiElement element, int x, int y)
+        {
+            var top = root.HitTest(x, y);
+            return element != null && top != null && top != root && WindowOf(top) != WindowOf(element);
+
+            UiElement WindowOf(UiElement child)
+            {
+                while (child.Parent != null && child.Parent != root)
+                    child = child.Parent;
+                return child;
+            }
+        }
+
+        private static void ShowPressed(UiElement button)
+        {
+            var pressedState = button.StateId >= UiElement.StateSelected && button.StateId <= UiElement.StateSelectedPressed
+                ? UiElement.StateSelectedPressed
+                : UiElement.StatePressed;
+            // retail: UIElement_Button::UpdateState_, a disabled button that takes clicks still looks disabled
+            if (button.StateId != UiElement.StateDisabled && button.HasState(pressedState))
+                button.SetState(pressedState);
         }
 
         // retail: the statistics lists select with either button.
@@ -189,17 +209,17 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            if (ActiveTab == HudPanelTab.Paperdoll && TrySelectCharacterRow(x, y))
+            if (ActiveTab == HudPanelTab.Paperdoll && !IsCovered(dockPanel, x, y) && TrySelectCharacterRow(x, y))
                 return true;
 
             // The order is behaviour, as in HandleMouseDown.
-            if (HandleSpellbarRightClick(x, y)
-                || HandleSpellbookListRightClick(x, y)
-                || HandleSalvageListRightClick(x, y)
-                || HandleSlumlordRightClick(x, y)
-                || HandleVendorListRightClick(x, y)
-                || HandleTradeListRightClick(x, y)
-                || HandlePaperdollModelRightClick(x, y)
+            if ((!IsCovered(combPanel, x, y) && HandleSpellbarRightClick(x, y))
+                || (!IsCovered(dockPanel, x, y) && HandleSpellbookListRightClick(x, y))
+                || (!IsCovered(salvageItemsListEl, x, y) && HandleSalvageListRightClick(x, y))
+                || (!IsCovered(slumlordPage, x, y) && HandleSlumlordRightClick(x, y))
+                || (!IsCovered(vendorPage, x, y) && HandleVendorListRightClick(x, y))
+                || (!IsCovered(tradePanel, x, y) && HandleTradeListRightClick(x, y))
+                || (!IsCovered(paperdollViewportEl, x, y) && HandlePaperdollModelRightClick(x, y))
                 || HandleItemSlotRightClick(x, y))
                 return true;
 
@@ -267,6 +287,7 @@ namespace Mag_ACClient.UI
                 // retail: only a click ends the request, so away from the button the attack stays held
                 if (pressedAttackButton.Bounds.Contains(lastMouseX, lastMouseY))
                     AttackButtonChanged?.Invoke(pressedAttackHeight, false);
+                RestoreReleasedState(pressedAttackButton, pressedAttackSavedState);
                 pressedAttackButton = null;
                 return;
             }

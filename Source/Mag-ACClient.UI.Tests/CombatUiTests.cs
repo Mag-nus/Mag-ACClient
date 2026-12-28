@@ -106,6 +106,15 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseUp();
             Assert.IsNull(held);
 
+            // A window in front of the button takes the press.
+            var cover = new UiElement { AuthoredWidth = 2000, AuthoredHeight = 2000, ZLevel = -1000 };
+            hud.RootElement.AddChild(cover);
+            cover.Layout(new UiRect(0, 0, 2000, 2000), 2000, 2000);
+            hud.HandleMouseDown(button.Bounds.X + 2, button.Bounds.Y + 2);
+            Assert.IsNull(held);
+            hud.HandleMouseUp();
+            cover.Visible = false;
+
             // The classic bar fills the combat panel, and the advanced one floats.
             hud.SetAttackPowerBar(HudPowerBarMode.Combat, 0.25f);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);

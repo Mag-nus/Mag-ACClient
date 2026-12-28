@@ -1500,7 +1500,7 @@ namespace Mag_ACClient.UI
         private bool HandleItemSlotMouseDown(int x, int y)
         {
             // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
-            if (TryFindItemSlotAt(x, y, out var slotHit) && !slotHit.IsDropOnlyMask)
+            if (TryFindItemSlotAt(x, y, out var slotHit) && !slotHit.IsDropOnlyMask && !IsCovered(slotHit.SlotElement, x, y))
             {
                 BlurTextInputs();
                 if (IsUseTargetMode && slotHit.Item != null)
@@ -1568,7 +1568,7 @@ namespace Mag_ACClient.UI
 
         private bool HandleItemSlotRightClick(int x, int y)
         {
-            if (TryFindItemSlotAt(x, y, out var slotHit) && slotHit.Item != null)
+            if (TryFindItemSlotAt(x, y, out var slotHit) && slotHit.Item != null && !IsCovered(slotHit.SlotElement, x, y))
             {
                 SelectHudItem(slotHit.Item);
                 if (ItemRightClicked != null)
