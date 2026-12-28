@@ -710,6 +710,15 @@ namespace Mag_ACClient.UI
             SyncFramerateDisplay();
             if (radarCoords != null)
                 radarCoords.Text = CoordinatesText;
+            // retail: a layout may have the two halves in fields of their own
+            if (radarCoordsX != null || radarCoordsY != null)
+            {
+                var halves = CoordinatesText.Split(',', 2);
+                if (radarCoordsY != null)
+                    radarCoordsY.Text = halves[0];
+                if (radarCoordsX != null)
+                    radarCoordsX.Text = halves.Length > 1 ? halves[1] : string.Empty;
+            }
             SyncChatElements();
             SyncToolbarElements();
             SyncCombatAndIndicatorElements();

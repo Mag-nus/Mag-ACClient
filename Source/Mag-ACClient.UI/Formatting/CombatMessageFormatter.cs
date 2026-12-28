@@ -225,13 +225,14 @@ namespace Mag_ACClient.UI
             long vitaeCpPool)
         {
             var clamped = Math.Clamp(vitaeMultiplier, 0f, 1f);
-            var penaltyPct = Math.Max(0, 100 - (int)Math.Round(clamped * 100f));
+            // retail: rounded half up, in doubles
+            var penaltyPct = Math.Max(0, 100 - (int)(clamped * 100.0 + 0.5));
             if (penaltyPct < 1)
                 return (0, 0, UiElement.ResolveStringTableText(StringTableId, 0x0142DDEC, "Your Vitae, or life force, is at full strength."));
 
             var level = (uint)Math.Max(1, deathLevel > 0 ? deathLevel : characterLevel);
             var threshold = (long)((Math.Pow(level, 2.5) * 2.5 + 20.0) * Math.Pow(clamped, 5.0) + 0.5);
-            var needed = Math.Max(0L, threshold - vitaeCpPool);
+            var needed = threshold - vitaeCpPool;
             var neededText = needed.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             // retail: gmVitaeUI, ID_Vitae_Text_Vitae, _Skills and _Experience
             var text = UiElement.FormatStringTableText(StringTableId, 0x045D7665, penaltyPct.ToString(), $"Due to your recent death, you have temporarily lost {penaltyPct}% of your Vitae, or life force.\n\n") +

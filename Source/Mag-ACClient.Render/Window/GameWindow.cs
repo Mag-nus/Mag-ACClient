@@ -171,8 +171,9 @@ void main()
         // where in the window the world was last drawn
         private UiRect lastWorldView;
 
-        private const uint PortalTunnelSetupId = 0x02000306u;
-        private const uint PortalTunnelAnimId = 0x030005ACu;
+        // retail: gmSmartBoxUI, both by enum from the dat's UI assets
+        private static uint PortalTunnelSetupId => ItemIconComposite.ResolveUiAssetId(0x10000001u);
+        private static uint PortalTunnelAnimId => ItemIconComposite.ResolveUiAssetId(0x10000002u);
         private const float PortalTunnelFps = 40f;
         private const double PortalUploadBudgetMs = 8.0;
         private const double InWorldUploadBudgetMs = 2.5;
@@ -405,7 +406,7 @@ void main()
         internal double LastInputSeconds { get; private set; }
         internal bool IsFirstPerson => followCamera != null && followCamera.FirstPerson;
         internal bool InPortalSpace => inPortalSpace;
-        internal uint PortalAnimFrame => portalTunnel != null ? (uint)portalTunnel.Sequencer.CurrentFrameIndex + 1u : 1u;
+        internal uint PortalAnimFrame => portalTunnel != null ? (uint)portalTunnel.Sequencer.CurrentFrameIndex : 1u;
 
         internal bool HasPendingTerrainMerges
         {

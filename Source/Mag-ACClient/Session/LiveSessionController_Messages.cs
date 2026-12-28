@@ -398,6 +398,10 @@ namespace Mag_ACClient
                             case GameEventType.MiscPortalStormBrewing:
                             case GameEventType.MiscPortalStormImminent:
                                 var imminent = msg.EventType() == GameEventType.MiscPortalStormImminent;
+                                if (msg.TryReadEvent(out GameEventMiscPortalStormImminent closing))
+                                    hud?.SetPortalStormLevel(closing.Extent);
+                                else if (msg.TryReadEvent(out GameEventMiscPortalStormBrewing brewing))
+                                    hud?.SetPortalStormLevel(brewing.Extent);
                                 ShowNotice(imminent
                                     ? "A Portal Storm is imminent - leave this crowded area!"
                                     : "This area is getting too crowded - a Portal Storm is brewing.");
@@ -405,10 +409,12 @@ namespace Mag_ACClient
                                     PlayEffect(stormed.Id, visual => visual.QueueScriptFromTable(PlayScript.PortalStorm, imminent ? 1f : 0f));
                                 break;
                             case GameEventType.MiscPortalStorm:
+                                hud?.SetPortalStormLevel(0f);
                                 hud?.AddChatMessage("The Portal Storm has teleported you away from the crowded area!",
                                     ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                                 break;
                             case GameEventType.MiscPortalstormSubsided:
+                                hud?.SetPortalStormLevel(0f);
                                 ShowNotice("The Portal Storm has subsided");
                                 break;
                             case GameEventType.PingResponse:

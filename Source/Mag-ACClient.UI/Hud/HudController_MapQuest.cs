@@ -49,7 +49,10 @@ namespace Mag_ACClient.UI
             var at = 0;
             foreach (var place in HudMapState.Locations)
             {
-                var note = UiElement.FromLayoutElement(0x21000026u, 0x100001F0u);
+                // retail: gmMapUI::PostInit, the map names its note's layout and element
+                var note = mapImageEl.GameElementIds?.TryGetValue(0x47u, out var noteId) == true
+                    ? UiElement.FromLayoutElement(mapImageEl.GameDataId(0x48u), noteId)
+                    : null;
                 if (note == null)
                     return;
 

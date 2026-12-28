@@ -615,9 +615,14 @@ namespace Mag_ACClient.UI
 
             foreach (var (id, property) in state.Properties)
             {
-                if (id < 0x10000000u)
+                // 0x47 and 0x48 are the element and layout of a map's notes
+                if (id < 0x10000000u && id is not (0x47u or 0x48u))
                     continue;
-                if (property.PropertyType == BasePropertyType.Integer)
+                // the radar's centre is a point of two numbers
+                if (id == 0x1000002Eu && property.ValueStruct != null)
+                    foreach (var (axis, coordinate) in property.ValueStruct)
+                        (target.GameIntegers ??= new Dictionary<uint, int>())[axis] = coordinate.ValueInt;
+                else if (property.PropertyType == BasePropertyType.Integer)
                     (target.GameIntegers ??= new Dictionary<uint, int>())[id] = property.ValueInt;
                 else if (property.PropertyType == BasePropertyType.Enum)
                     (target.GameElementIds ??= new Dictionary<uint, uint>())[id] = property.ValueEnum;

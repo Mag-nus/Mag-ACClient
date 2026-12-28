@@ -18,7 +18,12 @@ namespace Mag_ACClient.UI
         private const uint RadarSouthAttribute = 0x10000032u;
         private const uint RadarEastAttribute = 0x10000033u;
         private const uint RadarWestAttribute = 0x10000034u;
+        private const uint RadarCoordsContainerAttribute = 0x10000035u;
         private const uint RadarCoordsAttribute = 0x10000036u;
+        private const uint RadarCoordsXAttribute = 0x10000037u;
+        private const uint RadarCoordsYAttribute = 0x10000038u;
+        private const uint RadarCenterXProperty = 0x1000002Fu;
+        private const uint RadarCenterYProperty = 0x10000030u;
         private const uint RadarLockBtnId = 0x10000619u;
         private const uint RadarLockStateLocked = 0x10000063u;
         private const uint RadarLockStateUnlocked = 0x10000064u;
@@ -31,12 +36,18 @@ namespace Mag_ACClient.UI
         private UiElement radarPanel;
         private UiElement radarDiscEl;
         private UiElement radarCoords;
+        private UiElement radarCoordsContainer;
+        private UiElement radarCoordsX;
+        private UiElement radarCoordsY;
         private UiElement radarLockBtn;
         private UiElement radarNorthEl;
         private UiElement radarEastEl;
         private UiElement radarSouthEl;
         private UiElement radarWestEl;
-        private float radarCompassRadius = 54.5f;
+        // within the radar's panel, which the blips and compass letters go round
+        private float radarCenterX = 60f;
+        private float radarCenterY = 60f;
+        private readonly Dictionary<UiElement, float> radarTokenRadii = new Dictionary<UiElement, float>();
 
         public float RadarRangeMeters { get; set; } = 75f;
         public bool RadarIndoor { get; set; }
@@ -82,8 +93,10 @@ namespace Mag_ACClient.UI
 
         private void SyncRadarOverlay()
         {
-            if (radarCoords != null)
-                radarCoords.Visible = !RadarIndoor && ShowRadarCoords;
+            var showCoords = !RadarIndoor && ShowRadarCoords;
+            foreach (var element in new[] { radarCoordsContainer, radarCoords, radarCoordsX, radarCoordsY })
+                if (element != null)
+                    element.Visible = showCoords;
 
             if (radarNorthEl != null)
                 PositionRadarCompassToken(radarNorthEl, 0f);
@@ -98,22 +111,21 @@ namespace Mag_ACClient.UI
         private void PositionRadarCompassToken(UiElement token, float cardinalAzimuthDeg)
         {
             var relRad = (cardinalAzimuthDeg - PlayerHeadingDegrees) * (MathF.PI / 180f);
-            var cx = radarDiscEl != null ? radarDiscEl.AuthoredX + radarDiscEl.AuthoredWidth * 0.5f : 60f;
-            var cy = radarDiscEl != null ? radarDiscEl.AuthoredY + radarDiscEl.AuthoredHeight * 0.5f : 60f;
+            var radius = radarTokenRadii.GetValueOrDefault(token);
             token.LeftEdge = 1;
             token.TopEdge = 1;
             token.RightEdge = 0;
             token.BottomEdge = 0;
-            token.AuthoredX = (int)MathF.Round(cx + MathF.Sin(relRad) * radarCompassRadius - token.AuthoredWidth * 0.5f);
-            token.AuthoredY = (int)MathF.Round(cy - MathF.Cos(relRad) * radarCompassRadius - token.AuthoredHeight * 0.5f);
+            token.AuthoredX = (int)MathF.Round(radarCenterX + MathF.Sin(relRad) * radius - token.AuthoredWidth * 0.5f);
+            token.AuthoredY = (int)MathF.Round(radarCenterY - MathF.Cos(relRad) * radius - token.AuthoredHeight * 0.5f);
         }
 
         private void DrawRadarBlips(UiElement el, UiDrawList list, UiRect clip)
         {
             visibleRadarBlips.Clear();
             var disc = radarDiscEl.Bounds;
-            var cx = disc.X + disc.Width / 2;
-            var cy = disc.Y + disc.Height / 2;
+            var cx = radarPanel.Bounds.X + (int)radarCenterX;
+            var cy = radarPanel.Bounds.Y + (int)radarCenterY;
             var range = MathF.Max(1f, RadarRangeMeters);
             // retail: gmRadarUI::PostInit
             var radius = (float)radarPanel.GameInteger(RadarRadiusPropertyId, Math.Min(disc.Width, disc.Height) / 2 - 10);
@@ -210,20 +222,25 @@ namespace Mag_ACClient.UI
                 // retail: gmRadarUI::DrawChildren draws the blips over the radar's own elements
                 if (radarDiscEl != null)
                     radar.PostCustomDraw = DrawRadarBlips;
+                radarCoordsContainer = radar.FindByGameAttribute(RadarCoordsContainerAttribute);
                 radarCoords = radar.FindByGameAttribute(RadarCoordsAttribute);
+                radarCoordsX = radar.FindByGameAttribute(RadarCoordsXAttribute);
+                radarCoordsY = radar.FindByGameAttribute(RadarCoordsYAttribute);
                 radarNorthEl = radar.FindByGameAttribute(RadarNorthAttribute);
                 radarEastEl = radar.FindByGameAttribute(RadarEastAttribute);
                 radarSouthEl = radar.FindByGameAttribute(RadarSouthAttribute);
                 radarWestEl = radar.FindByGameAttribute(RadarWestAttribute);
-                if (radarNorthEl != null)
+                // retail: gmRadarUI::PostInit, the centre from the layout and each letter as far from it as it was authored
+                radarCenterX = radar.GameInteger(RadarCenterXProperty, radarDiscEl != null ? radarDiscEl.AuthoredX + radarDiscEl.AuthoredWidth / 2 : 60);
+                radarCenterY = radar.GameInteger(RadarCenterYProperty, radarDiscEl != null ? radarDiscEl.AuthoredY + radarDiscEl.AuthoredHeight / 2 : 60);
+                foreach (var token in new[] { radarNorthEl, radarEastEl, radarSouthEl, radarWestEl })
                 {
-                    var discCx = radarDiscEl != null ? radarDiscEl.AuthoredX + radarDiscEl.AuthoredWidth * 0.5f : 60f;
-                    var discCy = radarDiscEl != null ? radarDiscEl.AuthoredY + radarDiscEl.AuthoredHeight * 0.5f : 60f;
-                    var dx = (radarNorthEl.AuthoredX + radarNorthEl.AuthoredWidth * 0.5f) - discCx;
-                    var dy = (radarNorthEl.AuthoredY + radarNorthEl.AuthoredHeight * 0.5f) - discCy;
-                    var r = MathF.Sqrt(dx * dx + dy * dy);
-                    if (r > 10f)
-                        radarCompassRadius = r;
+                    if (token == null)
+                        continue;
+
+                    var dx = token.AuthoredX + token.AuthoredWidth * 0.5f - radarCenterX;
+                    var dy = token.AuthoredY + token.AuthoredHeight * 0.5f - radarCenterY;
+                    radarTokenRadii[token] = MathF.Sqrt(dx * dx + dy * dy);
                 }
                 root.AddChild(radar);
             }

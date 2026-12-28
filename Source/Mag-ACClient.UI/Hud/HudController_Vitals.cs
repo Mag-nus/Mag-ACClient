@@ -150,7 +150,7 @@ namespace Mag_ACClient.UI
                 {
                     lastHp = Vitals.Health;
                     lastMaxHp = Vitals.MaxHealth;
-                    cachedHpText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Health:N0}/{Vitals.MaxHealth:N0}");
+                    cachedHpText = VitalBarLabel(Vitals.Health, Vitals.MaxHealth);
                 }
                 if (hpText != null)
                     hpText.Text = cachedHpText;
@@ -163,7 +163,7 @@ namespace Mag_ACClient.UI
                 {
                     lastStam = Vitals.Stamina;
                     lastMaxStam = Vitals.MaxStamina;
-                    cachedStamText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Stamina:N0}/{Vitals.MaxStamina:N0}");
+                    cachedStamText = VitalBarLabel(Vitals.Stamina, Vitals.MaxStamina);
                 }
                 if (stamText != null)
                     stamText.Text = cachedStamText;
@@ -176,13 +176,21 @@ namespace Mag_ACClient.UI
                 {
                     lastMana = Vitals.Mana;
                     lastMaxMana = Vitals.MaxMana;
-                    cachedManaText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Mana:N0}/{Vitals.MaxMana:N0}");
+                    cachedManaText = VitalBarLabel(Vitals.Mana, Vitals.MaxMana);
                 }
                 if (manaText != null)
                     manaText.Text = cachedManaText;
                 if (sideManaText != null)
                     sideManaText.Text = cachedManaText;
             }
+        }
+
+        // retail: gmVitalsUI::Update
+        private static string VitalBarLabel(int current, int maximum)
+        {
+            var cur = current.ToString("N0", CultureInfo.InvariantCulture);
+            var max = maximum.ToString("N0", CultureInfo.InvariantCulture);
+            return UiElement.FormatStringTableText(0x23000001, CharGenController.ComputeRetailStringHash("ID_Vitals_VitalBarLabel"), new[] { cur, max }, $"{cur}/{max}");
         }
     }
 }

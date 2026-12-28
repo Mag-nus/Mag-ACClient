@@ -122,8 +122,26 @@ namespace Mag_ACClient.UI
             }
         }
 
+        private const uint PortalStormIndicatorType = 0x10000005u;
+        private const double PortalStormWarningSeconds = 120.0;
+        private double? portalStormWarnedAt;
+
+        /// <summary>
+        /// Lights a layout's portal storm indicator while a storm is coming, and puts it out at 0.
+        /// retail: gmUIElement_PortalStormIndicator::Update
+        /// </summary>
+        public void SetPortalStormLevel(float extent)
+        {
+            portalStormWarnedAt = extent > 0f ? hudElapsedSeconds : null;
+            root.FindByType(PortalStormIndicatorType)?.SetState(extent > 0f ? UiElement.StateNormal : UiElement.StateDisabled);
+        }
+
         private void SyncCombatAndIndicatorElements()
         {
+            // retail: a warning lasts two minutes without another
+            if (hudElapsedSeconds - portalStormWarnedAt >= PortalStormWarningSeconds)
+                SetPortalStormLevel(0f);
+
             if (stancePeaceEl != null)
                 stancePeaceEl.Visible = CurrentCombatMode == CombatMode.NonCombat;
             if (stanceMeleeEl != null)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
+using System.Linq;
 using System.Numerics;
 
 namespace Mag_ACClient.UI
@@ -608,6 +609,19 @@ namespace Mag_ACClient.UI
             || Salvage.IsOpen && Salvage.Contains(objectId)
             || Slumlord.IsOpen && (Slumlord.BuyStagedItems.Exists(t => t.ObjectId == objectId) || Slumlord.RentStagedItems.Exists(t => t.ObjectId == objectId));
 
+        private int[] envPageHeights;
+
+        // retail: gmEnvPanelUI is as high as the panel it shows
+        private void FitEnvPanel(int shown)
+        {
+            // as authored, since a page anchored to both edges follows the panel
+            envPageHeights ??= new[] { null, tradePanel, slumlordPage, salvagePage, vendorPage, groundContainerPage }
+                .Select(page => page?.AuthoredHeight ?? 0).ToArray();
+            var hosted = shown switch { 1 => tradeHostedInEnvPanel, 2 => slumlordHostedInEnvPanel, 3 => salvageHostedInEnvPanel, _ => true };
+            if (hosted && envPageHeights[shown] > 0)
+                envPanel.ResizeAuthored(envPanel.AuthoredWidth, envPageHeights[shown]);
+        }
+
         private void SyncGroundContainerElements()
         {
             if (!salvageHostedInEnvPanel && salvagePage != null)
@@ -660,6 +674,8 @@ namespace Mag_ACClient.UI
                 if (activeEnv != 5 && GroundContainer.IsOpen)
                     CloseGroundContainer(notify: true);
             }
+            if (activeEnv != lastActiveEnvPanel && activeEnv != 0)
+                FitEnvPanel(activeEnv);
             lastActiveEnvPanel = activeEnv;
 
             var showTrade = activeEnv == 1;

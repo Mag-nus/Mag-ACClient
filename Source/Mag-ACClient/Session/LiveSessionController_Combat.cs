@@ -280,14 +280,11 @@ namespace Mag_ACClient
             if (baseSpellId == 0 || baseSpellId >= 0x8000 || hud == null || IsMessageTypeGloballySquelched(ChatMessageType.Magic))
                 return;
 
-            string text;
-            if (baseSpellId == 666)
-                text = "Vitae penalty has expired.";
-            else if (DatManager.PortalDat?.SpellTable?.Spells.TryGetValue(baseSpellId, out var sb) == true && !string.IsNullOrEmpty(sb.Name))
-                text = $"{sb.Name} has expired.";
-            else
+            if (DatManager.PortalDat?.SpellTable?.Spells.TryGetValue(baseSpellId, out var sb) != true || string.IsNullOrEmpty(sb.Name))
                 return;
 
+            // retail: the vitae spell's name gets " penalty"
+            var text = baseSpellId == 666 ? $"{sb.Name} penalty has expired." : $"{sb.Name} has expired.";
             hud.AddChatMessage(text, ChatManager.GetChannelColor(ChatMessageType.Magic), ChatMessageType.Magic);
         }
 

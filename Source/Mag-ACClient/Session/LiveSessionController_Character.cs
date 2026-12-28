@@ -160,24 +160,19 @@ namespace Mag_ACClient
             }
 
             var vitals = ComputeVitals(client);
-            var endRaw = GetRawAttribute(ch, PropertyAttribute.Endurance, 10);
-            var selfRaw = GetRawAttribute(ch, PropertyAttribute.Self, 10);
             var vitalTable = xpTable?.VitalXpList;
             var vitalMaxRanks = vitalTable != null && vitalTable.Count > 0 ? vitalTable.Count - 1 : 0;
-            var gearMaxHp = Math.Max(0, ch.GetInt(PropertyInt.GearMaxHealth) ?? 0);
-            var enlightenment = Math.Max(0, ch.GetInt(PropertyInt.Enlightenment) ?? 0);
-            var vitalDefs = new (PropertyAttribute2nd Vital, string Name, VitalState? State, int RawBaseAttr, int Cur, int Max)[]
+            var vitalDefs = new (PropertyAttribute2nd Vital, string Name, VitalState? State, int Cur, int Max)[]
             {
-                (PropertyAttribute2nd.MaxHealth, "Health", ch.Health, (endRaw + 1) / 2 + gearMaxHp + 2 * enlightenment, vitals.Health, vitals.MaxHealth),
-                (PropertyAttribute2nd.MaxStamina, "Stamina", ch.Stamina, endRaw, vitals.Stamina, vitals.MaxStamina),
-                (PropertyAttribute2nd.MaxMana, "Mana", ch.Mana, selfRaw, vitals.Mana, vitals.MaxMana)
+                (PropertyAttribute2nd.MaxHealth, "Health", ch.Health, vitals.Health, vitals.MaxHealth),
+                (PropertyAttribute2nd.MaxStamina, "Stamina", ch.Stamina, vitals.Stamina, vitals.MaxStamina),
+                (PropertyAttribute2nd.MaxMana, "Mana", ch.Mana, vitals.Mana, vitals.MaxMana)
             };
-            foreach (var (vital, label, st, rawBaseAttr, cur, max) in vitalDefs)
+            foreach (var (vital, label, st, cur, max) in vitalDefs)
             {
                 var ranks = st.HasValue ? (int)st.Value.Ranks : 0;
                 var xpSpent = st.HasValue ? st.Value.ExperienceSpent : 0u;
-                var innateAndRanks = st.HasValue ? (int)st.Value.Initial + ranks : 0;
-                var baseMax = rawBaseAttr + innateAndRanks;
+                var baseMax = client.MaximumVitals.Base(vital) ?? 0;
                 var vitaeDelta = VitaeModifier(ch, baseMax);
                 var buffDelta = max - baseMax - vitaeDelta;
                 var cost1 = HudCharacterSheetState.ComputeXpCost(vitalTable, ranks, xpSpent, 1, out _);

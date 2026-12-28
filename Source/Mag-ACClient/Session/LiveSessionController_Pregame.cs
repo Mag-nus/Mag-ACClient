@@ -549,8 +549,10 @@ namespace Mag_ACClient
         {
             CharacterGenerationVerificationResponse.NameInUse => PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_NAME_IN_USE",
                 "Sorry, another character already exists by that name. Your character can not be restored."),
-            CharacterGenerationVerificationResponse.Corrupt or CharacterGenerationVerificationResponse.DatabaseDown =>
+            CharacterGenerationVerificationResponse.Corrupt =>
                 PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_CORRUPT", "Sorry, that character can not be restored."),
+            CharacterGenerationVerificationResponse.DatabaseDown =>
+                PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_DATABASE_DOWN", "Sorry, that character can not be restored."),
             _ => null
         };
 

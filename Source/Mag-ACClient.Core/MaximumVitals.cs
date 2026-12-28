@@ -40,14 +40,45 @@ namespace Mag_ACClient.Core
                 return null;
 
             var enchantments = character.GetEnchantments();
+            var value = Unenchanted(vital, vitalBase, state, attribute => EnchantmentRules.GetAttribute(character, attribute, enchantments));
+
+            // retail: CEnchantmentRegistry::EnchantAttribute2nd
+            if (character.Enchantable?.Attribute2ndStatFilter.Contains((uint)vital) != true)
+                return (uint)value;
+
+            var least = value < 5 ? 1 : 5;
+            return (uint)Math.Max(least, EnchantmentRules.Enchant(value, enchantments, EnchantmentTypeFlags.SecondAtt, (uint)vital));
+        }
+
+        /// <summary>
+        /// The maximum from the attributes as trained, with no enchantment on them or on the vital.
+        /// Null until the character has the vital and the dat files say what goes into it.
+        /// </summary>
+        internal int? Base(PropertyAttribute2nd vital)
+        {
+            var (vitalBase, known) = vital switch
+            {
+                PropertyAttribute2nd.MaxHealth => (table?.MaxHealth, character.Health),
+                PropertyAttribute2nd.MaxStamina => (table?.MaxStamina, character.Stamina),
+                _ => (table?.MaxMana, character.Mana)
+            };
+
+            if (vitalBase == null || known is not VitalState state)
+                return null;
+
+            return Unenchanted(vital, vitalBase, state, attribute => character.GetAttribute(attribute) is { } trained ? (int)(trained.Initial + trained.Ranks) : 0);
+        }
+
+        private int Unenchanted(PropertyAttribute2nd vital, Attribute2ndBase vitalBase, VitalState state, Func<PropertyAttribute, int> attributeValue)
+        {
             var formula = vitalBase.Formula;
             var value = (int)(state.Initial + state.Ranks);
 
             // retail: SkillFormula::Calculate
             if (formula.Z != 0)
             {
-                var first = formula.X != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr1, enchantments) : 0;
-                var second = formula.Y != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr2, enchantments) : 0;
+                var first = formula.X != 0 ? attributeValue((PropertyAttribute)formula.Attr1) : 0;
+                var second = formula.Y != 0 ? attributeValue((PropertyAttribute)formula.Attr2) : 0;
 
                 value += (int)Math.Floor((double)(formula.W + formula.X * first + formula.Y * second) / formula.Z + 0.5);
             }
@@ -56,12 +87,7 @@ namespace Mag_ACClient.Core
             if (vital == PropertyAttribute2nd.MaxHealth)
                 value += (character.GetInt(PropertyInt.GearMaxHealth) ?? 0) + 2 * Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
 
-            // retail: CEnchantmentRegistry::EnchantAttribute2nd
-            if (character.Enchantable?.Attribute2ndStatFilter.Contains((uint)vital) != true)
-                return (uint)value;
-
-            var least = value < 5 ? 1 : 5;
-            return (uint)Math.Max(least, EnchantmentRules.Enchant(value, enchantments, EnchantmentTypeFlags.SecondAtt, (uint)vital));
+            return value;
         }
     }
 }
