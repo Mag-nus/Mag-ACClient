@@ -257,7 +257,7 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventAttackerNotification atk))
                                 {
                                     ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(true, atk.DefenderName ?? string.Empty, (uint)atk.DamageType, atk.Damage, (float)atk.Percent, atk.CriticalHit, false));
-                                    if (!IsMessageTypeGloballySquelched((ChatMessageType)22) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                    if (!IsMessageTypeGloballySquelched(ChatMessageType.Combat))
                                     {
                                         var line = CombatMessageFormatter.FormatAttackerNotification(atk.DefenderName, atk.DamageType, atk.Percent, atk.Damage, atk.CriticalHit, atk.AttackConditions);
                                         hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
@@ -268,7 +268,7 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventDefenderNotification def))
                                 {
                                     ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(false, def.AttackerName ?? string.Empty, (uint)def.DamageType, def.Damage, (float)def.Percent, def.CriticalHit, false));
-                                    if (!IsMessageTypeGloballySquelched((ChatMessageType)21) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                    if (!IsMessageTypeGloballySquelched(ChatMessageType.Combat))
                                     {
                                         var line = CombatMessageFormatter.FormatDefenderNotification(def.AttackerName, def.DamageType, def.Percent, def.Damage, (uint)def.Location, def.CriticalHit, def.AttackConditions);
                                         hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
@@ -280,7 +280,7 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventEvasionAttackerNotification evAtk))
                                 {
                                     ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(true, evAtk.DefenderName ?? string.Empty, 0, 0, 0f, false, true));
-                                    if (!IsMessageTypeGloballySquelched((ChatMessageType)22) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                    if (!IsMessageTypeGloballySquelched(ChatMessageType.Combat))
                                         hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionAttacker(evAtk.DefenderName), ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
                                 }
                                 break;
@@ -288,7 +288,7 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventEvasionDefenderNotification evDef))
                                 {
                                     ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(false, evDef.AttackerName ?? string.Empty, 0, 0, 0f, false, true));
-                                    if (!IsMessageTypeGloballySquelched((ChatMessageType)21) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                    if (!IsMessageTypeGloballySquelched(ChatMessageType.Combat))
                                         hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionDefender(evDef.AttackerName), ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
                                     RecordAttackerAndAutoTarget(evDef.AttackerName);
                                 }

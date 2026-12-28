@@ -144,7 +144,7 @@ namespace Mag_ACClient.UI
             useTargetState = new HudUseTargetState(0, mode);
         }
 
-        internal void DispatchUseTargetSelection(uint targetObjectId)
+        public void DispatchUseTargetSelection(uint targetObjectId)
         {
             if (!useTargetState.HasValue)
                 return;

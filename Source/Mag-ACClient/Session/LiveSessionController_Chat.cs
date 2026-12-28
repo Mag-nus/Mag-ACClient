@@ -56,13 +56,11 @@ namespace Mag_ACClient
                 return;
 
             // retail: Handle_Communication__TextboxString hides a player killer death notice from whoever doesn't hear them.
-            if (line.Contains("[PKDe]", StringComparison.Ordinal))
+            if (chat.Kind == ChatKind.ServerText && line.Contains("[PKDe]", StringComparison.Ordinal))
             {
                 if (!client.Character.HasOption(CharacterOptions2.HearPKDeath))
                     return;
-                line = line.Replace("[PKDe]", string.Empty, StringComparison.Ordinal).TrimStart();
-                if (line.Length == 0)
-                    return;
+                line = line.Replace("[PKDe]", string.Empty, StringComparison.Ordinal);
             }
 
             if (hud != null && chat.Kind == ChatKind.Channel && !string.IsNullOrEmpty(chat.SenderName))

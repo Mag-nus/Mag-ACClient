@@ -287,9 +287,12 @@ namespace Mag_ACClient
             if (foundId != 0 && client.Objects.TryGet(foundId, out var known))
             {
                 SelectTarget(foundId, known);
-                if (action is SelectionKeyAction.UseClosestUnopenedCorpse or SelectionKeyAction.UseNextUnopenedCorpse)
-                    RequestUse(foundId);
             }
+
+            // retail: CPlayerSystem::OnAction opens the selected corpse, also when there is no unopened one to select.
+            if (action is SelectionKeyAction.UseClosestUnopenedCorpse or SelectionKeyAction.UseNextUnopenedCorpse
+                && client.Objects.TryGet(selectedTargetId, out var selected) && (selected.Weenie.ObjectFlags & ObjectDescriptionFlag.Corpse) != 0)
+                RequestUse(selectedTargetId);
         }
 
         private Vector3 ResolveObjectOrigin(KnownObject obj)
@@ -450,8 +453,19 @@ namespace Mag_ACClient
                 return;
 
             var selfId = client.Objects.PlayerId;
-            if (selfId != 0 && client.Objects.TryGet(selfId, out var selfObj))
-                SelectTarget(selfId, selfObj);
+            if (selfId == 0 || !client.Objects.TryGet(selfId, out var selfObj))
+                return;
+
+            // retail: CPlayerSystem::OnAction. An item waiting for its target takes the player and leaves the selection, and assessing takes both.
+            if (hud?.UseTarget is { Mode: HudTargetCursorMode.ItemUse })
+            {
+                hud.DispatchUseTargetSelection(selfId);
+                return;
+            }
+
+            SelectTarget(selfId, selfObj);
+            if (hud?.UseTarget is { Mode: HudTargetCursorMode.ExamineObject })
+                hud.DispatchUseTargetSelection(selfId);
         }
 
         private void SelectFellow(bool forward)

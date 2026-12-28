@@ -219,8 +219,15 @@ namespace Mag_ACClient
             viewerOptions.OnWorldHover = OnWorldHover;
             viewerOptions.OnWorldDragStart = OnWorldDragStart;
             viewerOptions.OnSelectionKey = OnSelectionKey;
-            viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
-            viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
+            // retail: ClientUISystem::OnAction. The keys do as the toolbar's buttons, and the examine key also closes the examine panel.
+            viewerOptions.OnExamineSelected = () =>
+            {
+                if (hud?.ShowExaminePanel == true)
+                    hud.CloseExaminePanel();
+                else
+                    hud?.ExamineTargetRequested?.Invoke();
+            };
+            viewerOptions.OnUseSelected = () => hud?.UseSelectedRequested?.Invoke();
             viewerOptions.OnPickupSelected = () => RequestPickup(selectedTargetId);
             viewerOptions.OnItemKey = OnItemKey;
             viewerOptions.OnCombatToggle = ToggleCombatMode;
