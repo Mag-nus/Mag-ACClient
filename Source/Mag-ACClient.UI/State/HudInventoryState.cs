@@ -20,6 +20,7 @@ namespace Mag_ACClient.UI
         public int Value { get; init; }
         public EquipMask EquipSlot { get; init; }
         public EquipMask ValidLocations { get; init; }
+        public uint Priority { get; init; }
         public bool IsContainer { get; init; }
         public int ItemsCapacity { get; init; }
         public int ContainersCapacity { get; init; }

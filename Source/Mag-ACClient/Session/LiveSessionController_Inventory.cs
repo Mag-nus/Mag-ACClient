@@ -688,10 +688,12 @@ namespace Mag_ACClient
             {
                 case RetailUseAction.PickUp:
                     WatchEquipTask(client.Inventory.PickUpAsync(objectId, PreferredPack(), SplitFor(objectId)));
+                    ShowPickupPending(objectId, PreferredPack());
                     break;
 
                 case RetailUseAction.Unequip:
                     WatchEquipTask(client.Inventory.UnequipAsync(objectId, PreferredPack(), SplitFor(objectId)));
+                    ShowPickupPending(objectId, PreferredPack());
                     break;
 
                 case RetailUseAction.Wear:
@@ -702,6 +704,8 @@ namespace Mag_ACClient
                         inLeftHand: plan.Action == RetailUseAction.WieldLeft ? true : null,
                         amount: SplitFor(objectId),
                         picksUp: true));
+                    if (client.Inventory.PendingItemId == objectId)
+                        hud?.ShowWaiting(objectId);
                     break;
 
                 case RetailUseAction.UseWithTarget:
@@ -1036,8 +1040,9 @@ namespace Mag_ACClient
                 return false;
             }
 
-            WatchEquipTask(PutInPacksAsync(objectId, mainPack ? playerId : PreferredPack(), SplitFor(objectId)));
-            ShowPickupPending(objectId);
+            var pack = mainPack ? playerId : PreferredPack();
+            WatchEquipTask(PutInPacksAsync(objectId, pack, SplitFor(objectId)));
+            ShowPickupPending(objectId, pack);
             return true;
         }
 
@@ -1080,10 +1085,10 @@ namespace Mag_ACClient
         }
 
         // retail: CPlayerSystem::PlaceInBackpack shows the item first in the list on screen, packs excepted
-        private void ShowPickupPending(uint itemId)
+        private void ShowPickupPending(uint itemId, uint packId)
         {
             if (hud != null && client.Objects.TryGet(itemId, out var item) && !ObjectTable.IsContainerObject(item))
-                ShowPending(itemId, hud.ActiveInventoryContainerId != 0 ? hud.ActiveInventoryContainerId : client.Objects.PlayerId, 0);
+                ShowPending(itemId, packId, 0);
         }
 
         // Nothing is shown when the request was declined, or another one is still waiting.
@@ -1188,7 +1193,7 @@ namespace Mag_ACClient
                     if (pickedId == client.Objects.PlayerId)
                     {
                         WatchEquipTask(PutInPacksAsync(itemId, PreferredPack(), isSplit ? payload.SplitAmount : null));
-                        ShowPickupPending(itemId);
+                        ShowPickupPending(itemId, PreferredPack());
                         return;
                     }
                     if (client.Inventory.CanMerge(itemId, pickedId))
@@ -1268,6 +1273,7 @@ namespace Mag_ACClient
                 Burden = w.Burden ?? 0,
                 Value = (int)item.Value,
                 EquipSlot = item.WieldLocation,
+                Priority = (uint)(w.Priority ?? 0),
                 ValidLocations = w.ValidLocations ?? EquipMask.None,
                 IsContainer = isContainer,
                 ItemsCapacity = w.ItemsCapacity ?? 0,

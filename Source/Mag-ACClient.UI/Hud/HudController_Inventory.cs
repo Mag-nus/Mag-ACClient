@@ -239,6 +239,8 @@ namespace Mag_ACClient.UI
             WaitingItemId = item.ObjectId;
         }
 
+        public void ShowWaiting(uint itemId) => WaitingItemId = itemId;
+
         public void EndWaiting()
         {
             PendingPlacement = null;
@@ -296,7 +298,6 @@ namespace Mag_ACClient.UI
         }
 
         private const uint PaperdollClickMapAssetEnum = 0x1000000Cu;
-        private const EquipMask ArmorOuterLayerMask = EquipMask.ChestArmor | EquipMask.AbdomenArmor | EquipMask.UpperArmArmor | EquipMask.LowerArmArmor | EquipMask.UpperLegArmor | EquipMask.LowerLegArmor;
 
         private bool paperdollClickMapLoaded;
         private int paperdollClickMapWidth;
@@ -393,19 +394,55 @@ namespace Mag_ACClient.UI
             return EquipMask.None;
         }
 
+        // Which of the body's parts stand for a place on the doll. retail: gmPaperDollUI::ApplyPartSelectionLighting
+        private static readonly (EquipMask Covering, uint Parts)[] DollParts =
+        {
+            (EquipMask.HeadWear, 1u << 16),
+            (EquipMask.ChestWear | EquipMask.ChestArmor, 1u << 9),
+            (EquipMask.AbdomenWear | EquipMask.AbdomenArmor, 1u),
+            (EquipMask.UpperArmWear | EquipMask.UpperArmArmor, 1u << 10 | 1u << 13),
+            (EquipMask.LowerArmWear | EquipMask.LowerArmArmor, 1u << 11 | 1u << 14),
+            (EquipMask.HandWear, 1u << 12 | 1u << 15),
+            (EquipMask.UpperLegWear | EquipMask.UpperLegArmor, 1u << 1 | 1u << 5),
+            (EquipMask.LowerLegWear | EquipMask.LowerLegArmor, 1u << 2 | 1u << 6),
+            (EquipMask.FootWear, 1u << 3 | 1u << 4 | 1u << 7 | 1u << 8)
+        };
+
+        /// <summary>
+        /// The parts of the doll that selecting a thing lights up: all of them for the character, else where it is the outermost thing worn.
+        /// retail: gmPaperDollUI::GetSelectionMaskFromObject
+        /// </summary>
+        public uint DollPartsOf(uint objectId)
+        {
+            if (objectId == 0)
+                return 0;
+            if (objectId == PlayerEntry()?.ObjectId)
+                return uint.MaxValue;
+
+            var parts = 0u;
+            foreach (var (covering, covered) in DollParts)
+                if (FindUpperEquippedForCoverage(covering)?.ObjectId == objectId)
+                    parts |= covered;
+            return parts;
+        }
+
+        // retail: gmPaperDollUI::GetUpperInvObj, InventoryPlacement::DetermineHigherPriority
         private HudItemEntry FindUpperEquippedForCoverage(EquipMask coverageMask)
         {
             HudItemEntry best = null;
-            var bestIsArmor = false;
-            foreach (var worn in equippedItems.Values)
+            var bestPriority = 0u;
+            foreach (var worn in equippedItemList)
             {
-                if ((worn.EquipSlot & coverageMask) == 0)
+                var covered = (uint)(worn.EquipSlot & coverageMask);
+                if (covered == 0)
                     continue;
-                var isArmor = (worn.EquipSlot & coverageMask & ArmorOuterLayerMask) != 0;
-                if (best == null || (isArmor && !bestIsArmor))
+
+                // armor that states no priority counts as 127
+                var priority = worn.Priority == 0 && covered >= 0x200 && covered <= 0x4000 ? 127u : worn.Priority;
+                if (priority >= bestPriority)
                 {
                     best = worn;
-                    bestIsArmor = isArmor;
+                    bestPriority = priority;
                 }
             }
             return best;
@@ -997,23 +1034,21 @@ namespace Mag_ACClient.UI
                         return;
 
                     case HudItemDragSource.SidePack:
+                    case HudItemDragSource.GroundSubPack:
+                        // retail: UIElement_ItemList::AcceptDragObject treats the packs of an open container as it does the character's
+                        var packsOf = target.Source == HudItemDragSource.SidePack ? MainPackId : GroundContainer.RootContainerId;
+                        if (packsOf == 0)
+                            return;
+
                         // A place of -1 is a container's own icon, which also takes the item onto a stack it holds.
                         if (target.SlotIndex == -1)
-                            ItemDroppedOnContainer?.Invoke(payload, MainPackId, -1);
+                            ItemDroppedOnContainer?.Invoke(payload, packsOf, -1);
                         else if (payload.Item.IsContainer)
-                            ItemDroppedOnContainer?.Invoke(payload, MainPackId, Math.Max(0, target.SlotIndex));
+                            ItemDroppedOnContainer?.Invoke(payload, packsOf, Math.Max(0, target.SlotIndex));
                         else if (target.Item == null)
                             ShowTransientNotice("Cannot place item in container list");
                         else if (target.Item.ObjectId != payload.Item.ObjectId)
                             ItemDroppedOnContainer?.Invoke(payload, target.Item.ObjectId, -1);
-                        return;
-
-                    case HudItemDragSource.GroundSubPack:
-                        var groundDest = target.SlotIndex == -1
-                            ? GroundContainer.RootContainerId
-                            : target.Item != null ? target.Item.ObjectId : GroundContainer.RootContainerId;
-                        if (groundDest != 0)
-                            ItemDroppedOnContainer?.Invoke(payload, groundDest, -1);
                         return;
 
                     case HudItemDragSource.InventoryGrid:
@@ -1040,7 +1075,7 @@ namespace Mag_ACClient.UI
             if (toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invBtn)
                 && invBtn != null && invBtn.Visible && invBtn.Bounds.Contains(x, y) && MainPackId != 0)
             {
-                ItemDroppedOnContainer?.Invoke(payload, MainPackId, -1);
+                ItemStowed?.Invoke(payload.Item.ObjectId);
                 return;
             }
 
@@ -1394,6 +1429,7 @@ namespace Mag_ACClient.UI
         public Action<uint> GroundContainerClosed { get; set; }
         public Action<uint> GroundContainerSubPackSelected { get; set; }
         public Action<HudItemDragPayload, uint, int> ItemDroppedOnContainer { get; set; }
+        public Action<uint> ItemStowed { get; set; }
         public Action<HudItemDragPayload, HudItemEntry> ItemDroppedOnItem { get; set; }
         public Action<HudItemDragPayload, EquipMask> ItemDroppedOnPaperdoll { get; set; }
         public Action<HudItemDragPayload, int, int> ItemDroppedOnWorld { get; set; }

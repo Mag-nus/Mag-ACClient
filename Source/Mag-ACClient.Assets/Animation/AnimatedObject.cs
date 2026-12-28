@@ -71,6 +71,9 @@ namespace Mag_ACClient.Assets
         private float scale = 1f;
         public float LocalFadeAlpha { get; set; } = 1f;
         public double ClickFlashRemaining { get; set; }
+        // parts, by their bit, that are lit up bright or dim for a moment
+        public uint FlashedParts { get; set; }
+        public bool FlashedPartsBright { get; set; }
         public bool Indoor { get; set; }
         public uint CellId { get; set; }
         public uint[] ShadowCellIds { get; set; }

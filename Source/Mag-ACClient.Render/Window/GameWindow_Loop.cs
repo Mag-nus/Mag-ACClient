@@ -786,6 +786,11 @@ namespace Mag_ACClient.Render
             gl.Clear(ClearBufferMask.DepthBufferBit);
 
             var previewAspect = (float)bounds.Width / Math.Max(1, bounds.Height);
+            if (character != null)
+            {
+                character.FlashedParts = state.FlashedParts;
+                character.FlashedPartsBright = state.FlashedPartsBright;
+            }
             objectLayer.RenderCharacterPreview(character, background, state.CameraPosition, state.HeadingDegrees, 45f * (MathF.PI / 180f), previewAspect, sharp: state.InlineElementId != HudController.ExamineCreatureViewportElementId);
 
             gl.Disable(EnableCap.ScissorTest);

@@ -75,6 +75,9 @@ namespace Mag_ACClient
         private ClientPhysics clientPhysics;
         private uint lastHoveredWorldObjectId;
         private uint flashingObjectId;
+        private uint dollSelectionId;
+        private uint dollFlashedParts;
+        private double dollFlashStart;
 
         private bool playerBodyInitialized;
         private ushort lastPlayerTeleportSeq;

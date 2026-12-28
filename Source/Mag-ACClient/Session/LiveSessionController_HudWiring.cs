@@ -431,6 +431,7 @@ namespace Mag_ACClient
             };
             controller.ItemDroppedOnSalvage = OnItemDroppedOnSalvage;
             controller.SalvageAccepts = IsAcceptedForSalvage;
+            controller.ItemStowed = id => RequestPickup(id);
             controller.VendorAccepts = IsAcceptedForSale;
             controller.SalvageRequested = (toolId, items) =>
             {
@@ -1024,6 +1025,15 @@ namespace Mag_ACClient
             else
                 ctx.SetInlineCharacterPreview(HudController.ExamineCreatureViewportElementId, default);
 
+            // retail: gmPaperDollUI::BeginPartSelectionLighting, bright and then dim for 0.2 s each when the selection changes
+            if (selectedTargetId != dollSelectionId)
+            {
+                dollSelectionId = selectedTargetId;
+                dollFlashedParts = hud.DollPartsOf(selectedTargetId);
+                dollFlashStart = inWorldSeconds;
+            }
+            var dollFlashAge = inWorldSeconds - dollFlashStart;
+
             if (hud.IsPaperdollViewportActive
                 && bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual)
                 && playerVisual.SetupId != 0)
@@ -1051,7 +1061,9 @@ namespace Mag_ACClient
                     MotionTableId: paperdollAnimId != 0 ? 0u : (player.Physics.MotionTableId ?? 0),
                     AnimationId: paperdollAnimId,
                     AnimationFps: 0f,
-                    StillFrame: 1));
+                    StillFrame: 1,
+                    FlashedParts: dollFlashAge < 0.4 ? dollFlashedParts : 0u,
+                    FlashedPartsBright: dollFlashAge < 0.2));
             }
             else
                 ctx.SetInlineCharacterPreview(HudController.PaperdollViewportElementId, default);

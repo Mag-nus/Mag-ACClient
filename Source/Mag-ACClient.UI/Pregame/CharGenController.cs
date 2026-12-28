@@ -32,7 +32,9 @@ namespace Mag_ACClient.UI
         uint AnimationId = 0,
         float AnimationFps = 0f,
         // the frame held at 0 FPS
-        int StillFrame = 0);
+        int StillFrame = 0,
+        uint FlashedParts = 0,
+        bool FlashedPartsBright = false);
 
     /// <summary>
     /// 6-page End-of-Retail Character Creation wizard backed by retail layout <c>0x21000038</c> (Heritage, Profession,
