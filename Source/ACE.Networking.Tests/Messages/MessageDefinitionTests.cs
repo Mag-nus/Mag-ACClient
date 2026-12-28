@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
 
 namespace ACE.Networking.Tests.Messages
@@ -21,6 +22,10 @@ namespace ACE.Networking.Tests.Messages
         /// </summary>
         private static readonly HashSet<Type> WithDependentFields = new HashSet<Type>
         {
+            // Members under one sent before them
+            typeof(GameEventAllegianceInfoResponse),
+            typeof(GameEventAllegianceUpdate),
+
             // An event or a response, and never both
             typeof(GameMessageTurbineChat),
 

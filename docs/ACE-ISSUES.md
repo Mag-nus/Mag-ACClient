@@ -282,9 +282,17 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 ## 45. What only our copy of the libraries has
 
 - **Status:** Added here.
-- **`ACE.Networking`:** `ClientConnectionStatistics.PacketsRequested`, the count of packets asked for again, for the link indicator, and the opcode `DDD_PatchtimePending` (0xF7EB).
+- **`ACE.Networking`:** `ClientConnectionStatistics.PacketsRequested`, the count of packets asked for again, for the link indicator, the opcode `DDD_PatchtimePending` (0xF7EB), and `GameMessageAwaitingSubscriptionExpiration` (0xF651).
 - **`ACE.DatLoader`:** reading without caching, emptying the cache, closing the files, and freeing the directory once it is read, for patching the dat files.
 - **Impact:** a new copy from ACE drops them, and the graphical client then doesn't build.
+
+## 46. An allegiance that the retail client refuses is read
+
+- **Status:** Confirmed by reading the EoR client (`AllegianceHierarchy::Add`, 0x5B7FD0, and its check at 0x5B7F80). Fixed here.
+- **ACE:** `AllegianceHierarchy.Read` takes any members, and `Write` sends up to 65,535.
+- **Retail:** refuses the whole message for more than 40,001 members, for a member without an id or sent twice, and for one whose patron wasn't sent before it.
+- **Impact:** a server with such an allegiance shows it in ours and not in the retail client.
+- **Fix and ease:** easy: the same checks in `Read`, and `MaxRecords` of 40,001.
 
 ## Checked, no issue
 

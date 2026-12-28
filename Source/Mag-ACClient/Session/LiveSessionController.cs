@@ -280,6 +280,10 @@ namespace Mag_ACClient
             if (phase is Phase.CharacterSelect or Phase.CharacterCreate or Phase.EnteringWorld or Phase.InWorld or Phase.LoggingOff && IsServerSilent(ctx))
                 ShowConnectionLost(ctx);
 
+            // retail: CPlayerSystem::UseTime
+            if (subscriptionEndSeconds is double end && ctx.ElapsedSeconds >= end)
+                ShowDisconnected(ctx, FormatCharacterError(CharacterError.SubscriptionExpired));
+
             switch (phase)
             {
                 case Phase.Connecting:

@@ -1,0 +1,22 @@
+# Checked divergences
+
+Suspected differences from the retail client (EoR 11.6096) that were looked into and dropped. Read this list, along with [OPEN-DIVERGENCES.md](OPEN-DIVERGENCES.md), [INTENDED-DEVIATIONS.md](INTENDED-DEVIATIONS.md), [RETAIL-BUGS.md](RETAIL-BUGS.md) and [ACE-ISSUES.md](ACE-ISSUES.md), before looking for new differences, and don't raise an entry again unless what its last column names has changed.
+
+- **Checked at** is the commit of this repository the entry was read against.
+- Code is named by class and method, as line numbers move.
+
+## Not a difference
+
+The client gives retail's result for any input. A difference that only other dats, server messages or settings than the usual ones would bring out is a real one, and doesn't belong here.
+
+| # | Area | What was suspected | Why it was dropped | Checked at | Look again if |
+|---|------|--------------------|--------------------|------------|---------------|
+| 1 | **First-run graphics settings** | The static values in retail's data (Trilinear, building detail on, High) differ from our first-run ones. | `Render::Startup` calls `SetOverallGraphicsQuality(3)` before it registers the preferences, which replaces the static values with ours. The Default button has values of its own. | `9c4e6c5` | |
+| 2 | **Emote squelch and nameless senders** | An emote with sender 0, such as the player's own pose, passes the global emote squelch. | Retail's `gmCCommunicationSystem::CanHear` answers yes for sender 0 before it looks at any squelch. | `9c4e6c5` | |
+| 3 | **Target brackets behind walls** | The brackets of a selected object show through walls. | Retail's `SmartBox::GetObjectBoundingBox` tests only the view cone too. | `9c4e6c5` | |
+
+## Real, but left alone
+
+The client does differ, and it was decided that the difference is not worth work. Each entry is approved. That only custom content triggers it is no reason.
+
+None yet.

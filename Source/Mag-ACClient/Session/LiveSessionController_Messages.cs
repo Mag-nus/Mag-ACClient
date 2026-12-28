@@ -131,6 +131,11 @@ namespace Mag_ACClient
                         StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
                         break;
 
+                    case GameMessageOpcode.AwaitingSubscriptionExpiration:
+                        if (msg.TryRead(out GameMessageAwaitingSubscriptionExpiration subscription))
+                            subscriptionEndSeconds = ctx.ElapsedSeconds + subscription.SecondsRemaining;
+                        break;
+
                     case GameMessageOpcode.AccountBoot:
                         msg.TryRead(out GameMessageAccountBoot boot);
                         ShowDisconnected(ctx, FormatAccountBoot(boot));

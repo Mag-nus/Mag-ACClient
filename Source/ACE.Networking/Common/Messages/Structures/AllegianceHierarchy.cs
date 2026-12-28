@@ -17,9 +17,10 @@ namespace ACE.Networking.Common.Messages.Structures
         public const ushort Version = 0x000B;
 
         /// <summary>
-        /// The most members that the 16 bits of their count can say, the monarch among them.
+        /// The most members that the client takes, the monarch among them.<para />
+        /// retail: AllegianceHierarchy::Add
         /// </summary>
-        public const int MaxRecords = 0xFFFF;
+        public const int MaxRecords = 40001;
 
         // The size of the officers' hash table as retail sent it
         private const ushort OfficerBuckets = 256;
@@ -73,7 +74,7 @@ namespace ACE.Networking.Common.Messages.Structures
         /// </summary>
         public IReadOnlyList<AllegianceRecord> Records { get; init; }
 
-        /// <exception cref="ArgumentException">There are more than 65,534 members besides the monarch.</exception>
+        /// <exception cref="ArgumentException">There are more than 40,000 members besides the monarch.</exception>
         public void Write(ref MessageWriter writer)
         {
             var records = Monarch != null ? Records?.Count ?? 0 : 0;
@@ -137,15 +138,26 @@ namespace ACE.Networking.Common.Messages.Structures
                 return hierarchy;
 
             var monarch = AllegianceData.Read(ref reader);
+
+            if (monarch.CharacterId == 0 || recordCount > MaxRecords)
+                reader.Fail();
+
             var count = reader.CheckCount(recordCount - 1, AllegianceRecord.MinSize);
 
             if (count == 0)
                 return hierarchy with { Monarch = monarch };
 
             var records = new AllegianceRecord[count];
+            var members = new HashSet<uint> { monarch.CharacterId };
 
             for (var i = 0; i < records.Length; i++)
+            {
                 records[i] = AllegianceRecord.Read(ref reader);
+
+                // retail: AllegianceHierarchy::Add, which refuses the whole for a member without an id, sent twice, or under one not sent before it
+                if (records[i].Data.CharacterId == 0 || !members.Contains(records[i].TreeParentId) || !members.Add(records[i].Data.CharacterId))
+                    reader.Fail();
+            }
 
             return hierarchy with { Monarch = monarch, Records = records };
         }

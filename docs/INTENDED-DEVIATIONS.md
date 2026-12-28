@@ -1,6 +1,6 @@
 # Intended Deviations from Retail (EoR 11.6096)
 
-`Mag-ACClient` targets strict End-of-Retail (EoR, `11.6096`) parity by default. This document is the official list of deliberate, approved deviations from stock retail `acclient.exe` behaviour kept in core. Anything that differs from retail and is not listed here, or marked Fixed in [RETAIL-BUGS.md](RETAIL-BUGS.md), is treated as a parity bug. The ones that are known but not settled are in [OPEN-DIVERGENCES.md](OPEN-DIVERGENCES.md).
+`Mag-ACClient` targets strict End-of-Retail (EoR, `11.6096`) parity by default. This document is the official list of deliberate, approved deviations from stock retail `acclient.exe` behaviour kept in core. Anything that differs from retail and is not listed here, or marked Fixed in [RETAIL-BUGS.md](RETAIL-BUGS.md), is treated as a parity bug. The ones that are known but not settled are in [OPEN-DIVERGENCES.md](OPEN-DIVERGENCES.md). Those looked into and dropped are in [CHECKED-DIVERGENCES.md](CHECKED-DIVERGENCES.md).
 
 | # | Area | Retail EoR Behaviour | Mag-ACClient Behaviour | Rationale |
 |---|------|----------------------|------------------------|-----------|
@@ -24,3 +24,5 @@
 | 18 | **Ctrl+A in text fields** | No key selects the whole text of a field. | Ctrl+A selects all of the focused text field. | The usual key for it, and nothing else uses it while a field is focused. |
 | 19 | **Capitals in a keymap extension** | Save As adds `.keymap` unless the name ends in exactly that, so `name.KEYMAP` is saved as `name.KEYMAP.keymap`. | The ending is compared without regard to case, so `name.KEYMAP` is saved as typed. | The file system does not tell the two apart, and a doubled extension helps nobody. |
 | 20 | **Keymap name the file system refuses** | A name such as `a?b` is shown as the current keymap, but no file is written and nothing is said. | Nothing changes: the current keymap keeps its name. | The page should not name a file that does not exist. |
+| 21 | **Layout file names** | `/saveui` and `/loadui` always add `.txt`, so `name.txt` is saved as `name.txt.txt`, and only `#auto` in small letters means the automatic name. | `.txt` is added when it is missing, and `#auto` is taken in any case. | As for keymaps (19): a doubled extension helps nobody. |
+| 22 | **Volume and mute of playing sounds** | A change of volume, mute or stereo is heard from the next sound on. Sounds already playing keep what they started with. | Sounds already playing follow the change at once. | Muting should silence a long sound too. |

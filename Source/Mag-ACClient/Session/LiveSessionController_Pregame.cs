@@ -39,6 +39,7 @@ namespace Mag_ACClient
         private uint lastSelectedCharacterId;
         private string lastPregamePopupString;
         private double lastLoginProgressSeconds;
+        private double? subscriptionEndSeconds;
 
         private void StartConnection(GameWindowContext ctx)
         {
@@ -481,6 +482,11 @@ namespace Mag_ACClient
                         }
                         break;
 
+                    case GameMessageOpcode.AwaitingSubscriptionExpiration:
+                        if (msg.TryRead(out GameMessageAwaitingSubscriptionExpiration subscription))
+                            subscriptionEndSeconds = ctx.ElapsedSeconds + subscription.SecondsRemaining;
+                        break;
+
                     case GameMessageOpcode.AccountBoot:
                         if (msg.TryRead(out GameMessageAccountBoot boot))
                         {
@@ -603,6 +609,7 @@ namespace Mag_ACClient
             enterTask = null;
             logoffTask = null;
             deleteTask = null;
+            subscriptionEndSeconds = null;
             latestAnnouncement = string.Empty;
             dataPatch.Reset();
             lastHoveredWorldObjectId = 0;

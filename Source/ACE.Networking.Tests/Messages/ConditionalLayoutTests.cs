@@ -83,6 +83,43 @@ namespace ACE.Networking.Tests.Messages
         }
 
         [TestMethod]
+        public void AnAllegiance_IsRefusedForAMemberThatDoesNotFitItsTree()
+        {
+            var monarch = new AllegianceData(0x50000001, 0, 0, AllegianceIndex.LoggedIn, Gender.Male, HeritageGroup.Aluvian, 5, 200, 1, 2, 3, 4, "Monarch");
+            AllegianceRecord Under(uint parent, uint id) => new AllegianceRecord(parent, monarch with { CharacterId = id });
+            byte[] Sent(AllegianceData top, params AllegianceRecord[] records) => Pack(new AllegianceHierarchy { Monarch = top, Records = records });
+
+            Assert.IsFalse(Refused<AllegianceHierarchy>(Sent(monarch, Under(0x50000001, 2), Under(2, 3))));
+
+            Assert.IsTrue(Refused<AllegianceHierarchy>(Sent(monarch with { CharacterId = 0 })));
+            Assert.IsTrue(Refused<AllegianceHierarchy>(Sent(monarch, Under(0x50000001, 0))));
+            Assert.IsTrue(Refused<AllegianceHierarchy>(Sent(monarch, Under(0x50000001, 2), Under(0x50000001, 2))));
+            Assert.IsTrue(Refused<AllegianceHierarchy>(Sent(monarch, Under(3, 2), Under(0x50000001, 3))));
+        }
+
+        [TestMethod]
+        public void AnAllegiance_TakesFortyThousandMembersUnderItsMonarch_AndNoMore()
+        {
+            var monarch = new AllegianceData(0x50000001, 0, 0, AllegianceIndex.LoggedIn, Gender.Male, HeritageGroup.Aluvian, 5, 200, 1, 2, 3, 4, "M");
+            var records = new AllegianceRecord[AllegianceHierarchy.MaxRecords - 1];
+
+            for (var i = 0; i < records.Length; i++)
+                records[i] = new AllegianceRecord(0x50000001, monarch with { CharacterId = (uint)i + 1 });
+
+            var written = Pack(new AllegianceHierarchy { Monarch = monarch, Records = records });
+
+            Assert.HasCount(40000, Unpack<AllegianceHierarchy>(written).Records);
+
+            var last = Pack(new AllegianceRecord(0x50000001, monarch with { CharacterId = 0x60000000 }));
+            var oneMore = new byte[written.Length + last.Length];
+            written.CopyTo(oneMore, 0);
+            last.CopyTo(oneMore, written.Length);
+            BitConverter.TryWriteBytes(oneMore.AsSpan(), (ushort)(AllegianceHierarchy.MaxRecords + 1));
+
+            Assert.IsTrue(Refused<AllegianceHierarchy>(oneMore));
+        }
+
+        [TestMethod]
         public void LayoutsThatTheEndOfRetailDidNotSend_AreRefused()
         {
             // The version of an allegiance, after the count of its members
