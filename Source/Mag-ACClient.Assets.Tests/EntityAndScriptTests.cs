@@ -153,6 +153,24 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void VisualHookState_AWholeObjectLuminosityReplacesAPartsOwn()
+        {
+            static AnimationHook Luminous(float start, float end, float time) =>
+                ReadHook(AnimationHookType.Luminous, AnimationHookDir.Both, w => { w.Write(start); w.Write(end); w.Write(time); });
+            static AnimationHook LuminousPart(uint part, float start, float end, float time) =>
+                ReadHook(AnimationHookType.LuminousPart, AnimationHookDir.Both, w => { w.Write(part); w.Write(start); w.Write(end); w.Write(time); });
+
+            var hooks = new VisualHookState();
+            Assert.IsNull(hooks.GetPartLuminosity(2));
+            hooks.Apply(LuminousPart(2u, 0f, 0.3f, 0f));
+            Assert.AreEqual(0.3f, hooks.GetPartLuminosity(2));
+            Assert.IsNull(hooks.GetPartLuminosity(0));
+
+            hooks.Apply(Luminous(0f, 0.8f, 0f));
+            Assert.AreEqual(0.8f, hooks.GetPartLuminosity(2));
+        }
+
+        [TestMethod]
         public void VisualHookState_LastWriteToAPartWins()
         {
             static AnimationHook Transparent(float start, float end, float time) =>

@@ -40,11 +40,17 @@ namespace Mag_ACClient.Render
                     if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws))
                         continue;
 
-                    SetModel(BuildBillboardMatrix(pos, p.WorldOrientation, new Vector3(p.CurrentScale), band.Mode, target));
+                    var model = BuildBillboardMatrix(pos, p.WorldOrientation, new Vector3(p.CurrentScale), band.Mode, target);
+                    if (emitter.Indoor)
+                        BindObjectLights(Vector3.Transform(bounds.SphereCenter, model), bounds.SphereRadius * p.CurrentScale);
+                    SetModel(model);
                     currentDistSq = Vector3.DistanceSquared(sortCenter, eye);
                     var scrolls = UploadTexScroll(band.GfxId);
                     foreach (var draw in meshDraws)
+                    {
+                        draw.Indoor = emitter.Indoor;
                         DrawOne(draw, null, Math.Clamp(1f - p.CurrentTrans, 0f, 1f), forceWrap: scrolls);
+                    }
                 }
             }
             ResetPart();

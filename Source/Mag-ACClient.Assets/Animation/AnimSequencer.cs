@@ -59,9 +59,44 @@ namespace Mag_ACClient.Assets
             }
         }
 
+        // retail: CPhysicsPart's luminosity and diffusion, written the same way
+        private sealed class PartScalar
+        {
+            private float? whole;
+            private readonly Dictionary<int, float> parts = new Dictionary<int, float>();
+
+            public float? Get(int part) => parts.TryGetValue(part, out var own) ? own : whole;
+
+            public void Set(int? part, float value)
+            {
+                if (part is int index)
+                    parts[index] = value;
+                else
+                {
+                    whole = value;
+                    parts.Clear();
+                }
+            }
+
+            public void Clear()
+            {
+                whole = null;
+                parts.Clear();
+            }
+        }
+
+        private enum Ramped
+        {
+            Translucency,
+            Luminosity,
+            Diffusion
+        }
+
+        private readonly PartScalar luminosity = new PartScalar();
+        private readonly PartScalar diffusion = new PartScalar();
         private PartVisibility visibility;
         private readonly Dictionary<int, PartVisibility> partVisibility = new Dictionary<int, PartVisibility>();
-        private readonly List<(int? Part, HookRamp Ramp)> translucencyRamps = new List<(int?, HookRamp)>();
+        private readonly List<(Ramped Kind, int? Part, HookRamp Ramp)> ramps = new List<(Ramped, int?, HookRamp)>();
 
         public bool? LightsEnabledOverride;
         public bool IsCloaked;
@@ -69,11 +104,6 @@ namespace Mag_ACClient.Assets
         public HookRamp Scale;
         /// <summary>The least translucency a hook can set for the whole object, from its description.</summary>
         public float OriginalTranslucency;
-        public HookRamp Luminous;
-        public HookRamp Diffuse;
-
-        public Dictionary<int, HookRamp> PartLuminous { get; } = new Dictionary<int, HookRamp>();
-        public Dictionary<int, HookRamp> PartDiffuse { get; } = new Dictionary<int, HookRamp>();
 
         public const int AllParts = -1;
         /// <summary>
@@ -82,8 +112,11 @@ namespace Mag_ACClient.Assets
         public Dictionary<int, Vector2> NewTexVelocities { get; } = new Dictionary<int, Vector2>();
 
         public float CurrentScale => Scale.Active ? Scale.Value : BaseScale;
-        public float? CurrentLuminous => Luminous.Active ? Luminous.Value : null;
-        public float? CurrentDiffuse => Diffuse.Active ? Diffuse.Value : null;
+
+        /// <summary>The luminosity a hook has left a part with, if any has.</summary>
+        public float? GetPartLuminosity(int part) => luminosity.Get(part);
+
+        public float? GetPartDiffusion(int part) => diffusion.Get(part);
 
         /// <summary>Whether the object as a whole isn't drawn. Single parts can differ: <see cref="IsPartHidden"/>.</summary>
         public bool NoDraw => visibility.NoDraw;
@@ -122,19 +155,23 @@ namespace Mag_ACClient.Assets
             partVisibility[part] = own;
         }
 
-        private void BeginTranslucency(int? part, float start, float end, float duration)
+        private void BeginRamp(Ramped kind, int? part, float start, float end, float duration)
         {
             var ramp = new HookRamp();
             ramp.Begin(start, end, duration);
             if (duration < 0.0002f)
-                ApplyTranslucency(part, ramp.Value);
+                Write(kind, part, ramp.Value);
             else
-                translucencyRamps.Add((part, ramp));
+                ramps.Add((kind, part, ramp));
         }
 
-        private void ApplyTranslucency(int? part, float value)
+        private void Write(Ramped kind, int? part, float value)
         {
-            if (part is int index)
+            if (kind == Ramped.Luminosity)
+                luminosity.Set(part, value);
+            else if (kind == Ramped.Diffusion)
+                diffusion.Set(part, value);
+            else if (part is int index)
                 SetPartTranslucency(index, value);
             else
                 SetTranslucency(value);
@@ -144,38 +181,31 @@ namespace Mag_ACClient.Assets
         {
             visibility = default;
             partVisibility.Clear();
-            translucencyRamps.Clear();
+            ramps.Clear();
             SetTranslucency(OriginalTranslucency);
             LightsEnabledOverride = null;
             Scale = default;
-            Luminous = default;
-            Diffuse = default;
-            PartLuminous.Clear();
-            PartDiffuse.Clear();
+            luminosity.Clear();
+            diffusion.Clear();
         }
 
-        public bool IsFading => translucencyRamps.Count > 0;
+        public bool IsFading => ramps.Exists(r => r.Kind == Ramped.Translucency);
 
         public void Advance(float dt)
         {
             Scale.Advance(dt);
-            Luminous.Advance(dt);
-            Diffuse.Advance(dt);
 
             // retail: CPhysicsObj::process_hooks goes through them newest first
-            for (var i = translucencyRamps.Count - 1; i >= 0; i--)
+            for (var i = ramps.Count - 1; i >= 0; i--)
             {
-                var (part, ramp) = translucencyRamps[i];
+                var (kind, part, ramp) = ramps[i];
                 ramp.Advance(dt);
-                ApplyTranslucency(part, ramp.Value);
+                Write(kind, part, ramp.Value);
                 if (ramp.Elapsed >= ramp.Duration)
-                    translucencyRamps.RemoveAt(i);
+                    ramps.RemoveAt(i);
                 else
-                    translucencyRamps[i] = (part, ramp);
+                    ramps[i] = (kind, part, ramp);
             }
-
-            AdvanceMap(PartLuminous, dt);
-            AdvanceMap(PartDiffuse, dt);
         }
 
         public void Apply(AnimationHook hook)
@@ -192,26 +222,22 @@ namespace Mag_ACClient.Assets
                     Scale.Begin(CurrentScale, sc.End, sc.Time);
                     break;
                 case TransparentHook tr:
-                    BeginTranslucency(null, tr.Start, tr.End, tr.Time);
+                    BeginRamp(Ramped.Translucency, null, tr.Start, tr.End, tr.Time);
                     break;
                 case TransparentPartHook trp:
-                    BeginTranslucency((int)trp.Part, trp.Start, trp.End, trp.Time);
+                    BeginRamp(Ramped.Translucency, (int)trp.Part, trp.Start, trp.End, trp.Time);
                     break;
                 case LuminousHook lum:
-                    Luminous.Begin(lum.Start, lum.End, lum.Time);
+                    BeginRamp(Ramped.Luminosity, null, lum.Start, lum.End, lum.Time);
                     break;
                 case LuminousPartHook lump:
-                    var pLum = new HookRamp();
-                    pLum.Begin(lump.Start, lump.End, lump.Time);
-                    PartLuminous[(int)lump.Part] = pLum;
+                    BeginRamp(Ramped.Luminosity, (int)lump.Part, lump.Start, lump.End, lump.Time);
                     break;
                 case DiffuseHook diff:
-                    Diffuse.Begin(diff.Start, diff.End, diff.Time);
+                    BeginRamp(Ramped.Diffusion, null, diff.Start, diff.End, diff.Time);
                     break;
                 case DiffusePartHook diffp:
-                    var pDiff = new HookRamp();
-                    pDiff.Begin(diffp.Start, diffp.End, diffp.Time);
-                    PartDiffuse[(int)diffp.Part] = pDiff;
+                    BeginRamp(Ramped.Diffusion, (int)diffp.Part, diffp.Start, diffp.End, diffp.Time);
                     break;
                 case TextureVelocityHook tv:
                     NewTexVelocities.Clear();
@@ -220,20 +246,6 @@ namespace Mag_ACClient.Assets
                 case TextureVelocityPartHook tvp:
                     NewTexVelocities[(int)tvp.PartIndex] = new Vector2(tvp.USpeed, tvp.VSpeed);
                     break;
-            }
-        }
-
-        private static void AdvanceMap(Dictionary<int, HookRamp> map, float dt)
-        {
-            if (map.Count == 0)
-                return;
-
-            var keys = new List<int>(map.Keys);
-            foreach (var key in keys)
-            {
-                var ramp = map[key];
-                ramp.Advance(dt);
-                map[key] = ramp;
             }
         }
     }

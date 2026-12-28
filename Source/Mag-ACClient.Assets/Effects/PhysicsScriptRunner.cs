@@ -232,9 +232,7 @@ namespace Mag_ACClient.Assets
                     if (deg?.Degrades != null && deg.Degrades.Count > 0)
                     {
                         var idx = deg.Degrades.Count <= 2 ? 0 : deg.Degrades.Count - 2;
-                        var candidate = deg.Degrades[idx].MaxDist;
-                        if (candidate > 0f && candidate < 1e6f)
-                            maxDist = candidate;
+                        maxDist = deg.Degrades[idx].MaxDist;
                     }
                 }
             }

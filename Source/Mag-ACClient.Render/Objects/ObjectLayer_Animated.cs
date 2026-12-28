@@ -347,8 +347,8 @@ namespace Mag_ACClient.Render
                     if (partTrans >= 1f)
                         continue;
 
-                    float? emissiveOverride = hooks.PartLuminous.TryGetValue(i, out var pLum) && pLum.Active ? pLum.Value : hooks.CurrentLuminous;
-                    float? diffuseOverride = hooks.PartDiffuse.TryGetValue(i, out var pDiff) && pDiff.Active ? pDiff.Value : hooks.CurrentDiffuse;
+                    var emissiveOverride = hooks.GetPartLuminosity(i);
+                    var diffuseOverride = hooks.GetPartDiffusion(i);
                     var clicked = obj.ClickFlashRemaining > 0.0;
                     if (clicked || (i < 32 && (obj.FlashedParts & (1u << i)) != 0))
                     {

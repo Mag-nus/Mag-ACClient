@@ -258,7 +258,9 @@ namespace Mag_ACClient.Assets
         {
             if (ClickFlashRemaining > 0.0)
                 ClickFlashRemaining = Math.Max(0.0, ClickFlashRemaining - dt);
-            Sequencer.Update(dt);
+            // retail: CPhysicsObj::UpdateChild moves a held object and runs its particles and scripts, not its animation or hooks
+            if (!attached)
+                Sequencer.Update(dt);
             scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles, attached);
             foreach (var child in Children)
             {
