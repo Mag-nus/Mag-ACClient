@@ -647,7 +647,8 @@ namespace Mag_ACClient
                 var queuedItemId = pendingVendorSellItemId;
                 pendingVendorSellVendorId = 0;
                 pendingVendorSellItemId = 0;
-                v.ActiveTab = 1;
+                // retail: the shop opens on Selling for an item dragged onto its vendor
+                v.ActiveTab = 2;
                 if (client.Objects.TryGet(queuedItemId, out var sellObj) && IsObjectOwnedByPlayer(queuedItemId))
                     OnItemDroppedOnVendor(new HudItemDragPayload(ToHudItemEntry(sellObj, selected: false), HudItemDragSource.InventoryGrid, sellObj.ContainerId, -1, EquipMask.None, Math.Max(1, (int)sellObj.StackSize)));
             }

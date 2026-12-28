@@ -73,6 +73,7 @@ namespace Mag_ACClient.UI
                 || (!IsCovered(combPanel, x, y) && HandleCombatPanelMouseDown(x, y))
                 || (!IsCovered(salvageItemsListEl, x, y) && HandleSalvageListMouseDown(x, y))
                 || (!IsCovered(vendorPage, x, y) && HandleVendorListMouseDown(x, y))
+                || (!IsCovered(tradePanel, x, y) && HandleTradeListMouseDown(x, y))
                 || (!IsCovered(combPanel, x, y) && HandleSpellbarMouseDown(x, y))
                 || (!IsCovered(dockPanel, x, y) && HandleDockMouseDown(x, y))
                 || (!IsCovered(examineCreatureViewportEl, x, y) && HandleExaminePortraitMouseDown(x, y))

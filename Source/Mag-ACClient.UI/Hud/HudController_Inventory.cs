@@ -471,7 +471,9 @@ namespace Mag_ACClient.UI
                             selected: pack.Selected,
                             openContainer: isOpen,
                             capacityFraction: pack.CapacityFraction,
-                            ghosted: pack.ObjectId == draggedId || pack.ObjectId == WaitingItemId || IsItemStagedInVendorOrTrade(pack.ObjectId),
+                            ghosted: pack.ObjectId == draggedId || pack.ObjectId == WaitingItemId,
+                            forSale: IsStagedForSale(pack.ObjectId),
+                            forTrade: IsStagedForTrade(pack.ObjectId),
                             shortcutNumeral: FindShortcutNumeralForItem(pack.ObjectId),
                             dragAcceptState: dragAccept,
                             tooltip: pack.Name,
@@ -509,7 +511,9 @@ namespace Mag_ACClient.UI
                             openContainer: false,
                             capacityFraction: item.CapacityFraction,
                             structureFraction: item.StructureFraction,
-                            ghosted: item.ObjectId == draggedId || item.ObjectId == WaitingItemId || IsItemStagedInVendorOrTrade(item.ObjectId),
+                            ghosted: item.ObjectId == draggedId || item.ObjectId == WaitingItemId,
+                            forSale: IsStagedForSale(item.ObjectId),
+                            forTrade: IsStagedForTrade(item.ObjectId),
                             shortcutNumeral: FindShortcutNumeralForItem(item.ObjectId),
                             dragAcceptState: dragAccept,
                             tooltip: FormatItemTooltip(item),
@@ -540,7 +544,9 @@ namespace Mag_ACClient.UI
                         ResolveIcon(worn.Icon),
                         selected: worn.Selected,
                         structureFraction: worn.StructureFraction,
-                        ghosted: worn.ObjectId == draggedId || worn.ObjectId == WaitingItemId || IsItemStagedInVendorOrTrade(worn.ObjectId),
+                        ghosted: worn.ObjectId == draggedId || worn.ObjectId == WaitingItemId,
+                        forSale: IsStagedForSale(worn.ObjectId),
+                        forTrade: IsStagedForTrade(worn.ObjectId),
                         shortcutNumeral: FindShortcutNumeralForItem(worn.ObjectId),
                         dragAcceptState: dragAccept,
                         tooltip: FormatWornTooltip(worn, mask),
@@ -557,16 +563,13 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private bool IsItemStagedInVendorOrTrade(uint objectId)
-        {
-            if (objectId == 0)
-                return false;
-            if (Vendor.IsOpen && Vendor.SellBasket.Exists(b => b.ObjectId == objectId))
-                return true;
-            if (Trade.Visible && Trade.SelfItems.Exists(t => t.ObjectId == objectId))
-                return true;
-            return false;
-        }
+        private bool IsStagedForSale(uint objectId) => Vendor.IsOpen && Vendor.SellBasket.Exists(b => b.ObjectId == objectId);
+
+        // retail: the trade, salvage and housing panels set the same state on what is on their lists
+        public bool IsStagedForTrade(uint objectId) =>
+            Trade.Visible && Trade.SelfItems.Exists(t => t.ObjectId == objectId)
+            || Salvage.IsOpen && Salvage.Contains(objectId)
+            || Slumlord.IsOpen && (Slumlord.BuyStagedItems.Exists(t => t.ObjectId == objectId) || Slumlord.RentStagedItems.Exists(t => t.ObjectId == objectId));
 
         private void SyncGroundContainerElements()
         {
@@ -861,6 +864,8 @@ namespace Mag_ACClient.UI
                 // retail: gmSalvageUI::ListenToElementMessage, a double-click takes the item off the list
                 if (lastItemClickObjectId == item.ObjectId && hudElapsedSeconds - lastItemClickTime <= InputSettings.DoubleClickSeconds)
                     Salvage.RemoveItem(item.ObjectId);
+                else
+                    SelectListedItem(item);
                 lastItemClickObjectId = item.ObjectId;
                 lastItemClickTime = hudElapsedSeconds;
                 return;
@@ -909,6 +914,13 @@ namespace Mag_ACClient.UI
                 ItemActivated?.Invoke(item);
             else
                 InventoryItemClicked?.Invoke(item);
+        }
+
+        // retail: UIElement_ItemList selects the thing of a list that is clicked
+        private void SelectListedItem(HudItemEntry item)
+        {
+            SelectHudItem(item);
+            InventoryItemClicked?.Invoke(item);
         }
 
         private void ShowTransientNotice(string text)

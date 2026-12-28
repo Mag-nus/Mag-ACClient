@@ -479,14 +479,16 @@ namespace Mag_ACClient.UI
 
         private bool IsDraggedItemAcceptableForVendorSell(HudItemDragPayload drag)
         {
-            if (drag.Item == null || drag.Source == HudItemDragSource.Paperdoll || drag.Source == HudItemDragSource.GroundContainer || drag.Source == HudItemDragSource.ToolbarShortcut)
+            if (drag.Item == null || drag.Source == HudItemDragSource.ToolbarShortcut)
                 return false;
-            return !Vendor.SellBasket.Exists(b => b.ObjectId == drag.Item.ObjectId);
+            return !Vendor.SellBasket.Exists(b => b.ObjectId == drag.Item.ObjectId) && (VendorAccepts?.Invoke(drag.Item.ObjectId) ?? true);
         }
 
         private bool IsDraggedItemAcceptableForTrade(HudItemDragPayload drag)
         {
-            if (drag.Item == null || drag.Source == HudItemDragSource.Paperdoll || drag.Source == HudItemDragSource.GroundContainer || drag.Source == HudItemDragSource.ToolbarShortcut)
+            // retail: gmSecureTradeUI::DragItemAcceptable takes anything the character owns, what it wears included
+            if (drag.Item == null || drag.Source is HudItemDragSource.GroundContainer or HudItemDragSource.GroundSubPack
+                or HudItemDragSource.ToolbarShortcut or HudItemDragSource.World)
                 return false;
             return !Trade.SelfItems.Exists(t => t.ObjectId == drag.Item.ObjectId);
         }
@@ -516,7 +518,8 @@ namespace Mag_ACClient.UI
                         slot,
                         ResolveIcon(item.Icon),
                         dragAcceptState: hoverSlot ? dragState : 0u,
-                        tooltip: FormatItemTooltip(item));
+                        tooltip: FormatItemTooltip(item),
+                        forTrade: isSelfList);
                 }
                 else
                 {
@@ -647,7 +650,8 @@ namespace Mag_ACClient.UI
                             ResolveIcon(entry.Icon),
                             selected: idx == Vendor.SelectedSellIndex,
                             dragAcceptState: hoverSlot ? sellDragState : 0u,
-                            tooltip: FormatStackName(entry.Count, entry.Name, entry.PluralName));
+                            tooltip: FormatStackName(entry.Count, entry.Name, entry.PluralName),
+                            forSale: true);
                         if (Vendor.ActiveTab == 2)
                             visibleVendorSellSlots.Add((slot, default, idx));
                     }
@@ -855,7 +859,9 @@ namespace Mag_ACClient.UI
                                 var isDouble = hudElapsedSeconds - lastVendorBuyClickTime <= InputSettings.DoubleClickSeconds && lastVendorBuyClickId == entry.ObjectId;
                                 lastVendorBuyClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                                 lastVendorBuyClickId = entry.ObjectId;
-                                if (isDouble)
+                                if (!isDouble)
+                                    SelectListedItem(new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, Icon = entry.Icon, StackCount = entry.Count });
+                                else
                                 {
                                     if (entry.Count > 1)
                                         entry.Count--;
@@ -886,6 +892,7 @@ namespace Mag_ACClient.UI
                                 else
                                 {
                                     var dragItem = new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, Icon = entry.Icon, StackCount = entry.Count };
+                                    SelectListedItem(dragItem);
                                     pendingItemDrag = new PendingItemDrag(
                                         new HudItemDragPayload(dragItem, HudItemDragSource.VendorSell, 0, idx, EquipMask.None, 0),
                                         x,
@@ -928,6 +935,19 @@ namespace Mag_ACClient.UI
                         }
             }
             return false;
+        }
+
+        private bool HandleTradeListMouseDown(int x, int y)
+        {
+            if (!Trade.Visible || tradePanel == null || !tradePanel.Visible || !tradePanel.Bounds.Contains(x, y))
+                return false;
+            if (!TryHitTradeListItem(tradePartnerListEl, Trade.PartnerItems, x, y, out var listed)
+                && !TryHitTradeListItem(tradeSelfListEl, Trade.SelfItems, x, y, out listed))
+                return false;
+
+            BlurTextInputs();
+            SelectListedItem(listed);
+            return true;
         }
 
         private bool HandleTradeListRightClick(int x, int y)

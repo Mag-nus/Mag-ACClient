@@ -79,6 +79,12 @@ namespace Mag_ACClient
                             hud.Salvage.RemoveItem(hud.Salvage.Items[i].ObjectId);
             }
 
+            // retail: gmVendorUI::RecvNotice_ServerSaysMoveItem takes what is no longer carried off the sell list
+            if (hud.Vendor.IsOpen)
+                for (var i = hud.Vendor.SellBasket.Count - 1; i >= 0; i--)
+                    if (!IsObjectOwnedByPlayer(hud.Vendor.SellBasket[i].ObjectId))
+                        hud.Vendor.SellBasket.RemoveAt(i);
+
             var salvageVer = ch.SalvageResultVersion;
             if (salvageVer != lastSalvageResultVersion)
             {

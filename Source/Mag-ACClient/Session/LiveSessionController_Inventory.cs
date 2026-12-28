@@ -291,13 +291,17 @@ namespace Mag_ACClient
             TryAddItemToVendorSellBasket(known);
         }
 
-        private void TryAddItemToVendorSellBasket(KnownObject known)
+        // retail: VendorSellUI::DragItemAcceptable, a pack with things in it is taken for its contents
+        private bool IsAcceptedForSale(uint objectId) =>
+            client != null && client.Objects.TryGet(objectId, out var known) && IsObjectOwnedByPlayer(objectId)
+            && (ObjectTable.IsContainerObject(known) && client.Objects.GetContainerItems(objectId).Count > 0 || WhyNotSoldHere(known) == null);
+
+        private string WhyNotSoldHere(KnownObject known)
         {
-            var w = known.Weenie;
             var stack = Math.Max(1, (int)known.StackSize);
             var totalVal = (int)known.Value;
             var unitVal = stack > 1 ? totalVal / stack : totalVal;
-            var refusal = hud.Vendor.InqAcceptability(w.Type, unitVal, (w.ObjectFlags & ObjectDescriptionFlag.Retained) != 0) switch
+            return hud.Vendor.InqAcceptability(known.Weenie.Type, unitVal, (known.Weenie.ObjectFlags & ObjectDescriptionFlag.Retained) != 0) switch
             {
                 VendorAcceptability.NotTraded => "That item cannot be sold here",
                 VendorAcceptability.NoValue => "That item has no value and cannot be sold",
@@ -305,6 +309,15 @@ namespace Mag_ACClient
                 VendorAcceptability.TooValuable => "That item is too valuable to sell here",
                 _ => null
             };
+        }
+
+        private void TryAddItemToVendorSellBasket(KnownObject known)
+        {
+            var w = known.Weenie;
+            var stack = Math.Max(1, (int)known.StackSize);
+            var totalVal = (int)known.Value;
+            var unitVal = stack > 1 ? totalVal / stack : totalVal;
+            var refusal = WhyNotSoldHere(known);
             if (refusal != null)
             {
                 EnqueueFeedback(refusal);
@@ -565,9 +578,14 @@ namespace Mag_ACClient
             return opened.Succeeded ? await client.Trade.OfferAsync(itemId, shutdownCts.Token).ConfigureAwait(false) : opened;
         }
 
+        // Core knows of the trade only; the salvage and housing lists are the panels'.
         private bool IsItemInOwnTrade(uint objectId)
         {
-            if (client == null || !client.Trade.IsOpen || objectId == 0)
+            if (client == null || objectId == 0)
+                return false;
+            if (hud?.IsStagedForTrade(objectId) == true)
+                return true;
+            if (!client.Trade.IsOpen)
                 return false;
 
             foreach (var id in client.Trade.GetOwnItems())
@@ -1087,6 +1105,12 @@ namespace Mag_ACClient
 
             if (client.Inventory.CanMerge(payload.Item.ObjectId, targetItem.ObjectId))
             {
+                if (IsItemInOwnTrade(payload.Item.ObjectId) || IsItemInOwnTrade(targetItem.ObjectId))
+                {
+                    EnqueueFeedback("You cannot merge items while they are being traded.");
+                    return;
+                }
+
                 WatchEquipTask(client.Inventory.MergeAsync(payload.Item.ObjectId, targetItem.ObjectId, payload.SplitAmount > 0 ? payload.SplitAmount : null,
                     carriedOnly: false));
                 return;

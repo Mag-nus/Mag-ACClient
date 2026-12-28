@@ -146,7 +146,9 @@ namespace Mag_ACClient.UI
             uint dragAcceptState = 0,
             string tooltip = null,
             bool useAltNumeral = false,
-            int cooldownPhase = 0)
+            int cooldownPhase = 0,
+            bool forSale = false,
+            bool forTrade = false)
         {
             slot.isItemSlotEmpty = false;
             var icon = slot.FindById(ItemSlotIconChildId);
@@ -177,6 +179,11 @@ namespace Mag_ACClient.UI
                 quantity.Visible = stackCount >= 0;
             }
             HideItemSlotOverlays(slot);
+            // retail: UIElement_UIItem shows these for a thing's sell and trade states
+            if (slot.FindById(ItemSlotStatusOverlay1Id) is { } saleMark)
+                saleMark.Visible = forSale;
+            if (slot.FindById(ItemSlotStatusOverlay2Id) is { } tradeMark)
+                tradeMark.Visible = forTrade;
 
             // retail: UIElement_UIItem::UpdateCooldownDisplay
             if (cooldownPhase > 0 && cooldownPhase <= ItemSlotCooldownLastId - ItemSlotCooldownFirstId + 1)

@@ -110,7 +110,8 @@ namespace Mag_ACClient.UI
                             slot,
                             ResolveIcon(item.Icon),
                             dragAcceptState: StagingDragState(slot, HudItemDragSource.Salvage, SalvageAccepts),
-                            tooltip: FormatItemTooltip(item));
+                            tooltip: FormatItemTooltip(item),
+                            forTrade: true);
                     }
                     else
                     {
@@ -337,7 +338,7 @@ namespace Mag_ACClient.UI
                 {
                     var item = items[idx];
                     UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon),
-                        dragAcceptState: StagingDragState(slot, null, SlumlordAccepts), tooltip: FormatItemTooltip(item));
+                        dragAcceptState: StagingDragState(slot, null, SlumlordAccepts), tooltip: FormatItemTooltip(item), forTrade: true);
                 }
                 else
                 {
@@ -808,6 +809,7 @@ namespace Mag_ACClient.UI
         public UiRect BarberViewportRect => IsBarberViewportActive ? barberViewportEl.Bounds : default;
 
         public Func<uint, bool> SalvageAccepts { get; set; }
+        public Func<uint, bool> VendorAccepts { get; set; }
         public Func<uint, bool> SlumlordAccepts { get; set; }
         public Action<uint, IReadOnlyList<uint>> SalvageRequested { get; set; }
         public Action SalvageClosed { get; set; }

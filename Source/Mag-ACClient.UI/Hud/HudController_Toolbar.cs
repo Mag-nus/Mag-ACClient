@@ -161,7 +161,9 @@ namespace Mag_ACClient.UI
                         dragAcceptState: dragAccept,
                         tooltip: entry.StackCount > 1 ? $"{entry.StackCount} {entry.Name}" : entry.Name,
                         cooldownPhase: CooldownPhaseOf(entry.ObjectId),
-                        useAltNumeral: CurrentCombatMode == CombatMode.Magic);
+                        useAltNumeral: CurrentCombatMode == CombatMode.Magic,
+                        forSale: IsStagedForSale(entry.ObjectId),
+                        forTrade: IsStagedForTrade(entry.ObjectId));
                 }
                 else
                 {

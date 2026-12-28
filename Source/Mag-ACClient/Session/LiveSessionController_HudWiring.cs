@@ -431,6 +431,7 @@ namespace Mag_ACClient
             };
             controller.ItemDroppedOnSalvage = OnItemDroppedOnSalvage;
             controller.SalvageAccepts = IsAcceptedForSalvage;
+            controller.VendorAccepts = IsAcceptedForSale;
             controller.SalvageRequested = (toolId, items) =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld && toolId != 0 && items.Count > 0)
