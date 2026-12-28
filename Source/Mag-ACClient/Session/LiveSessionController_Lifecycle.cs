@@ -157,23 +157,28 @@ namespace Mag_ACClient
             shutdownCts.Cancel();
             StopScript();
 
-            // retail: gmEpilogueUI closes the connection at once, with no log off request to wait for
+            LogOffClient();
+        }
+
+        // retail: gmEpilogueUI closes the connection at once, with no log off request to wait for
+        private void LogOffClient()
+        {
             var old = client;
             client = null;
-            if (old != null)
+            if (old == null)
+                return;
+
+            try
             {
-                try
-                {
-                    // retail: CPlayerSystem::LogOffCharacter sends the held options first
-                    if (old.Session.State == ClientSessionState.InWorld)
-                        old.Settings.SaveChanged();
-                    old.Session.Connection.LogOff();
-                    old.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
-                }
-                catch
-                {
-                    // Ignore transport teardown errors on exit.
-                }
+                // retail: CPlayerSystem::LogOffCharacter sends the held options first
+                if (old.Session.State == ClientSessionState.InWorld)
+                    old.Settings.SaveChanged();
+                old.Session.Connection.LogOff();
+                old.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
+            }
+            catch
+            {
+                // Ignore transport teardown errors on exit.
             }
         }
     }

@@ -219,6 +219,15 @@ namespace Mag_ACClient.UI
         private List<MediaDesc> media;
         private int mediaIndex;
         private double mediaElapsed;
+        private double? mediaPause;
+        // set by the first frame; retail's Message steps wait for the element to be initialized
+        private bool initialized;
+        /// <summary>Plays the sounds the media of this element and its descendants reach; set on a screen's root.</summary>
+        public Action<uint, uint> MediaSound { get; set; }
+        /// <summary>Hears the messages the media of this element and its descendants send.</summary>
+        public Action<UiElement, uint> MediaMessage { get; set; }
+        /// <summary>Set on a screen's root that times its media's fades and sounds itself.</summary>
+        public bool ScreenPlaysFadesAndSounds { get; set; }
         public uint ItemSlotTemplateId { get; set; }
         public int ItemListColumns { get; set; }
         public int ItemListSlotCount { get; set; }

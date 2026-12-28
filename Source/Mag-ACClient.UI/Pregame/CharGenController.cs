@@ -353,6 +353,7 @@ namespace Mag_ACClient.UI
                 if (mounted != null)
                 {
                     root = mounted;
+                    root.MediaSound = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
                     RetailLayoutsLoaded = true;
                     BindRetailElements();
                 }

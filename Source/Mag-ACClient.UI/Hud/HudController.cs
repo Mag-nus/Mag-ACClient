@@ -132,7 +132,8 @@ namespace Mag_ACClient.UI
                 AuthoredHeight = 600,
                 RightEdge = 1,
                 BottomEdge = 1,
-                MouseVisible = false
+                MouseVisible = false,
+                MediaSound = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType)
             };
             windows = new HudWindowManager(root);
 

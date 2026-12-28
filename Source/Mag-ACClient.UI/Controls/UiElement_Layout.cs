@@ -596,9 +596,11 @@ namespace Mag_ACClient.UI
         /// </summary>
         public void UpdateAnimations(double dt)
         {
-            if (dt <= 0.0 || !Visible)
+            if (dt <= 0.0)
                 return;
 
+            initialized = true;
+            // retail: media steps run on the global loop, shown or not
             if (media != null)
             {
                 mediaElapsed += dt;
@@ -634,16 +636,20 @@ namespace Mag_ACClient.UI
             media = newMedia;
             mediaIndex = 0;
             mediaElapsed = 0.0;
+            mediaPause = null;
             RunMedia();
         }
 
-        // retail: MediaMachine::Update (0x00465BA0), which runs a state's media as a list of steps. Every pause in the dats has one
-        // length and every step is certain; sounds, cursors and masks are read when the element is built, movies by the intro screen.
+        // retail: MediaMachine::Update (0x00465BA0), which runs a state's media as a list of steps.
+        // Cursors and masks are read when the element is built, movies by the intro screen.
         private void RunMedia()
         {
             while (mediaIndex < media.Count)
             {
                 var step = media[mediaIndex];
+                // These reach beyond the element, so they wait for it to be in its tree
+                if (!initialized && step.Type is MediaType.Fade or MediaType.Sound or MediaType.Message)
+                    return;
                 switch (step.Type)
                 {
                     case MediaType.Image:
@@ -661,27 +667,62 @@ namespace Mag_ACClient.UI
                             return;
                         break;
                     case MediaType.Pause:
-                        if (mediaElapsed < step.MaxDuration)
+                        mediaPause ??= step.MinDuration + Random.Shared.NextDouble() * (step.MaxDuration - step.MinDuration);
+                        if (mediaElapsed < mediaPause)
                             return;
                         break;
                     case MediaType.Fade:
                         var faded = step.Duration > 0f ? Math.Min((float)(mediaElapsed / step.Duration), 1f) : 1f;
-                        Alpha = step.StartAlpha + (step.EndAlpha - step.StartAlpha) * faded;
+                        if (!ScreenRoot.ScreenPlaysFadesAndSounds)
+                            FadeSurface(step.StartAlpha + (step.EndAlpha - step.StartAlpha) * faded);
                         if (faded < 1f)
                             return;
                         break;
+                    case MediaType.Sound:
+                        // the click plays a button's press sounds (GetPressSounds)
+                        if (step.File != 0 && !ScreenRoot.ScreenPlaysFadesAndSounds && !(HasPressedState && StateId is StatePressed or StateSelectedPressed))
+                            ScreenRoot.MediaSound?.Invoke(step.File, step.SType);
+                        break;
+                    case MediaType.Message:
+                        if (Random.Shared.NextDouble() <= step.Probability)
+                        {
+                            var running = media;
+                            for (var cur = this; cur != null; cur = cur.Parent)
+                                cur.MediaMessage?.Invoke(this, step.MessageId);
+                            // a listener changed the state, and the new one's media runs already
+                            if (media != running)
+                                return;
+                        }
+                        break;
                     case MediaType.State:
+                        // retail: a failed roll is tried again each frame, and setting the current state does nothing
+                        if (Random.Shared.NextDouble() > step.Probability || step.StateId == StateId)
+                            return;
                         media = null;
                         SetState(step.StateId);
                         return;
                     case MediaType.Jump:
-                        mediaIndex = (int)step.JumpItemIndex - 1;
+                        if (Random.Shared.NextDouble() <= step.Probability)
+                            mediaIndex = (int)step.JumpItemIndex - 1;
                         break;
                 }
                 mediaIndex++;
                 mediaElapsed = 0.0;
+                mediaPause = null;
             }
             media = null;
+        }
+
+        private UiElement ScreenRoot => Parent?.ScreenRoot ?? this;
+
+        // retail: MediaMachine::Update_Fade sets the opacity of the surface the element is drawn into, its own or an ancestor's
+        private void FadeSurface(float opacity)
+        {
+            var target = this;
+            while (!target.OwnsSurface && target.Parent?.Parent != null)
+                target = target.Parent;
+            target.OwnsSurface = true;
+            target.SurfaceOpacity = opacity;
         }
 
         /// <summary>

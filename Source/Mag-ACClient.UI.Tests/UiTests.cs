@@ -480,6 +480,74 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void UiElement_Media_RunsHidden_AndItsMessageWaitsForTheFirstFrame()
+        {
+            var desc = new ElementDesc { ElementId = 1, Width = 40, Height = 20 };
+            var state = desc.States[UiElement.StateNormal] = new StateDesc { StateId = UiElement.StateNormal };
+            state.Media.Add(new MediaDesc { Type = MediaType.Message, MessageId = 0x42u, Probability = 1f });
+            state.Media.Add(new MediaDesc { Type = MediaType.Pause, MinDuration = 0.2f, MaxDuration = 0.4f });
+            state.Media.Add(new MediaDesc { Type = MediaType.Jump, Probability = 0f });
+            state.Media.Add(new MediaDesc { Type = MediaType.Image, File = 0x06000001u });
+
+            var element = UiElement.FromElementDesc(desc);
+            var messages = new List<uint>();
+            element.MediaMessage = (_, message) => messages.Add(message);
+            element.Visible = false;
+            Assert.AreEqual(0, messages.Count);
+
+            element.UpdateAnimations(0.1);
+            CollectionAssert.AreEqual(new[] { 0x42u }, messages);
+            element.UpdateAnimations(0.05);
+            Assert.AreEqual(0u, element.ImageTextureId, "The pause lasts at least its minimum.");
+            element.UpdateAnimations(0.4);
+            element.UpdateAnimations(0.4);
+            Assert.AreEqual(0x06000001u, element.ImageTextureId, "A jump whose roll fails is passed over.");
+        }
+
+        [TestMethod]
+        public void UiElement_Media_FadesTheSurfaceAndPlaysSounds()
+        {
+            var desc = new ElementDesc { ElementId = 3, Width = 40, Height = 20 };
+            var state = desc.States[UiElement.StateNormal] = new StateDesc { StateId = UiElement.StateNormal };
+            state.Media.Add(new MediaDesc { Type = MediaType.Sound, File = 0x0A000001u });
+            state.Media.Add(new MediaDesc { Type = MediaType.Fade, Duration = 1f, StartAlpha = 0f, EndAlpha = 1f });
+
+            var root = new UiElement { ElementId = 1 };
+            var window = new UiElement { ElementId = 2, OwnsSurface = true };
+            var element = UiElement.FromElementDesc(desc);
+            root.AddChild(window);
+            window.AddChild(element);
+            var sounds = new List<uint>();
+            root.MediaSound = (file, _) => sounds.Add(file);
+            Assert.IsFalse(element.OwnsSurface);
+
+            // the fade starts at the step after the sound, so it moves from the second frame
+            root.UpdateAnimations(0.1);
+            root.UpdateAnimations(0.5);
+            CollectionAssert.AreEqual(new[] { 0x0A000001u }, sounds);
+            Assert.AreEqual(0.5f, window.SurfaceOpacity, 0.001f);
+            Assert.AreEqual(1f, element.Alpha);
+        }
+
+        [TestMethod]
+        public void PregameController_Epilogue_EndsOnItsLayoutsMessageOrAKey()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var done = 0;
+            var epilogue = new PregameController(PregameScreenMode.Epilogue, loadRetailLayouts: true) { EpilogueDone = () => done++ };
+            Assert.IsTrue(epilogue.RetailLayoutsLoaded);
+            Assert.AreEqual(0, done);
+            epilogue.Update(0.1);
+            Assert.AreEqual(1, done, "The stock layout's only media sends the message that ends it.");
+            epilogue.Update(0.1);
+            Assert.AreEqual(1, done);
+            epilogue.HandleChar('a');
+            Assert.AreEqual(2, done);
+        }
+
+        [TestMethod]
         public void UiElement_ResizeAuthored_RepeatedResizesDontDrift()
         {
             var panel = new UiElement { AuthoredWidth = 101, AuthoredHeight = 101 };

@@ -268,7 +268,7 @@ namespace Mag_ACClient
                 },
                 JournalChanged = () => hud?.Journal.SaveToFile(),
                 LeaveWorldRequested = () => BeginLogoff(currentContext),
-                QuitGameRequested = () => currentContext?.Close(),
+                QuitGameRequested = () => quitRequested = true,
                 CharacterOptionsApplied = () =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)

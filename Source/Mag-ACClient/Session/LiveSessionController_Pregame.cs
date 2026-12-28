@@ -60,7 +60,7 @@ namespace Mag_ACClient
             pregame = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true)
             {
                 WorldName = "Dereth",
-                ExitRequested = ctx.Close
+                ExitRequested = () => quitRequested = true
             };
             pregame.SetConnectProgress(0f);
             pregame.SetPatchState(DataPatchPhase.Idle);
@@ -228,7 +228,7 @@ namespace Mag_ACClient
             {
                 WorldName = worldName,
                 WorldAnnouncement = latestAnnouncement,
-                ExitRequested = ctx.Close,
+                ExitRequested = () => quitRequested = true,
                 CreateCharacterRequested = () => BeginCharacterCreate(ctx),
                 EnterWorldRequested = slot => BeginEnterWorld(ctx, slot),
                 DeleteCharacterRequested = slot => BeginDeleteCharacter(slot),
@@ -594,6 +594,27 @@ namespace Mag_ACClient
             deleteTask = client.DeleteCharacterAsync(slot.CharacterId, shutdownCts.Token);
         }
 
+        // retail: gmEpilogueUI, which every quit from the interface goes through; closing the window skips it
+        private void ShowEpilogue(GameWindowContext ctx)
+        {
+            var epilogue = new PregameController(PregameScreenMode.Epilogue) { EpilogueDone = ctx.Close };
+            if (!epilogue.RetailLayoutsLoaded)
+            {
+                ctx.Close();
+                return;
+            }
+
+            LogOffClient();
+            TeardownWorldState(ctx);
+            ctx.SetCharacterPreview(default);
+            ctx.SetCursor(0u, 0, 0);
+            charGen = null;
+            subscriptionEndSeconds = null;
+            phase = Phase.Epilogue;
+            pregame = epilogue;
+            ctx.SetScreen(pregame, renderWorld: false);
+        }
+
         private void ShowConnectionLost(GameWindowContext ctx) =>
             ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
 
@@ -625,7 +646,7 @@ namespace Mag_ACClient
                     : message,
                 ConnectProgress = 0f,
                 PatchProgress = 0f,
-                ExitRequested = ctx.Close
+                ExitRequested = () => quitRequested = true
             };
             ctx.SetScreen(pregame, renderWorld: false);
         }

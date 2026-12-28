@@ -54,7 +54,8 @@ namespace Mag_ACClient
             EnteringWorld,
             InWorld,
             LoggingOff,
-            Disconnected
+            Disconnected,
+            Epilogue
         }
 
         private readonly LiveSessionOptions options;
@@ -65,6 +66,8 @@ namespace Mag_ACClient
 
         private GameClient client;
         private Phase phase = Phase.Connecting;
+        // the interface asked to quit, acted on by the next update so no screen is torn down under its own handler
+        private bool quitRequested;
         private PregameController pregame;
         private HudController hud;
         private ClientPreferencesStore preferences;
@@ -276,6 +279,12 @@ namespace Mag_ACClient
                 return;
             }
 
+            if (quitRequested)
+            {
+                quitRequested = false;
+                ShowEpilogue(ctx);
+            }
+
             lastFrameDt = Math.Clamp(dt, 0.0, 0.1);
             if (phase is Phase.CharacterSelect or Phase.CharacterCreate or Phase.EnteringWorld or Phase.InWorld or Phase.LoggingOff && IsServerSilent(ctx))
                 ShowConnectionLost(ctx);
@@ -308,6 +317,7 @@ namespace Mag_ACClient
                     UpdateLoggingOff(dt, ctx);
                     break;
                 case Phase.Disconnected:
+                case Phase.Epilogue:
                     pregame?.Update(dt);
                     break;
             }

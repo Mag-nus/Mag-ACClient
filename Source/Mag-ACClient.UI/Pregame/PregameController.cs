@@ -20,7 +20,8 @@ namespace Mag_ACClient.UI
         Login = 0,
         CharacterSelect = 1,
         Disconnected = 2,
-        Intro = 3
+        Intro = 3,
+        Epilogue = 4
     }
 
     public enum DataPatchPhase
@@ -84,6 +85,10 @@ namespace Mag_ACClient.UI
         private const uint LoginPatchTextId = 0x10000421u;
         private const uint IntroRootId = 0x10000419u;
         private const uint IntroStatesPropId = 0x10000047u;
+
+        private const uint LayoutEpilogue = 0x21000036u;
+        private const uint EpilogueRootId = 0x10000399u;
+        private const uint EpilogueEndMessage = 0x10000002u;
 
         private const uint DisconnectedRootId = 0x10000416u;
         private const uint DisconnectedTextId = 0x10000417u;
@@ -228,6 +233,7 @@ namespace Mag_ACClient.UI
         public Action<CharacterSlotInfo> DeleteCharacterRequested { get; set; }
         public Action<CharacterSlotInfo> RestoreCharacterRequested { get; set; }
         public Action ExitRequested { get; set; }
+        public Action EpilogueDone { get; set; }
         public Action IntroCompleted { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
         public Func<uint, int, int, byte[], uint> DynamicTextureUploader { get; set; }
@@ -272,6 +278,7 @@ namespace Mag_ACClient.UI
                 PregameScreenMode.CharacterSelect => (LayoutCharSelect, CharSelectRootId),
                 PregameScreenMode.Disconnected => (LayoutDisconnected, DisconnectedRootId),
                 PregameScreenMode.Intro => (LayoutIntro, IntroRootId),
+                PregameScreenMode.Epilogue => (LayoutEpilogue, EpilogueRootId),
                 _ => (LayoutLogin, LoginRootId)
             };
 
@@ -403,8 +410,21 @@ namespace Mag_ACClient.UI
         private void BindRetailElements()
         {
             interactiveButtons.Clear();
+            root.MediaSound = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
+            if (Mode == PregameScreenMode.Epilogue)
+            {
+                // retail: gmEpilogueUI ends on this message from its root element
+                root.MediaMessage = (source, message) =>
+                {
+                    if (source.ElementId == EpilogueRootId && message == EpilogueEndMessage)
+                        EpilogueDone?.Invoke();
+                };
+                return;
+            }
+
             if (Mode == PregameScreenMode.Intro)
             {
+                root.ScreenPlaysFadesAndSounds = true;
                 LoadIntroStates();
                 AdvanceIntroFrame();
                 return;
@@ -1360,6 +1380,13 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
+            // retail: any key or click ends the epilogue
+            if (Mode == PregameScreenMode.Epilogue)
+            {
+                EpilogueDone?.Invoke();
+                return true;
+            }
+
             if (Mode == PregameScreenMode.Intro)
             {
                 AdvanceIntroFrame();
@@ -1422,6 +1449,12 @@ namespace Mag_ACClient.UI
         {
             if (HasActiveModal)
                 return dialog.HandleChar(c);
+
+            if (Mode == PregameScreenMode.Epilogue)
+            {
+                EpilogueDone?.Invoke();
+                return true;
+            }
 
             if (showingCredits)
             {
