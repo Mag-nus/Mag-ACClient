@@ -294,6 +294,54 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** a server with such an allegiance shows it in ours and not in the retail client.
 - **Fix and ease:** easy: the same checks in `Read`, and `MaxRecords` of 40,001.
 
+## 47. A projectile keeps two of its flags after it hits the world
+
+- **Status:** Confirmed by reading the EoR client (`CPhysicsObj::report_environment_collision`). Fixed here.
+- **ACE:** `PhysicsObj.ReportEnvironmentCollision` takes `Missile` off.
+- **Retail:** takes `AlignPath` and `PathClipped` off too.
+- **Impact:** a projectile that bounces goes on turning with its path.
+- **Fix and ease:** trivial.
+
+## 48. The cells an object overlaps are never emptied
+
+- **Status:** Confirmed by reading the EoR client (`CPhysicsObj::calc_cross_cells`). Fixed here.
+- **ACE:** `PhysicsObj.CalcCrossCells` adds to the set it had.
+- **Retail:** starts from an empty set each time.
+- **Impact:** an object stays listed in every cell it has been in, and a cell that wasn't loaded stays missing.
+- **Fix and ease:** trivial.
+
+## 49. Another player is moved rather than blipped over 25 m indoors
+
+- **Status:** Confirmed by reading the EoR client (`CPhysicsObj::GetAutonomyBlipDistance`). Fixed here.
+- **ACE:** 25 m for every player.
+- **Retail:** 25 m for the client's own object, 20 m for every other.
+- **Impact:** another player's jump of 20 to 25 m is walked instead of made at once.
+- **Fix and ease:** trivial.
+
+## 50. A short spell formula of version 2 or 3 throws
+
+- **Status:** By reading. Fixed here.
+- **ACE:** `SpellBase` leaves the empty components out, and `SpellTable.RandomizeVersion2` and `3` read the eighth.
+- **Retail:** keeps eight slots, zero where there is no component.
+- **Impact:** only with a custom spell table: an exception.
+- **Fix and ease:** trivial.
+
+## 51. Object collisions are reported differently
+
+- **Status:** By reading (`CPhysicsObj::track_object_collision` and `report_object_collision_end`). Not fixed.
+- **ACE:** reports every touch, and tells nobody of the end of a collision with an object that is gone.
+- **Retail:** reports the first touch, and tells of the end.
+- **Impact:** none in the client today: nothing there listens.
+- **Fix and ease:** easy.
+
+## 52. A mover stops on steep terrain instead of sliding
+
+- **Status:** By reading (`OBJECTINFO::validate_walkable`). Not fixed.
+- **ACE:** `ObjectInfo.ValidateWalkable` answers "adjusted" every time.
+- **Retail:** answers OK for a step along a slope too steep to walk, and the move goes on to the edge slide.
+- **Impact:** the character stops dead where retail slides.
+- **Fix and ease:** changes how movement behaves: needs its own trial.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

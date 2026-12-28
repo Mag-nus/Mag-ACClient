@@ -151,6 +151,8 @@ namespace ACE.Physics.Common
         {
             cellArray ??= new CellArray();
             cellArray.SetDynamic();
+            // retail: CPhysicsObj::calc_cross_cells starts from an empty set
+            cellArray.Cells.Clear();
 
             if ((State & PhysicsState.HasPhysicsBSP) != 0)
                 FindBboxCellList(cellArray);

@@ -386,7 +386,8 @@ namespace ACE.Physics.Common
             if ((Position.Cell & 0xFFFF) < 0x100)
                 return 100.0f;
 
-            return IsPlayer ? 25.0f : 20.0f;
+            // retail: CPhysicsObj::GetAutonomyBlipDistance, the longer distance is for the client's own object alone
+            return this == World.PlayerObject ? 25.0f : 20.0f;
         }
 
         public double GetMaxConstraintDistance()

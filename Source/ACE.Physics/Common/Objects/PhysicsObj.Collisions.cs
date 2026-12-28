@@ -446,7 +446,7 @@ namespace ACE.Physics.Common
 
             CollidingWithEnvironment = true;
 
-            State &= ~PhysicsState.Missile;
+            State &= ~(PhysicsState.Missile | PhysicsState.AlignPath | PhysicsState.PathClipped);
 
             return result;
         }

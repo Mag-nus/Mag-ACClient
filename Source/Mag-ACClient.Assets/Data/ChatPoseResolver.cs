@@ -74,7 +74,12 @@ namespace Mag_ACClient.Assets
             ["nudgeleft"] = MotionCommand.NudgeLeft,
             ["nudgeright"] = MotionCommand.NudgeRight,
             ["scanhorizon"] = MotionCommand.ScanHorizon,
-            ["knock"] = MotionCommand.Knock
+            ["knock"] = MotionCommand.Knock,
+
+            // The last client's names for three commands that ACE's enum names otherwise or leaves out.
+            ["CombatEat"] = (MotionCommand)0x10000110,
+            ["CombatDrink"] = (MotionCommand)0x10000111,
+            ["AITelegraphCast"] = MotionCommand.WoahDuplicate2
         };
 
         /// <summary>

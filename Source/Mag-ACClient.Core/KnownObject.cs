@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Text;
 
+using ACE.DatLoader;
+using ACE.DatLoader.FileTypes;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -103,6 +106,9 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// How many are in the stack now, or 0 for an object that doesn't stack.
         /// </summary>
+        private const uint MaterialNamesFile = 0x27000000;
+        private static Dictionary<uint, string> materialNames;
+
         public uint StackSize { get; private set; }
 
         /// <summary>
@@ -137,6 +143,10 @@ namespace Mag_ACClient.Core
                     name += name[^1] == 's' ? "es" : "s";
             }
 
+            // retail: ACCWeenieObject::GetObjectName leaves off an admin's '+' while the admin is hidden.
+            if ((weenie.ObjectFlags & ObjectDescriptionFlag.HiddenAdmin) != 0 && name.StartsWith('+'))
+                name = name.Substring(1);
+
             if (weenie.Material is not MaterialType material || material == MaterialType.Unknown)
                 return name;
 
@@ -149,6 +159,12 @@ namespace Mag_ACClient.Core
         /// </summary>
         public static string MaterialName(MaterialType material)
         {
+            // retail: MaterialTypeEnumMapper::MaterialTypeToString. The enum's own names serve a run without the dat files.
+            if (materialNames == null && DatManager.PortalDat?.AllFiles.ContainsKey(MaterialNamesFile) == true)
+                materialNames = DatManager.PortalDat.ReadFromDat<DualDidMapper>(MaterialNamesFile).ClientEnumToName;
+            if (materialNames != null && materialNames.TryGetValue((uint)material, out var stored))
+                return stored.Replace('_', ' ');
+
             var raw = material.ToString();
             var name = new StringBuilder(raw.Length + 2);
             for (var i = 0; i < raw.Length; i++)

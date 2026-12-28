@@ -157,8 +157,7 @@ none was fixed before ACE.Server moved onto the library. Retail's side is in the
     any change: retail asks for more than the tolerance in both.
   - `MakePositionManager` wakes an object only when it makes the manager.
   - `TrackObjectCollision` reports every touch, retail the first. The profile is filled by the
-    host of the object that is told, in retail by the other's. `ReportEnvironmentCollision`
-    takes Missile off, retail AlignPath and PathClipped too. The end of a collision with an
+    host of the object that is told, in retail by the other's. The end of a collision with an
     object that is gone is told to nobody. `CheckCollision` scales the stand-in sphere.
   - `SetPositionInternal` skips the collision check for storage and corpses, retail for hooks
     too. `SetPosition` does not read flag 0x200 and adjusts the caller's position. `UnsetParent`
