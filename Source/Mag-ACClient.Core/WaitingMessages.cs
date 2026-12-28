@@ -22,7 +22,16 @@ namespace Mag_ACClient.Core
 
         private const double SweepInterval = 5.0;
 
+        /// <summary>
+        /// How long, in seconds, an object is waited for before the server is asked to describe it, and then again.
+        /// retail: CObjectMaint::UseTime
+        /// </summary>
+        private const double AskAfter = 20.0;
+
         private readonly Dictionary<uint, List<(InboundMessage Message, double Since)>> waiting = new Dictionary<uint, List<(InboundMessage, double)>>();
+
+        // When each object was first waited for, or last asked about.
+        private readonly Dictionary<uint, double> askedAt = new Dictionary<uint, double>();
 
         private double lastSweep;
 
@@ -44,6 +53,7 @@ namespace Mag_ACClient.Core
             {
                 messages = new List<(InboundMessage, double)>();
                 waiting.Add(objectId, messages);
+                askedAt[objectId] = now;
             }
 
             messages.Add((message.Keep(), now));
@@ -54,12 +64,33 @@ namespace Mag_ACClient.Core
         /// </summary>
         public bool Take(uint objectId, out List<(InboundMessage Message, double Since)> messages)
         {
+            askedAt.Remove(objectId);
             return waiting.Remove(objectId, out messages);
         }
 
         public void Clear()
         {
             waiting.Clear();
+            askedAt.Clear();
+        }
+
+        /// <summary>
+        /// The objects to ask the server about now, or null for none.
+        /// </summary>
+        public List<uint> TakeOverdue(double now)
+        {
+            if (waiting.Count == 0)
+                return null;
+
+            List<uint> overdue = null;
+            foreach (var objectId in waiting.Keys)
+                if (now - askedAt[objectId] > AskAfter)
+                    (overdue ??= new List<uint>()).Add(objectId);
+
+            foreach (var objectId in overdue ?? [])
+                askedAt[objectId] = now;
+
+            return overdue;
         }
 
         /// <summary>
@@ -82,6 +113,7 @@ namespace Mag_ACClient.Core
                 {
                     emptied = emptied ?? new List<uint>();
                     emptied.Add(entry.Key);
+                    askedAt.Remove(entry.Key);
                 }
             }
 

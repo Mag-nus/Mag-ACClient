@@ -122,6 +122,11 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Told of an object that messages have waited long for, so the server can be asked to describe it.
+        /// </summary>
+        internal Action<uint> Missing { get; set; }
+
+        /// <summary>
         /// Messages about objects that haven't been created yet.
         /// </summary>
         internal int WaitingCount
@@ -395,22 +400,24 @@ namespace Mag_ACClient.Core
             }
 
             ObjectChange[] news;
+            List<uint> missing;
 
             lock (gate)
             {
                 Dispatch(message, now);
 
+                missing = waiting.TakeOverdue(now);
                 waiting.DropOld(now);
 
                 if (now - lastViewSweep >= SweepInterval)
                     ForgetWhatIsOutOfView(now);
 
-                if (changes.Count == 0)
-                    return;
-
                 news = changes.ToArray();
                 changes.Clear();
             }
+
+            foreach (var objectId in missing ?? [])
+                Missing?.Invoke(objectId);
 
             foreach (var one in news)
                 Changed?.Invoke(one);

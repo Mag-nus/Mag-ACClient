@@ -329,7 +329,6 @@ namespace Mag_ACClient.UI
             var landDetail = p.LandscapeTextureDetail;
             var envDetail = p.EnvironmentTextureDetail;
             change(p);
-            Options.ConfigDirty = true;
             ApplyLiveConfig();
 
             // retail: PlayerOptionPage::OnOptionChanged, a new resolution is kept only if confirmed in time
@@ -502,8 +501,8 @@ namespace Mag_ACClient.UI
                 AddChatMessage("Turn to Face Camera was changed from FALSE to the mouse turning default of TRUE.", magicColor, ChatMessageType.Magic);
 
             // Retail UIOption_ActionKeyMap::SetMouseTurningDefaults rebinds Camera Zoom In/Out to Mouse Wheel Up/Down.
-            Keyboard.SetSavedBind("CameraZoomIn", 0, "MouseWheelUp");
-            Keyboard.SetSavedBind("CameraZoomOut", 0, "MouseWheelDown");
+            Keyboard.ForceBind("CameraZoomIn", "MouseWheelUp");
+            Keyboard.ForceBind("CameraZoomOut", "MouseWheelDown");
             SaveKeyboardBindings();
             KeyboardBindingsSaved?.Invoke();
             AddChatMessage("The key for Camera Zoom In has been changed to the mouse wheel up.", magicColor, ChatMessageType.Magic);
@@ -916,7 +915,6 @@ namespace Mag_ACClient.UI
                         {
                             var current = Options.PendingChatFilters[option.WindowIndex];
                             Options.PendingChatFilters[option.WindowIndex] = value ? current | option.ChannelMask : current & ~option.ChannelMask;
-                            Options.ChatDirty = true;
                         }), chatOptionSyncs);
                     // and its lamp shows whether that is all of them or only some; blended, where retail's opaque copy leaves a square around it
                     var lamp = box.Children.Count > 0 ? box.Children[0] : null;

@@ -564,8 +564,6 @@ namespace Mag_ACClient.UI
             MouseLookSensitivity = 0.55f;
             InvertMouseY = false;
             TurnWithTheMouse = false;
-            ShowTooltips = true;
-            TooltipDelay = 0.25f;
             ChatFontFace = "PalatinoLinotype";
             ChatFontSize = 1;
         }

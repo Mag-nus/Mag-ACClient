@@ -325,6 +325,8 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventAvailableHouses availEv))
                                     DisplayAvailableHouses(availEv);
                                 break;
+                            // retail: both tell an open slumlord window to ask about its slumlord again
+                            case GameEventType.HouseStatus:
                             case GameEventType.HouseTransaction:
                                 houseTransactionPending = true;
                                 break;

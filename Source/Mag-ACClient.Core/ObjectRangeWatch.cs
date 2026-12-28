@@ -6,7 +6,7 @@ using Mag_ACClient.Core.Movement;
 namespace Mag_ACClient.Core
 {
     /// <summary>
-    /// Sees when the character goes out of reach of an object in the world that it has open, such as a container or a shop, or trades with.<para />
+    /// Sees when the character goes out of reach of an object in the world that it has open, such as a container, a shop or a book, or trades with.<para />
     /// retail: CPlayerSystem::RegisterObjectRangeHandler, CPlayerSystem::CalculateObjectRangeChecks
     /// </summary>
     internal sealed class ObjectRangeWatch
@@ -86,8 +86,12 @@ namespace Mag_ACClient.Core
         {
             var player = objects.Player;
 
-            if (player == null || !player.Position.IsInWorld || !objects.TryGet(objectId, out var watched) || !watched.Position.IsInWorld)
+            if (player == null || !player.Position.IsInWorld)
                 return false;
+
+            // retail: ACCWeenieObject::ObjectsInRange has something that isn't there out of range, and one that left the world is far off.
+            if (!objects.TryGet(objectId, out var watched) || !watched.Position.IsInWorld)
+                return true;
 
             // retail: ACCWeenieObject::ObjectsInRange, which goes by the gap between the two and not by their middles.
             var gap = world?.GetGapTo(objectId) ?? WorldGeometry.GetDistance(player.Position, watched.Position) - UnknownRadii;

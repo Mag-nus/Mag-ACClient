@@ -120,7 +120,7 @@ namespace Mag_ACClient.UI
         private static readonly (uint Action, CharacterOption Option)[] Options =
         {
             (0x10000071, CharacterOption.AutoRepeatAttacks), (0x10000072, CharacterOption.IgnoreAllegianceRequests),
-            (0x10000073, CharacterOption.IgnoreFellowshipRequests), (0x10000074, CharacterOption.IgnoreAllTradeRequests),
+            (0x10000073, CharacterOption.IgnoreFellowshipRequests), (0x10000074, CharacterOption.IgnoreAllTradeRequests), (0x10000075, CharacterOption.DisableMostWeatherEffects),
             (0x10000076, CharacterOption.AlwaysDaylightOutdoors), (0x10000077, CharacterOption.LetOtherPlayersGiveYouItems),
             (0x10000078, CharacterOption.KeepCombatTargetsInView), (0x10000079, CharacterOption.Display3dTooltips),
             (0x1000007A, CharacterOption.AttemptToDeceiveOtherPlayers), (0x1000007B, CharacterOption.RunAsDefaultMovement),
@@ -141,8 +141,8 @@ namespace Mag_ACClient.UI
             (0x1000011D, CharacterOption.UseMainPackAsDefaultForPickingUpItems), (0x1000011E, CharacterOption.LeadMissileTargets),
             (0x1000011F, CharacterOption.UseFastMissiles), (0x10000120, CharacterOption.FilterLanguage),
             (0x10000123, CharacterOption.ConfirmUseOfRareGems), (0x10000125, CharacterOption.ListenToSocietyChat),
-            (0x1000012A, CharacterOption.ShowYourHelmOrHeadGear), (0x1000012C, CharacterOption.DisableDistanceFog),
-            (0x1000012F, CharacterOption.ShowYourCloak), (0x1000013E, CharacterOption.SideBySideVitals),
+            (0x1000012A, CharacterOption.ShowYourHelmOrHeadGear), (0x1000012C, CharacterOption.DisableDistanceFog), (0x1000012D, CharacterOption.UseMouseTurning),
+            (0x1000012F, CharacterOption.ShowYourCloak), (0x1000013E, CharacterOption.SideBySideVitals), (0x1000013F, CharacterOption.ListenToPKDeathMessages),
         };
 
         // The names retail's GetStringInfoFromInputMapID gives the maps, which head their rows on the keyboard page.
@@ -357,7 +357,7 @@ namespace Mag_ACClient.UI
             new() { Control = control, Activation = KeymapText.ClickActivation, Unknown = actionId };
 
         /// <summary>
-        /// The bindings the keyboard page shows of each action, under the names keys are bound by: the first three it has a name for.
+        /// The bindings of each action under the names keys are bound by: each one that has a name here.
         /// </summary>
         public static Dictionary<(uint Map, uint Action), List<(string Bind, KeyMapBinding Binding)>> ReadBinds(KeyMap keymap)
         {
@@ -372,7 +372,7 @@ namespace Mag_ACClient.UI
                     var at = (mapId, binding.Unknown);
                     if (!result.TryGetValue(at, out var binds))
                         result[at] = binds = new List<(string, KeyMapBinding)>();
-                    if (binds.Count < 3 && !binds.Exists(b => b.Bind == bind))
+                    if (!binds.Exists(b => b.Bind == bind))
                         binds.Add((bind, binding));
                 }
             return result;

@@ -264,12 +264,14 @@ namespace Mag_ACClient.UI
         public float PendingChatActiveOpacity { get; set; } = 1f;
         public ulong[] SavedChatFilters { get; } = { 0x1FBFFFFFFul, 0x0000101Cul, 0x00040C00ul, 0x00080000ul, 0x78000000ul };
         public ulong[] PendingChatFilters { get; } = { 0x1FBFFFFFFul, 0x0000101Cul, 0x00040C00ul, 0x00080000ul, 0x78000000ul };
-        public bool ChatDirty { get; set; }
+        public bool ChatDirty => PendingChatInactiveOpacity != SavedChatInactiveOpacity
+            || PendingChatActiveOpacity != SavedChatActiveOpacity
+            || !PendingChatFilters.AsSpan().SequenceEqual(SavedChatFilters);
 
         // Config tab (backed by ClientPreferencesStore snapshot).
         public ClientPreferencesStore SavedPreferences { get; private set; } = new ClientPreferencesStore();
         public ClientPreferencesStore PendingPreferences { get; private set; } = new ClientPreferencesStore();
-        public bool ConfigDirty { get; set; }
+        public bool ConfigDirty => ConfigValues(PendingPreferences) != ConfigValues(SavedPreferences);
 
         public bool GetPendingCharacterOption(CharacterOption option) => CharacterState.HasOption(PendingOptions1, PendingOptions2, option);
 
@@ -298,7 +300,6 @@ namespace Mag_ACClient.UI
         {
             SavedPreferences = store ?? new ClientPreferencesStore();
             PendingPreferences = ClientPreferencesStore.Parse(SavedPreferences.Serialize().Split('\n'));
-            ConfigDirty = false;
         }
 
         /// <summary>
@@ -320,7 +321,6 @@ namespace Mag_ACClient.UI
             PendingChatInactiveOpacity = Math.Clamp(val, 0f, 1f);
             if (PendingChatActiveOpacity < PendingChatInactiveOpacity)
                 PendingChatActiveOpacity = PendingChatInactiveOpacity;
-            ChatDirty = true;
         }
 
         public void SetPendingChatActiveOpacity(float val)
@@ -328,7 +328,6 @@ namespace Mag_ACClient.UI
             PendingChatActiveOpacity = Math.Clamp(val, 0f, 1f);
             if (PendingChatInactiveOpacity > PendingChatActiveOpacity)
                 PendingChatInactiveOpacity = PendingChatActiveOpacity;
-            ChatDirty = true;
         }
 
         public void ApplyChatOptions()
@@ -337,7 +336,6 @@ namespace Mag_ACClient.UI
             SavedChatActiveOpacity = PendingChatActiveOpacity;
             for (var i = 0; i < 5; i++)
                 SavedChatFilters[i] = PendingChatFilters[i];
-            ChatDirty = false;
         }
 
         public void ResetChatOptions()
@@ -346,7 +344,6 @@ namespace Mag_ACClient.UI
             PendingChatActiveOpacity = SavedChatActiveOpacity;
             for (var i = 0; i < 5; i++)
                 PendingChatFilters[i] = SavedChatFilters[i];
-            ChatDirty = false;
         }
 
         public void RestoreChatDefaults()
@@ -355,51 +352,58 @@ namespace Mag_ACClient.UI
             PendingChatActiveOpacity = 1f;
             for (var i = 0; i < 5; i++)
                 PendingChatFilters[i] = DefaultChatFilterMasks[i];
-            ChatDirty = true;
         }
 
-        public void ApplyConfigToPreferences()
+        public void ApplyConfigToPreferences() => CopyConfig(PendingPreferences, SavedPreferences);
+
+        // What applying would store, so that a value never set compares equal to the same value set.
+        private static string ConfigValues(ClientPreferencesStore store)
         {
-            SavedPreferences.StereoSound = PendingPreferences.StereoSound;
-            SavedPreferences.EffectSoundEnabled = PendingPreferences.EffectSoundEnabled;
-            SavedPreferences.EffectSoundVolume = PendingPreferences.EffectSoundVolume;
-            SavedPreferences.AmbientSoundEnabled = PendingPreferences.AmbientSoundEnabled;
-            SavedPreferences.AmbientSoundVolume = PendingPreferences.AmbientSoundVolume;
-            SavedPreferences.InterfaceSoundEnabled = PendingPreferences.InterfaceSoundEnabled;
-            SavedPreferences.InterfaceSoundVolume = PendingPreferences.InterfaceSoundVolume;
-            SavedPreferences.PlaySoundOnlyWhenActive = PendingPreferences.PlaySoundOnlyWhenActive;
-            SavedPreferences.CameraStiffness = PendingPreferences.CameraStiffness;
-            SavedPreferences.CameraAdjustmentSpeed = PendingPreferences.CameraAdjustmentSpeed;
-            SavedPreferences.AlignCameraToSlope = PendingPreferences.AlignCameraToSlope;
-            SavedPreferences.FieldOfView = PendingPreferences.FieldOfView;
-            if (PendingPreferences.HasExplicitResolution)
-                SavedPreferences.Resolution = PendingPreferences.Resolution;
-            SavedPreferences.FullScreen = PendingPreferences.FullScreen;
-            SavedPreferences.SyncToRefresh = PendingPreferences.SyncToRefresh;
-            SavedPreferences.ScreenBrightness = PendingPreferences.ScreenBrightness;
-            SavedPreferences.AutomaticDegrades = PendingPreferences.AutomaticDegrades;
-            SavedPreferences.GraphicsPerformance = PendingPreferences.GraphicsPerformance;
-            SavedPreferences.DegradeDistance = PendingPreferences.DegradeDistance;
-            SavedPreferences.LandscapeDrawDistance = PendingPreferences.LandscapeDrawDistance;
-            SavedPreferences.TextureFiltering = PendingPreferences.TextureFiltering;
-            SavedPreferences.LandscapeTextureDetail = PendingPreferences.LandscapeTextureDetail;
-            SavedPreferences.EnvironmentTextureDetail = PendingPreferences.EnvironmentTextureDetail;
-            SavedPreferences.BuildingDetailTextures = PendingPreferences.BuildingDetailTextures;
-            SavedPreferences.MultiPassAlpha = PendingPreferences.MultiPassAlpha;
-            SavedPreferences.TurnWithTheMouse = PendingPreferences.TurnWithTheMouse;
-            SavedPreferences.InvertMouseY = PendingPreferences.InvertMouseY;
-            SavedPreferences.MouseLookSensitivity = PendingPreferences.MouseLookSensitivity;
-            SavedPreferences.ShowTooltips = PendingPreferences.ShowTooltips;
-            SavedPreferences.TooltipDelay = PendingPreferences.TooltipDelay;
-            SavedPreferences.ChatFontFace = PendingPreferences.ChatFontFace;
-            SavedPreferences.ChatFontSize = PendingPreferences.ChatFontSize;
-            ConfigDirty = false;
+            var values = new ClientPreferencesStore();
+            CopyConfig(store, values);
+            return values.Serialize();
+        }
+
+        private static void CopyConfig(ClientPreferencesStore from, ClientPreferencesStore to)
+        {
+            to.StereoSound = from.StereoSound;
+            to.EffectSoundEnabled = from.EffectSoundEnabled;
+            to.EffectSoundVolume = from.EffectSoundVolume;
+            to.AmbientSoundEnabled = from.AmbientSoundEnabled;
+            to.AmbientSoundVolume = from.AmbientSoundVolume;
+            to.InterfaceSoundEnabled = from.InterfaceSoundEnabled;
+            to.InterfaceSoundVolume = from.InterfaceSoundVolume;
+            to.PlaySoundOnlyWhenActive = from.PlaySoundOnlyWhenActive;
+            to.CameraStiffness = from.CameraStiffness;
+            to.CameraAdjustmentSpeed = from.CameraAdjustmentSpeed;
+            to.AlignCameraToSlope = from.AlignCameraToSlope;
+            to.FieldOfView = from.FieldOfView;
+            if (from.HasExplicitResolution)
+                to.Resolution = from.Resolution;
+            to.FullScreen = from.FullScreen;
+            to.SyncToRefresh = from.SyncToRefresh;
+            to.ScreenBrightness = from.ScreenBrightness;
+            to.AutomaticDegrades = from.AutomaticDegrades;
+            to.GraphicsPerformance = from.GraphicsPerformance;
+            to.DegradeDistance = from.DegradeDistance;
+            to.LandscapeDrawDistance = from.LandscapeDrawDistance;
+            to.TextureFiltering = from.TextureFiltering;
+            to.LandscapeTextureDetail = from.LandscapeTextureDetail;
+            to.EnvironmentTextureDetail = from.EnvironmentTextureDetail;
+            to.BuildingDetailTextures = from.BuildingDetailTextures;
+            to.MultiPassAlpha = from.MultiPassAlpha;
+            to.TurnWithTheMouse = from.TurnWithTheMouse;
+            to.InvertMouseY = from.InvertMouseY;
+            to.MouseLookSensitivity = from.MouseLookSensitivity;
+            to.ShowTooltips = from.ShowTooltips;
+            to.TooltipDelay = from.TooltipDelay;
+            to.ChatFontFace = from.ChatFontFace;
+            to.ChatFontSize = from.ChatFontSize;
         }
 
         public void ResetConfigOptions()
         {
             PendingPreferences = ClientPreferencesStore.Parse(SavedPreferences.Serialize().Split('\n'));
-            ConfigDirty = false;
         }
 
         public void SnapshotCharacterOptions()
@@ -423,8 +427,9 @@ namespace Mag_ACClient.UI
         public string DefaultBind1 { get; init; } = string.Empty;
         public string DefaultBind2 { get; init; } = string.Empty;
         public string DefaultBind3 { get; init; } = string.Empty;
-        public string[] Binds { get; } = new string[3];
-        public string[] SavedBinds { get; } = new string[3];
+        // The keyboard page shows the first three; a keymap may give an action more, which also take keys.
+        public string[] Binds { get; set; } = new string[3];
+        public string[] SavedBinds { get; set; } = new string[3];
     }
 
     public sealed class HudKeyboardState
@@ -456,9 +461,8 @@ namespace Mag_ACClient.UI
                     return true;
 
                 for (var i = 0; i < Entries.Count; i++)
-                    for (var s = 0; s < 3; s++)
-                        if (!string.Equals(Entries[i].Binds[s], Entries[i].SavedBinds[s], StringComparison.Ordinal))
-                            return true;
+                    if (!Entries[i].Binds.SequenceEqual(Entries[i].SavedBinds, StringComparer.Ordinal))
+                        return true;
                 return false;
             }
         }
@@ -494,11 +498,19 @@ namespace Mag_ACClient.UI
             foreach (var e in Entries)
             {
                 binds.TryGetValue((e.MapId, e.ActionId), out var keys);
-                for (var s = 0; s < 3; s++)
-                    e.SavedBinds[s] = e.Binds[s] = s < keys?.Count ? keys[s].Bind : string.Empty;
+                e.Binds = BindSlots(keys);
+                e.SavedBinds = (string[])e.Binds.Clone();
             }
             AwaitingEntry = null;
             AwaitingSlot = -1;
+        }
+
+        private static string[] BindSlots(List<(string Bind, KeyMapBinding Binding)> keys)
+        {
+            var slots = new string[Math.Max(3, keys?.Count ?? 0)];
+            for (var s = 0; s < slots.Length; s++)
+                slots[s] = s < keys?.Count ? keys[s].Bind : string.Empty;
+            return slots;
         }
 
         /// <summary>
@@ -587,8 +599,7 @@ namespace Mag_ACClient.UI
         {
             restored = null;
             for (var i = 0; i < Entries.Count; i++)
-                for (var s = 0; s < 3; s++)
-                    Entries[i].Binds[s] = Entries[i].SavedBinds[s];
+                Entries[i].Binds = (string[])Entries[i].SavedBinds.Clone();
             AwaitingEntry = null;
             AwaitingSlot = -1;
         }
@@ -597,12 +608,11 @@ namespace Mag_ACClient.UI
         {
             // retail: gmKeyboardUI::RestoreDefaultValues drops the whole keymap, also what the page doesn't show
             restored = HudKeyActions.BuildDefaultKeymap();
-            for (var i = 0; i < Entries.Count; i++)
+            var defaults = HudKeyActions.ReadBinds(restored);
+            foreach (var e in Entries)
             {
-                var e = Entries[i];
-                e.Binds[0] = e.DefaultBind1;
-                e.Binds[1] = e.DefaultBind2;
-                e.Binds[2] = e.DefaultBind3;
+                defaults.TryGetValue((e.MapId, e.ActionId), out var keys);
+                e.Binds = BindSlots(keys);
             }
             AwaitingEntry = null;
             AwaitingSlot = -1;
@@ -616,7 +626,7 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < Entries.Count; i++)
             {
                 var e = Entries[i];
-                for (var s = 0; s < 3; s++)
+                for (var s = 0; s < e.Binds.Length; s++)
                 {
                     if ((ReferenceEquals(e, excludeEntry) && s == excludeSlot)
                         || (excludeEntry != null && !excludeEntry.ConflictingMaps.Contains(e.MapId)))
@@ -646,6 +656,21 @@ namespace Mag_ACClient.UI
                         && !Entries.Exists(e => e.MapId == mapId && e.ActionId == b.Unknown)))
                     return true;
             return false;
+        }
+
+        /// <summary>
+        /// Puts the key in the action's first slot and takes it from whatever conflicts, without asking.
+        /// retail: UIOption_ActionKeyMap::KeyHitHandler with the confirmation skipped
+        /// </summary>
+        public void ForceBind(string actionKey, string bind)
+        {
+            var entry = Entries.Find(e => e.ActionKey == actionKey);
+            if (entry == null || Array.Exists(entry.Binds, b => string.Equals(b, bind, StringComparison.OrdinalIgnoreCase)))
+                return;
+
+            foreach (var (other, slot) in FindConflicts(bind, entry, 0))
+                other.Binds[slot] = string.Empty;
+            entry.Binds[0] = bind;
         }
 
         public bool SetSavedBind(string actionKey, int slot, string keyName)
@@ -683,7 +708,7 @@ namespace Mag_ACClient.UI
                     continue;
 
                 var binds = Entries[i].SavedBinds;
-                for (var s = 0; s < 3; s++)
+                for (var s = 0; s < binds.Length; s++)
                 {
                     if (string.IsNullOrWhiteSpace(binds[s]))
                         continue;
@@ -726,9 +751,8 @@ namespace Mag_ACClient.UI
                 var mapRank = MapRank(entry.MapId);
                 if (mapRank < 0)
                     continue;
-                for (var s = 0; s < 3; s++)
+                foreach (var bind in entry.SavedBinds)
                 {
-                    var bind = entry.SavedBinds[s];
                     if (string.IsNullOrWhiteSpace(bind) || bind[0] == '/')
                         continue;
 

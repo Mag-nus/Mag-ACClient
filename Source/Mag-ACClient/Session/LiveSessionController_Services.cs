@@ -16,6 +16,40 @@ namespace Mag_ACClient
 {
     public sealed partial class LiveSessionController
     {
+        /// <summary>
+        /// Watches the object a window is about, as the retail client has its range looked at.
+        /// </summary>
+        private sealed class PanelRange
+        {
+            private readonly ObjectRangeWatch watch;
+            private uint watched;
+            private volatile uint left;
+
+            public PanelRange(GameClient client) => watch = client.CreateRangeWatch(objectId => left = objectId);
+
+            /// <summary>
+            /// Whether the character is out of reach of the object, which is 0 while no window is open.
+            /// </summary>
+            /// <param name="range">In meters, or null for as far as the object can be used from.</param>
+            public bool HasLeft(uint objectId, float? range = null)
+            {
+                if (objectId != watched)
+                {
+                    watched = objectId;
+                    left = 0;
+                    if (objectId == 0)
+                        watch.Stop();
+                    else
+                        watch.Start(objectId, range);
+                }
+
+                return objectId != 0 && left == objectId;
+            }
+        }
+
+        private PanelRange bookRange;
+        private PanelRange slumlordRange;
+
         private void SyncHousePanelState()
         {
             if (hud == null || client == null)
@@ -156,25 +190,21 @@ namespace Mag_ACClient
                 houseTransactionPending = false;
                 if (hud.Slumlord.IsOpen && hud.Slumlord.SlumlordId != 0)
                     client.Housing.QuerySign(hud.Slumlord.SlumlordId);
-                client.Housing.Query();
             }
 
-            // Retail gmSlumlordUI auto-closes once the player moves more than 9.0 meters from the slumlord.
+            // retail: gmSlumlordUI closes once the slumlord is more than 9 m off
+            slumlordRange ??= new PanelRange(client);
+            if (slumlordRange.HasLeft(hud.Slumlord.IsOpen ? hud.Slumlord.SlumlordId : 0, 9f))
+                hud.CloseSlumlordPanel();
+
             if (hud.Slumlord.IsOpen)
             {
-                if (!client.Objects.TryGet(hud.Slumlord.SlumlordId, out var lordObj) || !lordObj.Position.IsInWorld)
-                    hud.CloseSlumlordPanel();
-                else if (Vector3.Distance(playerOrigin, KnownObjectBridge.ToWorldOrigin(lordObj.Position)) > 9.0f)
-                    hud.CloseSlumlordPanel();
-                else
-                {
                     for (var i = hud.Slumlord.BuyStagedItems.Count - 1; i >= 0; i--)
                         if (!IsObjectOwnedByPlayer(hud.Slumlord.BuyStagedItems[i].ObjectId))
                             hud.Slumlord.BuyStagedItems.RemoveAt(i);
                     for (var i = hud.Slumlord.RentStagedItems.Count - 1; i >= 0; i--)
                         if (!IsObjectOwnedByPlayer(hud.Slumlord.RentStagedItems[i].ObjectId))
                             hud.Slumlord.RentStagedItems.RemoveAt(i);
-                }
             }
 
             var barberVer = ch.BarberVersion;

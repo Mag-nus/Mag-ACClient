@@ -292,6 +292,27 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void HudKeyboardState_BindingsPastTheThirdTakeKeysAndAreTakenByOthers()
+        {
+            var kb = new HudKeyboardState();
+            var keymap = HudKeyActions.BuildDefaultKeymap();
+            var forward = kb.Entries.Find(e => e.ActionKey == "MoveForward");
+            foreach (var bind in new[] { "I", "J", "K" })
+            {
+                Assert.IsTrue(HudKeyActions.TryGetControl(keymap, bind, out var control));
+                keymap.InputMaps[forward.MapId].Add(HudKeyActions.NewBinding(control, forward.ActionId));
+            }
+            kb.Apply(keymap);
+            Assert.IsTrue(forward.Binds.Length > 3);
+            Assert.IsTrue(kb.IsActionHeld("MoveForward", name => name == "K"));
+            Assert.IsFalse(kb.Dirty);
+
+            kb.ForceBind("CameraZoomIn", "K");
+            Assert.AreEqual("K", kb.Entries.Find(e => e.ActionKey == "CameraZoomIn").Binds[0]);
+            CollectionAssert.DoesNotContain(forward.Binds, "K");
+        }
+
+        [TestMethod]
         public void HudKeyboardState_ListsTheDatsActionsByModeAndConflictingMaps()
         {
             if (!RetailDats.TryLoad())
@@ -540,7 +561,7 @@ namespace Mag_ACClient.UI.Tests
                 var kb = new HudKeyboardState();
                 Assert.IsTrue(kb.LoadFromKeymapFile(path));
                 var forward = kb.Entries.Find(e => e.ActionKey == "MoveForward");
-                CollectionAssert.AreEqual(new[] { "W", "Ctrl+E", "R" }, forward.Binds, "The file's metakeys say what each bit is.");
+                CollectionAssert.AreEqual(new[] { "W", "Ctrl+E", "R", "T" }, forward.Binds, "The file's metakeys say what each bit is.");
 
                 forward.Binds[1] = string.Empty;
                 kb.SaveToKeymapFile(path);
@@ -697,7 +718,7 @@ namespace Mag_ACClient.UI.Tests
 
             // Leaving the page puts back what wasn't applied.
             hud.Options.PendingPreferences.FieldOfView = 120f;
-            hud.Options.ConfigDirty = true;
+            Assert.IsTrue(hud.Options.ConfigDirty);
             hud.SelectOptionsSubPage(0x10000211u);
             Sync();
             Assert.IsFalse(hud.Options.ConfigDirty);

@@ -33,6 +33,7 @@ namespace Mag_ACClient.Core
     public sealed class GameClient : IAsyncDisposable
     {
         private readonly TimeProvider timeProvider;
+        private readonly CharacterWorld physics;
         private readonly long startTimestamp;
         private readonly ArrivedMessageHandler handler;
         private readonly Channel<InboundMessage> messages = Channel.CreateUnbounded<InboundMessage>(new UnboundedChannelOptions { SingleWriter = true });
@@ -75,6 +76,9 @@ namespace Mag_ACClient.Core
             CharacterWorld world = null;
             Session = new ClientSession(options.Session, OnMessage, this.timeProvider, logger, session =>
                 options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider, options.ManualPhysicsTick));
+
+            physics = world;
+            Objects.Missing = objectId => Session.Send(new GameMessageForceObjectDescSend(objectId));
 
             Chat = new Chat(Session, Character, this.timeProvider);
             Trade = new Trade(Session, Objects, world, this.timeProvider);
@@ -129,6 +133,11 @@ namespace Mag_ACClient.Core
 
             ending = EndWithSessionAsync();
         }
+
+        /// <summary>
+        /// A watch on how far the character is from an object, for what a front-end has open of it.
+        /// </summary>
+        internal ObjectRangeWatch CreateRangeWatch(Action<uint> left) => new ObjectRangeWatch(Objects, physics, timeProvider, left);
 
         /// <summary>
         /// A character's stay in the world, from the request to enter it.

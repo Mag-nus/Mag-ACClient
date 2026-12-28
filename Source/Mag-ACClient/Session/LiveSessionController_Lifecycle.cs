@@ -123,6 +123,9 @@ namespace Mag_ACClient
             lastSalvageResultVersion = client?.Character.SalvageResultVersion ?? 0;
             lastHouseProfileVersion = client?.Housing.ProfileVersion ?? 0;
             houseTransactionPending = false;
+            bookRange?.HasLeft(0);
+            slumlordRange?.HasLeft(0);
+            bookRange = slumlordRange = null;
             lastBarberVersion = client?.Character.BarberVersion ?? 0;
             lastEncumbranceTier = -1;
             wasInFellowship = false;

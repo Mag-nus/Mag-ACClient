@@ -940,14 +940,10 @@ namespace Mag_ACClient
                 SyncContractsState();
             }
 
-            if (hud.Book.IsOpen && hud.Book.BookId != 0 && !IsObjectOwnedByPlayer(hud.Book.BookId))
-            {
-                var outOfRange = !client.Objects.TryGet(hud.Book.BookId, out var bookObj)
-                    || !bookObj.Position.IsInWorld
-                    || Vector3.Distance(playerOrigin, ResolveObjectOrigin(bookObj)) > 8.5f;
-                if (outOfRange)
-                    hud.CloseDockOrRestorePrevious();
-            }
+            // retail: gmBookUI::OpenBook, only a book that isn't carried
+            bookRange ??= new PanelRange(client);
+            if (bookRange.HasLeft(hud.Book.IsOpen && !IsObjectOwnedByPlayer(hud.Book.BookId) ? hud.Book.BookId : 0))
+                hud.CloseDockOrRestorePrevious();
 
             SyncSalvageHousingAndBarber(playerOrigin);
             SyncPaperdollPreview(ctx, player);
@@ -1252,7 +1248,7 @@ namespace Mag_ACClient
         private bool IsOutOfUseRange(Vector3 playerOrigin, KnownObject obj)
         {
             if (!obj.Position.IsInWorld)
-                return false;
+                return true;
 
             var range = (obj.Weenie.UseRadius ?? 0f) + BodyRadius(obj) + BodyRadius(client.Objects.Player);
             return Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(obj)) > range * range;
