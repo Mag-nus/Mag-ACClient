@@ -428,6 +428,24 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseUp();
             Assert.AreEqual(0, removedSlot);
 
+            // A shortcut dropped on the world or on a pack only leaves the toolbar: the item itself stays where it is.
+            hud.SetInventoryContents(0x5000000Fu, new[] { new HudItemEntry { ObjectId = 0x50000055u, Name = "Shield" } }, null, null);
+            hud.SetToolbarShortcuts(new[] { new HudShortcutEntry { SlotIndex = 0, ObjectId = 0x50000055u, Name = "Shield" } });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var itemMoved = false;
+            hud.ItemDroppedOnWorld = (_, _, _) => itemMoved = true;
+            hud.ItemDroppedOnContainer = (_, _, _) => itemMoved = true;
+            foreach (var (dropX, dropY) in new[] { (10, 10), (mainPackSlot.Bounds.X + 4, mainPackSlot.Bounds.Y + 4) })
+            {
+                removedSlot = -1;
+                hud.HandleMouseDown(shortcutSlot.Bounds.X + 4, shortcutSlot.Bounds.Y + 4);
+                hud.HandleMouseMove(dropX, dropY);
+                hud.HandleMouseUp();
+                Assert.AreEqual(0, removedSlot);
+                Assert.IsFalse(itemMoved);
+            }
+            Assert.AreEqual(0u, hud.WaitingItemId);
+
             // 4. Clicking an <INDI> lamp clears the pressed green dashed border (child 0x100000F2) on MouseUp.
             var buffsLamp = hud.FindElement(0x100000F5u);
             var pressedBorderChild = buffsLamp.FindById(0x100000F2u);

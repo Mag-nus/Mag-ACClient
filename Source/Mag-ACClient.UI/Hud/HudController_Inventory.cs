@@ -933,16 +933,25 @@ namespace Mag_ACClient.UI
             }
 
             var isMainPackDrag = payload.Item != null && MainPackId != 0 && payload.Item.ObjectId == MainPackId;
-            if (TryFindItemSlotAt(x, y, out var target))
+            var onSlot = TryFindItemSlotAt(x, y, out var target);
+            if (onSlot && target.Source == HudItemDragSource.ToolbarShortcut)
             {
-                if (target.Source == HudItemDragSource.ToolbarShortcut)
-                {
-                    ItemDroppedOnShortcut?.Invoke(payload, target.SlotIndex);
-                    return;
-                }
-                if (isMainPackDrag && payload.Source != HudItemDragSource.ToolbarShortcut)
-                    return;
+                ItemDroppedOnShortcut?.Invoke(payload, target.SlotIndex);
+                return;
+            }
 
+            // retail: everything but the toolbar's slots refuses a shortcut (drop flag 4), which left the bar when the drag began
+            if (payload.Source == HudItemDragSource.ToolbarShortcut)
+            {
+                ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
+                return;
+            }
+
+            if (isMainPackDrag)
+                return;
+
+            if (onSlot)
+            {
                 // retail: UIElement_ItemList::AcceptDragObject takes nothing more for a list with a pending item
                 var (listId, packList) = target.Source switch
                 {
@@ -1005,12 +1014,8 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            if (isMainPackDrag && payload.Source != HudItemDragSource.ToolbarShortcut)
-                return;
-
             // Retail gmToolbarUI::HandleDropRelease: dropping a non-shortcut item onto the toolbar Inventory tab stows it in the backpack.
-            if (payload.Source != HudItemDragSource.ToolbarShortcut
-                && toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invBtn)
+            if (toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invBtn)
                 && invBtn != null && invBtn.Visible && invBtn.Bounds.Contains(x, y) && MainPackId != 0)
             {
                 ItemDroppedOnContainer?.Invoke(payload, MainPackId, -1);
@@ -1019,10 +1024,7 @@ namespace Mag_ACClient.UI
 
             if (!ContainsPoint(x, y))
             {
-                if (payload.Source == HudItemDragSource.ToolbarShortcut)
-                    ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
-                else
-                    if (WaitingItemId == 0 && payload.Item != null)
+                if (WaitingItemId == 0 && payload.Item != null)
                     WaitingItemId = payload.Item.ObjectId;
                 ItemDroppedOnWorld?.Invoke(payload, x, y);
                 return;
@@ -1051,9 +1053,6 @@ namespace Mag_ACClient.UI
                 ItemDroppedOnSlumlord?.Invoke(payload);
                 return;
             }
-
-            if (payload.Source == HudItemDragSource.ToolbarShortcut)
-                ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
         }
 
         /// <summary>
