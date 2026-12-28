@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.DatLoader;
@@ -689,6 +690,34 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsTrue(vis.ContainsCell(0x00010101u), "Expected cell B to be visible.");
             Assert.IsTrue(vis.ContainsCell(0x00010102u), "Expected cell C to be visible.");
             Assert.IsTrue(vis.ContainsCell(0x00010103u), "Expected re-entry into B through portal 1 to traverse prior entry portal 0 into cell D.");
+        }
+
+        // Stock ground at Very High, High and Medium detail and in the distance, then sizes only custom dats have.
+        [TestMethod]
+        [DataRow(16, 8, 2)]
+        [DataRow(8, 8, 2)]
+        [DataRow(4, 8, 2)]
+        [DataRow(2, 8, 2)]
+        [DataRow(8, 8, 1)]
+        [DataRow(16, 8, 4)]
+        [DataRow(8, 4, 3)]
+        public void TerrainBuilder_Tile_CopiesAsRetailDoes(int size, int width, int tiling)
+        {
+            var source = new uint[width * width];
+            for (var i = 0; i < source.Length; i++)
+                source[i] = (uint)i + 1;
+
+            // retail: ImgTex::TileCSI, into a buffer with room for every tile
+            var expected = new uint[(tiling * width + 1) * size + 2 * tiling * width];
+            for (var across = 0; across < tiling; across++)
+                for (var down = 0; down < tiling; down++)
+                    for (var y = 0; y < width; y++)
+                        for (var x = 0; x < width; x++)
+                            expected[(down * width + y) * size + across * width + x] = source[y * width + x];
+
+            var merged = new byte[size * size * 4];
+            TerrainBuilder.Tile(merged, size, MemoryMarshal.AsBytes(source.AsSpan()).ToArray(), width, width, tiling);
+            CollectionAssert.AreEqual(expected.AsSpan(0, size * size).ToArray(), MemoryMarshal.Cast<byte, uint>(merged).ToArray());
         }
 
         [TestMethod]

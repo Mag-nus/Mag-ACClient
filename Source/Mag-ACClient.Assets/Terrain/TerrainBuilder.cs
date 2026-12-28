@@ -118,7 +118,7 @@ namespace Mag_ACClient.Assets
         private readonly TexMerge texMerge;
         private readonly Dictionary<uint, TerrainTex> terrainTextures = new Dictionary<uint, TerrainTex>();
         private readonly Dictionary<uint, int> colorLayers = new Dictionary<uint, int>();
-        private readonly List<(byte[] rgba, int width, int height, byte[] coarseRgba, int coarseWidth, int coarseHeight, float tiling)> colors = new List<(byte[], int, int, byte[], int, int, float)>();
+        private readonly List<(byte[] rgba, int width, int height, float tiling)> colors = new List<(byte[], int, int, float)>();
         private readonly Dictionary<uint, int> alphaLayers = new Dictionary<uint, int>();
         private readonly List<(byte[] alpha, int width, int height)> alphas = new List<(byte[], int, int)>();
         private readonly List<CellSurface> fullSurfaces = new List<CellSurface>();
@@ -230,33 +230,22 @@ namespace Mag_ACClient.Assets
             (byte[] rgba, int width, int height, float tiling) roadTex = default;
             (byte[] rgba, int width, int height)[] roadAlpha = null;
 
-            static (byte[] rgba, int width, int height, float tiling) SelectSource(
-                (byte[] rgba, int width, int height, byte[] coarseRgba, int coarseWidth, int coarseHeight, float tiling) entry,
-                bool useCoarse,
-                int targetSize)
-            {
-                var t = Math.Max((int)entry.tiling, 1);
-                if (useCoarse && entry.coarseRgba != null && t * entry.coarseWidth >= targetSize && t * entry.coarseHeight >= targetSize)
-                    return (entry.coarseRgba, entry.coarseWidth, entry.coarseHeight, entry.tiling);
-                return (entry.rgba, entry.width, entry.height, entry.tiling);
-            }
-
             lock (cacheLock)
             {
                 surface = coarse ? coarseSurfaces[index] : fullSurfaces[index];
-                baseTex = SelectSource(colors[surface.Base], coarse, size);
+                baseTex = colors[surface.Base];
                 for (var i = 0; i < surface.Overlays.Length; i++)
                 {
                     if (surface.Overlays[i] < 0)
                         continue;
                     overlayTex ??= new (byte[], int, int, float)[surface.Overlays.Length];
                     overlayAlpha ??= new (byte[], int, int)[surface.Overlays.Length];
-                    overlayTex[i] = SelectSource(colors[surface.Overlays[i]], coarse, size);
+                    overlayTex[i] = colors[surface.Overlays[i]];
                     overlayAlpha[i] = alphas[surface.OverlayAlphas[i]];
                 }
                 if (surface.Road >= 0)
                 {
-                    roadTex = SelectSource(colors[surface.Road], coarse, size);
+                    roadTex = colors[surface.Road];
                     roadAlpha = new (byte[], int, int)[surface.RoadAlphas.Length];
                     for (var i = 0; i < surface.RoadAlphas.Length; i++)
                         if (surface.RoadAlphas[i] >= 0)
@@ -264,19 +253,17 @@ namespace Mag_ACClient.Assets
                 }
             }
 
-            // Coarse LOD surfaces (MergeSize / 4) always rescale their tiling step so distant blocks match full-detail tiling instead of 4x cropping.
-            var rescale = coarse;
-            Tile(destination, size, baseTex.rgba, baseTex.width, baseTex.height, (int)baseTex.tiling, rescale);
+            Tile(destination, size, baseTex.rgba, baseTex.width, baseTex.height, (int)baseTex.tiling);
 
             if (overlayTex != null)
                 for (var i = 0; i < surface.Overlays.Length; i++)
                     if (surface.Overlays[i] >= 0)
-                        MergeOverlay(destination, size, overlayAlpha[i], surface.OverlayRotations[i], overlayTex[i], rescale);
+                        MergeOverlay(destination, size, overlayAlpha[i], surface.OverlayRotations[i], overlayTex[i]);
 
             if (surface.Road >= 0 && roadAlpha != null)
                 for (var i = 0; i < surface.RoadAlphas.Length; i++)
                     if (surface.RoadAlphas[i] >= 0)
-                        MergeOverlay(destination, size, roadAlpha[i], surface.RoadRotations[i], roadTex, rescale);
+                        MergeOverlay(destination, size, roadAlpha[i], surface.RoadRotations[i], roadTex);
         }
 
         /// <summary>
@@ -291,47 +278,37 @@ namespace Mag_ACClient.Assets
 
         private static readonly int[] TextureShifts = { 0, 1, 2, 4, 8 };
 
-        internal static void Tile(byte[] merged, int size, byte[] rgba, int width, int height, int tiling, bool rescale = false)
+        /// <summary>
+        /// Copies the texture the given times across and down at its own size, so a merged texture that is too small for them all shows a part of it.
+        /// A row that is too long runs on into the next ones, and what is copied later stays: with a merged texture half as wide as the texture, tiled
+        /// twice, the texture starts two rows down.
+        /// retail: ImgTex::TileCSI
+        /// </summary>
+        internal static void Tile(byte[] merged, int size, byte[] rgba, int width, int height, int tiling)
         {
-            tiling = Math.Max(tiling, 1);
-            var stepX = rescale ? Math.Max(1, tiling * width / size) : 1;
-            var stepY = rescale ? Math.Max(1, tiling * height / size) : 1;
+            // Retail leaves what too few tiles don't cover as the last merge had it; here they go on.
+            tiling = Math.Max(tiling, (size + width - 1) / width);
             var srcPixels = MemoryMarshal.Cast<byte, uint>(rgba.AsSpan());
             var dstPixels = MemoryMarshal.Cast<byte, uint>(merged.AsSpan(0, size * size * 4));
-            if (stepX == 1)
+
+            for (var tile = 0; tile < tiling; tile++)
             {
                 for (var y = 0; y < size; y++)
                 {
-                    var srcRow = ((y * stepY) % height) * width;
-                    var dstRow = y * size;
-                    var x = 0;
-                    while (x < size)
-                    {
-                        var copy = Math.Min(width, size - x);
-                        srcPixels.Slice(srcRow, copy).CopyTo(dstPixels.Slice(dstRow + x, copy));
-                        x += copy;
-                    }
-                }
-                return;
-            }
+                    var target = y * size + tile * width;
+                    if (target >= dstPixels.Length)
+                        break;
 
-            for (var y = 0; y < size; y++)
-            {
-                var srcRow = ((y * stepY) % height) * width;
-                var dstRow = y * size;
-                for (var x = 0; x < size; x++)
-                    dstPixels[dstRow + x] = srcPixels[srcRow + (x * stepX) % width];
+                    srcPixels.Slice(y % height * width, Math.Min(width, dstPixels.Length - target)).CopyTo(dstPixels.Slice(target));
+                }
             }
         }
 
         /// <summary>
         /// Blends the overlay into the merged texture through the rotated alpha map (alpha 255 leaves base, 0 shows overlay).
         /// </summary>
-        internal static void MergeOverlay(byte[] merged, int size, (byte[] alpha, int width, int height) alpha, int rotation, (byte[] rgba, int width, int height, float tiling) overlay, bool rescale = false)
+        internal static void MergeOverlay(byte[] merged, int size, (byte[] alpha, int width, int height) alpha, int rotation, (byte[] rgba, int width, int height, float tiling) overlay)
         {
-            var tiling = Math.Max((int)overlay.tiling, 1);
-            var stepX = rescale ? Math.Max(1, tiling * overlay.width / size) : 1;
-            var stepY = rescale ? Math.Max(1, tiling * overlay.height / size) : 1;
             var alphaBytes = alpha.alpha;
             var alphaW = alpha.width;
             var alphaH = alpha.height;
@@ -364,7 +341,7 @@ namespace Mag_ACClient.Assets
                         2 => alphaW * alphaH - 1 - alphaY * alphaW,
                         _ => (alphaH - 1) * alphaW + alphaY
                     };
-                    var sourceRow = ((y * stepY) % overlayH) * overlayW;
+                    var sourceRow = (y % overlayH) * overlayW;
                     var dstRow = y * size;
                     var alphaIdx = rowBase;
 
@@ -380,7 +357,7 @@ namespace Mag_ACClient.Assets
                         {
                             for (var x = xStart; x < xEnd; x++)
                             {
-                                var source = (sourceRow + ((x * stepX) & overlayMaskX)) * 4;
+                                var source = (sourceRow + (x & overlayMaskX)) * 4;
                                 var target = (dstRow + x) * 4;
                                 merged[target] = overlayRgba[source];
                                 merged[target + 1] = overlayRgba[source + 1];
@@ -393,7 +370,7 @@ namespace Mag_ACClient.Assets
                             var invWeight = 256 - weight;
                             for (var x = xStart; x < xEnd; x++)
                             {
-                                var source = (sourceRow + ((x * stepX) & overlayMaskX)) * 4;
+                                var source = (sourceRow + (x & overlayMaskX)) * 4;
                                 var target = (dstRow + x) * 4;
                                 merged[target] = (byte)((overlayRgba[source] * invWeight + merged[target] * weight) >> 8);
                                 merged[target + 1] = (byte)((overlayRgba[source + 1] * invWeight + merged[target + 1] * weight) >> 8);
@@ -415,7 +392,7 @@ namespace Mag_ACClient.Assets
                     2 => alphaW * alphaH - 1 - alphaY * alphaW,
                     _ => (alphaH - 1) * alphaW + alphaY
                 };
-                var sourceRow = ((y * stepY) % overlayH) * overlayW;
+                var sourceRow = (y % overlayH) * overlayW;
                 var dstRow = y * size;
                 for (var x = 0; x < size; x++)
                 {
@@ -425,7 +402,7 @@ namespace Mag_ACClient.Assets
 
                     var weight = a > 128 ? a + 1 : a;
                     var invWeight = 256 - weight;
-                    var source = (sourceRow + (x * stepX) % overlayW) * 4;
+                    var source = (sourceRow + x % overlayW) * 4;
                     var target = (dstRow + x) * 4;
                     merged[target] = (byte)((overlayRgba[source] * invWeight + merged[target] * weight) >> 8);
                     merged[target + 1] = (byte)((overlayRgba[source + 1] * invWeight + merged[target + 1] * weight) >> 8);
@@ -940,61 +917,16 @@ namespace Mag_ACClient.Assets
 
             var texture = ReadTexture(tex.TexGID);
             var rgba = TextureDecoder.ToRgba(texture);
-            byte[] coarseRgba = null;
-            int coarseW = 0, coarseH = 0;
-            if (texture.Width >= 8 && texture.Height >= 8 && (texture.Width & 3) == 0 && (texture.Height & 3) == 0)
-            {
-                // Precompute a 4x4 box-averaged copy so coarse LOD blocks match mipmapped full-detail terrain tone instead of point-sampling every 4th texel.
-                coarseW = texture.Width >> 2;
-                coarseH = texture.Height >> 2;
-                coarseRgba = DownsampleBox4x4(rgba, texture.Width, texture.Height);
-            }
             lock (cacheLock)
             {
                 if (colorLayers.TryGetValue(tex.TexGID, out var existing))
                     return existing;
 
                 var layer = colors.Count;
-                colors.Add((rgba, texture.Width, texture.Height, coarseRgba, coarseW, coarseH, tex.TexTiling));
+                colors.Add((rgba, texture.Width, texture.Height, tex.TexTiling));
                 colorLayers[tex.TexGID] = layer;
                 return layer;
             }
-        }
-
-        private static byte[] DownsampleBox4x4(byte[] src, int srcW, int srcH)
-        {
-            var dstW = srcW >> 2;
-            var dstH = srcH >> 2;
-            var dst = new byte[dstW * dstH * 4];
-            var srcStride = srcW * 4;
-            for (var y = 0; y < dstH; y++)
-            {
-                var syBase = (y << 2) * srcStride;
-                var dstRow = y * dstW * 4;
-                for (var x = 0; x < dstW; x++)
-                {
-                    var sxBase = (x << 2) * 4;
-                    int r = 0, g = 0, b = 0, a = 0;
-                    for (var ky = 0; ky < 4; ky++)
-                    {
-                        var row = syBase + ky * srcStride + sxBase;
-                        for (var kx = 0; kx < 4; kx++)
-                        {
-                            var idx = row + (kx << 2);
-                            r += src[idx];
-                            g += src[idx + 1];
-                            b += src[idx + 2];
-                            a += src[idx + 3];
-                        }
-                    }
-                    var d = dstRow + (x << 2);
-                    dst[d] = (byte)((r + 8) >> 4);
-                    dst[d + 1] = (byte)((g + 8) >> 4);
-                    dst[d + 2] = (byte)((b + 8) >> 4);
-                    dst[d + 3] = (byte)((a + 8) >> 4);
-                }
-            }
-            return dst;
         }
 
         private int GetAlphaLayer(uint textureId)
