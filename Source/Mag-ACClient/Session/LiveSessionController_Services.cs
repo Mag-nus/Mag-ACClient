@@ -82,8 +82,7 @@ namespace Mag_ACClient
             var salvageVer = ch.SalvageResultVersion;
             if (salvageVer != lastSalvageResultVersion)
             {
-                lastSalvageResultVersion = salvageVer;
-                if (ch.LastSalvageResult is GameEventSalvageOperationsResult sr)
+                foreach (var sr in ch.SalvageResultsSince(lastSalvageResultVersion))
                 {
                     var entries = new List<HudSalvageResultEntry>(sr.Results?.Count ?? 0);
                     if (sr.Results != null)
@@ -108,6 +107,7 @@ namespace Mag_ACClient
                     for (var i = 0; i < lines.Count; i++)
                         hud.AddChatMessage(lines[i], color, ChatMessageType.Salvaging);
                 }
+                lastSalvageResultVersion = salvageVer;
             }
 
             var profileVer = client.Housing.ProfileVersion;

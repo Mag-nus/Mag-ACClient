@@ -137,8 +137,9 @@ namespace Mag_ACClient.UI
                     CommitInscriptionIfChanged();
                     break;
                 case HudTextField.StackSplit:
-                    if (SelectedItemStackCount > 1 && int.TryParse(fieldEditor.Text, out var amount) && amount >= 1)
-                        SelectedStackSplitAmount = Math.Clamp(amount, 1, SelectedItemStackCount);
+                    // retail: gmToolbarUI takes an empty box or 0 as 1
+                    if (SelectedItemStackCount > 1)
+                        SelectedStackSplitAmount = Math.Clamp(int.TryParse(fieldEditor.Text, out var amount) ? amount : 0, 1, SelectedItemStackCount);
                     break;
                 case HudTextField.ComponentKeep:
                     // retail: gmSpellComponentUI puts the old number back and sends nothing for one outside 0..5000.

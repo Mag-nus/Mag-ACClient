@@ -95,7 +95,7 @@ namespace Mag_ACClient.Core
                 world.Combat = Combat;
 
             Container = new GroundContainer(Session, Objects, Inventory, world, this.timeProvider);
-            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, Trade, this.timeProvider);
+            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, Container, Trade, options.Physics?.Spells, this.timeProvider);
             Container.Use = ItemUse.UseAsync;
             IdlePeace = new IdlePeace(Combat, ItemUse, this.timeProvider);
             Resting = new Resting(Motion, Combat, IdlePeace, Character, MaximumVitals, this.timeProvider);

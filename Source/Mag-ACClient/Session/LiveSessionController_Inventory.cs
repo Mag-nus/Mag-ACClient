@@ -484,13 +484,13 @@ namespace Mag_ACClient
             if (known.Weenie.Name == null)
                 return $"Object 0x{known.Id:X8}";
 
-            if (known.StackSize <= 1)
-                return known.Name;
-
-            var total = (known.Weenie.Type & ItemType.Money) != 0 && IsObjectOwnedByPlayer(known.Id)
+            var total = known.Weenie.ClassId == RentPayment.Pyreal && IsObjectOwnedByPlayer(known.Id)
                 ? client.Character.GetInt(PropertyInt.CoinValue)
                 : null;
-            return total.HasValue ? $"{known.StackSize} {known.PluralName} (of {total})" : $"{known.StackSize} {known.PluralName}";
+            if (total.HasValue)
+                return $"{Math.Max(1, known.StackSize)} {known.AppropriateName} (of {total})";
+
+            return known.StackSize <= 1 ? known.Name : $"{known.StackSize} {known.PluralName}";
         }
 
         // retail: CPlayerSystem::PlaceInBackpack puts into the open pack, unless the main pack is preferred.
@@ -857,6 +857,7 @@ namespace Mag_ACClient
         // retail: gmToolbarUI::IsShortcutEligible
         private bool IsShortcutEligible(KnownObject item) =>
             ((item.Weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 || (item.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0)
+            && ((item.Weenie.Type & ItemType.Creature) == 0 || (item.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0)
             && hud?.Vendor.FindStock(item.Id) == null;
 
         /// <summary>
@@ -874,7 +875,12 @@ namespace Mag_ACClient
             }
 
             if (!IsObjectOwnedByPlayer(itemId))
-                RequestPickup(itemId);
+            {
+                // retail: no shortcut to what can't be picked up now
+                var busy = client.Inventory.IsRequestPending;
+                if (!RequestPickup(itemId) || busy)
+                    return false;
+            }
 
             var shortcuts = client.Character.GetShortcuts();
             if (slot < 0)
@@ -997,23 +1003,24 @@ namespace Mag_ACClient
             return obj.ContainerId != 0 && client.Objects.TryGet(obj.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
-        private void RequestPickup(uint objectId, bool mainPack = false)
+        private bool RequestPickup(uint objectId, bool mainPack = false)
         {
             if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld || objectId == 0)
-                return;
+                return false;
 
             var playerId = client.Objects.PlayerId;
             if (playerId == 0 || objectId == playerId || !client.Objects.TryGet(objectId, out var obj))
-                return;
+                return false;
 
             if (client.Combat.IsAttackInProgress)
             {
                 EnqueueFeedback("You cannot move or use an item while attacking");
-                return;
+                return false;
             }
 
             WatchEquipTask(PutInPacksAsync(objectId, mainPack ? playerId : PreferredPack(), SplitFor(objectId)));
             ShowPickupPending(objectId);
+            return true;
         }
 
         private void OnItemDroppedOnContainer(HudItemDragPayload payload, uint targetContainerId, int targetSlotIndex)
@@ -1032,7 +1039,10 @@ namespace Mag_ACClient
                 return;
 
             var ontoIcon = targetSlotIndex < 0;
-            var slot = Math.Max(0, targetSlotIndex);
+            // retail: UIElement_ItemList::AcceptDragObject takes a drop past the last thing of a list as one at its end
+            var listed = payload.Item.IsContainer ? client.Objects.GetSubContainers(targetContainerId) : client.Objects.GetContainerItems(targetContainerId);
+            var placed = Math.Clamp(targetSlotIndex, 0, listed.Count);
+            var slot = placed;
             if (!ontoIcon && payload.SourceContainerId == targetContainerId && payload.SourceSlotIndex >= 0)
             {
                 // retail: UIElement_ItemList::AcceptDragObject sends nothing for a drop where the item already is.
@@ -1048,7 +1058,7 @@ namespace Mag_ACClient
                 orSidePack: true));
             // retail: the pending item takes the place it was dropped on, counted with the item still at its old one
             if (!ontoIcon)
-                ShowPending(itemId, targetContainerId, targetSlotIndex);
+                ShowPending(itemId, targetContainerId, placed);
         }
 
         // retail: CPlayerSystem::PlaceInBackpack shows the item first in the list on screen, packs excepted

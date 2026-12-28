@@ -73,6 +73,7 @@ namespace Mag_ACClient.Core
         private readonly Combat combat;
         private readonly GroundContainer container;
         private readonly Trade trade;
+        private readonly SpellCatalog spells;
         private readonly TimeProvider timeProvider;
         private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
@@ -82,7 +83,7 @@ namespace Mag_ACClient.Core
 
         private TimeSpan? lastUse;
 
-        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, GroundContainer container, Trade trade, TimeProvider timeProvider)
+        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, GroundContainer container, Trade trade, SpellCatalog spells, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
@@ -90,6 +91,7 @@ namespace Mag_ACClient.Core
             this.combat = combat;
             this.container = container;
             this.trade = trade;
+            this.spells = spells;
             this.timeProvider = timeProvider;
             startTimestamp = timeProvider.GetTimestamp();
         }
@@ -539,7 +541,6 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// What the retail client does when its player uses a thing: 0 nothing, 1 uses it, 2 puts it in the pack, 3 wields it, 4 wears it,
         /// 5 trades with another player, 6 opens the salvaging panel, 7 begins a game, 8 wields it in the left hand.
-        /// What isn't here is a pack of spell components, which it tells from other packs by the dat files.
         /// For 8 the retail client also uses the thing, if it can be used. Here it is only put on, like 3.
         /// retail: ItemHolder::DetermineUseResult
         /// </summary>
@@ -551,7 +552,7 @@ namespace Mag_ACClient.Core
 
             // Something loose in the world, in the container that is open, or on the character.
             var isWithinReach = item.ContainerId == 0 && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 || container.IsGround(item.ContainerId);
-            if (isWithinReach && (item.WielderId == 0 || item.WielderId == playerId) && !item.IsContainer)
+            if (isWithinReach && (item.WielderId == 0 || item.WielderId == playerId) && (!item.IsContainer || spells?.IsComponentPack(weenie.ClassId) == true))
                 return 2;
 
             if (UseRules.IsOwnedByPlayer(objects, item))

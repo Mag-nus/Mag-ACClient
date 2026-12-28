@@ -213,6 +213,8 @@ namespace Mag_ACClient.UI
                 Trade.Visible = false;
         }
 
+        private const ItemType SingleBuyTypes = (ItemType)0x0DC41CB0;
+
         // retail: the shop list's items are objects, and clicking one selects it
         private void SelectVendorStock(int index)
         {
@@ -233,8 +235,9 @@ namespace Mag_ACClient.UI
             };
             SetSelectedItemDetails(entry.ObjectId, entry.StackCount);
             InventoryItemClicked?.Invoke(entry);
-            // retail: the slider starts at 1 on the open vendor's goods
-            SelectedStackSplitAmount = 1;
+            // retail: gmToolbarUI::HandleSelectionChanged starts the slider at 1 for these kinds of goods, at the whole stack for ammunition and the rest
+            if ((stock.ItemType & SingleBuyTypes) != 0)
+                SelectedStackSplitAmount = 1;
         }
 
         private void SelectFirstVendorStock()

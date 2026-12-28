@@ -16,7 +16,7 @@ namespace Mag_ACClient.Core
     {
         // The dat files name it, and every retail server's rent asked for this one.
         // retail: WClassIDHelper::IsCoinstack
-        private const uint Pyreal = 273;
+        public const uint Pyreal = 273;
 
         /// <summary>
         /// Chooses the stacks, and how many of each are needed.

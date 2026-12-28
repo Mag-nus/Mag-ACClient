@@ -64,6 +64,16 @@ namespace Mag_ACClient.Core
             kinds = new Lazy<Dictionary<Kind, List<uint>>>(SortByKind);
         }
 
+        /// <summary>
+        /// Whether a weenie class is a pack of spell components, which looks like any other pack to the server's description.
+        /// retail: ACCWeenieObject::IsComponentPack
+        /// </summary>
+        public bool IsComponentPack(uint classId)
+        {
+            // the dat's component packs are the foci
+            return classId != 0 && focusClasses.ContainsValue(classId);
+        }
+
         public bool TryGet(uint spellId, out SpellBase spell)
         {
             return table.Spells.TryGetValue(spellId, out spell);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 
 using ACE.DatLoader.FileTypes;
@@ -28,6 +29,7 @@ namespace Mag_ACClient.Core
         private const CharacterOptions1 DefaultOptions1 = (CharacterOptions1)1355064650;
         private const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)0x02948700;
         public const int SpellBarCount = 8;
+        private const int KeptSalvageResults = 32;
         public const uint MaxDesiredComponentLevel = 5000;
 
         private readonly TimeProvider timeProvider;
@@ -53,7 +55,7 @@ namespace Mag_ACClient.Core
         private readonly List<uint>[] spellBars = CreateEmptySpellBars();
         private readonly Dictionary<uint, uint> desiredComponents = new Dictionary<uint, uint>();
         private SpellBookFilterOptions spellbookFilters = (SpellBookFilterOptions)PlayerOptions.DefaultSpellbookFilters;
-        private GameEventSalvageOperationsResult? lastSalvageResult;
+        private readonly Queue<GameEventSalvageOperationsResult> salvageResults = new Queue<GameEventSalvageOperationsResult>();
         private long salvageResultVersion;
         private GameEventStartBarber? activeBarber;
         private long barberVersion;
@@ -689,8 +691,17 @@ namespace Mag_ACClient.Core
             get
             {
                 lock (gate)
-                    return lastSalvageResult;
+                    return salvageResults.Count > 0 ? salvageResults.Last() : null;
             }
+        }
+
+        /// <summary>
+        /// The results that arrived since <see cref="SalvageResultVersion"/> was the one given, oldest first.
+        /// </summary>
+        public GameEventSalvageOperationsResult[] SalvageResultsSince(long version)
+        {
+            lock (gate)
+                return salvageResults.TakeLast((int)Math.Clamp(salvageResultVersion - version, 0, salvageResults.Count)).ToArray();
         }
 
         public long SalvageResultVersion => Interlocked.Read(ref salvageResultVersion);
@@ -901,7 +912,10 @@ namespace Mag_ACClient.Core
                     if (message.TryReadEvent(out GameEventSalvageOperationsResult salvageResult))
                         Apply(() =>
                         {
-                            lastSalvageResult = salvageResult;
+                            // several can arrive between two looks at them
+                            salvageResults.Enqueue(salvageResult);
+                            if (salvageResults.Count > KeptSalvageResults)
+                                salvageResults.Dequeue();
                             Interlocked.Increment(ref salvageResultVersion);
                         });
 
@@ -1486,7 +1500,7 @@ namespace Mag_ACClient.Core
             additive.Clear();
             cooldowns.Clear();
             vitae = null;
-            lastSalvageResult = null;
+            salvageResults.Clear();
             activeBarber = null;
         }
     }
