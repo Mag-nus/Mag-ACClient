@@ -21,7 +21,7 @@ namespace Mag_ACClient.Core.Tests
         private const uint Player = 0x50000001;
         private const uint PrivateUpdateInt = (uint)GameMessageOpcode.PrivateUpdatePropertyInt;
 
-        private readonly CharacterState character = new CharacterState();
+        private readonly CharacterState character = new CharacterState(enchantable: () => DatFiles.Physics.Enchantable);
         private MaximumVitals vitals;
         private uint stamp = 1;
 

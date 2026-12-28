@@ -56,6 +56,10 @@ namespace Mag_ACClient.Core
             if (vital == PropertyAttribute2nd.MaxHealth)
                 value += (character.GetInt(PropertyInt.GearMaxHealth) ?? 0) + 2 * Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
 
+            // retail: CEnchantmentRegistry::EnchantAttribute2nd
+            if (character.Enchantable?.Attribute2ndStatFilter.Contains((uint)vital) != true)
+                return (uint)value;
+
             var least = value < 5 ? 1 : 5;
             return (uint)Math.Max(least, EnchantmentRules.Enchant(value, enchantments, EnchantmentTypeFlags.SecondAtt, (uint)vital));
         }

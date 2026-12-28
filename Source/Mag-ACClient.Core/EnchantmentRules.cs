@@ -9,7 +9,7 @@ using ACE.Physics.Common;
 namespace Mag_ACClient.Core
 {
     /// <summary>
-    /// What the enchantments on the character make of its attributes, vitals and skills.
+    /// What the enchantments on the character make of its attributes, vitals, skills and properties.
     /// The server sends the values without them, and both sides work out the rest.
     /// retail: CEnchantmentRegistry
     /// </summary>
@@ -41,14 +41,26 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// A value with the enchantments on it: vitae, then what scales it, then what adds to it. Vitae doesn't touch the attributes.
-        /// retail: CEnchantmentRegistry::EnchantSkill, CEnchantmentRegistry::EnchantAttribute, CEnchantmentRegistry::EnchantAttribute2nd
+        /// A value with the enchantments on it, rounded and never under 0.
+        /// retail: CEnchantmentRegistry::EnchantSkill, CEnchantmentRegistry::EnchantAttribute, CEnchantmentRegistry::EnchantAttribute2nd,
+        /// CEnchantmentRegistry::EnchantInt
         /// </summary>
         public static int Enchant(int value, Enchantment[] enchantments, EnchantmentTypeFlags kind, uint key)
         {
-            var result = (float)value;
+            var result = Enchant((float)value, enchantments, kind, key);
 
-            if (kind != EnchantmentTypeFlags.Attribute)
+            return result <= 0.5f ? 0 : (int)Math.Floor(result + 0.5f);
+        }
+
+        /// <summary>
+        /// A value with the enchantments on it: vitae, then what scales it, then what adds to it. Vitae touches only the vitals and the skills.
+        /// retail: CEnchantmentRegistry::EnchantFloat
+        /// </summary>
+        public static float Enchant(float value, Enchantment[] enchantments, EnchantmentTypeFlags kind, uint key)
+        {
+            var result = value;
+
+            if (kind is EnchantmentTypeFlags.SecondAtt or EnchantmentTypeFlags.Skill)
             {
                 foreach (var enchantment in enchantments)
                 {
@@ -65,7 +77,7 @@ namespace Mag_ACClient.Core
                     result += enchantment.StatModValue;
             }
 
-            return result <= 0.5f ? 0 : (int)Math.Floor(result + 0.5f);
+            return result;
         }
 
         /// <summary>

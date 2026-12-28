@@ -82,7 +82,7 @@ namespace Mag_ACClient
             var baseName = ch.GetString(PropertyString.Name) ?? hud.CharacterName;
             var heritageId = (uint)Math.Max(0, ch.GetInt(PropertyInt.HeritageGroup) ?? 0);
             var genderId = ch.GetInt(PropertyInt.Gender) ?? 0;
-            var allegRank = Math.Max(0, ch.GetInt(PropertyInt.AllegianceRank) ?? 0);
+            var allegRank = Math.Max(0, ch.GetInt(PropertyInt.AllegianceRank, isRaw: true) ?? 0);
             var rankTitle = allegRank > 0
                 ? HudSocialState.ResolveAllegianceRankTitle((HeritageGroup)heritageId, (Gender)genderId, (ushort)allegRank)
                 : string.Empty;
@@ -268,7 +268,7 @@ namespace Mag_ACClient
             var encCap = EnchantmentRules.GetCarryingCapacity(ch, ch.GetEnchantments());
             var loadRatio = encCap > 0 ? encVal / (float)encCap : 0f;
             sheet.InfoSummaryText = HudCharacterSheetState.BuildCharacterInfoSummary(
-                ch.GetInt,
+                property => ch.GetInt(property),
                 rawStr,
                 rawEnd,
                 initStr,

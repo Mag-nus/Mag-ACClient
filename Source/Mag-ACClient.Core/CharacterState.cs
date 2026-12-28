@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 
+using ACE.DatLoader.FileTypes;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -9,6 +10,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
 
+using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
@@ -17,7 +19,7 @@ namespace Mag_ACClient.Core
     /// What the player's own character is like now: its properties, attributes, vitals and skills.
     /// They start as the description the server sends on entering the world, and follow the server's updates from then on.<para />
     /// So do the spells it knows and the enchantments acting on it.<para />
-    /// The values are the character's own, before enchantments.
+    /// The values are the character's own, before enchantments, except for what <see cref="GetInt"/> and <see cref="GetFloat"/> give.
     /// The most health, stamina or mana it can have takes a formula from the dat files: <see cref="MaximumVitals"/>.
     /// </summary>
     public sealed class CharacterState
@@ -29,6 +31,7 @@ namespace Mag_ACClient.Core
         public const uint MaxDesiredComponentLevel = 5000;
 
         private readonly TimeProvider timeProvider;
+        private readonly Func<QualityFilter> enchantable;
         private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
         private readonly Dictionary<PropertyInt, int> ints = new Dictionary<PropertyInt, int>();
@@ -74,9 +77,11 @@ namespace Mag_ACClient.Core
         private readonly List<CharacterChange> changes = new List<CharacterChange>();
 
         /// <param name="timeProvider">The clock the enchantments run by. By default, the system's.</param>
-        internal CharacterState(TimeProvider timeProvider = null)
+        /// <param name="enchantable">Gives <see cref="ClientPhysics.Enchantable"/>, or null for a client without the dat files.</param>
+        internal CharacterState(TimeProvider timeProvider = null, Func<QualityFilter> enchantable = null)
         {
             this.timeProvider = timeProvider ?? TimeProvider.System;
+            this.enchantable = enchantable;
             startTimestamp = this.timeProvider.GetTimestamp();
         }
 
@@ -123,10 +128,30 @@ namespace Mag_ACClient.Core
 
         public VitalState? Mana => GetVital(2);
 
-        public int? GetInt(PropertyInt property)
+        /// <summary>
+        /// Which values enchantments may change, or null for none.
+        /// </summary>
+        internal QualityFilter Enchantable => enchantable?.Invoke();
+
+        /// <summary>
+        /// A property with the enchantments on it, if the dat files let enchantments change that one. Null if the character doesn't have it.
+        /// retail: CBaseQualities::InqInt
+        /// </summary>
+        /// <param name="isRaw">Whether to leave the enchantments out.</param>
+        public int? GetInt(PropertyInt property, bool isRaw = false)
         {
             lock (gate)
-                return ints.TryGetValue(property, out var value) ? value : null;
+            {
+                if (!ints.TryGetValue(property, out var value))
+                    return null;
+
+                if (isRaw || Enchantable?.IntStatFilter.Contains((uint)property) != true)
+                    return value;
+
+                // retail: CACQualities::EnchantInt leaves the value as it is, even under 0, for a character without enchantments.
+                var enchantments = GetEnchantments();
+                return enchantments.Length == 0 ? value : EnchantmentRules.Enchant(value, enchantments, EnchantmentTypeFlags.Int, (uint)property);
+            }
         }
 
         public long? GetInt64(PropertyInt64 property)
@@ -141,10 +166,23 @@ namespace Mag_ACClient.Core
                 return bools.TryGetValue(property, out var value) ? value : null;
         }
 
+        /// <summary>
+        /// A property with the enchantments on it, as <see cref="GetInt"/> gives one.
+        /// retail: CBaseQualities::InqFloat
+        /// </summary>
         public double? GetFloat(PropertyFloat property)
         {
             lock (gate)
-                return floats.TryGetValue(property, out var value) ? value : null;
+            {
+                if (!floats.TryGetValue(property, out var value))
+                    return null;
+
+                if (Enchantable?.FloatStatFilter.Contains((uint)property) != true)
+                    return value;
+
+                var enchantments = GetEnchantments();
+                return enchantments.Length == 0 ? value : EnchantmentRules.Enchant((float)value, enchantments, EnchantmentTypeFlags.Float, (uint)property);
+            }
         }
 
         /// <summary>

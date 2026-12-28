@@ -4,7 +4,9 @@ using System.Linq;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
@@ -98,6 +100,35 @@ namespace Mag_ACClient.Core.Tests
             Assert.IsFalse(character.KnowsSpell(3));
             CollectionAssert.AreEqual(new uint[] { 0x00010064, 0x000100C8, 0x00018001 }, Ids());
             Assert.IsNull(character.Vitae);
+        }
+
+        [TestMethod]
+        public void Enchantments_ChangeOnlyThePropertiesTheDatFilesList()
+        {
+            var filter = new QualityFilter();
+            character = new CharacterState(clock, () => filter);
+            character.Reset(Player);
+            Describe();
+
+            const int coins = 1001;
+            character.Process(new InboundMessage(GameMessageGroup.UIQueue, TestMessages.PrivateUpdate((uint)GameMessageOpcode.PrivateUpdatePropertyInt, 1,
+                (uint)PropertyInt.CoinValue, writer => writer.Write(coins))));
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 500, 1, EnchantmentTypeFlags.Int | Additive,
+                value: 10, category: 500, key: (uint)PropertyInt.CoinValue));
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 501, 1, EnchantmentTypeFlags.Int | Multiplicative,
+                value: 1.5f, category: 501, key: (uint)PropertyInt.CoinValue));
+            Assert.AreEqual(coins, character.GetInt(PropertyInt.CoinValue));
+
+            // What scales it comes before what adds to it, and vitae is nothing to a property.
+            filter.IntStatFilter.Add((uint)PropertyInt.CoinValue);
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 666, 0, Multiplicative | Vitae, duration: -1, value: 0.5f));
+            Assert.AreEqual(1512, character.GetInt(PropertyInt.CoinValue));
+            Assert.AreEqual(coins, character.GetInt(PropertyInt.CoinValue, isRaw: true));
+
+            // It never goes under 0.
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 500, 1, EnchantmentTypeFlags.Int | Additive,
+                value: -1e6f, category: 500, key: (uint)PropertyInt.CoinValue));
+            Assert.AreEqual(0, character.GetInt(PropertyInt.CoinValue));
         }
 
         [TestMethod]

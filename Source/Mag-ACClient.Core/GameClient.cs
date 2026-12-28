@@ -69,7 +69,7 @@ namespace Mag_ACClient.Core
             this.handler = handler;
 
             Objects = new ObjectTable(options.ObjectTracking);
-            Character = new CharacterState(this.timeProvider);
+            Character = new CharacterState(this.timeProvider, () => options.Physics?.Enchantable);
             MaximumVitals = new MaximumVitals(Character, options.Physics?.Data.PortalDat.SecondaryAttributeTable);
 
             CharacterWorld world = null;
