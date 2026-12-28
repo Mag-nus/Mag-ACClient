@@ -121,6 +121,19 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public void AnUpdateOfAnObject_MakesItAnew_WhicheverCreationItIsOf()
+        {
+            var older = TestMessages.ObjectCreate(Other, Here, Vector3.One, Quaternion.Identity, AllAt(9), name: "Changed");
+            Send(older);
+            Assert.AreEqual("Tester", Get(Other).Name);
+
+            BitConverter.GetBytes((uint)ACE.Networking.Common.Messages.GameMessageOpcode.UpdateObject).CopyTo(older, 0);
+            Send(older);
+            Assert.AreEqual("Changed", Get(Other).Name);
+            Assert.AreEqual((ushort)9, Get(Other).InstanceSequence);
+        }
+
+        [TestMethod]
         public void AChild_IsAttachedToItsParent()
         {
             Send(TestMessages.ItemCreate(Sword, "Sword", containerId: 0, wielderId: Other, location: EquipMask.MeleeWeapon));

@@ -24,6 +24,8 @@ namespace Mag_ACClient.Core.Movement
 
         public uint ObjectId { get; }
 
+        private byte restrictionSequence;
+
         /// <summary>
         /// Told the mover and the house's script each time the house keeps another out.
         /// </summary>
@@ -82,11 +84,36 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
-        /// The server has said anew who may come into the house.
+        /// The server has said anew who may come into the house. One that comes after a later one is dropped.
+        /// retail: WTimeStamper::UpdateHouseRestrictionTS
         /// </summary>
-        public void SetHouseRestrictions(HouseRestrictions restrictions)
+        public void SetHouseRestrictions(HouseRestrictions restrictions, byte sequence)
         {
+            var older = Math.Abs(sequence - restrictionSequence) > 127 ? restrictionSequence < sequence : sequence < restrictionSequence;
+            if (older)
+                return;
+
+            restrictionSequence = sequence;
             description = description with { HouseRestrictions = restrictions };
+        }
+
+        /// <summary>
+        /// The server has said anew whether a player walks through house barriers.
+        /// </summary>
+        public void SetIgnoresHouseBarriers(bool ignores)
+        {
+            description = description with
+            {
+                ObjectFlags = ignores ? description.ObjectFlags | ObjectDescriptionFlag.ImmuneCellRestrictions : description.ObjectFlags & ~ObjectDescriptionFlag.ImmuneCellRestrictions
+            };
+        }
+
+        /// <summary>
+        /// The server has said anew what a house shows one it keeps out.
+        /// </summary>
+        public void SetRestrictionEffect(uint script)
+        {
+            description = description with { Script = (ushort)script };
         }
 
         /// <summary>

@@ -1215,6 +1215,11 @@ namespace Mag_ACClient.Core.Movement
                         return OnCreated(created, message, now);
                     break;
 
+                case GameMessageOpcode.UpdateObject:
+                    if (message.TryRead(out GameMessageUpdateObject updated))
+                        return OnCreated(new GameMessageObjectCreate(updated.ObjectId, updated.Appearance, updated.Physics, updated.Weenie), message, now, anew: true);
+                    break;
+
                 case GameMessageOpcode.ObjectDelete:
                     if (message.TryRead(out GameMessageObjectDelete deleted))
                         OnDeleted(deleted, message, now);
@@ -1306,12 +1311,48 @@ namespace Mag_ACClient.Core.Movement
                 case GameMessageOpcode.GameEvent:
                     if (ItemMove.TryRead(message, out var move) && objects.TryGetValue(move.ItemId, out var item))
                         item.HolderId = move.IsWielded ? characterId : move.ContainerId;
-                    else if (message.TryReadEvent(out GameEventHouseUpdateRestrictions barred) && objects.TryGetValue(barred.ObjectId, out var house))
-                        house.Weenie.SetHouseRestrictions(barred.Restrictions);
+                    else if (message.TryReadEvent(out GameEventHouseUpdateRestrictions barred))
+                        OnRestrictions(barred.ObjectId, barred.Restrictions, barred.Sequence);
+                    break;
+
+                case GameMessageOpcode.HouseUpdateRestrictions:
+                    if (message.TryRead(out GameMessageHouseUpdateRestrictions alone))
+                        OnRestrictions(alone.ObjectId, alone.Restrictions, alone.Sequence);
+                    break;
+
+                // retail: ACCWeenieObject::OnStatUpdated
+                case GameMessageOpcode.PrivateUpdatePropertyInstanceID:
+                    if (message.TryRead(out GameMessagePrivateUpdatePropertyInstanceID ownLink) && objects.TryGetValue(characterId, out var me))
+                        me.Weenie.SetInstanceId(ownLink.Property, ownLink.Value);
+                    break;
+
+                case GameMessageOpcode.PublicUpdatePropertyBool:
+                    if (message.TryRead(out GameMessagePublicUpdatePropertyBool truth) && truth.Property == PropertyBool.IgnoreHouseBarriers
+                        && objects.TryGetValue(truth.ObjectId, out var passer))
+                        passer.Weenie.SetIgnoresHouseBarriers(truth.Value);
+                    break;
+
+                case GameMessageOpcode.PrivateUpdatePropertyBool:
+                    if (message.TryRead(out GameMessagePrivateUpdatePropertyBool ownTruth) && ownTruth.Property == PropertyBool.IgnoreHouseBarriers
+                        && objects.TryGetValue(characterId, out var walker))
+                        walker.Weenie.SetIgnoresHouseBarriers(ownTruth.Value);
+                    break;
+
+                case GameMessageOpcode.PublicUpdatePropertyDataID:
+                    if (message.TryRead(out GameMessagePublicUpdatePropertyDataID data) && data.Property == PropertyDataId.RestrictionEffect
+                        && objects.TryGetValue(data.ObjectId, out var shown))
+                        shown.Weenie.SetRestrictionEffect(data.Value);
                     break;
             }
 
             return false;
+        }
+
+        // retail: ClientHousingSystem::Handle_House__Recv_UpdateRestrictions, which takes none for the player's own object
+        private void OnRestrictions(uint houseId, HouseRestrictions restrictions, byte sequence)
+        {
+            if (houseId != characterId && objects.TryGetValue(houseId, out var house))
+                house.Weenie.SetHouseRestrictions(restrictions, sequence);
         }
 
         /// <summary>
@@ -1332,7 +1373,8 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
-        private bool OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now)
+        /// <param name="anew">For an update of the object: it is made anew, whichever creation the description is of. The character keeps its body.</param>
+        private bool OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now, bool anew = false)
         {
             // An object that is attached to another waits for it.
             var parentId = created.Physics.ParentId ?? 0;
@@ -1346,10 +1388,10 @@ namespace Mag_ACClient.Core.Movement
 
             if (objects.TryGetValue(created.ObjectId, out var existing))
             {
-                if (existing.Instance == instance)
+                if (anew ? ReferenceEquals(existing.Body, player) : existing.Instance == instance)
                     return DescribeAgain(existing, created);
 
-                if (!ObjectSequences.IsNewer(existing.Instance, instance))
+                if (!anew && !ObjectSequences.IsNewer(existing.Instance, instance))
                     return false;
 
                 Remove(existing);

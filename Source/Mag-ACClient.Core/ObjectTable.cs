@@ -361,6 +361,7 @@ namespace Mag_ACClient.Core
             {
                 case GameMessageOpcode.PlayerCreate:
                 case GameMessageOpcode.ObjectCreate:
+                case GameMessageOpcode.UpdateObject:
                 case GameMessageOpcode.ObjectDelete:
                 case GameMessageOpcode.UpdatePosition:
                 case GameMessageOpcode.PositionAndMovement:
@@ -703,6 +704,11 @@ namespace Mag_ACClient.Core
                         OnCreated(created, message, now);
                     break;
 
+                case GameMessageOpcode.UpdateObject:
+                    if (message.TryRead(out GameMessageUpdateObject updated))
+                        OnCreated(new GameMessageObjectCreate(updated.ObjectId, updated.Appearance, updated.Physics, updated.Weenie), message, now, anew: true);
+                    break;
+
                 case GameMessageOpcode.ObjectDelete:
                     if (message.TryRead(out GameMessageObjectDelete deleted))
                         OnDeleted(deleted, message, now);
@@ -728,7 +734,8 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
-        private void OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now)
+        /// <param name="anew">For an update of the object: it is made anew, whichever creation the description is of. retail: SmartBox::HandleUpdateObject</param>
+        private void OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now, bool anew = false)
         {
             // An object that is attached to another waits for it.
             var parentId = created.Physics.ParentId ?? 0;
@@ -740,10 +747,12 @@ namespace Mag_ACClient.Core
 
             var instance = created.Physics.Sequences.Instance;
 
-            if (objects.TryGetValue(created.ObjectId, out var existing) && !ObjectSequences.IsNewer(existing.InstanceSequence, instance))
+            // What the server says of the player's own object alone is kept when it is updated.
+            if (objects.TryGetValue(created.ObjectId, out var existing)
+                && (anew ? created.ObjectId == playerId : !ObjectSequences.IsNewer(existing.InstanceSequence, instance)))
             {
                 // The same creation described again, or an older creation than the one already known.
-                if (existing.InstanceSequence == instance)
+                if (anew || existing.InstanceSequence == instance)
                 {
                     Keep(InItsPlace(existing.DescribedAgain(created, created.ObjectId == playerId)), isDescribed: true);
                     outOfViewSince.Remove(created.ObjectId);
