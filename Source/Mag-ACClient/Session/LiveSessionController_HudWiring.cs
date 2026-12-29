@@ -634,8 +634,8 @@ namespace Mag_ACClient
 
             if (atLogin)
                 screenLayoutLoaded = loaded;
-            if (client != null)
-                hud.ApplyStoredWindows(client.Character.GetGameplayWindow, places: !screenLayoutLoaded);
+            if (client != null && hud.ApplyStoredWindows(client.Character.GetGameplayWindow, places: !screenLayoutLoaded))
+                client.Settings.MarkWindowsPlaced();
         }
 
         private void SyncLiveSky(GameWindowContext ctx, bool force)

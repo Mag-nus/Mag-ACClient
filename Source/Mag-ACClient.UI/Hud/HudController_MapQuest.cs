@@ -9,6 +9,7 @@ namespace Mag_ACClient.UI
 
         private void BindMapPanelElements(UiElement mapPage)
         {
+            nextMapUpdate = 0.0;
             mapDateTimeEl = mapPage.FindById(MapDateTimeLabelId);
             mapImageEl = mapPage.FindById(MapImageId);
             if (mapImageEl != null)
@@ -79,8 +80,11 @@ namespace Mag_ACClient.UI
             if (isHouseVisible)
                 SyncHouseText();
 
-            if (!ShowPanelsDock || ActiveTab != HudPanelTab.Map)
+            // retail: gmMapUI::Update, every 5 s whether the panel shows or not
+            if (hudElapsedSeconds < nextMapUpdate)
                 return;
+            if (Map.DateTimeText.Length > 0)
+                nextMapUpdate = hudElapsedSeconds + 5.0;
 
             if (mapDateTimeEl != null)
                 mapDateTimeEl.Text = Map.DateTimeText;
@@ -520,6 +524,7 @@ namespace Mag_ACClient.UI
         private const uint PageListResetBtnId = 0x10000588u;
 
         private UiElement mapPanel;
+        private double nextMapUpdate;
         private UiElement mapDateTimeEl;
         private UiElement mapImageEl;
         private UiElement mapPlayerIconEl;

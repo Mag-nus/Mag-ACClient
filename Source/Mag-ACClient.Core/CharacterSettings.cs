@@ -120,6 +120,12 @@ namespace Mag_ACClient.Core
         public bool SetWindow(int number, GameplayWindow values) => MarkChanged(character.SetGameplayWindow(number, values));
 
         /// <summary>
+        /// Counts the options as changed after the stored windows were put in place, though no value differs.
+        /// retail: PlayerModule::SetChatWindowOption
+        /// </summary>
+        public void MarkWindowsPlaced() => MarkChanged();
+
+        /// <summary>
         /// Keeps the opacities of the chat windows, as <see cref="SetWindow"/> keeps a window.
         /// </summary>
         public bool SetChatOpacities(float? inactive, float? active) => MarkChanged(character.SetChatOpacities(inactive, active));

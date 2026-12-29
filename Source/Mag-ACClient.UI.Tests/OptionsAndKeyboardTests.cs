@@ -777,14 +777,14 @@ namespace Mag_ACClient.UI.Tests
                 Assert.IsNotNull(moveForward);
                 moveForward.Binds[0] = "F2";
 
-                // Trigger Save As button, type a >16-char filename into the empty box, and press Enter.
+                // Trigger Save As button, type a >16-char filename into the empty box, and accept.
                 var saveAsBtn = hud.FindElement(0x10000029u);
                 Assert.IsNotNull(saveAsBtn);
                 saveAsBtn.Clicked?.Invoke(saveAsBtn);
                 Assert.IsTrue(hud.HasActiveConfirmation);
                 foreach (var ch in "my_custom_long_profile")
                     hud.HandleChar(ch);
-                hud.HandleChar('\r');
+                hud.RespondToConfirmation(true);
 
                 Assert.IsFalse(hud.HasActiveConfirmation);
                 Assert.AreEqual("my_custom_long_profile.keymap", hud.Keyboard.KeymapFile);

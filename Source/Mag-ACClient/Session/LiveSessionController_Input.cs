@@ -45,9 +45,17 @@ namespace Mag_ACClient
             return false;
         }
 
+        // retail: the movement, jump and emote keys work as soon as the player is there, in the login's portal space too
+        private bool CanMoveCharacter => client != null && phase switch
+        {
+            Phase.InWorld => client.Session.State == ClientSessionState.InWorld,
+            Phase.EnteringWorld => playerBodyInitialized,
+            _ => false
+        };
+
         private void OnHostPlayerInput(HostPlayerInput input)
         {
-            if (phase != Phase.InWorld || client == null || client.Session.State != ClientSessionState.InWorld || !client.Motion.IsAvailable)
+            if (!CanMoveCharacter || !client.Motion.IsAvailable)
             {
                 if (hadHostFocus && client != null && client.Motion.IsAvailable)
                 {
@@ -534,7 +542,7 @@ namespace Mag_ACClient
         // retail: ACCmdInterp::OnAction only sets the motion for an emote key, with no emote text.
         private void PerformEmoteKey(MotionCommand motion)
         {
-            if (phase != Phase.InWorld || client == null)
+            if (!CanMoveCharacter)
                 return;
 
             client.Motion.SetKey(motion, true);

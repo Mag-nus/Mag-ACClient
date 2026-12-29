@@ -223,6 +223,7 @@ namespace Mag_ACClient.UI
         public int NumAllowedCharacters { get; set; } = 11;
         public int SelectedRowIndex { get; set; } = -1;
         public bool HasActiveModal => dialog.IsOpen;
+        public UiElement DialogRootElement => dialog.RootElement;
         public bool IsShowingCredits => showingCredits;
         public string DeleteConfirmInput => dialog.Input.Text;
         public IReadOnlyList<CharacterSlotInfo> SortedCharacters => sortedCharacters;
@@ -1384,7 +1385,7 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            // retail: any key or click ends the epilogue
+            // retail: a click ends the epilogue, as a key does
             if (Mode == PregameScreenMode.Epilogue)
             {
                 EpilogueDone?.Invoke();
@@ -1449,16 +1450,20 @@ namespace Mag_ACClient.UI
 
         public bool HandleScroll(int x, int y, int delta) => false;
 
+        // retail: gmEpilogueUI::ListenToGlobalMessage, any key ends the epilogue
+        public bool HandleKeyPress()
+        {
+            if (Mode != PregameScreenMode.Epilogue)
+                return false;
+
+            EpilogueDone?.Invoke();
+            return true;
+        }
+
         public bool HandleChar(char c)
         {
             if (HasActiveModal)
                 return dialog.HandleChar(c);
-
-            if (Mode == PregameScreenMode.Epilogue)
-            {
-                EpilogueDone?.Invoke();
-                return true;
-            }
 
             if (showingCredits)
             {

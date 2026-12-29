@@ -28,6 +28,8 @@ namespace Mag_ACClient.UI
         bool HandleScroll(int x, int y, int delta);
         bool HandleChar(char c);
         bool HandleChatKey(ChatEditKey key, bool extendSelection = false) => false;
+        // Any key at all, before it is read as typing or editing.
+        bool HandleKeyPress() => false;
         string CopySelectedText(bool cut) => null;
         void PasteText(string text) { }
         bool ContainsPoint(int x, int y) => false;

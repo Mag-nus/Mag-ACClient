@@ -350,17 +350,13 @@ namespace Mag_ACClient.UI
         {
             if (!IsOpen)
                 return false;
-            // retail: only the text dialog takes keys, the others are answered with the mouse
+            // retail: only the text dialog takes keys, and it too is answered only by its buttons
             if (Kind != RetailDialogKind.TextInputConfirm)
                 return true;
 
-            if (c == '\x1B')
-                TriggerCancel();
-            else if (c is '\r' or '\n')
-                TriggerConfirm();
-            else if (c == '\b')
+            if (c == '\b')
                 Input.Backspace();
-            else
+            else if (c is not ('\x1B' or '\r' or '\n'))
                 Input.InsertChar(c);
             return true;
         }

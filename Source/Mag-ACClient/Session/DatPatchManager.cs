@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
@@ -30,6 +31,9 @@ namespace Mag_ACClient
         private bool dataPatchStarted;
         private bool dataCheckDone;
         private double? characterListedSeconds;
+        // the dats' new copies being written, away from the window's thread, which goes on drawing
+        private Task writing;
+        private bool serverEnded;
 
         public DatPatchManager(string datsFolder)
         {
@@ -51,6 +55,8 @@ namespace Mag_ACClient
 
         public bool PatchStarted => dataPatchStarted;
 
+        public bool IsWriting => writing != null;
+
         public static DatIterations ReadDatIterations()
         {
             var portal = DatManager.PortalDat?.Iteration ?? DatIterations.EndOfRetail.Portal;
@@ -61,6 +67,10 @@ namespace Mag_ACClient
 
         public void Reset()
         {
+            // a write that is under way is let finish, so that its files can be deleted
+            writing?.ContinueWith(_ => { }).Wait();
+            writing = null;
+            serverEnded = false;
             datPatchApplier.Reset();
             dddTotalBytes = 0;
             dddReceivedBytes = 0;
@@ -105,12 +115,12 @@ namespace Mag_ACClient
             Progress?.Invoke(DataPatchPhase.Patching, 0, dddTotalBytes);
             // A patch that only purges has nothing to wait for.
             if (datPatchApplier.IsBeginDddComplete)
-                Finish();
+                Write();
         }
 
         public void StageRecord(ArrivedMessage msg)
         {
-            if (!msg.TryRead(out GameMessageDDDDataMessage record))
+            if (writing != null || !msg.TryRead(out GameMessageDDDDataMessage record))
                 return;
 
             // retail: DDD_DataMessage::GetCompressedSize counts the file's bytes and nothing around them
@@ -139,7 +149,7 @@ namespace Mag_ACClient
 
             Progress?.Invoke(DataPatchPhase.Progress, dddReceivedBytes, dddTotalBytes);
             if (datPatchApplier.IsBeginDddComplete)
-                Finish();
+                Write();
         }
 
         /// <summary>
@@ -147,21 +157,42 @@ namespace Mag_ACClient
         /// </summary>
         public void End()
         {
+            serverEnded = true;
+            if (writing != null)
+                return;
+
             if (datPatchApplier.HasPendingChanges)
             {
-                // Writing a part of a patch would stamp the dat as complete, and the server would never offer the rest again.
+                // retail keeps what arrived of a patch the server ends early, and goes on
                 if (!datPatchApplier.IsBeginDddComplete)
                 {
-                    Fail($"{datPatchApplier.RemainingExpectedDownloads} records never arrived");
-                    return;
+                    log.LogWarning("The server ended the dat patch with {Count} records never sent", datPatchApplier.RemainingExpectedDownloads);
+                    datPatchApplier.GiveUpOnMissing();
                 }
 
-                if (!Apply())
-                    return;
+                Write();
+                return;
             }
 
-            dataCheckDone = true;
-            Progress?.Invoke(DataPatchPhase.Done, 0, 0);
+            CheckIsDone();
+        }
+
+        /// <summary>
+        /// Swaps in the new copies once they are written. To be called every frame on the thread that reads the dats.
+        /// </summary>
+        public void Update()
+        {
+            if (writing is not { IsCompleted: true } done)
+                return;
+
+            writing = null;
+            if (!SwapIn(done))
+                return;
+
+            if (serverEnded)
+                CheckIsDone();
+            else
+                Completed?.Invoke();
         }
 
         public void Fail(string reason)
@@ -170,18 +201,21 @@ namespace Mag_ACClient
             Failed?.Invoke(reason);
         }
 
-        // Every record is in: writes them and reports it, which is answered with DDD_EndDDD.
-        private void Finish()
+        // Every record is in: writes them, and Update reports it, which is answered with DDD_EndDDD.
+        private void Write() => writing = Task.Run(() => datPatchApplier.WriteCopies(datsFolder));
+
+        private void CheckIsDone()
         {
-            if (Apply())
-                Completed?.Invoke();
+            dataCheckDone = true;
+            Progress?.Invoke(DataPatchPhase.Done, 0, 0);
         }
 
-        private bool Apply()
+        private bool SwapIn(Task written)
         {
             try
             {
-                var result = datPatchApplier.ApplyToDatsFolder(datsFolder);
+                written.GetAwaiter().GetResult();
+                var result = datPatchApplier.SwapIn();
                 if (result.FilesUpdated > 0)
                 {
                     DatsChanged?.Invoke();

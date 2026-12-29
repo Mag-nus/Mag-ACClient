@@ -543,7 +543,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(1, done, "The stock layout's only media sends the message that ends it.");
             epilogue.Update(0.1);
             Assert.AreEqual(1, done);
-            epilogue.HandleChar('a');
+            Assert.IsTrue(epilogue.HandleKeyPress());
             Assert.AreEqual(2, done);
         }
 

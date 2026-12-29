@@ -1035,6 +1035,41 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void DatPatchApplier_KeepsWhatArrivedOfAPatchEndedEarly()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var cellPath = Path.Combine(tempDir, "client_cell_1.dat");
+                DatWriter.CreateEmpty(cellPath, DatContainerSpec.Cell);
+                using (var writer = new DatWriter(cellPath))
+                    writer.SaveIterationRecord(982);
+
+                var applier = new DatPatchApplier();
+                applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
+                {
+                    (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 983u, new[] { 0xA9B4FFFFu, 0xA9B5FFFFu }, Array.Empty<uint>()),
+                    (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 984u, new[] { 0xA9B6FFFFu }, Array.Empty<uint>())
+                });
+                foreach (var (id, iteration) in new[] { (0xA9B4FFFFu, 983u), (0xA9B6FFFFu, 984u) })
+                    Assert.IsTrue(applier.StageData(DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, id, iteration, isCompressed: false, new byte[] { 1 }));
+
+                applier.GiveUpOnMissing();
+                Assert.AreEqual(2, applier.ApplyToDatsFolder(tempDir, reopenDatManager: false).RecordsWritten);
+
+                var reloaded = new CellDatDatabase(cellPath);
+                Assert.AreEqual(982, reloaded.Iteration, "Neither iteration may count: the first is not whole, and the second comes after it.");
+                Assert.IsTrue(reloaded.Contains(0xA9B4FFFFu));
+                Assert.IsTrue(reloaded.Contains(0xA9B6FFFFu));
+            }
+            finally
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
         public void CellDatDatabase_AwaitsALandblockUntilEveryPartArrives()
         {
             var cellPath = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N") + ".dat");

@@ -462,14 +462,16 @@ namespace Mag_ACClient.UI
         /// retail: gmFloatyChatUI::UpdateFromPlayerModule, and its like in the other windows
         /// </summary>
         /// <param name="places">Whether places and sizes are taken too, which they aren't when the screen layout file set them.</param>
-        public void ApplyStoredWindows(Func<int, GameplayWindow> storedWindow, bool places)
+        public bool ApplyStoredWindows(Func<int, GameplayWindow> storedWindow, bool places)
         {
+            var anyStored = false;
             foreach (var (_, number, panel, storesVisibility) in LayoutWindows())
             {
                 if (panel == null)
                     continue;
 
                 var stored = storedWindow(number);
+                anyStored |= stored is { X: not null, Y: not null } or { Width: not null, Height: not null };
                 if (places)
                 {
                     var hasPlace = stored is { X: not null, Y: not null };
@@ -489,6 +491,7 @@ namespace Mag_ACClient.UI
             }
 
             Layout(viewportWidth, viewportHeight);
+            return anyStored;
         }
 
         /// <summary>

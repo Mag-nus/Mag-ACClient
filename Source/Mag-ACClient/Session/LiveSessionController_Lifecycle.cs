@@ -159,6 +159,7 @@ namespace Mag_ACClient
             hud?.WriteMissingKeymap();
             shutdownCts.Cancel();
             StopScript();
+            dataPatch.Reset();
 
             LogOffClient();
         }

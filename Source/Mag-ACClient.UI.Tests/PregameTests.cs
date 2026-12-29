@@ -111,27 +111,39 @@ namespace Mag_ACClient.UI.Tests
             pregame.BeginDeleteConfirmation(target);
             Assert.IsTrue(pregame.HasActiveModal);
 
+            void Click(uint buttonId)
+            {
+                pregame.Layout(800, 600);
+                pregame.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => null);
+                var button = pregame.DialogRootElement.FindById(buttonId);
+                pregame.HandleMouseDown(button.Bounds.X + button.Bounds.Width / 2, button.Bounds.Y + button.Bounds.Height / 2);
+                pregame.HandleMouseUp();
+            }
+
             // A wrong word closes the dialog and deletes nothing.
             foreach (var c in "DEL")
                 pregame.HandleChar(c);
-            pregame.HandleChar('\r');
+            Click(RetailDialogHost.TextInputDoneBtnId);
             Assert.IsNull(deleted);
             Assert.IsFalse(pregame.HasActiveModal);
 
-            // Escape cancels the modal.
+            // Enter and Escape answer nothing; the Cancel button does.
             pregame.BeginDeleteConfirmation(target);
+            pregame.HandleChar('\r');
             pregame.HandleChar('\x1B');
+            Assert.IsTrue(pregame.HasActiveModal);
+            Click(RetailDialogHost.TextInputCancelBtnId);
             Assert.IsFalse(pregame.HasActiveModal);
             Assert.IsNull(deleted);
 
-            // Re-open, type with a typo + backspace -> "DELETE" + Enter confirms deletion.
+            // Re-open, type with a typo + backspace -> "DELETE" + Done confirms deletion.
             pregame.BeginDeleteConfirmation(target);
             foreach (var c in "DELETX")
                 pregame.HandleChar(c);
             pregame.HandleChar('\b');
             pregame.HandleChar('E');
             Assert.AreEqual("DELETE", pregame.DeleteConfirmInput);
-            pregame.HandleChar('\r');
+            Click(RetailDialogHost.TextInputDoneBtnId);
             Assert.IsFalse(pregame.HasActiveModal);
             Assert.IsNotNull(deleted);
             Assert.AreEqual(7u, deleted.Value.CharacterId);

@@ -20,7 +20,8 @@ namespace Mag_ACClient.Assets
 
     /// <summary>
     /// Buffers incoming DDD_BeginDDD / DDD_DataMessage records and decompresses zlib payloads. Changes the cell dat in place and atomically rewrites
-    /// the other updated DAT files via ACE.DatLoader.DatDatabaseWriter.
+    /// the other updated DAT files via ACE.DatLoader.DatDatabaseWriter: <see cref="WriteCopies"/>, which may run on any thread, then
+    /// <see cref="SwapIn"/>.
     /// </summary>
     public sealed class DatPatchApplier
     {
@@ -41,8 +42,13 @@ namespace Mag_ACClient.Assets
         }
 
         private readonly Dictionary<(int FileType, int FileId), StagedDat> staged = new Dictionary<(int, int), StagedDat>();
-        private readonly HashSet<(int FileType, int FileId, uint DataId)> expectedDownloads = new HashSet<(int, int, uint)>();
+        // the records still to come, each with the first iteration that lists it
+        private readonly Dictionary<(int FileType, int FileId, uint DataId), uint> expectedDownloads = new Dictionary<(int, int, uint), uint>();
+        private readonly List<(string TempPath, string DestPath, string FileName)> pendingSwaps = new List<(string, string, string)>();
         private bool beginReceived;
+        private string copiedDir;
+        private int recordsWritten;
+        private int recordsPurged;
 
         public bool HasPendingChanges
         {
@@ -61,6 +67,7 @@ namespace Mag_ACClient.Assets
 
         public void Reset()
         {
+            DeleteCopies();
             staged.Clear();
             expectedDownloads.Clear();
             beginReceived = false;
@@ -105,8 +112,26 @@ namespace Mag_ACClient.Assets
 
                 if (mi.IdsToDownload != null)
                     for (var d = 0; d < mi.IdsToDownload.Count; d++)
-                        expectedDownloads.Add((mi.FileType, mi.FileId, mi.IdsToDownload[d]));
+                    {
+                        var key = (mi.FileType, mi.FileId, mi.IdsToDownload[d]);
+                        if (!expectedDownloads.TryGetValue(key, out var first) || mi.Iteration < first)
+                            expectedDownloads[key] = mi.Iteration;
+                    }
             }
+        }
+
+        /// <summary>
+        /// Gives up on the records that have not arrived. What did arrive is still written, but a dat is stamped only up to the last iteration that
+        /// is in whole, so that the server offers the rest again.
+        /// </summary>
+        public void GiveUpOnMissing()
+        {
+            foreach (var ((fileType, fileId, _), iteration) in expectedDownloads)
+            {
+                var bucket = staged[(fileType, fileId)];
+                bucket.MaxIteration = Math.Min(bucket.MaxIteration, Math.Max(1, iteration) - 1);
+            }
+            expectedDownloads.Clear();
         }
 
         /// <summary>
@@ -208,18 +233,25 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public DatPatchApplyResult ApplyToDatsFolder(string datDirectory, bool reopenDatManager = true, bool keepOpen = true)
         {
+            WriteCopies(datDirectory);
+            return SwapIn(reopenDatManager, keepOpen);
+        }
+
+        /// <summary>
+        /// Writes the new copy of each dat that is rewritten, leaving the dats themselves and DatManager as they are.
+        /// Nothing may be staged while this runs.
+        /// </summary>
+        public void WriteCopies(string datDirectory)
+        {
+            DeleteCopies();
+            recordsWritten = 0;
+            recordsPurged = 0;
             if (string.IsNullOrWhiteSpace(datDirectory) || !HasPendingChanges)
-                return new DatPatchApplyResult(0, 0, 0, Array.Empty<string>());
+                return;
 
             var datDir = Path.GetFullPath(datDirectory);
-            var pendingSwaps = new List<(string TempPath, string DestPath, string FileName)>();
-            var recordsWritten = 0;
-            var recordsPurged = 0;
             var nowUnix = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-            var cellPath = Path.Combine(datDir, ResolveDatFileName(CellFileType, CellFileId));
-            if (!staged.TryGetValue((CellFileType, CellFileId), out var cell) || !File.Exists(cellPath))
-                cell = null;
+            var written = false;
 
             try
             {
@@ -303,6 +335,31 @@ namespace Mag_ACClient.Assets
                     }
                 }
 
+                copiedDir = datDir;
+                written = true;
+            }
+            finally
+            {
+                if (!written)
+                    DeleteCopies();
+            }
+        }
+
+        /// <summary>
+        /// Changes the cell dat in place and swaps in what <see cref="WriteCopies"/> wrote.
+        /// </summary>
+        public DatPatchApplyResult SwapIn(bool reopenDatManager = true, bool keepOpen = true)
+        {
+            var datDir = copiedDir;
+            if (datDir == null)
+                return new DatPatchApplyResult(0, 0, 0, Array.Empty<string>());
+
+            try
+            {
+                var cellPath = Path.Combine(datDir, ResolveDatFileName(CellFileType, CellFileId));
+                if (!staged.TryGetValue((CellFileType, CellFileId), out var cell) || !File.Exists(cellPath))
+                    cell = null;
+
                 if (pendingSwaps.Count == 0 && cell == null)
                 {
                     Reset();
@@ -340,22 +397,30 @@ namespace Mag_ACClient.Assets
                         OpenDats(datDir, keepOpen);
                 }
 
+                var result = new DatPatchApplyResult(updatedNames.Count, recordsWritten, recordsPurged, updatedNames);
                 Reset();
-                return new DatPatchApplyResult(updatedNames.Count, recordsWritten, recordsPurged, updatedNames);
+                return result;
             }
             finally
             {
-                foreach (var swap in pendingSwaps)
+                DeleteCopies();
+            }
+        }
+
+        private void DeleteCopies()
+        {
+            foreach (var swap in pendingSwaps)
+            {
+                try
                 {
-                    try
-                    {
-                        File.Delete(swap.TempPath);
-                    }
-                    catch (IOException)
-                    {
-                    }
+                    File.Delete(swap.TempPath);
+                }
+                catch (IOException)
+                {
                 }
             }
+            pendingSwaps.Clear();
+            copiedDir = null;
         }
 
         private static void CheckNotInUse(string datPath) =>

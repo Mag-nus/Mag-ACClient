@@ -151,6 +151,9 @@ namespace Mag_ACClient.Render
 
             if (options.SkipWorldRender)
             {
+                if (ActiveScreen?.HandleKeyPress() == true)
+                    return;
+
                 if (ActiveScreen != null && TryClipboardKey(key, ActiveScreen))
                     return;
 

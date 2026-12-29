@@ -150,6 +150,9 @@ namespace Mag_ACClient
         {
             pregame?.Update(dt);
             DrainPregameMessages(ctx);
+            dataPatch.Update();
+            if (dataPatch.IsWriting)
+                lastLoginProgressSeconds = ctx.ElapsedSeconds;
             if (phase != Phase.Connecting || loginTask == null)
                 return;
 
