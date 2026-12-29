@@ -722,9 +722,12 @@ void main()
                         if (TryMapMouseButton(button, out var modBtn) && options.OnModMouseDown != null && options.OnModMouseDown(mx, my, modBtn, mods))
                             return;
 
+                        // retail: the help sees a press first, and takes the keyboard by one on it or gives it up by one elsewhere
+                        var onHelp = ActiveScreen?.Help?.FocusAt(mx, my) == true;
+
                         // retail: a binding's input map is above the one the interface's clicks come from, so it takes the button wherever
                         // the pointer is, and only target mode is above it
-                        if (!inPortalSpace && options.Hud?.IsUseTargetMode != true && MouseBindName(button) is string bound && TryPressMouseBinding(bound))
+                        if (!onHelp && !inPortalSpace && options.Hud?.IsUseTargetMode != true && MouseBindName(button) is string bound && TryPressMouseBinding(bound))
                             return;
 
                         if (button == MouseButton.Left)
@@ -1001,6 +1004,10 @@ void main()
             uiLayer.BrightnessScale = brightnessScale;
             if (audioTriggers != null && screen != null)
                 screen.UiSoundTriggered = (tableOrWave, st) => audioTriggers.PlayUiMediaSound(tableOrWave, st);
+            if (screen is HudController hudScreen)
+                hudScreen.Help.ImageUploader = uiLayer.UploadDynamicTexture;
+            if (screen is CharGenController charGenScreen)
+                charGenScreen.Help.ImageUploader = uiLayer.UploadDynamicTexture;
             if (screen is IMoviePlaybackScreen movieScreen)
             {
                 movieScreen.DynamicTextureUploader = uiLayer.UploadDynamicTexture;

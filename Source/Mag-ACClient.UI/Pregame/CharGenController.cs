@@ -298,7 +298,6 @@ namespace Mag_ACClient.UI
         private CharGenAttr? draggingAttrSlider;
         private bool draggingShadeSlider;
         private int rotateDirection; // Retail gmCGAppearancePage::Rotate toggle: 0 = stopped, +1 = 0x10000323 CW, -1 = 0x10000324 CCW.
-        private bool showHelp;
 
         private int designWidth = 800;
         private int designHeight = 600;
@@ -363,6 +362,7 @@ namespace Mag_ACClient.UI
         }
 
         public UiElement RootElement => root;
+        public IEnumerable<UiElement> PopupRoots => new[] { Help.RootElement, dialog.RootElement };
         public IReadOnlyList<UiElement> InteractiveElements => retailButtons;
 
         public UiElement FindElement(uint elementId) => root?.FindById(elementId);
@@ -547,7 +547,7 @@ namespace Mag_ACClient.UI
                     : zoomFactor + MathF.Sign(targetZoom - zoomFactor) * step;
             }
 
-            if (ShowTooltips && !HasActiveModal && !showHelp)
+            if (ShowTooltips && !HasActiveModal && !Help.Contains(lastMouseX, lastMouseY))
             {
                 hoverIdleSeconds += dt;
                 if (hoverIdleSeconds >= TooltipDelay)

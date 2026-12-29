@@ -16,6 +16,8 @@ namespace Mag_ACClient.UI
         bool RetailLayoutsLoaded { get; }
         Action<uint, uint> UiSoundTriggered { get; set; }
         UiElement RootElement => null;
+        // What is drawn over the screen outside its tree: dialogs and the help window. A null entry is one not open.
+        IEnumerable<UiElement> PopupRoots => Array.Empty<UiElement>();
         UiElement FindElement(uint elementId) => RootElement?.FindById(elementId);
         IReadOnlyList<UiElement> InteractiveElements => Array.Empty<UiElement>();
         void Layout(int width, int height);
@@ -30,6 +32,10 @@ namespace Mag_ACClient.UI
         bool HandleChatKey(ChatEditKey key, bool extendSelection = false) => false;
         // Any key at all, before it is read as typing or editing.
         bool HandleKeyPress() => false;
+        // The screen's help windows, or null where it has none.
+        HelpWindow Help => null;
+        // F1 on the screens before the world, which have no key bindings.
+        void OpenHelp() { }
         string CopySelectedText(bool cut) => null;
         void PasteText(string text) { }
         bool ContainsPoint(int x, int y) => false;

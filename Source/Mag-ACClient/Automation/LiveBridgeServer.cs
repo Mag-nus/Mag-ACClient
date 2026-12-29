@@ -318,7 +318,7 @@ namespace Mag_ACClient
                             cmd.Response = ErrorJson("invalid element id");
                             return false;
                         }
-                        var el = ctx.ActiveScreen?.FindElement(id);
+                        var el = FindElement(ctx.ActiveScreen, id);
                         if (el == null || el.Bounds.Width <= 0 || el.Bounds.Height <= 0)
                         {
                             cmd.Response = ErrorJson($"element 0x{id:X8} not found");
@@ -350,7 +350,7 @@ namespace Mag_ACClient
                             cmd.Response = ErrorJson("invalid element id");
                             return false;
                         }
-                        var el = ctx.ActiveScreen?.FindElement(id);
+                        var el = FindElement(ctx.ActiveScreen, id);
                         if (el == null || el.Bounds.Width <= 0 || el.Bounds.Height <= 0)
                         {
                             cmd.Response = ErrorJson($"element 0x{id:X8} not found");
@@ -367,7 +367,7 @@ namespace Mag_ACClient
                     {
                         var x = GetInt(root, "x", 0);
                         var y = GetInt(root, "y", 0);
-                        var hit = ctx.ActiveScreen?.RootElement?.HitTest(x, y);
+                        var hit = HitTest(ctx.ActiveScreen, x, y);
                         cmd.Response = JsonSerializer.Serialize(new { ok = true, x, y, id = hit != null ? $"{hit.ElementId:X8}" : "00000000" });
                         return false;
                     }
@@ -493,6 +493,20 @@ namespace Mag_ACClient
             ctx.ActiveScreen?.HandleMouseMove(onMods ? -1 : x, onMods ? -1 : y);
         }
 
+        // a dialog or the help window, which is in front of the screen's own tree
+        private static UiElement HitTest(IUiScreen screen, int x, int y)
+        {
+            if (screen == null)
+                return null;
+            foreach (var popup in screen.PopupRoots.Reverse())
+                if (popup?.HitTest(x, y) is { } hit && hit != popup)
+                    return hit;
+            return screen.RootElement?.HitTest(x, y);
+        }
+
+        private static UiElement FindElement(IUiScreen screen, uint id) =>
+            screen?.FindElement(id) ?? screen?.PopupRoots.Select(popup => popup?.FindById(id)).FirstOrDefault(element => element != null);
+
         private static void DispatchClick(GameWindowContext ctx, int x, int y, bool right, bool dbl)
         {
             var mods = ModManager.UiHost;
@@ -534,9 +548,10 @@ namespace Mag_ACClient
         {
             var (w, h) = ctx.ViewportSize;
             var elements = new List<object>();
-            var root = ctx.ActiveScreen?.RootElement;
-            if (root != null)
-                CollectElements(root, parentVisible: true, visibleOnly, elements);
+            if (ctx.ActiveScreen is { } screen)
+                foreach (var root in screen.PopupRoots.Prepend(screen.RootElement))
+                    if (root != null)
+                        CollectElements(root, parentVisible: true, visibleOnly, elements);
 
             return new
             {

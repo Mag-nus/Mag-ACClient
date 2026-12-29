@@ -224,6 +224,7 @@ namespace Mag_ACClient.UI
         public int SelectedRowIndex { get; set; } = -1;
         public bool HasActiveModal => dialog.IsOpen;
         public UiElement DialogRootElement => dialog.RootElement;
+        public IEnumerable<UiElement> PopupRoots => new[] { dialog.RootElement };
         public bool IsShowingCredits => showingCredits;
         public string DeleteConfirmInput => dialog.Input.Text;
         public IReadOnlyList<CharacterSlotInfo> SortedCharacters => sortedCharacters;

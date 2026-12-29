@@ -105,7 +105,8 @@ namespace Mag_ACClient.Render
 
             if (key == Key.Tab)
             {
-                options.Hud.ChatFocused = false;
+                if (!options.Hud.Help.HasFocus)
+                    options.Hud.ChatFocused = false;
                 return;
             }
 
@@ -157,6 +158,12 @@ namespace Mag_ACClient.Render
                 if (ActiveScreen != null && TryClipboardKey(key, ActiveScreen))
                     return;
 
+                if (key == Key.F1)
+                {
+                    ActiveScreen?.OpenHelp();
+                    return;
+                }
+
                 BeginEditKeyRepeat(key);
                 DispatchTextEditKey(key);
                 return;
@@ -166,7 +173,7 @@ namespace Mag_ACClient.Render
             if (options.Hud != null && options.Hud.IsAwaitingKeybind)
                 return;
 
-            if (options.Hud != null && options.Hud.Keyboard.IsOpen && !options.Hud.HasTextPrompt)
+            if (options.Hud != null && options.Hud.Keyboard.IsOpen && !options.Hud.HasTextPrompt && !options.Hud.Help.HasFocus)
             {
                 if (key == Key.Escape)
                     options.Hud.TryDismissEscapeModal();

@@ -14,7 +14,6 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 
 ## Later
 
-- [ ] Retail's help window (F1 and the Help button): show the topic pages of the player's `helpcontent` folder, with their Contents and Index tabs, in a window of our own. Needs a small renderer for their `.ksml` format. [OPEN-DIVERGENCES.md](OPEN-DIVERGENCES.md) row 41.
 
 ## Performance
 

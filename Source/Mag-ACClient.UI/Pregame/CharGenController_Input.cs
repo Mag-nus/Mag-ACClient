@@ -7,6 +7,15 @@ namespace Mag_ACClient.UI
     {
         public bool ContainsPoint(int x, int y) => true;
 
+        public HelpWindow Help { get; } = new HelpWindow();
+
+        // retail: gmCharGenMainUI's OpenHelp action, which the Help button carries too
+        public void OpenHelp()
+        {
+            if (!HasActiveModal && !Help.HasFocus && !Help.Open())
+                ShowError(Help.MissingMessage);
+        }
+
         public bool HandleMouseDown(int x, int y)
         {
             lastMouseX = x;
@@ -16,11 +25,8 @@ namespace Mag_ACClient.UI
             if (HasActiveModal)
                 return dialog.HandleMouseDown(x, y);
 
-            if (showHelp)
-            {
-                showHelp = false;
+            if (Help.HandleMouseDown(x, y))
                 return true;
-            }
 
             // Retail gmCGSummaryPage 3D preview is fixed at 180 deg and non-draggable; only Appearance turntable drags.
             var activePreviewRect = CurrentPage == CharGenPage.Appearance ? appViewportEl?.Bounds ?? default : default;
@@ -134,6 +140,8 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            Help.HandleMouseMove(x, y, viewportWidth, viewportHeight);
+
             if (draggingTurntable)
             {
                 headingDegrees = (dragStartHeading - (x - dragStartX) * 0.75f) % 360f;
@@ -165,7 +173,7 @@ namespace Mag_ACClient.UI
             }
 
             if (RetailLayoutsLoaded)
-                hoveredBtnEl = FindRetailButtonAt(x, y);
+                hoveredBtnEl = Help.Contains(x, y) ? null : FindRetailButtonAt(x, y);
         }
 
         public void HandleMouseUp()
@@ -174,6 +182,7 @@ namespace Mag_ACClient.UI
             draggingAttrSlider = null;
             draggingShadeSlider = false;
             scrollbarDrag.End();
+            Help.HandleMouseUp();
             repeatAction = null;
             repeatElement = null;
 
@@ -191,7 +200,7 @@ namespace Mag_ACClient.UI
 
         public bool HandleScroll(int x, int y, int delta)
         {
-            if (HasActiveModal)
+            if (HasActiveModal || Help.HandleScroll(x, y, delta))
                 return true;
 
             var scrollTextEl = GetActiveScrollableTextElement();
@@ -219,11 +228,8 @@ namespace Mag_ACClient.UI
             if (HasActiveModal)
                 return dialog.HandleChar(c);
 
-            if (showHelp && c == '\x1B')
-            {
-                showHelp = false;
+            if (Help.HandleChar(c))
                 return true;
-            }
 
             // Retail gmCharGenMainUI::ListenToGlobalMessage maps Escape directly to DoExit() from any page.
             if (c == '\x1B')
@@ -303,6 +309,9 @@ namespace Mag_ACClient.UI
 
         public bool HandleChatKey(ChatEditKey key, bool extendSelection = false)
         {
+            if (!HasActiveModal && Help.HandleEditKey(key, extendSelection))
+                return true;
+
             if (key is ChatEditKey.Enter or ChatEditKey.Escape or ChatEditKey.Backspace)
                 return HandleChar(key == ChatEditKey.Enter ? '\r' : key == ChatEditKey.Escape ? '\x1B' : '\b');
 
@@ -342,10 +351,21 @@ namespace Mag_ACClient.UI
             return true;
         }
 
-        public string CopySelectedText(bool cut) => ActiveEditor is { } editor ? cut ? editor.CutSelection() : editor.SelectedText : null;
+        public string CopySelectedText(bool cut)
+        {
+            if (Help.HasFocus)
+                return Help.CopySelectedText(cut);
+            return ActiveEditor is { } editor ? cut ? editor.CutSelection() : editor.SelectedText : null;
+        }
 
         public void PasteText(string text)
         {
+            if (Help.HasFocus)
+            {
+                Help.PasteText(text);
+                return;
+            }
+
             var editor = ActiveEditor;
             if (editor == null || text == null)
                 return;

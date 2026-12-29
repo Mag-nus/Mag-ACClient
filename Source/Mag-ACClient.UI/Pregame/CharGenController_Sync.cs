@@ -40,7 +40,7 @@ namespace Mag_ACClient.UI
             RegisterRetailButton(backBtnEl, PreviousPage);
             RegisterRetailButton(nextBtnEl, NextPage);
             RegisterRetailButton(finishBtnEl, RequestFinish);
-            RegisterRetailButton(helpBtnEl, () => showHelp = !showHelp);
+            RegisterRetailButton(helpBtnEl, OpenHelp);
             RegisterRetailButton(exitBtnEl, RequestExitConfirmation);
             RegisterRetailButton(randomBtnEl, RequestRandomize);
 
@@ -305,9 +305,8 @@ namespace Mag_ACClient.UI
             PositionRetailSliderThumbs();
             root.Layout(full, designWidth, designHeight);
             root.EmitDraws(list, getTextureSize, Resolve, full);
-            if (showHelp)
-                DrawHelpOverlay(list, Resolve(DefaultFontId), full);
-            var tooltipText = HasActiveModal || showHelp ? null : ActiveTooltipText;
+            Help.Draw(list, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
+            var tooltipText = HasActiveModal || Help.Contains(lastMouseX, lastMouseY) ? null : ActiveTooltipText;
             tooltip.Draw(list, tooltipOwner, tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
             if (HasActiveModal)
                 dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
@@ -357,7 +356,7 @@ namespace Mag_ACClient.UI
                 finishBtnEl.Visible = onSummary;
                 finishBtnEl.SyncButtonState(onSummary, hoveredBtnEl == finishBtnEl, pressedBtnEl == finishBtnEl);
             }
-            helpBtnEl?.SyncButtonState(true, hoveredBtnEl == helpBtnEl, pressedBtnEl == helpBtnEl, selected: showHelp);
+            helpBtnEl?.SyncButtonState(true, hoveredBtnEl == helpBtnEl, pressedBtnEl == helpBtnEl);
             exitBtnEl?.SyncButtonState(true, hoveredBtnEl == exitBtnEl, pressedBtnEl == exitBtnEl);
             randomBtnEl?.SyncButtonState(true, hoveredBtnEl == randomBtnEl, pressedBtnEl == randomBtnEl);
 
@@ -861,27 +860,6 @@ namespace Mag_ACClient.UI
                 return;
             }
             list.AddImage(UiElement.ResolveUiAssetDid(UiElement.ColorBulletEnum), el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip, replaceBlackColor: color);
-        }
-
-        private void DrawHelpOverlay(UiDrawList list, UiFont font, UiRect full)
-        {
-            var box = new UiRect(Math.Max(20, (viewportWidth - 520) / 2), Math.Max(60, (viewportHeight - 240) / 2), Math.Min(520, viewportWidth - 40), 220);
-            DrawBorderedPanel(list, box, new UiColor(18, 16, 22, 240), new UiColor(168, 145, 92, 255), full);
-            font?.EmitText(list, "Character Creation Help", box.X + 14, box.Y + 12, box.Width - 28, new UiColor(245, 220, 150, 255), UiColor.Black, box, oneLine: true);
-            var helpText = "Use the top bar or arrows at the bottom to move through Heritage, Profession, Skills, Appearance, Town, and Summary.\n\nOn Appearance, drag the 3D character or hold the rotate arrows to spin, and use the Color Wheel & shade slider to tint hair, eyes, skin, and clothing.\n\nClick Help or press Escape to close this panel.";
-            font?.EmitText(list, helpText, box.X + 14, box.Y + 40, box.Width - 28, UiColor.White, UiColor.Black, new UiRect(box.X + 14, box.Y + 40, box.Width - 28, box.Height - 54), oneLine: false);
-        }
-
-        private static void DrawBorderedPanel(UiDrawList list, UiRect rect, UiColor bg, UiColor border, UiRect clip)
-        {
-            list.AddSolid(rect, bg, clip);
-            if (rect.Width < 2 || rect.Height < 2)
-                return;
-
-            list.AddSolid(new UiRect(rect.X, rect.Y, rect.Width, 1), border, clip);
-            list.AddSolid(new UiRect(rect.X, rect.Bottom - 1, rect.Width, 1), border, clip);
-            list.AddSolid(new UiRect(rect.X, rect.Y, 1, rect.Height), border, clip);
-            list.AddSolid(new UiRect(rect.Right - 1, rect.Y, 1, rect.Height), border, clip);
         }
 
         private UiFont ResolveFont(uint id, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> fontResolver)

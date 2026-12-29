@@ -302,7 +302,7 @@ namespace Mag_ACClient.UI
                     RemoveScreenNotice(screenNotices[i]);
             }
 
-            if (windows.IsMovingOrSizing || hudScrollbarDrag.IsActive || pressedElement != null || activeSpellDrag.HasValue || dialogs.FindAt(lastMouseX, lastMouseY) != null || !ShowTooltips)
+            if (windows.IsMovingOrSizing || hudScrollbarDrag.IsActive || pressedElement != null || activeSpellDrag.HasValue || dialogs.FindAt(lastMouseX, lastMouseY) != null || Help.Contains(lastMouseX, lastMouseY) || !ShowTooltips)
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
@@ -642,6 +642,7 @@ namespace Mag_ACClient.UI
 
             foreach (var dialog in dialogs.Open)
                 dialog.Host.Draw(list, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
+            Help.Draw(list, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
             if (activeDropdown?.AboveDialogs == true)
                 activeDropdown.Popup.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
             tooltip.Draw(list, tooltipOwner, activeDropdown == null ? ActiveTooltipText : null, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
@@ -705,6 +706,7 @@ namespace Mag_ACClient.UI
         }
 
         public UiElement RootElement => root;
+        public IEnumerable<UiElement> PopupRoots => dialogs.Open.Select(dialog => dialog.Host.RootElement).Append(Help.RootElement);
 
         public UiElement FindElement(uint elementId) => root.FindById(elementId);
 

@@ -434,10 +434,9 @@ namespace Mag_ACClient.UI.Tests
             DialogAnswers.Answer(cg, accept: false);
             Assert.IsFalse(cg.HasActiveModal);
 
-            // Help toggles help overlay on click (clicking again dismisses without firing exit).
+            // Help opens the help window, or says that the helpcontent folder is missing.
             ClickElement(0x100003C9u);
-            ClickElement(0x100003C9u);
-            Assert.IsFalse(cg.HasActiveModal);
+            Assert.AreNotEqual(cg.Help.IsOpen, cg.HasActiveModal);
         }
 
         [TestMethod]

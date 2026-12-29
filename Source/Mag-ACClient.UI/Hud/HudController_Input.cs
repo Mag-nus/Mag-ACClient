@@ -10,7 +10,7 @@ namespace Mag_ACClient.UI
     {
         public bool ContainsPoint(int x, int y)
         {
-            if (Keyboard.IsOpen || dialogs.FindAt(x, y) != null)
+            if (Keyboard.IsOpen || dialogs.FindAt(x, y) != null || Help.Contains(x, y))
                 return true;
 
             // around a sized view there is no world to click
@@ -36,6 +36,13 @@ namespace Mag_ACClient.UI
                     HandleDropdownMouseDown(x, y);
                 else
                     CloseDropdown();
+                return true;
+            }
+
+            // the help windows are in front of everything else
+            if (Help.HandleMouseDown(x, y))
+            {
+                dialogs.Pressed = null;
                 return true;
             }
 
@@ -206,7 +213,7 @@ namespace Mag_ACClient.UI
         {
             lastMouseX = x;
             lastMouseY = y;
-            if (dialogs.FindAt(x, y) != null)
+            if (Help.Contains(x, y) || dialogs.FindAt(x, y) != null)
                 return true;
             if (Keyboard.IsOpen)
                 return HandleKeyboardModalRightClick(x, y);
@@ -260,6 +267,7 @@ namespace Mag_ACClient.UI
 
         public void HandleMouseUp()
         {
+            Help.HandleMouseUp();
             EndMouseGesture();
             // retail: UIElementManager::MouseUpEvent finds the element under the mouse again on every release
             HandleMouseMove(lastMouseX, lastMouseY);
@@ -328,7 +336,8 @@ namespace Mag_ACClient.UI
                 var spellPayload = activeSpellDrag.Value;
                 activeSpellDrag = null;
                 pendingSpellDrag = null;
-                ResolveSpellDrop(spellPayload, lastMouseX, lastMouseY);
+                if (!Help.Contains(lastMouseX, lastMouseY))
+                    ResolveSpellDrop(spellPayload, lastMouseX, lastMouseY);
                 return;
             }
 
@@ -345,7 +354,8 @@ namespace Mag_ACClient.UI
                 var payload = activeItemDrag.Value;
                 activeItemDrag = null;
                 pendingItemDrag = null;
-                ResolveItemDrop(payload, lastMouseX, lastMouseY);
+                if (!Help.Contains(lastMouseX, lastMouseY))
+                    ResolveItemDrop(payload, lastMouseX, lastMouseY);
                 return;
             }
 
@@ -387,6 +397,7 @@ namespace Mag_ACClient.UI
 
         public void HandleMouseMove(int x, int y)
         {
+            Help.HandleMouseMove(x, y, viewportWidth, viewportHeight, ShiftHeld);
             // Retail UIElementManager keeps UI-element tooltips alive while moving inside the same hovered element; 3D world hover resets on >=2px movement.
             if (hoveredElement == null && (Math.Abs(x - lastMouseX) >= 2 || Math.Abs(y - lastMouseY) >= 2))
             {
@@ -518,7 +529,8 @@ namespace Mag_ACClient.UI
             }
 
             // retail: UIElementManager::MouseMoveHandler hovers only what is in front, so the dialogs under it see the mouse gone
-            var under = dialogs.Pressed ?? dialogs.FindAt(x, y);
+            var overHelp = Help.Contains(x, y);
+            var under = dialogs.Pressed ?? (overHelp ? null : dialogs.FindAt(x, y));
             foreach (var dialog in dialogs.Open)
                 if (dialog == under)
                     dialog.Host.HandleMouseMove(x, y);
@@ -526,6 +538,13 @@ namespace Mag_ACClient.UI
                     dialog.Host.HandleMouseMove(-1, -1);
             if (under != null)
                 return;
+            if (overHelp)
+            {
+                RestoreHoverState();
+                mouseOverElement = null;
+                ActiveTooltipText = null;
+                return;
+            }
 
             if (activeDropdown != null && activeDropdown.Popup.Bounds.Contains(x, y))
                 return;
@@ -588,6 +607,9 @@ namespace Mag_ACClient.UI
 
         public bool HandleScroll(int x, int y, int delta)
         {
+            if (Help.HandleScroll(x, y, delta))
+                return true;
+
             var hit = root.HitTest(x, y);
             while (hit != null)
             {

@@ -31,7 +31,7 @@ namespace Mag_ACClient.UI
         private bool selectingFieldText;
         private double caretBlinkElapsed;
 
-        public bool AnyTextInputFocused => focusedField != HudTextField.None || ActiveTextPrompt != null;
+        public bool AnyTextInputFocused => focusedField != HudTextField.None || ActiveTextPrompt != null || Help.HasFocus;
         public bool HasTextPrompt => ActiveTextPrompt != null;
 
         // Setting these to false drops the focus without sending what was typed.
@@ -371,6 +371,9 @@ namespace Mag_ACClient.UI
         /// </summary>
         public string CopySelectedText(bool cut)
         {
+            if (Help.HasFocus)
+                return Help.CopySelectedText(cut);
+
             var editor = ActiveEditor;
             if (editor == null)
                 return null;
@@ -383,6 +386,12 @@ namespace Mag_ACClient.UI
 
         public void PasteText(string text)
         {
+            if (Help.HasFocus)
+            {
+                Help.PasteText(text);
+                return;
+            }
+
             RefreshFieldEditor();
             ActiveEditor?.InsertText(text);
             RevealCaret();
@@ -390,6 +399,8 @@ namespace Mag_ACClient.UI
 
         public bool HandleChar(char c)
         {
+            if (Help.HandleChar(c))
+                return true;
             if (c is '\r' or '\n')
                 return HandleChatKey(ChatEditKey.Enter);
             if (c == '\b')
@@ -441,6 +452,9 @@ namespace Mag_ACClient.UI
 
         public bool HandleChatKey(ChatEditKey key, bool extendSelection = false)
         {
+            if (Help.HandleEditKey(key, extendSelection))
+                return true;
+
             var prompt = ActiveTextPrompt;
             if (prompt != null && key is ChatEditKey.Enter or ChatEditKey.Escape)
                 return prompt.HandleChar(key == ChatEditKey.Enter ? '\r' : '\x1B');

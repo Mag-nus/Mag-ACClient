@@ -279,7 +279,14 @@ namespace Mag_ACClient.UI
 
         public void ToggleCharacterOption(CharacterOption option) => ChangeCharacterOption(option, !Options.GetPendingCharacterOption(option));
 
-        private void ShowHelp() => AddChatMessage("Type /help in chat for available commands.", type: ChatMessageType.Help);
+        public HelpWindow Help { get; } = new HelpWindow();
+
+        // retail: ClientUISystem::OnAction's KeyStone::OpenHelp, which closes what is open and starts afresh
+        private void ShowHelp()
+        {
+            if (!Help.Open())
+                ShowPopupNotice(Help.MissingMessage);
+        }
 
         private void ShowUrgentAssistance() => WebPageRequested?.Invoke(SupportPageAddress, "an urgent assistance request");
 
