@@ -7,6 +7,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.DatLoader;
 using ACE.Entity.Enum;
+using ACE.Physics.Common;
+using System.Linq;
 
 namespace Mag_ACClient.Physics.Tests
 {
@@ -271,6 +273,22 @@ namespace Mag_ACClient.Physics.Tests
             Assert.AreEqual(0xA9B4001Cu, cam.ViewerCellId);
             Assert.AreEqual(body.WorldOrigin.Z + FollowCamera.PivotOffset.Z, capturedPivot.Z, 1e-4f);
             Assert.AreEqual(FollowCamera.DefaultThirdPersonOffset.Length() * 0.75f, cam.DistanceToPivot, 1e-3f);
+        }
+
+        [TestMethod]
+        public void ClientWorld_AStaticTakesTheSizeItsDefaultScriptSets()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("EoR Dats folder was not found.");
+
+            EnsureDatsInitialized(dats);
+            var world = new PhysicsWorld(new PhysicsData(DatManager.PortalDat, DatManager.CellDat), PhysicsRole.Client);
+            world.CreateLandblock(0x5655FFFFu).PostInit();
+
+            // The one placed static whose DefaultScript has a scale hook.
+            var cell = (EnvCell)world.GetLandCell(0x5655010Du);
+            Assert.AreEqual(2f, cell.StaticObjects.Single().Scale);
         }
 
         [TestMethod]

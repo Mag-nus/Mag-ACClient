@@ -4,6 +4,7 @@ using System.Numerics;
 using Microsoft.Extensions.Logging;
 
 using ACE.Common.Logging;
+using ACE.DatLoader.Entity.AnimationHooks;
 using ACE.Entity;
 using ACE.Entity.Enum;
 
@@ -276,8 +277,13 @@ namespace ACE.Physics.Common
         /// </summary>
         public void InitDefaults(Setup setup)
         {
-            if (setup.Dat.DefaultScript != 0)
-                PlayScriptInternal(setup.Dat.DefaultScript);
+            // retail: ScaleHook::Execute. The size counts for collision, so a client's world that plays no scripts takes it too.
+            if (setup.Dat.DefaultScript != 0 && !PlayScriptInternal(setup.Dat.DefaultScript) && !World.IsServer)
+            {
+                foreach (var data in World.Data.GetScript(setup.Dat.DefaultScript)?.ScriptData ?? [])
+                    if (data.Hook is ScaleHook scale)
+                        SetScaleStatic(scale.End);
+            }
 
             if (setup.Dat.DefaultMotionTable != 0)
                 SetMotionTableId(setup.Dat.DefaultMotionTable);

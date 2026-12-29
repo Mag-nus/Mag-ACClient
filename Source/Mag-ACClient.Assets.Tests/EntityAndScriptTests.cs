@@ -342,6 +342,23 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void ObjectBuilder_AStaticItsDefaultScriptScalesIsAnObjectOfItsOwn()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            // The one placed static whose DefaultScript has a scale hook.
+            var cell = new ObjectBuilder(new TerrainBuilder()).BuildIndoorScene(0x5655010Du).Cells[0x5655010Du];
+            var scaled = cell.AnimatedObjects.Single(a => a.SetupId == 0x0200161Au);
+            scaled.Update(0.1);
+            Assert.AreEqual(2f, scaled.EffectiveScale);
+        }
+
+        [TestMethod]
         public void HiddenAndUnHideScripts_HideAndShowAPlayer()
         {
             var dats = FindDatsFolder();

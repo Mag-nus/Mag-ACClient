@@ -6,6 +6,7 @@ using System.Numerics;
 
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
+using ACE.DatLoader.Entity.AnimationHooks;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 
@@ -261,7 +262,7 @@ namespace Mag_ACClient.Assets
             if (modelId >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(modelId))
             {
                 var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
-                if (animatedTarget != null && setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation))
+                if (animatedTarget != null && (setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation) || ScriptScales(setup.DefaultScript)))
                 {
                     if (shouldCollectLights)
                         CollectSetupLights(setup, frame, worldOriginBase, lightsTarget);
@@ -353,6 +354,10 @@ namespace Mag_ACClient.Assets
                         EmitTransformed(groups, key, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
             }
         }
+
+        // retail: ScaleHook::Execute. Only an object of its own can change size.
+        private static bool ScriptScales(uint scriptId) => DatManager.PortalDat.AllFiles.ContainsKey(scriptId)
+            && DatManager.PortalDat.ReadFromDat<PhysicsScript>(scriptId).ScriptData.Any(d => d.Hook is ScaleHook);
 
         /// <summary>
         /// Whether a part has surfaces the renderer sorts by distance. One with helper surfaces to skip can't be drawn on its own.
