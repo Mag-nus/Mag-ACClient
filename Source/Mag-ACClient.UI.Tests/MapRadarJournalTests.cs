@@ -108,7 +108,10 @@ namespace Mag_ACClient.UI.Tests
                 journal.SaveToFile();
 
                 var reloaded = new HudJournalState();
+                reloaded.LoadFromFile(tmp + ".none");
+                Assert.IsFalse(reloaded.TimerBoxesWritten);
                 reloaded.LoadFromFile(tmp);
+                Assert.IsTrue(reloaded.TimerBoxesWritten);
                 Assert.AreEqual(2, reloaded.Pages.Count);
                 Assert.AreEqual("Quest", reloaded.Pages[0].Label);
                 Assert.AreEqual("Olthoi Queen", reloaded.Pages[0].Title);

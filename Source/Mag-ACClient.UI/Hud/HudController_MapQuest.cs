@@ -282,13 +282,17 @@ namespace Mag_ACClient.UI
             if (Journal.Pages.Count == 0)
                 return;
             Journal.CurrentPageIndex = Math.Clamp(targetIndex, 0, Journal.Pages.Count - 1);
+            Journal.TimerBoxesWritten = true;
         }
 
         private void OpenJournalPageInEditor(int pageNumber)
         {
             var idx = Journal.Pages.FindIndex(p => p.PageNumber == pageNumber);
             if (idx >= 0)
+            {
                 Journal.CurrentPageIndex = idx;
+                Journal.TimerBoxesWritten = true;
+            }
 
             var journalTab = questRootPanelEl?.FindById(QuestJournalTabId);
             if (journalTab != null)
@@ -418,19 +422,23 @@ namespace Mag_ACClient.UI
                     : "None";
 
             var running = page.TimerRunning;
+            string TimerBox(int value)
+            {
+                return value == 0 && !Journal.TimerBoxesWritten ? string.Empty : value.ToString(CultureInfo.InvariantCulture);
+            }
             if (journalDaysEntryEl != null)
                 journalDaysEntryEl.Visible = !running;
-            SyncTextField(HudTextField.JournalDays, page.Days.ToString(CultureInfo.InvariantCulture));
+            SyncTextField(HudTextField.JournalDays, TimerBox(page.Days));
             if (journalDaysLabelEl != null)
                 journalDaysLabelEl.Visible = !running;
             if (journalHoursEntryEl != null)
                 journalHoursEntryEl.Visible = !running;
-            SyncTextField(HudTextField.JournalHours, page.Hours.ToString(CultureInfo.InvariantCulture));
+            SyncTextField(HudTextField.JournalHours, TimerBox(page.Hours));
             if (journalHoursLabelEl != null)
                 journalHoursLabelEl.Visible = !running;
             if (journalMinutesEntryEl != null)
                 journalMinutesEntryEl.Visible = !running;
-            SyncTextField(HudTextField.JournalMinutes, page.Minutes.ToString(CultureInfo.InvariantCulture));
+            SyncTextField(HudTextField.JournalMinutes, TimerBox(page.Minutes));
             if (journalMinutesLabelEl != null)
                 journalMinutesLabelEl.Visible = !running;
             if (journalTimerTextEl != null)

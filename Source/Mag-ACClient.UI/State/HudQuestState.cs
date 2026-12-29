@@ -148,6 +148,8 @@ namespace Mag_ACClient.UI
         public bool SortDescending { get; set; }
         public string FilePath { get; set; }
         public bool Dirty { get; set; }
+        // retail: gmJournalUI::GotoPage writes the timer boxes, which a journal with no file has empty until a page is turned
+        public bool TimerBoxesWritten { get; set; }
 
         public HudJournalPage CurrentPage
         {
@@ -165,6 +167,7 @@ namespace Mag_ACClient.UI
             var page = new HudJournalPage { PageNumber = Pages.Count + 1 };
             Pages.Add(page);
             CurrentPageIndex = Pages.Count - 1;
+            TimerBoxesWritten = true;
             Dirty = true;
             return page;
         }
@@ -181,6 +184,7 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < Pages.Count; i++)
                 Pages[i].PageNumber = i + 1;
             CurrentPageIndex = 0;
+            TimerBoxesWritten = true;
             AppliedSearchFilter = string.Empty;
             SelectedListPageNumber = 0;
             Dirty = true;
@@ -269,6 +273,7 @@ namespace Mag_ACClient.UI
                 }
             }
 
+            TimerBoxesWritten = Pages.Count > 0;
             if (Pages.Count == 0)
                 Pages.Add(new HudJournalPage { PageNumber = 1 });
             CurrentPageIndex = 0;
