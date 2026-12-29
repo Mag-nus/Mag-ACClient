@@ -107,8 +107,7 @@ namespace Mag_ACClient.UI
             if (hitField != focusedField)
                 BlurTextInputs();
 
-            foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
-                UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
+            HoldPressed(hit);
 
             if (TryBeginFieldSelection(hitField, x, y))
                 return true;
@@ -143,12 +142,30 @@ namespace Mag_ACClient.UI
             return true;
         }
 
+        // retail: UIElement_Button::MouseDown shows any button under the mouse pressed, whatever the press goes on to do
+        private void HoldPressed(UiElement hit)
+        {
+            var button = hit?.FindPressable();
+            if (button == null)
+                return;
+
+            RestoreHoverState();
+            heldElement = button;
+            heldSavedState = button.StateId;
+            button.ShowPressed();
+        }
+
         private void PressButton(UiElement button)
         {
             RestoreHoverState();
             pressedElement = button;
             pressedSavedState = button.StateId;
-            ShowPressed(button);
+            if (button == heldElement)
+            {
+                pressedSavedState = heldSavedState;
+                heldElement = null;
+            }
+            button.ShowPressed();
         }
 
         // retail: UIElement_Button::MouseDown shows a hot click button pressed, clicks at once and repeats while it is held
@@ -181,16 +198,6 @@ namespace Mag_ACClient.UI
                     child = child.Parent;
                 return child;
             }
-        }
-
-        private static void ShowPressed(UiElement button)
-        {
-            var pressedState = button.StateId >= UiElement.StateSelected && button.StateId <= UiElement.StateSelectedPressed
-                ? UiElement.StateSelectedPressed
-                : UiElement.StatePressed;
-            // retail: UIElement_Button::UpdateState_, a disabled button that takes clicks still looks disabled
-            if (button.StateId != UiElement.StateDisabled && button.HasState(pressedState))
-                button.SetState(pressedState);
         }
 
         // retail: the statistics lists select with either button.
@@ -265,6 +272,33 @@ namespace Mag_ACClient.UI
             button.SetState(savedState);
         }
 
+        // false once the click gave the button another state, which then stays
+        private static bool ShowsHeld(UiElement button)
+        {
+            return button.StateId is UiElement.StateHover or UiElement.StateSelectedHover or UiElement.StatePressed or UiElement.StateSelectedPressed;
+        }
+
+        // retail: UIElement_Button::UpdateState_, pressed while the mouse is over the held button and hover when dragged off
+        private static void ShowHeld(UiElement button, uint savedState, bool inside)
+        {
+            if (savedState == UiElement.StateDisabled)
+                return;
+
+            var isSelected = savedState >= UiElement.StateSelected && savedState <= UiElement.StateSelectedPressed;
+            var targetState = inside
+                ? (isSelected ? UiElement.StateSelectedPressed : UiElement.StatePressed)
+                : (isSelected ? UiElement.StateSelectedHover : UiElement.StateHover);
+            if (button.HasState(targetState))
+                button.SetState(targetState);
+            else if (!inside)
+                RestoreReleasedState(button, savedState);
+        }
+
+        private bool IsHovered(UiElement element)
+        {
+            return element != null && (ReferenceEquals(hoveredElement, element) || ReferenceEquals(pressedElement, element) && element.Bounds.Contains(lastMouseX, lastMouseY));
+        }
+
         public void HandleMouseUp()
         {
             Help.HandleMouseUp();
@@ -283,6 +317,12 @@ namespace Mag_ACClient.UI
             hudScrollbarDrag.End();
             hudRepeatAction = null;
             hudRepeatElement = null;
+            if (heldElement != null)
+            {
+                if (ShowsHeld(heldElement))
+                    RestoreReleasedState(heldElement, heldSavedState);
+                heldElement = null;
+            }
             if (dialogs.Pressed != null)
             {
                 var dialog = dialogs.Pressed;
@@ -513,20 +553,12 @@ namespace Mag_ACClient.UI
 
             if (pressedElement != null)
             {
-                if (pressedSavedState == UiElement.StateDisabled)
-                    return;
-
-                var inside = pressedElement.Bounds.Contains(x, y);
-                var isSelected = pressedSavedState >= UiElement.StateSelected && pressedSavedState <= UiElement.StateSelectedPressed;
-                var targetState = inside
-                    ? (isSelected ? UiElement.StateSelectedPressed : UiElement.StatePressed)
-                    : (isSelected ? UiElement.StateSelectedHover : UiElement.StateHover);
-                if (pressedElement.HasState(targetState))
-                    pressedElement.SetState(targetState);
-                else if (!inside)
-                    RestoreReleasedState(pressedElement, pressedSavedState);
+                ShowHeld(pressedElement, pressedSavedState, pressedElement.Bounds.Contains(x, y));
                 return;
             }
+
+            if (heldElement != null && ShowsHeld(heldElement))
+                ShowHeld(heldElement, heldSavedState, heldElement.Bounds.Contains(x, y));
 
             // retail: UIElementManager::MouseMoveHandler hovers only what is in front, so the dialogs under it see the mouse gone
             var overHelp = Help.Contains(x, y);
@@ -562,7 +594,8 @@ namespace Mag_ACClient.UI
                 ActiveTooltipText = null;
             }
 
-            var hoverTarget = FindHoverTarget(hit);
+            // a held button has the mouse to itself
+            var hoverTarget = heldElement != null ? null : FindHoverTarget(hit);
             if (!ReferenceEquals(hoverTarget, hoveredElement))
             {
                 RestoreHoverState();

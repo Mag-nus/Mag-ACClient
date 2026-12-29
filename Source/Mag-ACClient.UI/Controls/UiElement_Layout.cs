@@ -550,6 +550,19 @@ namespace Mag_ACClient.UI
                     if (!TextOneLine && Type == 12u)
                     {
                         TextScroll.Measure(availH > 0 ? th : 0, font.LineHeight, Math.Max(0, availH));
+                        // retail: UIElement_Text::SetCursorPosition scrolls to a cursor that left the view
+                        if (CaretIndex != followedCaret && availH > 0)
+                        {
+                            followedCaret = CaretIndex;
+                            if (CaretIndex >= 0 && (TextEditable || FindTextScrollbar() != null))
+                            {
+                                // the line the cursor is drawn on
+                                var caretLine = 0;
+                                while (caretLine < wrappedLines.Count - 1 && CaretIndex > wrappedLines[caretLine].StartIndex + wrappedLines[caretLine].Length)
+                                    caretLine++;
+                                TextScroll.Show(caretLine * font.LineHeight, Math.Min(font.LineHeight, availH));
+                            }
+                        }
                         scrollY = TextScroll.Offset;
                         FindTextScrollbar()?.SyncScrollbar(TextScroll);
                     }
@@ -691,8 +704,7 @@ namespace Mag_ACClient.UI
                             return;
                         break;
                     case MediaType.Sound:
-                        // the click plays a button's press sounds (GetPressSounds)
-                        if (step.File != 0 && !ScreenRoot.ScreenPlaysFadesAndSounds && !(HasPressedState && StateId is StatePressed or StateSelectedPressed))
+                        if (step.File != 0 && !ScreenRoot.ScreenPlaysFadesAndSounds)
                             ScreenRoot.MediaSound?.Invoke(step.File, step.SType);
                         break;
                     case MediaType.Message:

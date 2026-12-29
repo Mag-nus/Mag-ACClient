@@ -61,6 +61,9 @@ namespace Mag_ACClient.UI
         private bool hasHoveredSavedState;
         private UiElement pressedElement;
         private uint pressedSavedState;
+        // a button shown pressed by a press that doesn't click on release
+        private UiElement heldElement;
+        private uint heldSavedState;
         private readonly ScrollbarDrag hudScrollbarDrag = new ScrollbarDrag();
         private UiElement hudRepeatElement;
         private Action hudRepeatAction;
@@ -426,6 +429,13 @@ namespace Mag_ACClient.UI
             return rect;
         }
 
+        public void ReportPlaces()
+        {
+            foreach (var (_, _, panel, _) in LayoutWindows())
+                if (panel != null)
+                    ReportPlace(panel);
+        }
+
         private void ReportPlace(UiElement panel)
         {
             // retail: gmFloatyMainChatUI::MoveTo and ResizeTo store nothing while the window is maximized
@@ -461,7 +471,7 @@ namespace Mag_ACClient.UI
         /// Shows, hides and places the windows as the character's gameplay options store them, by window number.
         /// retail: gmFloatyChatUI::UpdateFromPlayerModule, and its like in the other windows
         /// </summary>
-        /// <param name="places">Whether places and sizes are taken too, which they aren't when the screen layout file set them.</param>
+        /// <param name="places">Whether places and sizes are taken too, which they aren't when the screen layout file set them or the resolution changed.</param>
         public bool ApplyStoredWindows(Func<int, GameplayWindow> storedWindow, bool places)
         {
             var anyStored = false;
@@ -741,7 +751,7 @@ namespace Mag_ACClient.UI
 
         private void SyncButtonSelected(UiElement el, bool selected)
         {
-            if (el == null || ReferenceEquals(pressedElement, el) || ReferenceEquals(pressedAttackButton, el))
+            if (el == null || ReferenceEquals(pressedElement, el) || ReferenceEquals(heldElement, el) || ReferenceEquals(pressedAttackButton, el))
                 return;
 
             if (el.HasState(UiElement.StateTabSelected) || el.HasState(UiElement.StateTabUnselected))
@@ -759,7 +769,7 @@ namespace Mag_ACClient.UI
         private void SyncButtonState(UiElement el, uint state)
         {
             // disabled shows even on a held button
-            if (el == null || (ReferenceEquals(pressedElement, el) && state != UiElement.StateDisabled) || ReferenceEquals(pressedAttackButton, el) || !el.HasState(state))
+            if (el == null || ((ReferenceEquals(pressedElement, el) || ReferenceEquals(heldElement, el)) && state != UiElement.StateDisabled) || ReferenceEquals(pressedAttackButton, el) || !el.HasState(state))
                 return;
 
             if (ReferenceEquals(hoveredElement, el))

@@ -347,7 +347,7 @@ namespace Mag_ACClient
             if (string.IsNullOrWhiteSpace(worldName))
                 worldName = "Dereth";
             var charName = !string.IsNullOrWhiteSpace(controller.CharacterName) ? controller.CharacterName : "Character";
-            var (vw, vh) = currentContext?.ViewportSize ?? (1280, 720);
+            var (vw, vh) = currentContext?.UiViewportSize ?? (1280, 720);
             var path = HudController.ResolveScreenLayoutPath(options.PreferencesPath, name, worldName, charName, vw, vh);
 
             if (save)

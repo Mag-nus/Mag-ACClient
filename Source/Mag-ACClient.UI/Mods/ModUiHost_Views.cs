@@ -838,7 +838,7 @@ namespace Mag_ACClient.UI
                         element.SyncButtonState(IsEnabled(checkbox), isOver, pressedElement == element, checkbox.IsChecked);
                         break;
                     case ModComboBox combo:
-                        element.SyncButtonState(IsEnabled(combo), isOver, pressed: false, ReferenceEquals(popup?.Combo, combo));
+                        element.SyncButtonState(IsEnabled(combo), isOver, heldElement == element, ReferenceEquals(popup?.Combo, combo));
                         break;
                 }
 

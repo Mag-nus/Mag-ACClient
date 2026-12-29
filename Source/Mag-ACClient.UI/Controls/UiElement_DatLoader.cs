@@ -163,8 +163,6 @@ namespace Mag_ACClient.UI
                 if (!el.stateVisuals.TryGetValue(stateKey, out var sv))
                     el.stateVisuals[stateKey] = sv = new StateVisual();
                 MergeStateIntoVisual(sv, st);
-                if (sv.Sounds != null && sv.Sounds.Count > 0)
-                    el.StateSounds[stateKey] = sv.Sounds;
             }
 
             var touchedChildren = new HashSet<uint>();
@@ -424,6 +422,12 @@ namespace Mag_ACClient.UI
             var isContainerField = Type == 3u || Type == 8u || (Type >= 0x10000039u && Type <= 0x1000003Eu);
             if (isContainerField && !BlocksClicks && !HasPressedState && ImageTextureId == 0 && string.IsNullOrEmpty(Text) && string.IsNullOrEmpty(TooltipText) && Children.Count > 0)
                 MouseVisible = false;
+
+            // A button's pieces leave the mouse to it: hovered alone, one lights by itself and keeps that look after the button is ghosted.
+            if (HasPressedState && stateVisuals.Values.Any(v => v.PassToChildren))
+                foreach (var child in Children)
+                    if (child.Type == 3u && !child.BlocksClicks && child.Children.Count == 0 && string.IsNullOrEmpty(child.Text) && string.IsNullOrEmpty(child.TooltipText))
+                        child.MouseVisible = false;
         }
 
         private static void MergeStateIntoVisual(StateVisual target, StateDesc state)
@@ -441,11 +445,6 @@ namespace Mag_ACClient.UI
                 {
                     // MediaType.Alpha is a mouse hit-test cutout mask only, never drawn.
                     target.AlphaMaskTextureId = media.File;
-                }
-                else if (media.Type == MediaType.Sound && (media.File != 0 || media.SType != 0))
-                {
-                    target.Sounds ??= new List<(uint, uint)>();
-                    target.Sounds.Add((media.File, media.SType));
                 }
             }
 

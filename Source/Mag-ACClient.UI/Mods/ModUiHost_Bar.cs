@@ -228,6 +228,7 @@ namespace Mag_ACClient.UI
                 slot.Children.Clear();
                 slot.ImageTextureId = 0;
                 slot.HasPressedState = true;
+                slot.KeepOnlyStateSounds();
                 slot.Clicked = _ => entry.OnClick?.Invoke();
 
                 var icon = new UiElement { MouseVisible = false, AuthoredWidth = BarSlotSize, AuthoredHeight = BarSlotSize, HorizontalJustification = 1u, VerticalJustification = 1u };

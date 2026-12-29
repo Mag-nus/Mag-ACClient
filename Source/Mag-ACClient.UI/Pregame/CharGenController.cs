@@ -522,6 +522,7 @@ namespace Mag_ACClient.UI
                 return;
 
             root?.UpdateAnimations(dt);
+            dialog.UpdateAnimations(dt);
 
             // Retail UIElement_Button / UIElement_Scrollbar HotClick hold-repeat (0.5s initial, 0.125s repeat while cursor stays over target).
             if (repeatAction != null && repeatElement != null)

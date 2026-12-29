@@ -107,6 +107,7 @@ namespace Mag_ACClient.UI
         {
             foreach (var dialog in open)
             {
+                dialog.Host.UpdateAnimations(dt);
                 if (!dialog.Request.AutoCancelSeconds.HasValue)
                     continue;
 

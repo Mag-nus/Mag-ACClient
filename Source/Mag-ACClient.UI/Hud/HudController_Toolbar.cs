@@ -291,7 +291,7 @@ namespace Mag_ACClient.UI
             if (toolbarUseBtn != null)
             {
                 var canUse = !hasTarget || SelectedTargetUseable;
-                toolbarUseBtn.SyncButtonState(canUse, ReferenceEquals(hoveredElement, toolbarUseBtn), ReferenceEquals(pressedElement, toolbarUseBtn));
+                toolbarUseBtn.SyncButtonState(canUse, IsHovered(toolbarUseBtn), ReferenceEquals(pressedElement, toolbarUseBtn));
             }
             // retail: gmToolbarUI::HandleSelectionChanged, where the state flashes the frame and then moves on by itself
             if (toolbarSelFieldEl != null && toolbarSelFieldShown != (hasTarget, selectedItemObjectId, showSplitter))

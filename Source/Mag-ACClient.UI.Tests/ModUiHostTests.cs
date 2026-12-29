@@ -258,6 +258,23 @@ namespace Mag_ACClient.UI.Tests
                     drewCustomIcon = true;
             Assert.IsTrue(drewCustomIcon);
 
+            // A slot is the logout lamp's element: a press is heard, and the lamp's own picture stays away after it.
+            var icon = list.Quads.ToList().First(q => q.TextureId == 0xF0001234u).Dest;
+            var drawnBefore = list.Quads.ToList().Select(q => q.TextureId).Distinct().OrderBy(id => id).ToArray();
+            var sounds = 0;
+            host.UiSoundTriggered = (_, _) => sounds++;
+            // the slot's media start on a frame with time passed, and the tick count only steps every 16 ms or so
+            System.Threading.Thread.Sleep(20);
+            list.Clear();
+            host.BuildDrawList(list, TextureSize, null, 1280, 720, ClientPhase.InWorld);
+            host.HandleMouseDown(icon.X + icon.Width / 2, icon.Y + icon.Height / 2, ModMouseButton.Left, ModKeyModifiers.None);
+            host.HandleMouseUp(5, 700, ModMouseButton.Left, ModKeyModifiers.None);
+            host.HandleMouseMove(5, 700, ModKeyModifiers.None);
+            list.Clear();
+            host.BuildDrawList(list, TextureSize, null, 1280, 720, ClientPhase.InWorld);
+            Assert.AreEqual(1, sounds);
+            CollectionAssert.AreEqual(drawnBefore, list.Quads.ToList().Select(q => q.TextureId).Distinct().OrderBy(id => id).ToArray());
+
             // Unpinning e2 hides it from bar.
             host.SetEntryPinned("mod.goarrow", "map", false);
             Assert.IsFalse(e2.PinnedToBar);

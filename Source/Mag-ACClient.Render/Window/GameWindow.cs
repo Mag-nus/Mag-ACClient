@@ -370,6 +370,20 @@ void main()
         internal (int Width, int Height) ViewportSize => UseOffscreenBuffer
             ? (offscreenWidth, offscreenHeight)
             : window != null ? (window.FramebufferSize.X, window.FramebufferSize.Y) : (options.Width, options.Height);
+        // the borderless full screen window reaches a row past the desktop, which the UI stays out of
+        internal (int Width, int Height) UiViewportSize
+        {
+            get
+            {
+                var (width, height) = ViewportSize;
+                // a minimised window has no size: the HUD keeps its own, to avoid being laid out at nothing
+                if ((width <= 0 || height <= 0) && ActiveScreen is HudController hud)
+                    return (hud.ViewportWidth, hud.ViewportHeight);
+                return !UseOffscreenBuffer && !options.SkipWorldRender && options.FullScreen && window != null
+                    ? (width, Math.Min(height, GetDesktopBounds().Size.Y))
+                    : (width, height);
+            }
+        }
         internal bool HasPendingScreenshot => pendingScreenshotPath != null;
         internal long RenderFrameCount => renderFrameCount;
 

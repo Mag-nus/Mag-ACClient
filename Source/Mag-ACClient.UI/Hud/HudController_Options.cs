@@ -1253,6 +1253,7 @@ namespace Mag_ACClient.UI
                 {
                     if (cur.Enabled && cur.StateId != UiElement.StateDisabled)
                     {
+                        HoldPressed(cur);
                         if (cur.ButtonHotClick)
                             PressHotClick(cur);
                         else

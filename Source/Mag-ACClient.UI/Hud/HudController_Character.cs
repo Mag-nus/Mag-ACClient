@@ -207,12 +207,12 @@ namespace Mag_ACClient.UI
                 if (raiseBtn != null)
                 {
                     raiseBtn.Visible = true;
-                    raiseBtn.SyncButtonState(can1, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
+                    raiseBtn.SyncButtonState(can1, IsHovered(raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
                 }
                 if (raise10Btn != null)
                 {
                     raise10Btn.Visible = true;
-                    raise10Btn.SyncButtonState(can10, ReferenceEquals(hoveredElement, raise10Btn), ReferenceEquals(pressedElement, raise10Btn));
+                    raise10Btn.SyncButtonState(can10, IsHovered(raise10Btn), ReferenceEquals(pressedElement, raise10Btn));
                 }
             }
             else
@@ -310,12 +310,12 @@ namespace Mag_ACClient.UI
                     if (raiseBtn != null)
                     {
                         raiseBtn.Visible = true;
-                        raiseBtn.SyncButtonState(can1, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
+                        raiseBtn.SyncButtonState(can1, IsHovered(raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
                     }
                     if (raise10Btn != null)
                     {
                         raise10Btn.Visible = true;
-                        raise10Btn.SyncButtonState(can10, ReferenceEquals(hoveredElement, raise10Btn), ReferenceEquals(pressedElement, raise10Btn));
+                        raise10Btn.SyncButtonState(can10, IsHovered(raise10Btn), ReferenceEquals(pressedElement, raise10Btn));
                     }
                 }
                 else
@@ -335,7 +335,7 @@ namespace Mag_ACClient.UI
                     if (raiseBtn != null)
                     {
                         raiseBtn.Visible = true;
-                        raiseBtn.SyncButtonState(canTrain, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
+                        raiseBtn.SyncButtonState(canTrain, IsHovered(raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
                     }
                     if (raise10Btn != null)
                         raise10Btn.Visible = false;
@@ -377,7 +377,7 @@ namespace Mag_ACClient.UI
             if (charSetTitleBtn != null)
             {
                 var canSet = sheet.SelectedTitleId != 0 && sheet.SelectedTitleId != sheet.DisplayTitleId;
-                charSetTitleBtn.SyncButtonState(canSet, ReferenceEquals(hoveredElement, charSetTitleBtn), ReferenceEquals(pressedElement, charSetTitleBtn));
+                charSetTitleBtn.SyncButtonState(canSet, IsHovered(charSetTitleBtn), ReferenceEquals(pressedElement, charSetTitleBtn));
             }
         }
 

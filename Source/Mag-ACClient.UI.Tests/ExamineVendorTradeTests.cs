@@ -83,6 +83,40 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void MultiLineText_ScrollsToACursorThatLeavesTheView()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1024, 768);
+            var font = new UiFont(new ACE.DatLoader.FileTypes.Font { Id = 0x40000001u, MaxCharWidth = 8, MaxCharHeight = 16 }, 128, 128);
+            hud.CurrentExamine = new AppraisalData { ObjectId = 1u, Kind = AppraisalKind.Item, IsInscribable = true, CanEditInscription = true, Inscription = new string('\n', 60) };
+            hud.ShowExaminePanel = true;
+            hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => font);
+            hud.InscriptionFocused = true;
+            var inscription = hud.FindElement(0x1000013Eu);
+
+            void Press(ChatEditKey key)
+            {
+                hud.HandleChatKey(key);
+                hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => font);
+            }
+
+            for (var i = 0; i < 61; i++)
+                Press(ChatEditKey.Down);
+            var scroll = inscription.TextScroll;
+            Assert.AreEqual(scroll.MaxOffset, scroll.Offset, "the cursor's line is the last one");
+
+            scroll.MoveTo(0);
+            hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => font);
+            Assert.AreEqual(0, scroll.Offset, "scrolling by hand is not undone while the cursor stays put");
+
+            Press(ChatEditKey.Up);
+            Assert.AreEqual(60 * 16 - scroll.ViewSize, scroll.Offset, "line 59 comes into view at the bottom");
+        }
+
+        [TestMethod]
         public void RetailHud_LongSpellTextShowsItsScrollbar()
         {
             if (!RetailDats.TryLoad())

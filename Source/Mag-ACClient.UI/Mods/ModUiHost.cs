@@ -284,6 +284,7 @@ namespace Mag_ACClient.UI
         private long? tooltipShownAt;
         private long mouseRestingSince;
         private bool mouseHeld;
+        private long lastDrawTicks;
 
         /// <summary>
         /// The player's tooltip options.
@@ -336,6 +337,7 @@ namespace Mag_ACClient.UI
         public ModUiHost(string layoutFilePath = null, bool enablePersistence = true)
         {
             confirm.UiSoundTriggered = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
+            root.MediaSound = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
             windowManager = new HudWindowManager(root);
             persistLayout = enablePersistence;
             layoutPath = layoutFilePath ?? Path.Combine(ClientPaths.UserDataDirectory, LayoutFileName);
@@ -507,6 +509,13 @@ namespace Mag_ACClient.UI
             var screenClip = new UiRect(0, 0, vpWidth, vpHeight);
 
             ArrangeViews();
+            var now = Environment.TickCount64;
+            if (lastDrawTicks != 0)
+            {
+                root.UpdateAnimations((now - lastDrawTicks) / 1000.0);
+                confirm.UpdateAnimations((now - lastDrawTicks) / 1000.0);
+            }
+            lastDrawTicks = now;
             var hovered = confirm.IsOpen ? null : HitTestViews(lastMouseX, lastMouseY);
             SyncLooks(hovered);
             root.EmitDraws(list, getTextureSize ?? (_ => (0, 0)), ResolveFont, screenClip);

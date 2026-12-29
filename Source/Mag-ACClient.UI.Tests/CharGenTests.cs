@@ -351,9 +351,13 @@ namespace Mag_ACClient.UI.Tests
             var down = row.FindById(0x10000305u);
             var sounds = 0;
             ctrl.UiSoundTriggered = (_, _) => sounds++;
+            ctrl.Update(0.02);
             ctrl.HandleMouseDown(down.Bounds.X + 15, down.Bounds.Y + 13);
             Assert.AreEqual(1, sounds, "A press on an arrow plays its own sound.");
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            ctrl.HandleMouseMove(down.Bounds.X + 14, down.Bounds.Y + 12);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(1, sounds, "A held arrow plays its sound once.");
             var credits = model.RemainingSkillCredits;
             ctrl.HandleMouseUp();
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);

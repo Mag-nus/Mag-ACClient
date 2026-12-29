@@ -570,6 +570,7 @@ namespace Mag_ACClient.UI
                 return;
 
             root?.UpdateAnimations(dt);
+            dialog.UpdateAnimations(dt);
 
             if (Mode == PregameScreenMode.Intro && !IntroDone)
                 StepIntroTimeline(dt);
@@ -1411,13 +1412,9 @@ namespace Mag_ACClient.UI
 
                 pressedBtnEl = btn;
                 hoveredBtnEl = btn;
-                foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
-                    UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
+                btn.ShowPressed();
                 return true;
             }
-
-            foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
-                UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
 
             var idx = charListEl?.Bounds.Contains(x, y) == true ? charListEl.Children.FindIndex(r => r.Bounds.Contains(x, y)) : -1;
             if (idx >= 0 && idx < sortedCharacters.Count)
@@ -1431,6 +1428,10 @@ namespace Mag_ACClient.UI
                     EnterWorldRequested?.Invoke(sortedCharacters[idx]);
             }
 
+            // after the selection, so a pressed row shows its selected look at once
+            pressedBtnEl = hit.FindPressable();
+            SyncCharacterRows();
+            pressedBtnEl?.ShowPressed();
             return hit != root;
         }
 
@@ -1445,6 +1446,7 @@ namespace Mag_ACClient.UI
 
             var released = pressedBtnEl;
             pressedBtnEl = null;
+            released?.ReleasePressed();
             if (released != null && released.Enabled && FindInteractiveButtonAt(lastMouseX, lastMouseY) == released)
                 released.Clicked?.Invoke(released);
         }
@@ -1539,7 +1541,7 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < charListEl.Children.Count; i++)
             {
                 var row = charListEl.Children[i];
-                row.SyncButtonState(true, hoverable && row.Bounds.Contains(lastMouseX, lastMouseY), false, i == SelectedRowIndex);
+                row.SyncButtonState(true, hoverable && row.Bounds.Contains(lastMouseX, lastMouseY), row == pressedBtnEl, i == SelectedRowIndex);
             }
         }
 

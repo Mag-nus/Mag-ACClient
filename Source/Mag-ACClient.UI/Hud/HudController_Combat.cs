@@ -40,11 +40,9 @@ namespace Mag_ACClient.UI
 
         private void PressAttackButton(UiElement button, AttackHeight height)
         {
-            foreach (var (tableOrWaveId, soundType) in button.GetPressSounds())
-                UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
             pressedAttackButton = button;
             pressedAttackSavedState = button.StateId;
-            ShowPressed(button);
+            button.ShowPressed();
             pressedAttackHeight = height;
             AttackButtonChanged?.Invoke(height, true);
         }

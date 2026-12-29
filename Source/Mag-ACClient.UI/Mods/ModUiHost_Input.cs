@@ -23,6 +23,8 @@ namespace Mag_ACClient.UI
         // a button held down outside the mod interface, whose drag is the game's
         private bool pressedOutside;
         private ModKeyModifiers lastMods;
+        // shown pressed until the mouse is let go, whatever the press does
+        private UiElement heldElement;
 
         /// <summary>
         /// Plays a press sound of the dat, as the HUD's handler does.
@@ -144,8 +146,8 @@ namespace Mag_ACClient.UI
             if (win != null)
                 BringWindowToFront(win);
 
-            foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
-                UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
+            heldElement = hit.FindPressable();
+            heldElement?.ShowPressed();
 
             if (left && TryPressScrollbar(hit, x, y))
                 return true;
@@ -313,6 +315,8 @@ namespace Mag_ACClient.UI
             lastMods = mods;
             mouseHeld = false;
             mouseRestingSince = Environment.TickCount64;
+            heldElement?.ReleasePressed();
+            heldElement = null;
             if (!CanHandleMouse)
                 return false;
 

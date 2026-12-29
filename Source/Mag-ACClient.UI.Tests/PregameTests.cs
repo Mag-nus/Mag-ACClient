@@ -28,6 +28,8 @@ namespace Mag_ACClient.UI.Tests
 
             var sounds = 0;
             cs.UiSoundTriggered = (_, _) => sounds++;
+            // a state's media start with the element's first frame
+            cs.Update(0.02);
             cs.HandleMouseDown(rows[1].Bounds.X + 20, rows[1].Bounds.Y + 5);
             Assert.IsTrue(sounds > 0, "a click on a row is silent");
             cs.HandleMouseUp();

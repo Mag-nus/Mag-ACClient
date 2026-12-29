@@ -104,6 +104,26 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void HudController_ButtonPiecesLeaveTheMouseToTheButton()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.SelectTab(HudPanelTab.Options);
+            hud.ShowPanelsDock = true;
+            // the Apply button of the first options page
+            var apply = hud.RootElement.FindById(0x100001FCu);
+            for (var shown = apply.Parent; shown != null; shown = shown.Parent)
+                shown.Visible = true;
+            hud.Layout(800, 600);
+            Assert.IsFalse(apply.Bounds.IsEmpty);
+            Assert.AreEqual(3, apply.Children.Count);
+            foreach (var piece in apply.Children)
+                Assert.AreSame(apply, apply.HitTest(piece.Bounds.X + piece.Bounds.Width / 2, piece.Bounds.Y + piece.Bounds.Height / 2));
+        }
+
+        [TestMethod]
         public void HudController_RoutesChatInputClicksAndSubmits()
         {
             var hud = new HudController(loadRetailLayouts: true);
@@ -160,19 +180,35 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void UiElement_PressSoundsWalkToButtonAncestorAndRespectDisabledState()
+        public void UiElement_APressedStatesSoundPlaysWhenItsMediaReachTheStep()
         {
-            var btn = new UiElement { ElementId = 1, HasPressedState = true, StateId = UiElement.StateNormal };
-            btn.StateSounds[UiElement.StatePressed] = new List<(uint, uint)> { (0x2000004Bu, (uint)Sound.UI_ButtonPress) };
+            var desc = new ACE.DatLoader.Entity.ElementDesc { ElementId = 1u, Type = 1u };
+            desc.States[UiElement.StateNormal] = new ACE.DatLoader.Entity.StateDesc();
+            var pressed = desc.States[UiElement.StatePressed] = new ACE.DatLoader.Entity.StateDesc();
+            pressed.Media.Add(new ACE.DatLoader.Entity.MediaDesc { Type = MediaType.Pause, MinDuration = 0.1f, MaxDuration = 0.1f });
+            pressed.Media.Add(new ACE.DatLoader.Entity.MediaDesc { Type = MediaType.Sound, File = 0x0A000001u });
+
+            var root = new UiElement();
+            var button = UiElement.FromElementDesc(desc);
+            root.AddChild(button);
             var label = new UiElement { ElementId = 2 };
-            btn.AddChild(label);
+            button.AddChild(label);
+            var sounds = new List<uint>();
+            root.MediaSound = (file, _) => sounds.Add(file);
+            button.SetState(UiElement.StateNormal);
+            root.UpdateAnimations(0.01);
 
-            var sounds = label.GetPressSounds();
-            Assert.AreEqual(1, sounds.Count);
-            Assert.AreEqual((0x2000004Bu, (uint)Sound.UI_ButtonPress), sounds[0]);
+            Assert.AreSame(button, label.FindPressable());
+            button.ShowPressed();
+            Assert.AreEqual(0, sounds.Count, "the step before the sound is a pause");
+            root.UpdateAnimations(0.2);
+            CollectionAssert.AreEqual(new[] { 0x0A000001u }, sounds);
 
-            btn.StateId = UiElement.StateDisabled;
-            Assert.AreEqual(0, label.GetPressSounds().Count);
+            button.ReleasePressed();
+            Assert.AreEqual(UiElement.StateNormal, button.StateId);
+
+            button.Enabled = false;
+            Assert.IsNull(label.FindPressable());
         }
 
         [TestMethod]

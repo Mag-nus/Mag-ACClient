@@ -152,7 +152,6 @@ namespace Mag_ACClient.UI
             public uint[] ActionKeyCellIds;
             public (uint LayoutId, uint ElementId)[] RowTemplates;
             public uint[] BoardPieceTextures;
-            public List<(uint TableOrWaveId, uint SoundType)> Sounds;
         }
 
         private List<UiElement> drawOrderScratch;
@@ -240,7 +239,6 @@ namespace Mag_ACClient.UI
         public uint AlphaMaskTextureId { get; set; }
         public bool HasPressedState { get; set; }
         public Dictionary<uint, uint> StateImages { get; } = new Dictionary<uint, uint>();
-        public Dictionary<uint, List<(uint TableOrWaveId, uint SoundType)>> StateSounds { get; } = new Dictionary<uint, List<(uint, uint)>>();
         public UiColor BackgroundColor { get; set; } = UiColor.Transparent;
         public UiColor BorderColor { get; set; } = UiColor.Transparent;
         public string Text { get; set; }
@@ -276,6 +274,8 @@ namespace Mag_ACClient.UI
         public int MarginRight { get; set; }
         public int MarginBottom { get; set; }
         public int TextScrollOffsetX { get; set; }
+        // the cursor position a multi-line text last scrolled to
+        private int followedCaret = -1;
         public uint MenuListId { get; set; }
         public bool MenuCentersPopup { get; set; }
         public bool MenuOpensUpward { get; set; }
@@ -472,24 +472,50 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
-        /// Walks up from this element to the first ancestor with a Pressed state and returns its retail MediaType.Sound entries
-        /// (MediaMachine::Update_Sound @ 0x004658B0). Elements without press sound media stay silent.
+        /// The button a press on this element goes to, the nearest one up with a Pressed state, or null when it is disabled.
+        /// A drag bar and a resize bar are left to the window manager, which knows whether the window can move.
         /// </summary>
-        public IReadOnlyList<(uint TableOrWaveId, uint SoundType)> GetPressSounds()
+        public UiElement FindPressable()
         {
             for (var cur = this; cur != null; cur = cur.Parent)
-            {
-                if (!cur.HasPressedState)
-                    continue;
-                if (!cur.Enabled || cur.StateId == StateDisabled)
-                    return Array.Empty<(uint, uint)>();
+                if (cur.HasPressedState)
+                    return cur.Enabled && cur.Type != DragbarElementType && cur.Type != ResizeBarElementType ? cur : null;
+            return null;
+        }
 
-                var targetState = cur.StateId >= StateSelected && cur.StateId <= StateSelectedPressed ? StateSelectedPressed : StatePressed;
-                if (cur.StateSounds.TryGetValue(targetState, out var sounds) && sounds.Count > 0)
-                    return sounds;
-                return Array.Empty<(uint, uint)>();
+        /// <summary>
+        /// For an element borrowed from the dats and given a picture of its own: its states then change nothing but what is heard.
+        /// </summary>
+        public void KeepOnlyStateSounds()
+        {
+            foreach (var visual in stateVisuals.Values)
+            {
+                visual.Media?.RemoveAll(m => m.Type is not (MediaType.Sound or MediaType.Pause));
+                visual.PassToChildren = false;
             }
-            return Array.Empty<(uint, uint)>();
+        }
+
+        // retail: UIElement_Button::UpdateState_, a disabled button that takes clicks still looks disabled
+        public void ShowPressed()
+        {
+            var pressedState = StateId >= StateSelected && StateId <= StateSelectedPressed ? StateSelectedPressed : StatePressed;
+            if (StateId != StateDisabled && HasState(pressedState))
+                SetState(pressedState);
+        }
+
+        /// <summary>
+        /// Lets go of a button <see cref="ShowPressed"/> showed, for one no sync may cover.
+        /// </summary>
+        public void ReleasePressed()
+        {
+            if (StateId is not (StatePressed or StateSelectedPressed))
+                return;
+
+            var selected = StateId == StateSelectedPressed;
+            SyncButtonState(Enabled, hovered: false, pressed: false, selected);
+            // a button with no Normal state of its own rests on the base one, which SetState falls back to
+            if (StateId is StatePressed or StateSelectedPressed)
+                SetState(selected ? StateSelected : StateNormal);
         }
 
         public UiElement FindById(uint elementId)

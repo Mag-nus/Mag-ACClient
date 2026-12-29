@@ -327,8 +327,8 @@ namespace Mag_ACClient.UI
             SyncButtonSelected(allegIgnoreOptEl, s.IgnoreAllegianceRequests);
 
             // retail: gmAllegianceUI::UpdateSwearButton, UpdateBreakButton and the kick button's selection
-            allegSwearBtn?.SyncButtonState(CanSwear(), ReferenceEquals(hoveredElement, allegSwearBtn), ReferenceEquals(pressedElement, allegSwearBtn));
-            allegBreakBtn?.SyncButtonState(s.Patron.HasValue, ReferenceEquals(hoveredElement, allegBreakBtn), ReferenceEquals(pressedElement, allegBreakBtn));
+            allegSwearBtn?.SyncButtonState(CanSwear(), IsHovered(allegSwearBtn), ReferenceEquals(pressedElement, allegSwearBtn));
+            allegBreakBtn?.SyncButtonState(s.Patron.HasValue, IsHovered(allegBreakBtn), ReferenceEquals(pressedElement, allegBreakBtn));
             SyncListRows(allegVassalsListEl, allegVassalsScrollEl, socialVassalScroll, s.Vassals, 
                 v => v.CharacterId == s.SelectedVassalId, (row, v) =>
                 {
@@ -339,7 +339,7 @@ namespace Mag_ACClient.UI
                 });
 
             var canKick = s.Vassals.Exists(v => v.CharacterId == s.SelectedVassalId);
-            allegKickBtn?.SyncButtonState(canKick, ReferenceEquals(hoveredElement, allegKickBtn), ReferenceEquals(pressedElement, allegKickBtn));
+            allegKickBtn?.SyncButtonState(canKick, IsHovered(allegKickBtn), ReferenceEquals(pressedElement, allegKickBtn));
         }
 
         private void SyncFellowshipPage()
@@ -358,7 +358,7 @@ namespace Mag_ACClient.UI
                 SyncButtonSelected(fellowOptShareXpEl, s.ShareFellowshipXpOption);
                 SyncButtonSelected(fellowOptShareLootEl, s.ShareFellowshipLootOption);
                 var canCreate = s.FellowshipNameInput.Length > 0;
-                fellowCreateBtn?.SyncButtonState(canCreate, ReferenceEquals(hoveredElement, fellowCreateBtn), ReferenceEquals(pressedElement, fellowCreateBtn));
+                fellowCreateBtn?.SyncButtonState(canCreate, IsHovered(fellowCreateBtn), ReferenceEquals(pressedElement, fellowCreateBtn));
                 return;
             }
 
@@ -388,18 +388,18 @@ namespace Mag_ACClient.UI
             var targetAlreadyIn = s.WorldTargetId != 0 && s.Fellows.Exists(f => f.CharacterId == s.WorldTargetId);
             var canRecruit = (isLeader || s.FellowshipIsOpen) && s.IsWorldTargetPlayer && s.WorldTargetId != 0 && s.WorldTargetId != s.SelfId && !targetAlreadyIn && s.Fellows.Count < HudSocialState.MaxFellows;
 
-            fellowLeaderBtn?.SyncButtonState(isLeader && hasOtherSelected, ReferenceEquals(hoveredElement, fellowLeaderBtn), ReferenceEquals(pressedElement, fellowLeaderBtn));
-            fellowQuitBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, fellowQuitBtn), ReferenceEquals(pressedElement, fellowQuitBtn));
+            fellowLeaderBtn?.SyncButtonState(isLeader && hasOtherSelected, IsHovered(fellowLeaderBtn), ReferenceEquals(pressedElement, fellowLeaderBtn));
+            fellowQuitBtn?.SyncButtonState(true, IsHovered(fellowQuitBtn), ReferenceEquals(pressedElement, fellowQuitBtn));
             if (fellowOpenBtn != null)
             {
                 fellowOpenBtn.Text = s.FellowshipIsOpen
                     ? ChatString("ID_Fellowship_CloseFellowshipButtonText", "Close")
                     : ChatString("ID_Fellowship_OpenFellowshipButtonText", "Open");
-                fellowOpenBtn.SyncButtonState(isLeader, ReferenceEquals(hoveredElement, fellowOpenBtn), ReferenceEquals(pressedElement, fellowOpenBtn));
+                fellowOpenBtn.SyncButtonState(isLeader, IsHovered(fellowOpenBtn), ReferenceEquals(pressedElement, fellowOpenBtn));
             }
-            fellowRecruitBtn?.SyncButtonState(canRecruit, ReferenceEquals(hoveredElement, fellowRecruitBtn), ReferenceEquals(pressedElement, fellowRecruitBtn));
-            fellowDismissBtn?.SyncButtonState(isLeader && hasOtherSelected, ReferenceEquals(hoveredElement, fellowDismissBtn), ReferenceEquals(pressedElement, fellowDismissBtn));
-            fellowDisbandBtn?.SyncButtonState(isLeader, ReferenceEquals(hoveredElement, fellowDisbandBtn), ReferenceEquals(pressedElement, fellowDisbandBtn));
+            fellowRecruitBtn?.SyncButtonState(canRecruit, IsHovered(fellowRecruitBtn), ReferenceEquals(pressedElement, fellowRecruitBtn));
+            fellowDismissBtn?.SyncButtonState(isLeader && hasOtherSelected, IsHovered(fellowDismissBtn), ReferenceEquals(pressedElement, fellowDismissBtn));
+            fellowDisbandBtn?.SyncButtonState(isLeader, IsHovered(fellowDisbandBtn), ReferenceEquals(pressedElement, fellowDisbandBtn));
         }
 
         private void SyncFriendsPage()
@@ -423,9 +423,9 @@ namespace Mag_ACClient.UI
             var selIdx = s.Friends.FindIndex(f => f.CharacterId == s.SelectedFriendId);
             var canTell = selIdx >= 0 && s.Friends[selIdx].IsOnline;
             var canRemove = selIdx >= 0;
-            friendsTellBtn?.SyncButtonState(canTell, ReferenceEquals(hoveredElement, friendsTellBtn), ReferenceEquals(pressedElement, friendsTellBtn));
-            friendsRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, friendsRemoveBtn), ReferenceEquals(pressedElement, friendsRemoveBtn));
-            friendsAddBtn?.SyncButtonState(CanAddFriend(), ReferenceEquals(hoveredElement, friendsAddBtn), ReferenceEquals(pressedElement, friendsAddBtn));
+            friendsTellBtn?.SyncButtonState(canTell, IsHovered(friendsTellBtn), ReferenceEquals(pressedElement, friendsTellBtn));
+            friendsRemoveBtn?.SyncButtonState(canRemove, IsHovered(friendsRemoveBtn), ReferenceEquals(pressedElement, friendsRemoveBtn));
+            friendsAddBtn?.SyncButtonState(CanAddFriend(), IsHovered(friendsAddBtn), ReferenceEquals(pressedElement, friendsAddBtn));
         }
 
         private void SyncSquelchPage()
@@ -445,10 +445,10 @@ namespace Mag_ACClient.UI
             SyncTextField(HudTextField.SquelchName, s.SquelchNameInput);
 
             var canRemove = s.SelectedSquelchIndex >= 0;
-            squelchRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, squelchRemoveBtn), ReferenceEquals(pressedElement, squelchRemoveBtn));
+            squelchRemoveBtn?.SyncButtonState(canRemove, IsHovered(squelchRemoveBtn), ReferenceEquals(pressedElement, squelchRemoveBtn));
             var canSquelch = s.SquelchNameInput.Trim().Length > 0 && s.Squelches.Count < Squelches.MostSquelches;
-            squelchCharBtn?.SyncButtonState(canSquelch, ReferenceEquals(hoveredElement, squelchCharBtn), ReferenceEquals(pressedElement, squelchCharBtn));
-            squelchAccountBtn?.SyncButtonState(canSquelch, ReferenceEquals(hoveredElement, squelchAccountBtn), ReferenceEquals(pressedElement, squelchAccountBtn));
+            squelchCharBtn?.SyncButtonState(canSquelch, IsHovered(squelchCharBtn), ReferenceEquals(pressedElement, squelchCharBtn));
+            squelchAccountBtn?.SyncButtonState(canSquelch, IsHovered(squelchAccountBtn), ReferenceEquals(pressedElement, squelchAccountBtn));
         }
 
         private void TriggerSwearAllegiance()

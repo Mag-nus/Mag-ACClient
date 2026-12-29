@@ -597,16 +597,13 @@ namespace Mag_ACClient
             }
         }
 
-        // Whether the character's #auto layout file was loaded at login, after which the stored places are left alone.
-        private bool screenLayoutLoaded;
-
         private string GetAutoScreenLayoutPath(GameWindowContext ctx, string characterName)
         {
             var worldName = client?.Session.Server?.Name;
             if (string.IsNullOrWhiteSpace(worldName))
                 worldName = "Dereth";
             var charName = !string.IsNullOrWhiteSpace(characterName) ? characterName : "Character";
-            var (vw, vh) = ctx?.ViewportSize ?? (1280, 720);
+            var (vw, vh) = ctx?.UiViewportSize ?? (1280, 720);
             return HudController.ResolveScreenLayoutPath(options.PreferencesPath, "#auto", worldName, charName, vw, vh);
         }
 
@@ -616,7 +613,7 @@ namespace Mag_ACClient
             if (hud == null)
                 return;
 
-            var (vw, vh) = ctx?.ViewportSize ?? (1280, 720);
+            var (vw, vh) = ctx?.UiViewportSize ?? (1280, 720);
             hud.Layout(vw, vh);
 
             var loaded = false;
@@ -632,10 +629,12 @@ namespace Mag_ACClient
                 }
             }
 
-            if (atLogin)
-                screenLayoutLoaded = loaded;
-            if (client != null && hud.ApplyStoredWindows(client.Character.GetGameplayWindow, places: !screenLayoutLoaded))
+            // retail: gmGamePlayUI::ListenToGlobalMessage, a new resolution takes places from the new size's layout file only
+            if (client != null && hud.ApplyStoredWindows(client.Character.GetGameplayWindow, places: atLogin && !loaded))
                 client.Settings.MarkWindowsPlaced();
+            // retail: gmFloatyChatUI::MoveTo and ResizeTo and their like store a place whatever moved the window
+            if (!atLogin)
+                hud.ReportPlaces();
         }
 
         private void SyncLiveSky(GameWindowContext ctx, bool force)

@@ -118,6 +118,11 @@ namespace Mag_ACClient.UI
                 bodyTextEl.Text = message;
         }
 
+        public void UpdateAnimations(double dt)
+        {
+            activeRoot?.UpdateAnimations(dt);
+        }
+
         public void ShowWait(string body)
         {
             Open(RetailDialogKind.Wait, WaitRootId, body, null, null, null);
@@ -147,6 +152,7 @@ namespace Mag_ACClient.UI
                 return;
 
             activeRoot = mounted;
+            activeRoot.MediaSound = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
             frameEl = activeRoot.FindById(FrameElementId);
             bodyTextEl = frameEl?.FindById(BodyTextElementId);
             if (bodyTextEl != null)
@@ -313,11 +319,14 @@ namespace Mag_ACClient.UI
             {
                 pressedBtnEl = btn;
                 hoveredBtnEl = btn;
-                foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
-                    UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
+                btn.ShowPressed();
             }
             else if (menuEl != null && menuEl.Bounds.Contains(x, y))
+            {
+                pressedBtnEl = menuEl;
+                menuEl.ShowPressed();
                 MenuPressed?.Invoke();
+            }
             else if (inputFieldEl != null && inputFieldEl.Bounds.Contains(x, y))
             {
                 Input.MoveCaret(inputFieldEl.GetTextIndexAt(x, y), extendSelection);
@@ -337,6 +346,7 @@ namespace Mag_ACClient.UI
 
             var released = pressedBtnEl;
             pressedBtnEl = null;
+            released?.ReleasePressed();
             if (released == null || !released.Enabled || HitButton(x, y) != released)
                 return;
 

@@ -889,6 +889,7 @@ namespace Mag_ACClient.UI
             for (var cur = barberHit; cur != null; cur = cur.Parent)
                 if (cur.Clicked != null)
                 {
+                    HoldPressed(cur);
                     if (cur.Enabled && cur.StateId != UiElement.StateDisabled)
                         cur.Clicked(cur);
                     return true;

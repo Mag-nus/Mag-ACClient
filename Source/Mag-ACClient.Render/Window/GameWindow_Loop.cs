@@ -476,9 +476,7 @@ namespace Mag_ACClient.Render
             gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit | ClearBufferMask.StencilBufferBit);
 
             // before the world, which is drawn where the layout puts the 3D view
-            var uiLayoutH = !UseOffscreenBuffer && !options.SkipWorldRender && options.FullScreen && window != null
-                ? Math.Min(size.Y, GetDesktopBounds().Size.Y)
-                : size.Y;
+            var uiLayoutH = UiViewportSize.Height;
             if (ActiveScreen != null && (ActiveScreen is not HudController hudScreen || hudScreen.ViewportWidth != size.X || hudScreen.ViewportHeight != uiLayoutH))
                 ActiveScreen.Layout(size.X, uiLayoutH);
 

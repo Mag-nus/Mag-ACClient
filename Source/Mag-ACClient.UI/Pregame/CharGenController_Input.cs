@@ -106,6 +106,7 @@ namespace Mag_ACClient.UI
 
                     pressedBtnEl = btn;
                     hoveredBtnEl = btn;
+                    btn.ShowPressed();
 
                     // Retail UIElement_Scrollbar enables HotClick (0.5s initial, 0.125s repeat) on scrollbar arrows.
                     if (btn.ElementId == 0x10000071u || btn.ElementId == 0x10000072u)
@@ -115,8 +116,6 @@ namespace Mag_ACClient.UI
                         pressedBtnEl = null;
                     }
 
-                    foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
-                        UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
                     return true;
                 }
             }
@@ -183,6 +182,7 @@ namespace Mag_ACClient.UI
             draggingShadeSlider = false;
             scrollbarDrag.End();
             Help.HandleMouseUp();
+            repeatElement?.ReleasePressed();
             repeatAction = null;
             repeatElement = null;
 
@@ -194,6 +194,7 @@ namespace Mag_ACClient.UI
 
             var released = pressedBtnEl;
             pressedBtnEl = null;
+            released?.ReleasePressed();
             if (released != null && released.Enabled && FindRetailButtonAt(lastMouseX, lastMouseY) == released)
                 released.Clicked?.Invoke(released);
         }
