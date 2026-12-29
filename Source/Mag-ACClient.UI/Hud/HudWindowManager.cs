@@ -147,39 +147,34 @@ namespace Mag_ACClient.UI
             var maxW = panel.MaxWidth > 0 ? Math.Min(panel.MaxWidth, viewportWidth) : viewportWidth;
             var maxH = panel.MaxHeight > 0 ? Math.Min(panel.MaxHeight, viewportHeight) : viewportHeight;
 
-            var newX = resizeStartX;
-            var newY = resizeStartY;
-            var newW = resizeStartW;
-            var newH = resizeStartH;
-
-            // retail: UIElement::MouseResizeElement, Shift snaps the dragged edge to a multiple of 10
-            var snap = snapToGrid ? 10 : 1;
+            var left = resizeStartX;
+            var top = resizeStartY;
+            var right = left + resizeStartW;
+            var bottom = top + resizeStartH;
 
             if ((edges & UiElement.ResizeEdgeRight) != 0)
-            {
-                var right = resizeStartX + resizeStartW + dx;
-                newW = Math.Clamp(right - right % snap - newX, minW, Math.Min(maxW, viewportWidth - newX));
-            }
+                right = Math.Min(Math.Max(right + dx, left + minW), left + maxW);
             else if ((edges & UiElement.ResizeEdgeLeft) != 0)
-            {
-                var rightEdge = resizeStartX + resizeStartW;
-                var left = resizeStartX + dx;
-                newW = Math.Clamp(rightEdge - (left - left % snap), minW, Math.Min(maxW, rightEdge));
-                newX = rightEdge - newW;
-            }
+                left = Math.Max(Math.Min(left + dx, right - minW), right - maxW);
 
             if ((edges & UiElement.ResizeEdgeBottom) != 0)
-            {
-                var bottom = resizeStartY + resizeStartH + dy;
-                newH = Math.Clamp(bottom - bottom % snap - newY, minH, Math.Min(maxH, viewportHeight - newY));
-            }
+                bottom = Math.Min(Math.Max(bottom + dy, top + minH), top + maxH);
             else if ((edges & UiElement.ResizeEdgeTop) != 0)
+                top = Math.Max(Math.Min(top + dy, bottom - minH), bottom - maxH);
+
+            // retail: UIElement::MouseResizeElement, Shift cuts all four edges to multiples of 10, dragged or not, then they are kept to the screen
+            if (snapToGrid)
             {
-                var bottomEdge = resizeStartY + resizeStartH;
-                var top = resizeStartY + dy;
-                newH = Math.Clamp(bottomEdge - (top - top % snap), minH, Math.Min(maxH, bottomEdge));
-                newY = bottomEdge - newH;
+                left -= left % 10;
+                top -= top % 10;
+                right -= right % 10;
+                bottom -= bottom % 10;
             }
+
+            var newX = Math.Max(0, left);
+            var newY = Math.Max(0, top);
+            var newW = Math.Min(right, viewportWidth) - newX;
+            var newH = Math.Min(bottom, viewportHeight) - newY;
 
             newW = Math.Max(newW, LeastWidth(panel, newH));
             RememberDatPlacement(panel);

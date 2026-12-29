@@ -862,6 +862,20 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(100, panel.Bounds.X);
             Assert.AreEqual(100, panel.Bounds.Y);
 
+            // With Shift, retail cuts the edges that aren't dragged to multiples of 10 too.
+            panel.AuthoredX = 105;
+            panel.AuthoredY = 107;
+            hud.Layout(800, 600);
+            hud.HandleMouseDown(295, 247);
+            hud.ShiftHeld = true;
+            hud.HandleMouseMove(298, 249);
+            hud.HandleMouseUp();
+            hud.ShiftHeld = false;
+            Assert.AreEqual(100, panel.Bounds.X);
+            Assert.AreEqual(100, panel.Bounds.Y);
+            Assert.AreEqual(250, panel.Bounds.Width);
+            Assert.AreEqual(180, panel.Bounds.Height);
+
             // Retail DAT ResizeBar properties: 0x2A Bottom, 0x2B Left, 0x2C Right, 0x2D Top.
             var layout = new LayoutDesc();
             var leftDesc = new ElementDesc { ElementId = 610, Type = UiElement.ResizeBarElementType, Properties = new Dictionary<uint, BaseProperty> { [0x2Bu] = new BaseProperty { ValueBool = true } } };
