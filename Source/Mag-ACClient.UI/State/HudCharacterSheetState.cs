@@ -307,7 +307,7 @@ namespace Mag_ACClient.UI
             return text.ToString().TrimEnd('\n');
         }
 
-        // In the order retail lists them. The dat has no sentence for the nether resistance.
+        // In the order retail lists them.
         private static readonly (PropertyInt Property, string Id)[] AugmentationSentences =
         {
             (PropertyInt.AugmentationInnateStrength, "Attribute_Strength"),
@@ -320,6 +320,7 @@ namespace Mag_ACClient.UI
             (PropertyInt.AugmentationResistancePierce, "Resist_Pierce"),
             (PropertyInt.AugmentationResistanceBlunt, "Resist_Blunt"),
             (PropertyInt.AugmentationResistanceAcid, "Resist_Acid"),
+            (PropertyInt.AugmentationResistanceNether, "Resist_Nether"),
             (PropertyInt.AugmentationResistanceFire, "Resist_Fire"),
             (PropertyInt.AugmentationResistanceFrost, "Resist_Frost"),
             (PropertyInt.AugmentationResistanceLightning, "Resist_Lightning"),

@@ -298,12 +298,8 @@ namespace Mag_ACClient
                                     hud?.AddChatMessage(killer.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                                 break;
                             case GameEventType.VictimNotification:
-                                if (msg.TryReadEvent(out GameEventVictimNotification victim))
-                                {
-                                    if (!string.IsNullOrWhiteSpace(victim.Text))
-                                        hud?.AddChatMessage(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-                                    client.Combat.AbandonAttack();
-                                }
+                                if (msg.TryReadEvent(out GameEventVictimNotification victim) && !string.IsNullOrWhiteSpace(victim.Text))
+                                    hud?.AddChatMessage(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                                 break;
                             case GameEventType.AttackDone:
                                 ModRuntimeBridge.NotifyAttackDone();
