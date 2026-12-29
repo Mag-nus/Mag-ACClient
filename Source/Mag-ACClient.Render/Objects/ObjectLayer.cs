@@ -259,7 +259,6 @@ void main()
         {
             public readonly List<(uint Vao, int Count, ScreenRect Clip)> Portals = new List<(uint, int, ScreenRect)>();
             public ScreenRect UnionClip = ScreenRect.Empty;
-            public bool IsStraddled;
             public readonly List<uint> CellOrder = new List<uint>();
             public readonly Dictionary<uint, ScreenRect> CellRects = new Dictionary<uint, ScreenRect>();
 
@@ -267,7 +266,6 @@ void main()
             {
                 Portals.Clear();
                 UnionClip = ScreenRect.Empty;
-                IsStraddled = false;
                 CellOrder.Clear();
                 CellRects.Clear();
             }

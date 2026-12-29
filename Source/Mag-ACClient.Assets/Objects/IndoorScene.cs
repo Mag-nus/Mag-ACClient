@@ -215,7 +215,7 @@ namespace Mag_ACClient.Assets
             public readonly Stack<HashSet<uint>> EdgeSetPool = new Stack<HashSet<uint>>(32);
             public readonly HashSet<uint> AdjustVisited = new HashSet<uint>(32);
             public readonly Dictionary<(uint CellId, int PortalIndex), ScreenRect> ExpandedPortals = new Dictionary<(uint, int), ScreenRect>(64);
-            public readonly PriorityQueue<(uint CellId, int EntryPortal, int PolyStart, int PolyCount, ScreenRect View, int Depth), (float DistSq, int Seq)> Pending = new();
+            public readonly PriorityQueue<(uint CellId, int EntryPortal, int PolyStart, int PolyCount, ScreenRect View), (float DistSq, int Seq)> Pending = new();
             public readonly List<Vector2> PolyArena = new List<Vector2>(256);
             public Vector4[] ClipBuf = new Vector4[64];
             public Vector4[] NearBuf = new Vector4[64];
@@ -349,28 +349,6 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Traverses from an outdoor doorway portal using the full viewport when the camera eye straddles the doorway threshold plane.
-        /// </summary>
-        public static bool ComputeFromStraddledOutdoorPortal(
-            IReadOnlyDictionary<uint, IndoorCellData> cells,
-            uint blockPrefix,
-            OutdoorBuildingPortal portal,
-            Vector3 eye,
-            in Matrix4x4 viewProjection,
-            PortalVisibilityResult result)
-        {
-            result.Reset();
-            if (cells == null || portal == null || !cells.ContainsKey(portal.OtherCellId))
-                return false;
-
-            var ws = GetWorkspace();
-            ws.Reset();
-            var (rootStart, rootCount) = ws.PushPolygon(FullNdcQuad);
-            TraversePortals(ws, cells, blockPrefix, portal.OtherCellId, portal.OtherPortalIndex, portal.StabCells, ScreenRect.Full, rootStart, rootCount, eye, in viewProjection, result);
-            return result.VisibleCells.Count > 0;
-        }
-
-        /// <summary>
         /// Retail CPhysicsObj/CShadowObj cross-cell shadow admission: finds adjacent indoor cells whose connecting portal opening
         /// intersects the object's bounding sphere so doorway-straddling objects render and pick seamlessly from either cell.
         /// </summary>
@@ -463,11 +441,11 @@ namespace Mag_ACClient.Assets
 
             cellOrder.Add(rootCellId);
             cellViews[rootCellId] = rootView;
-            pending.Enqueue((rootCellId, rootEntryPortal, rootPolyStart, rootPolyCount, rootView, 0), (0f, seq++));
+            pending.Enqueue((rootCellId, rootEntryPortal, rootPolyStart, rootPolyCount, rootView), (0f, seq++));
 
             while (pending.Count > 0)
             {
-                var (cellId, entryPortal, viewPolyStart, viewPolyCount, view, depth) = pending.Dequeue();
+                var (cellId, entryPortal, viewPolyStart, viewPolyCount, view) = pending.Dequeue();
                 if (!cells.TryGetValue(cellId, out var cell))
                     continue;
 
@@ -479,17 +457,15 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     // Retail portal plane classification (0x5A5C80): in-plane band leaves either side eligible.
-                    // At depth 0 (viewer root cell), allow a wider threshold so crossing a doorway never drops the outgoing portal before ViewerCellId updates.
                     var dist = Vector3.Dot(eye, portal.PlaneNormal) + portal.PlaneD;
-                    var band = depth == 0 ? 0.45f : PlaneBand;
                     if (portal.OutgoingFromPositiveSide)
                     {
-                        if (dist < -band)
+                        if (dist < -PlaneBand)
                             continue;
                     }
                     else
                     {
-                        if (dist > band)
+                        if (dist > PlaneBand)
                             continue;
                     }
 
@@ -572,7 +548,7 @@ namespace Mag_ACClient.Assets
 
                     (finalPolyStart, finalPolyCount) = ws.PushPolygon(clippedBuf.AsSpan(0, clippedCount));
                     var portalDistSq = Vector3.DistanceSquared(eye, portal.Center);
-                    pending.Enqueue((otherCellId, portal.OtherPortalIndex, finalPolyStart, finalPolyCount, clipped, depth + 1), (portalDistSq, seq++));
+                    pending.Enqueue((otherCellId, portal.OtherPortalIndex, finalPolyStart, finalPolyCount, clipped), (portalDistSq, seq++));
                 }
             }
 

@@ -127,7 +127,6 @@ namespace Mag_ACClient.Render
                 return false;
 
             const float PlaneBand = 0.0002f;
-            const float DoorwayStraddleMargin = 0.65f;
 
             viewportWidth = viewportW;
             viewportHeight = viewportH;
@@ -182,41 +181,20 @@ namespace Mag_ACClient.Render
                             continue;
                     }
 
+                    // retail: PView::ConstructView shows nothing through an opening seen from behind its plane or from on it
                     var dist = Vector3.Dot(viewerInBlock, portal.PlaneNormal) + portal.PlaneD;
                     var outsideDist = portal.OutgoingFromPositiveSide ? dist : -dist;
-                    var projectedEye = viewerInBlock - portal.PlaneNormal * dist;
-                    var straddling = MathF.Abs(dist) <= DoorwayStraddleMargin
-                        && PortalVisibility.IsPointWithinPolygonDistanceSq(projectedEye, portal.WorldVertices, portal.PlaneNormal, DoorwayStraddleMargin * DoorwayStraddleMargin);
-
-                    var projected = false;
-                    var clipped = ScreenRect.Empty;
-                    if (outsideDist > PlaneBand)
-                        projected = PortalVisibility.ComputeFromOutdoorPortal(
-                            block.Scene.Cells,
-                            block.Scene.BlockPrefix,
-                            portal,
-                            viewerInBlock,
-                            in blockViewProj,
-                            viewportW,
-                            viewportH,
-                            buildingPortalVisScratch,
-                            out clipped);
-
-                    var useStraddled = false;
-                    if (!projected)
-                    {
-                        if (!straddling || !PortalVisibility.ComputeFromStraddledOutdoorPortal(
-                            block.Scene.Cells,
-                            block.Scene.BlockPrefix,
-                            portal,
-                            viewerInBlock,
-                            in blockViewProj,
-                            buildingPortalVisScratch))
-                            continue;
-
-                        useStraddled = true;
-                        clipped = ScreenRect.Full;
-                    }
+                    if (outsideDist <= PlaneBand || !PortalVisibility.ComputeFromOutdoorPortal(
+                        block.Scene.Cells,
+                        block.Scene.BlockPrefix,
+                        portal,
+                        viewerInBlock,
+                        in blockViewProj,
+                        viewportW,
+                        viewportH,
+                        buildingPortalVisScratch,
+                        out var clipped))
+                        continue;
 
                     if (!visibleBuildings.TryGetValue(portal.BuildingIndex, out var group))
                     {
@@ -224,16 +202,8 @@ namespace Mag_ACClient.Render
                         visibleBuildings[portal.BuildingIndex] = group;
                     }
 
-                    if (useStraddled)
-                    {
-                        group.IsStraddled = true;
-                        group.UnionClip = ScreenRect.Full;
-                    }
-                    else
-                    {
-                        group.Portals.Add((vao, count, clipped));
-                        group.UnionClip = group.UnionClip.Union(clipped);
-                    }
+                    group.Portals.Add((vao, count, clipped));
+                    group.UnionClip = group.UnionClip.Union(clipped);
                     var visCells = buildingPortalVisScratch.VisibleCells;
                     for (var ci = 0; ci < visCells.Count; ci++)
                     {
@@ -261,62 +231,53 @@ namespace Mag_ACClient.Render
                     // The outdoor objects drawn before wait in the same lists.
                     var clipStart = clipList.Count;
                     var alphaStart = alphaList.Count;
-                    var useStencil = !group.IsStraddled;
-                    if (useStencil)
+                    if (++stencilRef > 255)
                     {
-                        if (++stencilRef > 255)
-                        {
-                            SetScissor(null);
-                            gl.StencilMask(0xFF);
-                            gl.Clear(ClearBufferMask.StencilBufferBit);
-                            stencilRef = 1;
-                        }
-
-                        usedStencil = true;
-                        gl.Enable(EnableCap.StencilTest);
-                        // Clamp near-plane depth during doorway portal passes so cameras within zNear of a threshold never clip away the opening mask.
-                        gl.Enable(EnableCap.DepthClamp);
-
-                        // Pass A: mark unoccluded pixels of all visible doorway/window openings of this building into stencil.
-                        gl.ColorMask(false, false, false, false);
-                        gl.DepthMask(false);
-                        gl.DepthFunc(DepthFunction.Lequal);
-                        gl.Disable(EnableCap.CullFace);
-                        gl.Disable(EnableCap.Blend);
-                        gl.Uniform1(uClipLoc, 0);
-                        gl.Uniform1(uAlphaLoc, 1f);
-                        SetModel(blockModel);
-                        gl.StencilMask(0xFF);
-                        gl.StencilFunc(StencilFunction.Always, stencilRef, 0xFF);
-                        gl.StencilOp(StencilOp.Keep, StencilOp.Keep, StencilOp.Replace);
-                        foreach (var (vao, count, clip) in group.Portals)
-                        {
-                            SetScissor(clip);
-                            gl.BindVertexArray(vao);
-                            gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)count);
-                        }
-
-                        // Pass B: reset depth to far plane (0.999999) inside visible opening pixels so outdoor terrain behind doorways never hides basements.
-                        gl.DepthMask(true);
-                        gl.DepthFunc(DepthFunction.Always);
-                        gl.StencilMask(0x00);
-                        gl.StencilFunc(StencilFunction.Equal, stencilRef, 0xFF);
-                        gl.StencilOp(StencilOp.Keep, StencilOp.Keep, StencilOp.Keep);
-                        gl.Uniform1(uForceFarDepthLoc, 1);
-                        foreach (var (vao, count, clip) in group.Portals)
-                        {
-                            SetScissor(clip);
-                            gl.BindVertexArray(vao);
-                            gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)count);
-                        }
-                        gl.Uniform1(uForceFarDepthLoc, 0);
-                        gl.Disable(EnableCap.DepthClamp);
-                    }
-                    else
-                    {
-                        gl.Disable(EnableCap.StencilTest);
                         SetScissor(null);
+                        gl.StencilMask(0xFF);
+                        gl.Clear(ClearBufferMask.StencilBufferBit);
+                        stencilRef = 1;
                     }
+
+                    usedStencil = true;
+                    gl.Enable(EnableCap.StencilTest);
+                    // Clamp near-plane depth during doorway portal passes so cameras within zNear of a threshold never clip away the opening mask.
+                    gl.Enable(EnableCap.DepthClamp);
+
+                    // Pass A: mark unoccluded pixels of all visible doorway/window openings of this building into stencil.
+                    gl.ColorMask(false, false, false, false);
+                    gl.DepthMask(false);
+                    gl.DepthFunc(DepthFunction.Lequal);
+                    gl.Disable(EnableCap.CullFace);
+                    gl.Disable(EnableCap.Blend);
+                    gl.Uniform1(uClipLoc, 0);
+                    gl.Uniform1(uAlphaLoc, 1f);
+                    SetModel(blockModel);
+                    gl.StencilMask(0xFF);
+                    gl.StencilFunc(StencilFunction.Always, stencilRef, 0xFF);
+                    gl.StencilOp(StencilOp.Keep, StencilOp.Keep, StencilOp.Replace);
+                    foreach (var (vao, count, clip) in group.Portals)
+                    {
+                        SetScissor(clip);
+                        gl.BindVertexArray(vao);
+                        gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)count);
+                    }
+
+                    // Pass B: reset depth to far plane (0.999999) inside visible opening pixels so outdoor terrain behind doorways never hides basements.
+                    gl.DepthMask(true);
+                    gl.DepthFunc(DepthFunction.Always);
+                    gl.StencilMask(0x00);
+                    gl.StencilFunc(StencilFunction.Equal, stencilRef, 0xFF);
+                    gl.StencilOp(StencilOp.Keep, StencilOp.Keep, StencilOp.Keep);
+                    gl.Uniform1(uForceFarDepthLoc, 1);
+                    foreach (var (vao, count, clip) in group.Portals)
+                    {
+                        SetScissor(clip);
+                        gl.BindVertexArray(vao);
+                        gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)count);
+                    }
+                    gl.Uniform1(uForceFarDepthLoc, 0);
+                    gl.Disable(EnableCap.DepthClamp);
 
                     // Pass C: draw portal-clipped interior cells and indoor objects once inside the building's stenciled openings.
                     gl.ColorMask(true, true, true, true);
@@ -334,13 +295,11 @@ namespace Mag_ACClient.Render
                         if (!block.Cells.TryGetValue(cellId, out var cell))
                             continue;
 
-                        if (useStencil)
-                            SetScissor(group.CellRects[cellId]);
+                        SetScissor(group.CellRects[cellId]);
                         DrawList(cell.Draws);
                     }
 
-                    if (useStencil)
-                        SetScissor(group.UnionClip);
+                    SetScissor(group.UnionClip);
                     for (var i = group.CellOrder.Count - 1; i >= 0; i--)
                         if (block.Cells.TryGetValue(group.CellOrder[i], out var cell))
                             DrawDynamic(cell.DynamicObjects);
@@ -350,8 +309,8 @@ namespace Mag_ACClient.Render
                     buildingPortalLiveScratch.Clear();
                     doorwayStraddleStaticScratch.Clear();
                     doorwayStraddleLiveScratch.Clear();
-                    PartitionBuildingAnimatedObjects(block, buildingIndex, blockOffset, useStencil, indoorStaticAnimScratch, buildingPortalStaticScratch, doorwayStraddleStaticScratch);
-                    PartitionBuildingAnimatedObjects(block, buildingIndex, blockOffset, useStencil, indoorLiveAnimScratch, buildingPortalLiveScratch, doorwayStraddleLiveScratch);
+                    PartitionBuildingAnimatedObjects(block, buildingIndex, blockOffset, indoorStaticAnimScratch, buildingPortalStaticScratch, doorwayStraddleStaticScratch);
+                    PartitionBuildingAnimatedObjects(block, buildingIndex, blockOffset, indoorLiveAnimScratch, buildingPortalLiveScratch, doorwayStraddleLiveScratch);
 
                     DrawAnimatedList(buildingPortalStaticScratch);
                     DrawAnimatedList(buildingPortalLiveScratch);
@@ -387,7 +346,6 @@ namespace Mag_ACClient.Render
             UploadedBlockBuildings block,
             int buildingIndex,
             Vector3 blockOffset,
-            bool splitDoorwayStraddlers,
             List<AnimatedObject> source,
             List<AnimatedObject> interiorTarget,
             List<AnimatedObject> doorwayTarget)
@@ -398,7 +356,7 @@ namespace Mag_ACClient.Render
                 if (!cachedPortalAnimFilter(obj))
                     continue;
 
-                if (splitDoorwayStraddlers && OverlapsBuildingOutdoorPortal(block, buildingIndex, obj, blockOffset))
+                if (OverlapsBuildingOutdoorPortal(block, buildingIndex, obj, blockOffset))
                     doorwayTarget.Add(obj);
                 else
                     interiorTarget.Add(obj);
