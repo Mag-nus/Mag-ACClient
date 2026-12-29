@@ -622,10 +622,14 @@ namespace Mag_ACClient.Render
                             gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
                             gl.ActiveTexture(TextureUnit.Texture2);
                             gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
+                            gl.ActiveTexture(TextureUnit.Texture3);
+                            gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
+                            gl.BindSampler(3, cache.WrapSampler);
                             gl.ActiveTexture(TextureUnit.Texture0);
                             gl.BindVertexArray(block.Vao);
                             gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
                         }
+                        gl.BindSampler(3, 0);
                         lastTerrainDrawCalls = visibleBlocks.Count;
                         tTerrain = (System.Diagnostics.Stopwatch.GetTimestamp() - pTer0) * freqMs;
 

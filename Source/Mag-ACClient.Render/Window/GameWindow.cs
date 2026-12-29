@@ -60,6 +60,7 @@ in vec3 vLight;
 in vec2 vUv;
 flat in float vLayer;
 uniform sampler2DArray uMerged;
+uniform sampler2DArray uMergedWrapped;
 uniform sampler1D uSlotMap;
 uniform sampler2D uDetail;
 uniform float uLodBias;
@@ -71,7 +72,10 @@ out vec4 oColor;
 
 void main()
 {
-    vec3 lit = texture(uMerged, vec3(vUv, texelFetch(uSlotMap, int(vLayer), 0).r), uLodBias).rgb * vLight;
+    // a negative layer is a cell of one texture, sampled wrapping
+    bool wrapped = vLayer < 0.0;
+    vec3 merged = vec3(vUv, texelFetch(uSlotMap, wrapped ? int(-vLayer) - 1 : int(vLayer), 0).r);
+    vec3 lit = (wrapped ? texture(uMergedWrapped, merged, uLodBias) : texture(uMerged, merged, uLodBias)).rgb * vLight;
 
     // Retail single-pass detail (TEXOP_PREMODULATE + TEXOP_BLENDCURRENTALPHA): blends unlit detail over lit terrain with 0.85 fade cap between 10 m and 50 m.
     if (uDetailEnabled)
@@ -2281,6 +2285,7 @@ void main()
             gl.Uniform1(gl.GetUniformLocation(program, "uMerged"), 0);
             gl.Uniform1(gl.GetUniformLocation(program, "uDetail"), 1);
             gl.Uniform1(gl.GetUniformLocation(program, "uSlotMap"), 2);
+            gl.Uniform1(gl.GetUniformLocation(program, "uMergedWrapped"), 3);
 
             hasDetail = options.LandscapeDetail && textures.Detail != null;
             detailEnabledLocation = gl.GetUniformLocation(program, "uDetailEnabled");

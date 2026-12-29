@@ -66,6 +66,11 @@ namespace Mag_ACClient.Render
 
         public uint Array { get; }
         public uint SlotMap { get; }
+
+        /// <summary>
+        /// Samples <see cref="Array"/> wrapping, where the array itself clamps.
+        /// </summary>
+        public uint WrapSampler { get; }
         public int Size => size;
 
         /// <summary>
@@ -103,11 +108,15 @@ namespace Mag_ACClient.Render
             }
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureBaseLevel, 0);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLevel, mipLevels - 1);
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
-            ApplyAnisotropicFiltering(gl, TextureTarget.Texture2DArray);
+
+            WrapSampler = gl.GenSampler();
+            gl.SamplerParameter(WrapSampler, SamplerParameterI.MagFilter, (int)TextureMagFilter.Linear);
+            gl.SamplerParameter(WrapSampler, SamplerParameterI.WrapS, (int)TextureWrapMode.Repeat);
+            gl.SamplerParameter(WrapSampler, SamplerParameterI.WrapT, (int)TextureWrapMode.Repeat);
+            SetFiltering(trilinear, true);
 
             SlotMap = gl.GenTexture();
             gl.BindTexture(TextureTarget.Texture1D, SlotMap);
@@ -465,9 +474,13 @@ namespace Mag_ACClient.Render
 
         public void SetFiltering(bool trilinear, bool anisotropic)
         {
+            var minFilter = (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest);
             gl.BindTexture(TextureTarget.Texture2DArray, Array);
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
+            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, minFilter);
             ApplyAnisotropicFiltering(gl, TextureTarget.Texture2DArray, anisotropic);
+            gl.SamplerParameter(WrapSampler, SamplerParameterI.MinFilter, minFilter);
+            gl.GetTexParameter(TextureTarget.Texture2DArray, (GetTextureParameter)TextureMaxAnisotropy, out float anisotropy);
+            gl.SamplerParameter(WrapSampler, (SamplerParameterF)TextureMaxAnisotropy, MathF.Max(anisotropy, 1f));
         }
 
         internal static void ApplyAnisotropicFiltering(GL gl, TextureTarget target, bool enabled = true)
@@ -492,6 +505,7 @@ namespace Mag_ACClient.Render
         {
             gl.DeleteTexture(Array);
             gl.DeleteTexture(SlotMap);
+            gl.DeleteSampler(WrapSampler);
         }
     }
 }

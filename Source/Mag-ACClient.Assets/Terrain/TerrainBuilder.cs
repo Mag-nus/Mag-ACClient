@@ -111,6 +111,9 @@ namespace Mag_ACClient.Assets
             public int Road = -1;
             public int[] RoadAlphas = { -1, -1 };
             public int[] RoadRotations = new int[2];
+
+            // retail wraps the texture of a cell that has only one and clamps a blended one; the terrain shader reads which from the sign
+            public int VertexLayer => Road < 0 && Array.TrueForAll(Overlays, overlay => overlay < 0) ? -(Index + 1) : Index;
         }
 
         private readonly Lock cacheLock = new Lock();
@@ -985,9 +988,9 @@ namespace Mag_ACClient.Assets
             if ((a == edgeA && b == edgeB) || (a == edgeB && b == edgeA))
             {
                 AddVertex(vertices, positions, normals, corners, surface, a);
-                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.VertexLayer);
                 AddVertex(vertices, positions, normals, corners, surface, c);
-                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.VertexLayer);
                 AddVertex(vertices, positions, normals, corners, surface, b);
                 AddVertex(vertices, positions, normals, corners, surface, c);
             }
@@ -995,17 +998,17 @@ namespace Mag_ACClient.Assets
             {
                 AddVertex(vertices, positions, normals, corners, surface, a);
                 AddVertex(vertices, positions, normals, corners, surface, b);
-                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.VertexLayer);
                 AddVertex(vertices, positions, normals, corners, surface, a);
-                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.VertexLayer);
                 AddVertex(vertices, positions, normals, corners, surface, c);
             }
             else if ((c == edgeA && a == edgeB) || (c == edgeB && a == edgeA))
             {
                 AddVertex(vertices, positions, normals, corners, surface, a);
                 AddVertex(vertices, positions, normals, corners, surface, b);
-                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
-                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.VertexLayer);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.VertexLayer);
                 AddVertex(vertices, positions, normals, corners, surface, b);
                 AddVertex(vertices, positions, normals, corners, surface, c);
             }
@@ -1023,11 +1026,11 @@ namespace Mag_ACClient.Assets
             var uvB = CornerUvs[cornerB];
             if (hasMid)
             {
-                AddSkirtQuad(vertices, pA, nA, uvA, midPos, midNorm, midUv, depth, surface.Index);
-                AddSkirtQuad(vertices, midPos, midNorm, midUv, pB, nB, uvB, depth, surface.Index);
+                AddSkirtQuad(vertices, pA, nA, uvA, midPos, midNorm, midUv, depth, surface.VertexLayer);
+                AddSkirtQuad(vertices, midPos, midNorm, midUv, pB, nB, uvB, depth, surface.VertexLayer);
             }
             else
-                AddSkirtQuad(vertices, pA, nA, uvA, pB, nB, uvB, depth, surface.Index);
+                AddSkirtQuad(vertices, pA, nA, uvA, pB, nB, uvB, depth, surface.VertexLayer);
         }
 
         private static void AddSkirtQuad(List<float> vertices, Vector3 pA, Vector3 nA, Vector2 uvA, Vector3 pB, Vector3 nB, Vector2 uvB, float depth, int surfaceIndex)
@@ -1050,7 +1053,7 @@ namespace Mag_ACClient.Assets
         }
 
         private static void AddVertex(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int corner) =>
-            AddRawVertex(vertices, positions[corners[corner]], normals[corners[corner]], CornerUvs[corner], surface.Index);
+            AddRawVertex(vertices, positions[corners[corner]], normals[corners[corner]], CornerUvs[corner], surface.VertexLayer);
 
         private static void AddRawVertex(List<float> vertices, Vector3 p, Vector3 n, Vector2 uv, int surfaceIndex)
         {
