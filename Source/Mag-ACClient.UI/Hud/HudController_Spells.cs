@@ -612,8 +612,11 @@ namespace Mag_ACClient.UI
                     }
 
                 var activeList = spellbarTabLists[ActiveSpellBarIndex];
-                if ((activeList != null && activeList.Visible && activeList.Bounds.Contains(x, y))
-                    || (spellcastingBackgroundEl != null && spellcastingBackgroundEl.Visible && spellcastingBackgroundEl.Bounds.Contains(x, y)))
+                // retail: in the list only a slot takes the drop, an empty one too, so the strip after the last whole slot does nothing
+                var dropTarget = activeList != null && activeList.Visible && activeList.Bounds.Contains(x, y)
+                    ? activeList.Children.Find(slot => slot.Bounds.Contains(x, y))
+                    : spellcastingBackgroundEl;
+                if (dropTarget != null && dropTarget.Visible && dropTarget.Bounds.Contains(x, y))
                 {
                     AddSpellToBar(payload.SpellId, ActiveSpellBarIndex, -1);
                     return;

@@ -87,6 +87,20 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseUp();
             Assert.AreEqual((1001u, 1), added);
             Assert.AreEqual(1001u, hud.SelectedSpellBarSpellId);
+
+            // An empty slot takes a drop, the strip after the last whole slot does not.
+            var list = hud.FindElement(0x100000B6u).Bounds;
+            Assert.IsTrue(slots[slots.Count - 1].Bounds.Right < list.Right - 1, "The stock list is not a whole number of slots wide.");
+            foreach (var (x, takes) in new[] { (slots[5].Bounds.X + 1, true), (list.Right - 1, false) })
+            {
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+                added = default;
+                hud.HandleMouseDown(from.X + from.Width / 2, from.Y + from.Height / 2);
+                hud.HandleMouseMove(x, from.Y + from.Height / 2);
+                hud.HandleMouseUp();
+                Assert.AreEqual(takes, added.Id != 0);
+                hud.SetSpellBars(bars);
+            }
         }
 
         [TestMethod]
