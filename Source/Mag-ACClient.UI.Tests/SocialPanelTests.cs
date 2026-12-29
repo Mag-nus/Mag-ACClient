@@ -22,6 +22,9 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(100, HudSocialState.ComputeEvenSplitXpPercent(1));
             Assert.AreEqual(75, HudSocialState.ComputeEvenSplitXpPercent(2));
             Assert.AreEqual(31, HudSocialState.ComputeEvenSplitXpPercent(9));
+            Assert.AreEqual(44, HudSocialState.ComputeEvenSplitXpPercent(6));
+            Assert.AreEqual(34, HudSocialState.ComputeEvenSplitXpPercent(8));
+            Assert.AreEqual(0, HudSocialState.ComputeEvenSplitXpPercent(11));
         }
 
         [TestMethod]

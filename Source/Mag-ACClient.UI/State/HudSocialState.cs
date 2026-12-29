@@ -32,7 +32,8 @@ namespace Mag_ACClient.UI
     {
         public const int MaxFellows = 9;
 
-        private static readonly int[] EvenSplitXpTable = { 100, 100, 75, 60, 55, 50, 45, 40, 35, 31, 28 };
+        // retail: FellowshipSystem::GetEvenSplitXPPctg. 6 and 8 fellows show 44 and 34, as 0.45f and 0.35f lie below them and the client keeps double precision.
+        private static readonly int[] EvenSplitXpTable = { 0, 100, 75, 60, 55, 50, 44, 40, 34, 31, 28 };
 
         private static readonly string[] AluvianMaleTitles = { "Yeoman", "Baronet", "Baron", "Reeve", "Thane", "Ealdor", "Duke", "Aetheling", "King", "High King" };
         private static readonly string[] AluvianFemaleTitles = { "Yeoman", "Baronet", "Baroness", "Reeve", "Thane", "Ealdor", "Duchess", "Aetheling", "Queen", "High Queen" };
@@ -99,9 +100,7 @@ namespace Mag_ACClient.UI
 
         public static int ComputeEvenSplitXpPercent(int fellowCount)
         {
-            if (fellowCount <= 0)
-                return 0;
-            return fellowCount < EvenSplitXpTable.Length ? EvenSplitXpTable[fellowCount] : EvenSplitXpTable[^1];
+            return fellowCount > 0 && fellowCount < EvenSplitXpTable.Length ? EvenSplitXpTable[fellowCount] : 0;
         }
 
         public static string ResolveAllegianceRankTitle(HeritageGroup heritage, Gender gender, ushort rank)

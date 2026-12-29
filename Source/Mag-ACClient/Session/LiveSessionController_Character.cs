@@ -340,7 +340,7 @@ namespace Mag_ACClient
                         if (fellowSnap.EvenShare || totalLevelDelta <= 0)
                             pct = evenPct;
                         else
-                            pct = Math.Clamp((int)(100.0 * LevelXpDelta(xpList, (int)f.Level) / totalLevelDelta), 0, 100);
+                            pct = Math.Clamp((int)((float)(LevelXpDelta(xpList, (int)f.Level) / totalLevelDelta) * 100.0), 0, 100);
                     }
                     s.Fellows.Add(new HudFellowEntry(f.CharacterId, f.Name ?? string.Empty, f.Level, pct, f.Health, f.MaxHealth, f.Stamina, f.MaxStamina, f.Mana, f.MaxMana));
                 }

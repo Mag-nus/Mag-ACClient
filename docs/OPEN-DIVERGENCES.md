@@ -9,7 +9,6 @@ Known or suspected differences from the retail client that are not settled: they
 | # | Area | Retail behaviour | Mag-ACClient behaviour | What is left |
 |---|------|------------------|------------------------|--------------|
 | 5 | **Position of the sky** | The code places sun, moons, stars and clouds at the corner of the viewer's landblock, so they would jump when crossing its border. | Centred on the camera. | **Study** in the running retail client first. |
-| 7 | **Fellowship experience share** | May show 44% for 6 fellows and 34% for 8, from cutting off a fraction. It depends on the floating point precision retail runs with. | Not compared at those sizes. | **Study** in the running retail client. |
 | 10 | **Mouse turning in first person** | The code turns the other way round from third person. | Ported as read. | **Study** in the running retail client. |
 | 25 | **Window while the cell dat is patched** | The patch screen keeps drawing. | The other dats' new copies are written off the window's thread, but the cell dat is changed in place on it, so the screen stops drawing for that part. | **Study** how long a large cell patch takes, and whether it matters. |
 | 27 | **Inscriptions by administrators and on hooks** | A character flagged as sentinel or above can change any inscription and sees the writer's account name; a hooked item follows the item on the hook. | Only the writer of an owned item can edit, and a hook follows its own flag. | **Fix** when administration or housing is next worked on. |
