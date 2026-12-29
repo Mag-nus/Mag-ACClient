@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using ACE.DatLoader;
@@ -307,7 +308,8 @@ namespace Mag_ACClient.Assets
                         Orientation = frame.Orientation,
                         Indoor = indoor,
                         CellId = cellId,
-                        PartPoses = partPoses
+                        PartPoses = partPoses,
+                        PartGfxIds = setup.Parts.Select(ResolveDegradeLevel0).ToArray()
                     });
                 }
             }

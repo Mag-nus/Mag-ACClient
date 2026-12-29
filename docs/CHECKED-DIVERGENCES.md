@@ -21,6 +21,7 @@ The client gives retail's result for any input. A difference that only other dat
 | 8 | **Height of a pick list's separator** | Our separators are 6 pixels high, which no retail code gives. | No screen of the game builds a separator. Only a mod's context menu does, which retail has nothing like. | `4435835` | A screen of the game gets a separator. |
 | 9 | **Effects and component panels** | Drawn by hand, with our own row height, colours and icons; a spell examine marks missing components by a red list. | Out of date: `HudController.SyncListRows` builds the rows from the dat's templates, the component rows carry the component table's icon, and `GhostMissingComponents` marks the icon row. | `4435835` | |
 | 10 | **Examined creature lists and title list** | Both are drawn by the client, not from the dat's row templates. | Out of date: both are built by `HudController.SyncListRows` from their lists' templates, and the titles are sorted as retail sorts them. The title rows' look was not compared side by side. | `4435835` | A title row looks different in the running clients. |
+| 11 | **Scrolling textures on merged statics** | Opaque outdoor statics are merged into one mesh per landblock, which doesn't scroll, while retail scrolls every user of a graphic. | No graphic that a texture velocity hook or the sky can scroll is in a merged mesh. The only outdoor statics that scroll (landblock `0x2C30`) have sorted surfaces and are drawn one by one. | `5af4283` | A dat gives a merged graphic a velocity. |
 
 ## Real, but left alone
 

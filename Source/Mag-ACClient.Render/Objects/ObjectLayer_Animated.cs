@@ -323,11 +323,7 @@ namespace Mag_ACClient.Render
         private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, float inheritedFadeAlpha = 1f)
         {
             var hooks = obj.Sequencer.Hooks;
-            foreach (var (part, velocity) in hooks.NewTexVelocities)
-                for (var i = 0; i < obj.Parts.Count; i++)
-                    if (part == i || part == VisualHookState.AllParts)
-                        SetGfxTexVelocity(obj.Parts[i].GfxId, velocity);
-            hooks.NewTexVelocities.Clear();
+            ApplyTexVelocities(hooks, obj.Parts, static part => part.GfxId);
 
             var effectiveFade = Math.Clamp(obj.LocalFadeAlpha * inheritedFadeAlpha, 0f, 1f);
             var localFadeTrans = 1f - effectiveFade;

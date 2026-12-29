@@ -139,6 +139,7 @@ namespace Mag_ACClient.Assets
         public bool Indoor;
         public uint CellId;
         public (Vector3 Origin, Quaternion Orientation)[] PartPoses;
+        public uint[] PartGfxIds;
     }
 
     /// <summary>

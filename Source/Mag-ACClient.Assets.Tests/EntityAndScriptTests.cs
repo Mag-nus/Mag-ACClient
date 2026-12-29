@@ -321,6 +321,27 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void ObjectBuilder_StaticScriptCarriesThePartsItsTextureVelocityScrolls()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            // Landblock 0x2C30 has three static setups whose DefaultScript scrolls their texture.
+            var placements = new ObjectBuilder(new TerrainBuilder()).BuildBlockPayload(0x2C, 0x30).StaticScripts.Where(p => p.ScriptId == 0x3300135Du).ToList();
+            Assert.IsTrue(placements.Count > 0);
+            CollectionAssert.AreEqual(new[] { 0x01004D3Cu }, placements[0].PartGfxIds);
+
+            var runner = new PhysicsScriptRunner();
+            Assert.IsTrue(runner.QueueScript(placements[0].ScriptId));
+            runner.Update(10, placements[0].Origin, placements[0].Orientation);
+            Assert.IsTrue(runner.Hooks.NewTexVelocities.Count > 0);
+        }
+
+        [TestMethod]
         public void HiddenAndUnHideScripts_HideAndShowAPlayer()
         {
             var dats = FindDatsFolder();

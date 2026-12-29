@@ -70,6 +70,18 @@ namespace Mag_ACClient.Render
                 GfxTexScroll[gfxId] = (scroll.Velocity, WrapSkyUvOffset(scroll.Offset, scroll.Velocity, deltaTime));
         }
 
+        public void ApplyTexVelocities(VisualHookState hooks, uint[] partGfxIds) => ApplyTexVelocities(hooks, partGfxIds, static id => id);
+
+        // retail: CPhysicsObj::SetTextureVelocity, CPhysicsObj::SetPartTextureVelocity
+        private void ApplyTexVelocities<T>(VisualHookState hooks, IReadOnlyList<T> parts, Func<T, uint> gfxIdOf)
+        {
+            foreach (var (part, velocity) in hooks.NewTexVelocities)
+                for (var i = 0; i < parts.Count; i++)
+                    if (part == i || part == VisualHookState.AllParts)
+                        SetGfxTexVelocity(gfxIdOf(parts[i]), velocity);
+            hooks.NewTexVelocities.Clear();
+        }
+
         // retail: CPhysics::AddGfxVelocity
         private void SetGfxTexVelocity(uint gfxId, Vector2 velocity)
         {

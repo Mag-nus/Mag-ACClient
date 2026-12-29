@@ -252,9 +252,15 @@ namespace Mag_ACClient.Render
                 combinedStaticAnimated[i].Update(deltaTime, position, drawParticles, landInView);
             foreach (var (key, list) in blockScripts)
                 foreach (var (runner, placement) in RunsBlockScripts(key) ? list : [])
+                {
                     runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles, landInView: landInView);
+                    objectLayer?.ApplyTexVelocities(runner.Hooks, placement.PartGfxIds);
+                }
             foreach (var (runner, placement) in indoorScripts)
+            {
                 runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles, landInView: landInView);
+                objectLayer?.ApplyTexVelocities(runner.Hooks, placement.PartGfxIds);
+            }
             if (PlayerOutside && !inPortalSpace)
             {
                 for (var i = 0; i < weatherScripts.Count; i++)
