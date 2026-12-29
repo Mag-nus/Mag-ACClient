@@ -623,6 +623,7 @@ namespace Mag_ACClient.Render
             {
                 gl.DeleteVertexArray(draw.Vao);
                 gl.DeleteBuffer(draw.Vbo);
+                gl.DeleteBuffer(draw.LightVbo);
                 if (draw.Surface != null && textures.TryGetValue(draw.Surface, out var texEntry))
                 {
                     var nextRef = Math.Max(0, texEntry.RefCount - 1);

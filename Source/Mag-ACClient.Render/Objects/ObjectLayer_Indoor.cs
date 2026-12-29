@@ -72,6 +72,7 @@ namespace Mag_ACClient.Render
                 if (!uploadedIndoorCells.TryGetValue(cellId, out var cell))
                     continue;
 
+                LightCell(cellId, cell);
                 SetScissor(rect);
                 DrawList(cell.Draws);
             }
@@ -295,6 +296,7 @@ namespace Mag_ACClient.Render
                         if (!block.Cells.TryGetValue(cellId, out var cell))
                             continue;
 
+                        LightCell(cellId, cell);
                         SetScissor(group.CellRects[cellId]);
                         DrawList(cell.Draws);
                     }

@@ -51,33 +51,19 @@ namespace Mag_ACClient.Assets
                     visible.Add(otherCellId);
             }
 
-            var cellLightsCache = new Dictionary<uint, List<PointLight>>();
-            var newlyBuilt = new List<(uint Id, EnvCell EnvCell, IndoorCellData Data)>();
             foreach (var index in visible)
             {
                 var id = blockPrefix | index;
                 if (existingCells != null && existingCells.TryGetValue(id, out var reused))
                 {
                     scene.Cells[id] = reused;
-                    cellLightsCache[id] = reused.Lights;
                     continue;
                 }
                 if (!DatManager.CellDat.Contains(id))
                     continue;
 
                 var cell = index == (cellId & 0xFFFFu) ? startCell : DatManager.CellDat.ReadFromDat<EnvCell>(id);
-                var built = BuildIndoorCellData(id, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
-                scene.Cells[id] = built;
-                cellLightsCache[id] = built.Lights;
-                newlyBuilt.Add((id, cell, built));
-            }
-
-            // Bake each newly built cell using its own invariant PVS (self + VisibleCells + portal neighbors) so caching never drops lights behind doorways.
-            for (var i = 0; i < newlyBuilt.Count; i++)
-            {
-                var (id, cell, data) = newlyBuilt[i];
-                var pvsLights = GatherCellPvsLights(id, cell, blockPrefix, cutoff, worldBlockOrigin, cellLightsCache);
-                BakeStaticPointLights(data.Draws, pvsLights, worldBlockOrigin, localToBlock);
+                scene.Cells[id] = BuildIndoorCellData(id, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
             }
 
             return scene;
@@ -127,77 +113,14 @@ namespace Mag_ACClient.Assets
 
             // Retail CBldPortal::add_to_stablist / PreFetchCells only loads the portal's OtherCellId + StabList for outdoor building views
             // so dungeon-connected huts (e.g. 0x1568 with 878 EnvCells) do not pull hundreds of underground cells into the outdoor block upload.
-            var loadedCells = new Dictionary<uint, EnvCell>(cellIndices.Count);
             foreach (var idx in cellIndices)
             {
                 var id = blockPrefix | idx;
-                if (!DatManager.CellDat.Contains(id))
-                    continue;
-
-                loadedCells[idx] = DatManager.CellDat.ReadFromDat<EnvCell>(id);
-            }
-
-            var cellLightsCache = new Dictionary<uint, List<PointLight>>(loadedCells.Count);
-            foreach (var (idx, cell) in loadedCells)
-            {
-                var id = blockPrefix | idx;
-                var built = BuildIndoorCellData(id, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
-                scene.Cells[id] = built;
-                cellLightsCache[id] = built.Lights;
-            }
-
-            // Bake each building cell using only its own PVS lights so adjacent buildings in the same landblock never bleed light into each other.
-            foreach (var (idx, cell) in loadedCells)
-            {
-                var id = blockPrefix | idx;
-                var pvsLights = GatherCellPvsLights(id, cell, blockPrefix, cutoff, worldBlockOrigin, cellLightsCache);
-                BakeStaticPointLights(scene.Cells[id].Draws, pvsLights, worldBlockOrigin, localToBlock);
+                if (DatManager.CellDat.Contains(id))
+                    scene.Cells[id] = BuildIndoorCellData(id, DatManager.CellDat.ReadFromDat<EnvCell>(id), geomOrigin, worldBlockOrigin, blockX, blockY);
             }
 
             return scene.Cells.Count > 0 ? scene : null;
-        }
-
-        private List<PointLight> GatherCellPvsLights(uint cellId, EnvCell cell, uint blockPrefix, uint cutoff, Vector3 worldBlockOrigin, Dictionary<uint, List<PointLight>> cellLightsCache)
-        {
-            var result = new List<PointLight>();
-            var visited = new HashSet<uint> { cellId };
-            if (cellLightsCache.TryGetValue(cellId, out var selfLights) && selfLights.Count > 0)
-                result.AddRange(selfLights);
-
-            foreach (var otherIdx in cell.VisibleCells)
-                if (otherIdx >= 0x0100 && otherIdx < cutoff)
-                    AppendCachedOrReadCellLights(blockPrefix | otherIdx, worldBlockOrigin, visited, cellLightsCache, result);
-
-            foreach (var portal in cell.CellPortals)
-            {
-                var otherIdx = ((ushort)portal.Flags & 4) != 0 ? (ushort)0xFFFF : portal.OtherCellId;
-                if (otherIdx >= 0x0100 && otherIdx < cutoff)
-                    AppendCachedOrReadCellLights(blockPrefix | otherIdx, worldBlockOrigin, visited, cellLightsCache, result);
-            }
-
-            return result;
-        }
-
-        private static void AppendCachedOrReadCellLights(uint otherId, Vector3 worldBlockOrigin, HashSet<uint> visited, Dictionary<uint, List<PointLight>> cellLightsCache, List<PointLight> target)
-        {
-            if (!visited.Add(otherId))
-                return;
-
-            if (!cellLightsCache.TryGetValue(otherId, out var lights))
-            {
-                lights = new List<PointLight>();
-                if (DatManager.CellDat.Contains(otherId))
-                {
-                    var otherCell = DatManager.CellDat.ReadFromDat<EnvCell>(otherId);
-                    foreach (var stab in otherCell.StaticObjects)
-                        if (stab.Id >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(stab.Id))
-                            CollectSetupLights(DatManager.PortalDat.ReadFromDat<SetupModel>(stab.Id), stab.Frame, worldBlockOrigin, lights);
-                }
-                cellLightsCache[otherId] = lights;
-            }
-
-            if (lights.Count > 0)
-                target.AddRange(lights);
         }
 
         private IndoorCellData BuildIndoorCellData(uint cellId, EnvCell cell, Vector3 geomOrigin, Vector3 worldBlockOrigin, int blockX, int blockY)
@@ -235,83 +158,73 @@ namespace Mag_ACClient.Assets
         /// Retail calc_point_light static vertex light baking for indoor EnvCells: evaluates all static lights in range
         /// (no 8-light cap) using wrapped lambert (N.d + dist*0.5)*(2/3) and inverse-cube falloff past 1 m, clamped to [0, 1].
         /// </summary>
-        public static void BakeStaticPointLights(IReadOnlyList<ObjectDraw> draws, IReadOnlyList<PointLight> lights, Vector3 worldBlockOrigin, bool localToBlock)
+        public static void BakeStaticPointLights(ObjectDraw draw, IReadOnlyList<PointLight> lights, Vector3 worldBlockOrigin, bool localToBlock)
         {
-            if (draws == null || draws.Count == 0)
-                return;
-
             var lightOriginOffset = localToBlock ? worldBlockOrigin : Vector3.Zero;
             var lightCount = lights?.Count ?? 0;
+            var vertCount = draw.VertexCount;
 
-            for (var d = 0; d < draws.Count; d++)
+            var baked = new float[vertCount * 3];
+            if (lightCount > 0)
             {
-                var draw = draws[d];
-                var vertCount = draw.VertexCount;
-                if (vertCount == 0)
-                    continue;
-
-                var baked = new float[vertCount * 3];
-                if (lightCount > 0)
+                var verts = draw.Vertices;
+                for (var v = 0; v < vertCount; v++)
                 {
-                    var verts = draw.Vertices;
-                    for (var v = 0; v < vertCount; v++)
+                    var vi = v * ObjectDraw.FloatsPerVertex;
+                    var px = verts[vi];
+                    var py = verts[vi + 1];
+                    var pz = verts[vi + 2];
+                    var nx = verts[vi + 3];
+                    var ny = verts[vi + 4];
+                    var nz = verts[vi + 5];
+                    var nLenSq = nx * nx + ny * ny + nz * nz;
+                    if (nLenSq > 1e-12f && MathF.Abs(nLenSq - 1f) > 1e-4f)
                     {
-                        var vi = v * ObjectDraw.FloatsPerVertex;
-                        var px = verts[vi];
-                        var py = verts[vi + 1];
-                        var pz = verts[vi + 2];
-                        var nx = verts[vi + 3];
-                        var ny = verts[vi + 4];
-                        var nz = verts[vi + 5];
-                        var nLenSq = nx * nx + ny * ny + nz * nz;
-                        if (nLenSq > 1e-12f && MathF.Abs(nLenSq - 1f) > 1e-4f)
-                        {
-                            var invLen = 1f / MathF.Sqrt(nLenSq);
-                            nx *= invLen;
-                            ny *= invLen;
-                            nz *= invLen;
-                        }
-
-                        var r = 0f;
-                        var g = 0f;
-                        var b = 0f;
-                        for (var li = 0; li < lightCount; li++)
-                        {
-                            var light = lights[li];
-                            var range = light.Falloff * 1.3f;
-                            if (range <= 0f || light.Intensity <= 0f)
-                                continue;
-
-                            var dx = (light.Position.X - lightOriginOffset.X) - px;
-                            var dy = (light.Position.Y - lightOriginOffset.Y) - py;
-                            var dz = (light.Position.Z - lightOriginOffset.Z) - pz;
-                            var d2 = dx * dx + dy * dy + dz * dz;
-                            if (d2 >= range * range)
-                                continue;
-
-                            var dist = MathF.Sqrt(d2);
-                            if (dist <= 1e-6f)
-                                continue;
-
-                            var ndot = (nx * dx + ny * dy + nz * dz + dist * 0.5f) * (2f / 3f);
-                            if (ndot <= 0f)
-                                continue;
-
-                            var denom = d2 > 1f ? d2 * dist : dist;
-                            var s = (1f - dist / range) * light.Intensity * (ndot / denom);
-                            r += MathF.Min(s * light.Color.X, light.Color.X);
-                            g += MathF.Min(s * light.Color.Y, light.Color.Y);
-                            b += MathF.Min(s * light.Color.Z, light.Color.Z);
-                        }
-
-                        var bi = v * 3;
-                        baked[bi] = MathF.Min(r, 1f);
-                        baked[bi + 1] = MathF.Min(g, 1f);
-                        baked[bi + 2] = MathF.Min(b, 1f);
+                        var invLen = 1f / MathF.Sqrt(nLenSq);
+                        nx *= invLen;
+                        ny *= invLen;
+                        nz *= invLen;
                     }
+
+                    var r = 0f;
+                    var g = 0f;
+                    var b = 0f;
+                    for (var li = 0; li < lightCount; li++)
+                    {
+                        var light = lights[li];
+                        var range = light.Falloff * 1.3f;
+                        if (range <= 0f || light.Intensity <= 0f)
+                            continue;
+
+                        var dx = (light.Position.X - lightOriginOffset.X) - px;
+                        var dy = (light.Position.Y - lightOriginOffset.Y) - py;
+                        var dz = (light.Position.Z - lightOriginOffset.Z) - pz;
+                        var d2 = dx * dx + dy * dy + dz * dz;
+                        if (d2 >= range * range)
+                            continue;
+
+                        var dist = MathF.Sqrt(d2);
+                        if (dist <= 1e-6f)
+                            continue;
+
+                        var ndot = (nx * dx + ny * dy + nz * dz + dist * 0.5f) * (2f / 3f);
+                        if (ndot <= 0f)
+                            continue;
+
+                        var denom = d2 > 1f ? d2 * dist : dist;
+                        var s = (1f - dist / range) * light.Intensity * (ndot / denom);
+                        r += MathF.Min(s * light.Color.X, light.Color.X);
+                        g += MathF.Min(s * light.Color.Y, light.Color.Y);
+                        b += MathF.Min(s * light.Color.Z, light.Color.Z);
+                    }
+
+                    var bi = v * 3;
+                    baked[bi] = MathF.Min(r, 1f);
+                    baked[bi + 1] = MathF.Min(g, 1f);
+                    baked[bi + 2] = MathF.Min(b, 1f);
                 }
-                draw.BakedLights = baked;
             }
+            draw.BakedLights = baked;
         }
 
         private void CollectBuildingPortals(List<OutdoorBuildingPortal> target, BuildInfo building, int buildingIndex, uint blockPrefix, uint cutoff, Vector3 blockOrigin)

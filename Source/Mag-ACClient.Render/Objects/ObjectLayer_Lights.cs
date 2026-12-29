@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Silk.NET.OpenGL;
 
 using Mag_ACClient.Assets;
 
@@ -108,6 +109,24 @@ namespace Mag_ACClient.Render
             {
                 var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
                 CollectAnimatedDynamicLights(attached.Child, childOrigin, childRot);
+            }
+        }
+
+        // retail: D3DPolyRender::SetStaticLightingVertexColors lights a cell when it is first drawn, and again only when the number of static lights has changed
+        private void LightCell(uint cellId, UploadedIndoorCell cell)
+        {
+            if (cell.LitLightCount == worldStaticLights.Count)
+                return;
+
+            cell.LitLightCount = worldStaticLights.Count;
+            var blockOrigin = new Vector3((cellId >> 24) * RenderOrigin.BlockLength, (cellId >> 16 & 0xFF) * RenderOrigin.BlockLength, 0f);
+            foreach (var draw in cell.Draws)
+            {
+                ObjectBuilder.BakeStaticPointLights(draw.Source, worldStaticLights, blockOrigin, localToBlock: true);
+                var colors = draw.Source.BakedLights;
+                gl.BindBuffer(BufferTargetARB.ArrayBuffer, draw.LightVbo);
+                fixed (float* p = colors)
+                    gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(colors.Length * sizeof(float)), p, BufferUsageARB.DynamicDraw);
             }
         }
 

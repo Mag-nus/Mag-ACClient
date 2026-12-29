@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -123,10 +122,12 @@ void main()
             public bool BaseAlphaTest;
             public bool IsClipMap;
             public bool HasAdditive;
-            public bool HasBakedLights;
             public bool UseDetail;
             public bool Tiled;
             public float AlphaTestRef;
+            // of an EnvCell's surface, whose static light is baked into a buffer of its own
+            public ObjectDraw Source;
+            public uint LightVbo;
         }
 
         /// <summary>
@@ -178,6 +179,7 @@ void main()
         {
             public int RefCount;
             public bool PortalMeshesUploaded;
+            public int LitLightCount = -1;
             public readonly List<Draw> Draws = new List<Draw>();
             public readonly List<DynamicObject> DynamicObjects = new List<DynamicObject>();
             public readonly Dictionary<int, (uint Vao, uint Vbo, int Count)> PortalMeshes = new Dictionary<int, (uint, uint, int)>();
@@ -614,62 +616,27 @@ void main()
             if (draw.VertexCount == 0)
                 return null;
 
-            var hasBaked = draw.BakedLights != null && draw.BakedLights.Length == draw.VertexCount * 3;
             var vao = gl.GenVertexArray();
             var vbo = gl.GenBuffer();
             gl.BindVertexArray(vao);
             gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
-            if (hasBaked)
-            {
-                const int BakedFloatsPerVertex = ObjectDraw.FloatsPerVertex + 3;
-                var packedCount = draw.VertexCount * BakedFloatsPerVertex;
-                var packed = ArrayPool<float>.Shared.Rent(packedCount);
-                try
-                {
-                    var srcVerts = draw.Vertices;
-                    var baked = draw.BakedLights;
-                    for (var i = 0; i < draw.VertexCount; i++)
-                    {
-                        var s = i * ObjectDraw.FloatsPerVertex;
-                        var b = i * 3;
-                        var d = i * BakedFloatsPerVertex;
-                        packed[d] = srcVerts[s];
-                        packed[d + 1] = srcVerts[s + 1];
-                        packed[d + 2] = srcVerts[s + 2];
-                        packed[d + 3] = srcVerts[s + 3];
-                        packed[d + 4] = srcVerts[s + 4];
-                        packed[d + 5] = srcVerts[s + 5];
-                        packed[d + 6] = srcVerts[s + 6];
-                        packed[d + 7] = srcVerts[s + 7];
-                        packed[d + 8] = baked[b];
-                        packed[d + 9] = baked[b + 1];
-                        packed[d + 10] = baked[b + 2];
-                    }
-                    fixed (float* p = packed)
-                        gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(packedCount * sizeof(float)), p, BufferUsageARB.StaticDraw);
-                }
-                finally
-                {
-                    ArrayPool<float>.Shared.Return(packed);
-                }
+            fixed (float* p = draw.Vertices)
+                gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(draw.Vertices.Length * sizeof(float)), p, BufferUsageARB.StaticDraw);
 
-                var stride = (uint)(BakedFloatsPerVertex * sizeof(float));
-                Attribute(0, 3, 0, stride);
-                Attribute(1, 3, 3, stride);
-                Attribute(2, 2, 6, stride);
-                Attribute(3, 3, 8, stride);
+            var stride = (uint)(ObjectDraw.FloatsPerVertex * sizeof(float));
+            Attribute(0, 3, 0, stride);
+            Attribute(1, 3, 3, stride);
+            Attribute(2, 2, 6, stride);
+            var lightVbo = 0u;
+            if (draw.IsEnvCell)
+            {
+                // filled by LightCell before the cell is first drawn
+                lightVbo = gl.GenBuffer();
+                gl.BindBuffer(BufferTargetARB.ArrayBuffer, lightVbo);
+                Attribute(3, 3, 0, 3 * sizeof(float));
             }
             else
-            {
-                fixed (float* p = draw.Vertices)
-                    gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(draw.Vertices.Length * sizeof(float)), p, BufferUsageARB.StaticDraw);
-
-                var stride = (uint)(ObjectDraw.FloatsPerVertex * sizeof(float));
-                Attribute(0, 3, 0, stride);
-                Attribute(1, 3, 3, stride);
-                Attribute(2, 2, 6, stride);
                 gl.DisableVertexAttribArray(3);
-            }
 
             uint texture;
             if (textures.TryGetValue(draw.Surface, out var texEntry))
@@ -750,7 +717,8 @@ void main()
                 // retail: D3DPolyRender::ConstructMesh puts a surface with alpha or additive blending in the alpha list, clip-mapped or not
                 IsClipMap = flags.HasFlag(SurfaceType.Base1ClipMap) && (flags & (SurfaceType.Alpha | SurfaceType.InvAlpha | SurfaceType.Additive)) == 0,
                 HasAdditive = hasAdditive,
-                HasBakedLights = hasBaked,
+                Source = draw.IsEnvCell ? draw : null,
+                LightVbo = lightVbo,
                 UseDetail = draw.IsBuilding || draw.IsEnvCell,
                 Tiled = draw.Tiled || flags.HasFlag(SurfaceType.Stippled),
                 AlphaTestRef = surface.Paletted ? 100f / 255f : 200f / 255f
@@ -1062,7 +1030,7 @@ void main()
             }
 
             // Retail D3DPolyRender::RenderMeshSubset (0x59DA60): baked EnvCells skip surface luminosity; otherwise surface.Emissive > 0 temporarily overrides CMaterial.Emissive (piece.Luminosity).
-            var emissive = draw.HasBakedLights
+            var emissive = draw.IsEnvCell
                 ? 0f
                 : (surface.Emissive > 0f
                     ? surface.Emissive
@@ -1182,6 +1150,7 @@ void main()
             {
                 gl.DeleteVertexArray(draw.Vao);
                 gl.DeleteBuffer(draw.Vbo);
+                gl.DeleteBuffer(draw.LightVbo);
             }
 
             foreach (var entry in animatedCache.Values)

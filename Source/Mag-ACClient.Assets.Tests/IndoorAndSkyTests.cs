@@ -541,7 +541,7 @@ namespace Mag_ACClient.Assets.Tests
                     Falloff = 10f
                 });
 
-            ObjectBuilder.BakeStaticPointLights(new[] { draw }, lights, new Vector3(192f, 192f, 0f), localToBlock: true);
+            ObjectBuilder.BakeStaticPointLights(draw, lights, new Vector3(192f, 192f, 0f), localToBlock: true);
 
             Assert.IsNotNull(draw.BakedLights);
             Assert.AreEqual(3, draw.BakedLights.Length);
@@ -552,7 +552,7 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void OutdoorPayloadHasNoPointLights_AndIndoorCellsHaveBakedLightsAndBuildingDetail()
+        public void OutdoorPayloadHasNoPointLights_AndBuildingCellsCarryTheirOwnAndBuildingDetail()
         {
             var dats = FindDatsFolder();
             if (dats == null)
@@ -572,10 +572,7 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsNotNull(payload.Buildings);
             foreach (var cell in payload.Buildings.Cells.Values)
                 foreach (var draw in cell.Draws)
-                {
-                    Assert.IsNotNull(draw.BakedLights, "Expected indoor EnvCell draws to carry pre-baked static vertex lights.");
-                    Assert.AreEqual(draw.VertexCount * 3, draw.BakedLights.Length);
-                }
+                    Assert.IsTrue(draw.IsEnvCell, "A cell's surfaces are lit by the static lights, which needs them marked.");
         }
 
         [TestMethod]
