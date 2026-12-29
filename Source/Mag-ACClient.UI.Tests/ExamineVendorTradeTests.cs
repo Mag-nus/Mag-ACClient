@@ -608,6 +608,11 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(hud.InscriptionFocused);
             Assert.AreEqual("Only Other can change the inscription", hud.ScreenNotices[0].Text);
 
+            // An admin or a PSR is shown the scribe's account.
+            hud.CurrentExamine.ScribeAccount = "staff";
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("--Other <staff>", sigEl.Text);
+
             // 3. Toolbar stack split entry selects-all on focus so typing digits replaces cleanly and commits on Enter or world click.
             hud.TargetName = "Pyreal";
             hud.SetSelectedItemDetails(0x8000C001u, 500);

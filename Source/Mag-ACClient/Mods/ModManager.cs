@@ -555,6 +555,7 @@ namespace Mag_ACClient.Mods
             viewerOptions.IsOverModUi = (x, y) => !UiHost.IsDormant && UiHost.Covers(x, y);
             viewerOptions.OnModChar = c => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleChar(c));
             viewerOptions.IsModTextInputFocused = () => !UiHost.IsDormant && UiHost.HasTextInputFocus;
+            viewerOptions.OnTogglePluginManager = () => UiHost.ClickBarEntry("magac.modmanager", "modmanager");
             viewerOptions.OnModKeyDown = (key, mods) =>
                 (!UiHost.IsDormant && GuardUiInput(() => UiHost.HandleKeyDown(key, mods)))
                 || ModRuntimeBridge.TryDispatchHotkey(key, mods, CurrentPhase);

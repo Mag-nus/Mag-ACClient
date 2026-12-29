@@ -663,6 +663,8 @@ namespace Mag_ACClient.Render
                     Directory.CreateDirectory(screenshotDir);
                     RequestScreenshot(Path.Combine(screenshotDir, $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
                     return true;
+                case "TogglePluginManager":
+                    return options.OnTogglePluginManager?.Invoke() == true;
                 default:
                     return options.Hud?.HandlePanelKey(actionKey) == true;
             }

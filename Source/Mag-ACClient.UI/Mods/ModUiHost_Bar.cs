@@ -84,6 +84,14 @@ namespace Mag_ACClient.UI
 
         public IReadOnlyList<IModBarEntry> GetBarEntries() => barEntries.ToArray();
 
+        /// <summary>Does what clicking the entry does. False when there is none, as with mods off.</summary>
+        public bool ClickBarEntry(string modId, string entryId)
+        {
+            var entry = barEntries.Find(e => string.Equals(e.FullKey, $"{modId}:{entryId}", StringComparison.OrdinalIgnoreCase));
+            entry?.OnClick?.Invoke();
+            return entry != null;
+        }
+
         public void SetEntryPinned(string modId, string entryId, bool pinned)
         {
             var key = $"{modId}:{entryId}";

@@ -209,6 +209,7 @@ namespace Mag_ACClient.UI
 
             CurrentExamine.Inscription = edited;
             CurrentExamine.ScribeName = string.IsNullOrEmpty(edited) ? null : CharacterName;
+            CurrentExamine.ScribeAccount = null;
             InscriptionSubmitted?.Invoke(CurrentExamine.ObjectId, edited);
         }
 
@@ -274,7 +275,8 @@ namespace Mag_ACClient.UI
                         : inscribable && !string.IsNullOrEmpty(CurrentExamine.Inscription) ? CurrentExamine.ScribeName
                         : null;
                     examineSignatureEl.Visible = !string.IsNullOrEmpty(scribe);
-                    examineSignatureEl.Text = examineSignatureEl.Visible ? $"--{scribe}" : string.Empty;
+                    var account = InscriptionFocused || string.IsNullOrEmpty(CurrentExamine.ScribeAccount) ? null : $" <{CurrentExamine.ScribeAccount}>";
+                    examineSignatureEl.Text = examineSignatureEl.Visible ? $"--{scribe}{account}" : string.Empty;
                 }
             }
             else if (kind == AppraisalKind.Creature)

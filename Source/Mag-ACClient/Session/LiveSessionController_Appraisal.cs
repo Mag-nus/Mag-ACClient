@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 
 using Mag_ACClient.Assets;
@@ -51,10 +52,12 @@ namespace Mag_ACClient
         // retail: gmExaminationUI::RecvNotice_ServerSaysMoveItem, an item that is picked up or leaves changes whether it can be inscribed
         private void RefreshInscriptionEditable()
         {
+            // retail: ItemExamineUI::SetInscriptionEditableState, which goes by the examined object's own flag, a hook's too
             if (hud?.CurrentExamine is { IsInscribable: true } examined)
-                examined.CanEditInscription = IsObjectOwnedByPlayer(examined.ObjectId)
-                    && (string.IsNullOrEmpty(examined.ScribeName)
-                        || string.Equals(examined.ScribeName, hud.CharacterName, StringComparison.OrdinalIgnoreCase));
+                examined.CanEditInscription = ((examined.Object?.ObjectFlags ?? 0) & ObjectDescriptionFlag.Inscribable) != 0
+                    && (IsPlayerPsr() || IsObjectOwnedByPlayer(examined.ObjectId)
+                        && (string.IsNullOrEmpty(examined.ScribeName)
+                            || string.Equals(examined.ScribeName, hud.CharacterName, StringComparison.OrdinalIgnoreCase)));
         }
 
         private void PollAppraisalResult()
@@ -72,6 +75,8 @@ namespace Mag_ACClient
 
             client.Objects.TryGet(targetId, out var known);
             var examData = ToAppraisalData(task.Result, known, client?.Character, client?.Titles);
+            if (client == null || !IsPlayerPsr())
+                examData.ScribeAccount = null;
             if (known?.Weenie.CooldownId is uint cooldown && cooldown != 0 && client.SharedCooldownLeft(cooldown) is var left && left > 0)
                 examData.CooldownRemaining = left;
             hud.CurrentExamine = examData;
@@ -128,7 +133,11 @@ namespace Mag_ACClient
                 ShieldAdvancement = viewer?.GetSkill(Skill.Shield)?.Advancement ?? SkillAdvancementClass.Untrained,
                 Inscription = strings.GetValueOrDefault(PropertyString.Inscription),
                 ScribeName = strings.GetValueOrDefault(PropertyString.ScribeName),
-                IsInscribable = (flags & ObjectDescriptionFlag.Inscribable) != 0,
+                ScribeAccount = strings.GetValueOrDefault(PropertyString.ScribeAccount),
+                // retail: ItemExamineUI::SetInscription, a hook goes by the item on it (ACCWeenieObject::IsHook)
+                IsInscribable = (weenie?.HookType ?? HookType.Undef) != HookType.Undef && (weenie?.HookItemTypes ?? ItemType.None) != ItemType.None
+                    ? appraisal.Hook?.Flags.HasFlag(HookFlags.Inscribable) == true
+                    : (flags & ObjectDescriptionFlag.Inscribable) != 0,
                 IsCreature = isCreature,
                 IsPlayer = (flags & ObjectDescriptionFlag.Player) != 0,
                 IsCharacterPage = appraisal.Creature.HasValue && (strings.ContainsKey(PropertyString.Template) || ints.ContainsKey(PropertyInt.CharacterTitleId)),

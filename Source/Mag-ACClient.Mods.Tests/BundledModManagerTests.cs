@@ -76,6 +76,12 @@ namespace Mag_ACClient.Mods.Tests
             Assert.IsTrue(drawList.Quads.Count > 20);
             Assert.AreEqual(0, ModManager.Host.GetFaults("magac.modmanager").Count);
 
+            // The Display Plugin Manager key does what the bar entry does.
+            var entry = ModManager.UiHost.GetBarEntries()[0];
+            var open = entry.IsActive;
+            Assert.IsTrue(ModManager.UiHost.ClickBarEntry("magac.modmanager", "modmanager"));
+            Assert.AreNotEqual(open, entry.IsActive);
+
             // Command toggles the window cleanly.
             Assert.IsTrue(ModManager.TryDispatchCommand("modmanager", new[] { "/modmanager" }, null, null));
 

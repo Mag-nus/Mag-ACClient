@@ -49,6 +49,8 @@ namespace Mag_ACClient.UI
 
         public string Inscription { get; set; }
         public string ScribeName { get; set; }
+        /// <summary>The scribe's account, only for an admin or a PSR.</summary>
+        public string ScribeAccount { get; set; }
         public bool IsInscribable { get; set; }
         public bool CanEditInscription { get; set; }
         public bool IsCreature { get; set; }

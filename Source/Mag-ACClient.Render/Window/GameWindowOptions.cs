@@ -249,6 +249,7 @@ namespace Mag_ACClient.Render
         public Func<char, bool> OnModChar;
         public Func<string, ModKeyModifiers, bool> OnModKeyDown;
         public Func<bool> IsModTextInputFocused;
+        public Func<bool> OnTogglePluginManager;
         public Action<UiDrawList, Func<uint, (int Width, int Height)>, Func<uint, UiFont>, int, int> OnModUiBuild;
         public Action<WorldOverlayLayer, RenderOrigin> OnWorldOverlayRender;
     }
