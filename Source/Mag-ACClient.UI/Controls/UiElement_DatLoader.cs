@@ -111,6 +111,7 @@ namespace Mag_ACClient.UI
             var isFresh = el == null;
             el ??= new UiElement();
             IncorporateDesc(el, desc, currentLayout, childDepth, isFresh);
+            el.LayoutId = currentLayout?.Id ?? 0;
             el.InitializeVisualState();
             return el;
         }
@@ -611,6 +612,8 @@ namespace Mag_ACClient.UI
 
             if (state.Properties.TryGetValue(0x1Eu, out var pMaxLength))
                 target.MaxTextLength = pMaxLength.ValueInt;
+            if (state.Properties.TryGetValue(0x28u, out var pTrimTop))
+                target.TextTrimsFromTop = pTrimTop.ValueBool;
 
             foreach (var (id, property) in state.Properties)
             {
@@ -832,6 +835,10 @@ namespace Mag_ACClient.UI
                 ItemListColumns = sv.ItemListColumns.Value;
             if (sv.ItemListSlotCount.HasValue)
                 ItemListSlotCount = sv.ItemListSlotCount.Value;
+            if (sv.MaxTextLength.HasValue)
+                MaxTextLength = sv.MaxTextLength.Value;
+            if (sv.TextTrimsFromTop.HasValue)
+                TextTrimsFromTop = sv.TextTrimsFromTop.Value;
             if (sv.Text != null)
                 Text = sv.Text;
             if (sv.FontId.HasValue)
@@ -840,8 +847,6 @@ namespace Mag_ACClient.UI
                 TextColor = sv.TextColor.Value;
             if (sv.FontColors != null)
                 FontColors = sv.FontColors;
-            if (sv.MaxTextLength.HasValue)
-                MaxTextLength = sv.MaxTextLength.Value;
             if (sv.GameIntegers != null)
                 foreach (var (id, value) in sv.GameIntegers)
                     (GameIntegers ??= new Dictionary<uint, int>())[id] = value;

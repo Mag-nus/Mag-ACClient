@@ -16,6 +16,8 @@ namespace Mag_ACClient.UI
     {
         private const uint ChatStringTableId = 0x23000001u;
         private const int SquelchSpeakTargetTag = 100;
+        // The talk focus rows' highlighted state (talkfocus_highlight).
+        private const uint TalkFocusHighlightState = 0x10000001u;
 
         // The creature "Tell to Selected" reaches: the last one selected, kept while it stays in radar range.
         // retail: gmCCommunicationSystem::SetLastSpeakableTarget
@@ -119,10 +121,20 @@ namespace Mag_ACClient.UI
             var squelch = UiElement.FormatStringTableText(ChatStringTableId,
                 CharGenController.ComputeRetailStringHash(hasTarget ? "ID_Chat_SquelchSelected" : "ID_Chat_SquelchSelectedNoSelection"),
                 SpeakTargetName, hasTarget ? $"Squelch (ignore) {SpeakTargetName}" : "Squelch (ignore) Selected");
-            var entries = new List<DropdownEntry>(14) { new(squelch, string.Empty, SquelchSpeakTargetTag, false, !hasTarget) };
+            // retail: gmMainChatUI::HandleSelection and SetSelected highlight the focus and a squelched target
+            var squelched = hasTarget && IsSpeakTargetSquelched?.Invoke(SpeakTargetId) == true;
+            var entries = new List<DropdownEntry>(14)
+            {
+                new(squelch, string.Empty, SquelchSpeakTargetTag, false, !hasTarget, State: squelched ? TalkFocusHighlightState : 0u)
+            };
 
-            void Add(HudChatTalkFocus focus, string label) =>
-                entries.Add(new DropdownEntry(label, string.Empty, (int)focus, ActiveTalkFocus == focus, !IsTalkFocusAvailable(focus)));
+            void Add(HudChatTalkFocus focus, string label)
+            {
+                var available = IsTalkFocusAvailable(focus);
+                var chosen = ActiveTalkFocus == focus;
+                entries.Add(new DropdownEntry(label, string.Empty, (int)focus, chosen, !available,
+                    State: chosen && available ? TalkFocusHighlightState : 0u));
+            }
 
             Add(HudChatTalkFocus.Monarch, ChatString("ID_Chat_TellToMonarch", "Tell to Monarch"));
             Add(HudChatTalkFocus.TellSelected, hasTarget
@@ -168,6 +180,8 @@ namespace Mag_ACClient.UI
         {
             Options.LoadStoredChatOptions(character);
             SyncChatOptionsToManager();
+            // retail: UpdateFromPlayerModule leaves the windows as they are where nothing is stored
+            SetChatWindowOpacities(character.InactiveChatOpacity, character.ActiveChatOpacity);
 
             for (var window = 1; window <= floatingChatPanels.Length; window++)
                 SetFloatingChatWindowTitle(window, character.GetGameplayWindow(HudOptionsState.ChatWindowNumbers[window]).Title);
@@ -389,34 +403,54 @@ namespace Mag_ACClient.UI
             return true;
         }
 
+        private UiElement ChatWindowPanel(int window) => window == 0 ? chatPanel : floatingChatPanels[window - 1];
+
+        private bool IsChatWindowInUse(int window)
+        {
+            var panel = ChatWindowPanel(window);
+            return panel != null && panel.Visible
+                && ((ChatFocused && Chat.InputWindow == window) || panel.Bounds.Contains(lastMouseX, lastMouseY));
+        }
+
+        /// <summary>
+        /// Sets the opacities given for every chat window, each takes the other along where they would cross.
+        /// retail: ChatInterface::SetDefaultOpacity, then SetActiveOpacity
+        /// </summary>
+        public void SetChatWindowOpacities(float? inactive, float? active)
+        {
+            for (var i = 0; i < chatWindowOpacities.Length; i++)
+            {
+                ref var opacity = ref chatWindowOpacities[i];
+                if (inactive != null)
+                {
+                    opacity.Inactive = inactive.Value;
+                    opacity.Active = Math.Max(opacity.Active, opacity.Inactive);
+                }
+                if (active != null)
+                {
+                    opacity.Active = active.Value;
+                    opacity.Inactive = Math.Min(opacity.Inactive, opacity.Active);
+                }
+                opacity.Current = IsChatWindowInUse(i) ? opacity.Active : opacity.Inactive;
+            }
+        }
+
         // retail: ChatInterface::ListenToGlobalMessage moves a twentieth of the way each frame.
         private void UpdateChatWindowOpacities()
         {
-            var inactive = Options.PendingChatInactiveOpacity;
-            var active = Math.Max(inactive, Options.PendingChatActiveOpacity);
-            var step = (active - inactive) * 0.05f;
-
-            void StepWindow(int idx, UiElement panel, bool isActive)
+            for (var i = 0; i < chatWindowOpacities.Length; i++)
             {
+                var panel = ChatWindowPanel(i);
                 if (panel == null)
-                    return;
-                var target = isActive ? active : inactive;
-                var cur = Math.Clamp(chatWindowOpacities[idx], inactive, active);
-                if (cur < target)
-                    cur = Math.Min(target, cur + step);
-                else if (cur > target)
-                    cur = Math.Max(target, cur - step);
-                chatWindowOpacities[idx] = cur;
-                // retail: ChatInterface::SetOpacity fades the window's surface, not the log and entry, which have their own
-                panel.SurfaceOpacity = cur;
-            }
+                    continue;
 
-            // Retail gmMainChatUI keeps default opacity 1.0f; only secondary floating chat windows fade when inactive.
-            for (var i = 0; i < floatingChatPanels.Length; i++)
-            {
-                var p = floatingChatPanels[i];
-                var inUse = (ChatFocused && Chat.InputWindow == i + 1) || (p != null && p.Bounds.Contains(lastMouseX, lastMouseY));
-                StepWindow(i + 1, p, p != null && p.Visible && inUse);
+                ref var opacity = ref chatWindowOpacities[i];
+                var step = (opacity.Active - opacity.Inactive) * 0.05f;
+                opacity.Current = IsChatWindowInUse(i)
+                    ? Math.Min(opacity.Active, opacity.Current + step)
+                    : Math.Max(opacity.Inactive, opacity.Current - step);
+                // retail: ChatInterface::SetOpacity fades the window's surface, not the log and entry, which have their own
+                panel.SurfaceOpacity = opacity.Current;
             }
         }
 
@@ -766,7 +800,11 @@ namespace Mag_ACClient.UI
         private readonly UiElement[] chatLampButtons = new UiElement[4];
         private readonly UiElement[] floatingChatPanels = new UiElement[4];
         private readonly UiElement[] floatingChatScrollEls = new UiElement[4];
-        private readonly float[] chatWindowOpacities = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        // retail: ChatInterface::ChatInterface, and gmMainChatUI::gmMainChatUI for the main window, which stays opaque until an opacity is set
+        private readonly (float Inactive, float Active, float Current)[] chatWindowOpacities =
+        {
+            (1f, 1f, 1f), (0.5f, 1f, 0.5f), (0.5f, 1f, 0.5f), (0.5f, 1f, 0.5f), (0.5f, 1f, 0.5f)
+        };
         private UiElement chatMaximizeBtn;
         private bool chatMaximized;
         private int chatSavedY;
@@ -783,6 +821,7 @@ namespace Mag_ACClient.UI
 
         public Action<string> ChatSubmitted { get; set; }
         public Action<string> TalkFocusSquelchToggled { get; set; }
+        public Func<uint, bool> IsSpeakTargetSquelched { get; set; }
         public HudChatTalkFocus ActiveTalkFocus { get; private set; } = HudChatTalkFocus.Say;
         public bool IsPlayerOlthoi { get; set; }
 

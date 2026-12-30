@@ -284,8 +284,8 @@ namespace Mag_ACClient
                 },
                 ChatFilterChanged = window =>
                     client?.Settings.SetWindow(HudOptionsState.ChatWindowNumbers[window], new GameplayWindow(Filter: hud.Options.PendingChatFilters[window])),
-                ChatOpacityChanged = () =>
-                    client?.Settings.SetChatOpacities(hud.Options.PendingChatInactiveOpacity, hud.Options.PendingChatActiveOpacity),
+                ChatOpacityChanged = (inactive, active) =>
+                    client?.Settings.SetChatOpacities(inactive ?? client.Character.InactiveChatOpacity, active ?? client.Character.ActiveChatOpacity),
                 ConfigOptionsChanged = live =>
                 {
                     currentContext?.ApplyPreferences(live);
@@ -518,15 +518,14 @@ namespace Mag_ACClient
                     client.Session.SendAction(new GameActionChessQuit());
             };
             controller.Chat.ExpandReplyLocally = false;
+            controller.IsSpeakTargetSquelched = id => client?.Squelches.IsSquelched(id) == true;
             controller.TalkFocusSquelchToggled = targetName =>
             {
                 if (client == null || client.Session.State != ClientSessionState.InWorld || string.IsNullOrWhiteSpace(targetName))
                     return;
-                var existing = client.Squelches.Characters.FirstOrDefault(s => string.Equals(s.Info.Name, targetName, StringComparison.OrdinalIgnoreCase));
-                if (existing.CharacterId != 0)
-                    client.Squelches.SetCharacter(existing.CharacterId, existing.Info.Name, false);
-                else
-                    client.Squelches.SetCharacter(controller.SpeakTargetId, targetName, true);
+                // retail: gmMainChatUI::ToggleSquelchOnCurrentSpeakableTarget, by the same test as the row's highlight
+                var id = controller.SpeakTargetId;
+                client.Squelches.SetCharacter(id, targetName, !client.Squelches.IsSquelched(id));
             };
             controller.ChatSubmitted = line =>
             {

@@ -28,6 +28,7 @@ The client gives retail's result for any input. A difference that only other dat
 | 15 | **Dragging over an open chest** | A pack over the chest's item strip, or anything over a full chest's strip, should show Refuse. | Retail's `gmExternalContainerUI` is the drag handler of the strip and answers every drag itself, by `ItemHolder::CheckHookStatus` alone, so the list's own refusals never run. The chest's icon and the packs in it have no such handler and do refuse when full, as ours do. | `fb4542d` | |
 | 16 | **Ties in examine numbers** | Retail's `sprintf` rounds an exact half to even (126.5 to 126), ours away from zero. | The client takes `sprintf` from `msvcr70.dll`, which rounds away from zero: calling it gives 127 for 126.5 and 6.13 for 6.125. | 721e12d | A format of ours rounds differently from away from zero. |
 | 17 | **Volume slider with its sound off** | Retail greys out and locks the volume slider while the box beside it is unchecked (`UIOption_CheckboxSlider::ListenToElementMessage` sets state 13). | Seen in retail: with the box off the slider looks the same and still takes clicks. | 721e12d | A layout gives the slider a look for that state. |
+| 18 | **Help window title banners** | Ours leaves out the `helptext.png` and `helptopicstext.png` banners that `ac-help.ksml` and `ac-help-content.ksml` put on the title bars. | Seen in retail: both title bars are blank, the bar is drawn over the pictures. | 3e5340b | A help layout file puts a button below its title bar. |
 
 ## Real, but left alone
 

@@ -145,6 +145,7 @@ namespace Mag_ACClient.UI
         private void SyncToolbarShortcuts()
         {
             var dragHoverEl = activeItemDrag.HasValue && TryFindItemSlotAt(lastMouseX, lastMouseY, out var hoverHit) ? hoverHit.SlotElement : null;
+            var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
 
             for (var i = 0; i < toolbarShortcutEls.Length; i++)
             {
@@ -160,6 +161,11 @@ namespace Mag_ACClient.UI
                     UiElement.SetItemSlotContent(
                         slot,
                         ResolveIcon(entry.Icon),
+                        // retail: UIElement_UIItem::UIItem_Update, a shortcut shows what its item shows anywhere else
+                        selected: entry.ObjectId == selectedItemObjectId,
+                        capacityFraction: entry.CapacityFraction,
+                        structureFraction: entry.StructureFraction,
+                        ghosted: entry.ObjectId == draggedId || entry.ObjectId == WaitingItemId,
                         shortcutNumeral: i + 1,
                         dragAcceptState: dragAccept,
                         tooltip: entry.StackCount > 1 ? $"{entry.StackCount} {entry.Name}" : entry.Name,

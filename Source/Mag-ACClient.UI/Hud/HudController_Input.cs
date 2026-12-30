@@ -574,18 +574,13 @@ namespace Mag_ACClient.UI
                     dialog.Host.HandleMouseMove(x, y);
                 else
                     dialog.Host.HandleMouseMove(-1, -1);
-            if (under != null)
-                return;
-            if (overHelp)
+            if (under != null || overHelp || activeDropdown != null && activeDropdown.Popup.Bounds.Contains(x, y))
             {
                 RestoreHoverState();
                 mouseOverElement = null;
                 ActiveTooltipText = null;
                 return;
             }
-
-            if (activeDropdown != null && activeDropdown.Popup.Bounds.Contains(x, y))
-                return;
 
             var hit = root.HitTest(x, y);
             if (hit == root)

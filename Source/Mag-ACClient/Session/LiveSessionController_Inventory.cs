@@ -91,6 +91,8 @@ namespace Mag_ACClient
                 {
                     var w = scObj.Weenie;
                     var isSelfPack = sc.ObjectId == playerId;
+                    var scItem = ToHudItemEntry(scObj, selected: false, containedItemCount:
+                        ObjectTable.IsContainerObject(scObj) ? client.Objects.GetContainerItems(sc.ObjectId).Count : 0);
                     hudShortcuts.Add(new HudShortcutEntry
                     {
                         SlotIndex = (int)sc.Index,
@@ -99,7 +101,9 @@ namespace Mag_ACClient
                         Icon = isSelfPack
                             ? new ItemIconSpec(0, IsPlayer: true)
                             : new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
-                        StackCount = Math.Max(1, (int)scObj.StackSize)
+                        StackCount = scItem.StackCount,
+                        CapacityFraction = scItem.CapacityFraction,
+                        StructureFraction = scItem.StructureFraction
                     });
                 }
             }

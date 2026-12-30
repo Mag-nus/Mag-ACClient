@@ -103,6 +103,7 @@ namespace Mag_ACClient.UI
             public UiColor? TextColor;
             public IReadOnlyList<UiColor> FontColors;
             public int? MaxTextLength;
+            public bool? TextTrimsFromTop;
             public Dictionary<uint, int> GameIntegers;
             public bool? TextOneLine;
             public bool? TextEditable;
@@ -242,7 +243,16 @@ namespace Mag_ACClient.UI
         public Dictionary<uint, uint> StateImages { get; } = new Dictionary<uint, uint>();
         public UiColor BackgroundColor { get; set; } = UiColor.Transparent;
         public UiColor BorderColor { get; set; } = UiColor.Transparent;
-        public string Text { get; set; }
+        private string text;
+
+        // retail: GlyphList::AddText cuts what is over the dat's limit, whoever wrote it, from the end or the top
+        public string Text
+        {
+            get => text;
+            set => text = MaxTextLength > 0 && value?.Length > MaxTextLength
+                ? TextTrimsFromTop ? value[^MaxTextLength..] : value[..MaxTextLength]
+                : value;
+        }
         public IReadOnlyList<(int Start, int Length, UiColor Color)> TextColorRuns { get; set; }
         public uint FontId { get; set; } = 0x40000000u;
         public UiColor TextColor { get; set; } = UiColor.White;
@@ -252,6 +262,9 @@ namespace Mag_ACClient.UI
         /// </summary>
         public IReadOnlyList<UiColor> FontColors { get; private set; }
         public int MaxTextLength { get; private set; }
+        public bool TextTrimsFromTop { get; private set; }
+        /// <summary>The layout this element was made from.</summary>
+        public uint LayoutId { get; private set; }
         /// <summary>
         /// The integer properties the game's screens define for themselves (ids from 0x10000000), by id.
         /// </summary>

@@ -259,7 +259,7 @@ namespace Mag_ACClient.UI
                 if (optionsChatResetBtn != null)
                     optionsChatResetBtn.Clicked = _ => RevertChatPage();
                 if (defBtn != null)
-                    defBtn.Clicked = _ => ChangeChatOptions(Options.RestoreChatDefaults);
+                    defBtn.Clicked = _ => ChangeChatOptions(Options.RestoreChatDefaults, setOpacities: true);
             }
 
             optionsConfigPageEl = optionsPage.FindById(OptionsConfigPageId);
@@ -327,10 +327,12 @@ namespace Mag_ACClient.UI
         private void RevertChatPage() => ChangeChatOptions(Options.ResetChatOptions);
 
         // retail: UIOption takes a change at once, so what differs afterwards is told.
-        private void ChangeChatOptions(Action change)
+        // The Default button sets the opacities even if they show the same (OptionPage::RestoreDefaultValues).
+        private void ChangeChatOptions(Action change, bool setOpacities = false)
         {
             var filters = (ulong[])Options.PendingChatFilters.Clone();
-            var opacities = (Options.PendingChatInactiveOpacity, Options.PendingChatActiveOpacity);
+            var oldInactive = Options.PendingChatInactiveOpacity;
+            var oldActive = Options.PendingChatActiveOpacity;
             change();
             SyncChatOptionsToManager();
 
@@ -338,8 +340,13 @@ namespace Mag_ACClient.UI
                 if (Options.PendingChatFilters[i] != filters[i])
                     ChatFilterChanged?.Invoke(i);
 
-            if (opacities != (Options.PendingChatInactiveOpacity, Options.PendingChatActiveOpacity))
-                ChatOpacityChanged?.Invoke();
+            float? inactive = setOpacities || Options.PendingChatInactiveOpacity != oldInactive ? Options.PendingChatInactiveOpacity : null;
+            float? active = setOpacities || Options.PendingChatActiveOpacity != oldActive ? Options.PendingChatActiveOpacity : null;
+            if (inactive != null || active != null)
+            {
+                SetChatWindowOpacities(inactive, active);
+                ChatOpacityChanged?.Invoke(inactive, active);
+            }
         }
 
         private void ChangeConfig(Action<ClientPreferencesStore> change, bool confirmResolution = true)
@@ -422,8 +429,18 @@ namespace Mag_ACClient.UI
             }
 
             shownOptionsPage = shown;
-            if (shown != null && shown == optionsCharPageEl)
+            if (shown == null)
+                return;
+
+            // retail: PlayerOptionPage::SaveCurrentValues sends the changed options and reads the live values again
+            if (shown == optionsCharPageEl)
                 ApplyCharacterPage();
+            else
+            {
+                if (shown == optionsConfigPageEl)
+                    Options.ResetConfigOptions();
+                CharacterOptionsApplied?.Invoke();
+            }
         }
 
         private void BindKeyboardModalElements(UiElement kb)
@@ -1216,7 +1233,7 @@ namespace Mag_ACClient.UI
         /// <summary>The filter of a chat window was changed, 0 for the main one.</summary>
         public Action<int> ChatFilterChanged { get; set; }
 
-        public Action ChatOpacityChanged { get; set; }
+        public Action<float?, float?> ChatOpacityChanged { get; set; }
 
         /// <summary>A preference was changed and takes effect, whether or not it is kept.</summary>
         public Action<ClientPreferencesStore> ConfigOptionsChanged { get; set; }

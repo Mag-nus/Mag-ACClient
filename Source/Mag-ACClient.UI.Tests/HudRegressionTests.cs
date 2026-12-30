@@ -1075,9 +1075,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.SetFloatingChatWindowTitle(1, "Whispers"));
             Assert.AreEqual("Whispers", hud.Chat.Tabs[1].Name);
 
-            // Retail gmMainChatUI stays opaque (1.0f); Active/Inactive opacity modulates secondary floating chat panels.
-            hud.Options.PendingChatInactiveOpacity = 0.25f;
-            hud.Options.PendingChatActiveOpacity = 0.90f;
+            hud.SetChatWindowOpacities(0.25f, 0.90f);
             var chatPanel = hud.FindElement(0x10000601u);
             var floatyPanel1 = hud.FindElement(0x10000505u);
             Assert.IsNotNull(chatPanel);
@@ -1086,14 +1084,14 @@ namespace Mag_ACClient.UI.Tests
             // The fade takes twenty frames.
             for (var frame = 0; frame < 21; frame++)
                 hud.Update(0.02);
-            Assert.AreEqual(1f, chatPanel.SurfaceOpacity, 1e-3f);
+            Assert.AreEqual(0.25f, chatPanel.SurfaceOpacity, 1e-3f);
             Assert.AreEqual(0.90f, floatyPanel1.SurfaceOpacity, 1e-3f);
             hud.ChatFocused = false;
             hud.HandleMouseMove(0, 0);
             // The fade takes twenty frames.
             for (var frame = 0; frame < 21; frame++)
                 hud.Update(0.02);
-            Assert.AreEqual(1f, chatPanel.SurfaceOpacity, 1e-3f);
+            Assert.AreEqual(0.25f, chatPanel.SurfaceOpacity, 1e-3f);
             Assert.AreEqual(0.25f, floatyPanel1.SurfaceOpacity, 1e-3f);
 
             // Live spacebar expansion expands /r, /mr, /pr inline into @tell <name>, .
@@ -1587,14 +1585,14 @@ namespace Mag_ACClient.UI.Tests
             var hud = new HudController(loadRetailLayouts: true);
             hud.Layout(1280, 720);
 
-            // 1. Main chat stays opaque (alpha 1.0) while secondary floating chat fades toward inactive opacity.
+            // 1. With no opacity stored the main chat stays opaque while secondary floating chat fades toward inactive opacity.
             hud.ToggleFloatingChatWindow(1);
             hud.Update(2.0);
             var mainChat = hud.FindElement(0x10000601u);
             var floatyChat1 = hud.FindElement(0x10000505u);
             Assert.IsNotNull(mainChat);
             Assert.IsNotNull(floatyChat1);
-            Assert.AreEqual(1f, mainChat.SurfaceOpacity, 1e-3f, "Main chat window must stay opaque when inactive.");
+            Assert.AreEqual(1f, mainChat.SurfaceOpacity, 1e-3f, "Main chat window must stay opaque until an opacity is set.");
             Assert.IsTrue(floatyChat1.SurfaceOpacity < 0.9f, "Secondary floating chat window should fade when inactive.");
 
             // 2. Switching talk focus updates only one text element (never duplicating text on both parent and child).

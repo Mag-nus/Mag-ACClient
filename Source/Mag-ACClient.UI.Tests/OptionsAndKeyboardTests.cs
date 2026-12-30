@@ -425,6 +425,68 @@ namespace Mag_ACClient.UI.Tests
             store.LandscapeDrawDistance = 12;
             Assert.AreEqual("12", store.GetString("Render", "LandscapeDrawDistance"), "Non-preset draw distance must serialize as integer.");
             Assert.AreEqual(12, store.LandscapeDrawDistance);
+            Assert.AreEqual("12", store.LandscapeDrawDistanceLabel);
+        }
+
+        [TestMethod]
+        public void ClientPreferencesStore_ReadsNumbersAsChoicesAndWordsAsBoolsLikeRetail()
+        {
+            var store = ClientPreferencesStore.Parse(new[]
+            {
+                "[Render]", "LandscapeDrawDistance=5", "LandscapeTextureDetail=0", "EnvironmentTextureDetail=7",
+                "[Sound]", "SoundDisabled=Off", "AmbientSoundDisabled=yes"
+            });
+
+            Assert.AreEqual(25, store.LandscapeDrawDistance, "5 is the sixth choice.");
+            Assert.AreEqual("VeryLow", store.LandscapeTextureDetail);
+            Assert.AreEqual("VeryLow", store.EnvironmentTextureDetail, "A number past the choices is the first one.");
+            Assert.IsFalse(store.GetBool("Sound", "SoundDisabled", true));
+            Assert.IsTrue(store.GetBool("Sound", "AmbientSoundDisabled", false));
+        }
+
+        [TestMethod]
+        public void TextLimitAndFontFallback_FollowTheDat()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            // the contract's notes, the one read-only text the dat limits
+            var notes = UiElement.FromLayoutChild(0x21000069u, 0x100005DEu);
+            notes.Text = new string('a', 3000);
+            Assert.AreEqual(2048, notes.Text.Length);
+
+            var font = UiFont.LoadFromDat(0x40000001u, _ => (256, 256));
+            Assert.AreEqual(font.Measure(" ").Width, font.Measure("\u0870").Width, "A character in the font's range that it lacks is its first.");
+            Assert.AreNotEqual(0, font.Measure("\t").Width, "A character outside the range comes from the fallback font.");
+        }
+
+        [TestMethod]
+        public void ChatWindowOpacities_TheMainWindowFadesOnceOneIsSet()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController();
+            hud.Layout(1280, 720);
+            var main = hud.FindElement(0x10000601u);
+            var floating = hud.FindElement(0x10000505u);
+            hud.Update(0.01);
+            Assert.AreEqual(1f, main.SurfaceOpacity, "The main chat window is opaque until an opacity is set.");
+            Assert.AreEqual(0.5f, floating.SurfaceOpacity);
+
+            hud.SetChatWindowOpacities(0.5f, 1f);
+            hud.Update(0.01);
+            Assert.AreEqual(0.5f, main.SurfaceOpacity);
+            hud.HandleMouseMove(main.Bounds.X + 8, main.Bounds.Y + 8);
+            for (var frame = 0; frame < 21; frame++)
+                hud.Update(0.01);
+            Assert.AreEqual(1f, main.SurfaceOpacity, 1e-3f);
+
+            hud.HandleMouseMove(0, 0);
+            hud.SetChatWindowOpacities(null, 0.3f);
+            hud.Update(0.01);
+            Assert.AreEqual(0.3f, main.SurfaceOpacity, "An active opacity under the inactive one takes it down.");
+            Assert.AreEqual(0.3f, floating.SurfaceOpacity);
         }
 
         [TestMethod]

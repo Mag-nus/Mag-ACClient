@@ -49,6 +49,8 @@ namespace Mag_ACClient.UI
         public string Name { get; init; } = string.Empty;
         public ItemIconSpec Icon { get; init; }
         public int StackCount { get; init; } = 1;
+        public float? CapacityFraction { get; init; }
+        public float StructureFraction { get; init; } = 1f;
     }
 
     public sealed class HudGroundContainerState

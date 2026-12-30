@@ -13,6 +13,7 @@ namespace Mag_ACClient.UI
         private const int MouseOffset = 32;
 
         private uint rootId;
+        private uint layoutId;
         private string text;
 
         public UiElement Root { get; private set; }
@@ -31,11 +32,14 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            if (text != tooltipText || rootId != owner.TooltipRootId)
+            // retail: UIElement::StartTooltipAtMouse takes the box from the element's own layout when it names none
+            var ownerLayoutId = owner.TooltipLayoutId != 0 ? owner.TooltipLayoutId : owner.LayoutId;
+            if (text != tooltipText || rootId != owner.TooltipRootId || layoutId != ownerLayoutId)
             {
                 text = tooltipText;
                 rootId = owner.TooltipRootId;
-                Root = Build(owner.TooltipLayoutId, getFont, viewportWidth);
+                layoutId = ownerLayoutId;
+                Root = Build(getFont, viewportWidth);
                 if (Root != null)
                 {
                     Root.AuthoredX = Math.Clamp(mouseX + MouseOffset, 0, Math.Max(0, viewportWidth - Root.AuthoredWidth));
@@ -50,7 +54,7 @@ namespace Mag_ACClient.UI
             Root.EmitDraws(list, getTextureSize, getFont, clip);
         }
 
-        private UiElement Build(uint layoutId, Func<uint, UiFont> getFont, int viewportWidth)
+        private UiElement Build(Func<uint, UiFont> getFont, int viewportWidth)
         {
             var root = UiElement.FromLayoutElement(layoutId, rootId);
             var textElement = root != null && root.TooltipTextId != 0 ? root.FindById(root.TooltipTextId) : null;

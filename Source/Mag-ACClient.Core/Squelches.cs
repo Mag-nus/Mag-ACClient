@@ -204,6 +204,11 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether everything from this character is hidden.
+        /// </summary>
+        public bool IsSquelched(uint characterId) => IsHidden(characterId, ChatMessageType.AllChannels);
+
+        /// <summary>
         /// retail: SquelchDB::IsSquelched
         /// </summary>
         private bool IsHidden(uint senderId, ChatMessageType type)

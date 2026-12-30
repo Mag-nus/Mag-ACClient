@@ -168,7 +168,8 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrWhiteSpace(text))
                 return;
 
-            var trimmed = text.Trim();
+            // retail: gmSpewBoxUI::Update trims the end only
+            var trimmed = text.TrimEnd();
             noticeHistory.Enqueue(trimmed);
             if (noticeHistory.Count > MaxNoticeHistory)
                 noticeHistory.Dequeue();
@@ -189,7 +190,7 @@ namespace Mag_ACClient.UI
             {
                 // placed by the list rather than by anchors
                 row.LeftEdge = row.TopEdge = row.RightEdge = row.BottomEdge = 0;
-                row.AuthoredWidth = screenNoticeList.AuthoredWidth;
+                row.AuthoredWidth = screenNoticeList.Bounds.Width > 0 ? screenNoticeList.Bounds.Width : screenNoticeList.AuthoredWidth;
                 row.Text = notice.Text;
                 row.TextColor = notice.Color;
                 PassMouseThrough(row);
@@ -232,7 +233,8 @@ namespace Mag_ACClient.UI
 
                 var font = ResolveFontCached(row.FontId);
                 row.AuthoredY = y;
-                row.AuthoredHeight = font?.Measure(row.Text, row.AuthoredWidth).Height ?? row.AuthoredHeight;
+                if (font != null)
+                    row.AuthoredHeight = font.Measure(row.Text, row.AuthoredWidth - row.MarginLeft - row.MarginRight).Height + row.MarginTop + row.MarginBottom;
                 y += row.AuthoredHeight;
             }
         }

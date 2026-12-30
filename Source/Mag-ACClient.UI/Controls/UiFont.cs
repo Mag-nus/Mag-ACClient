@@ -17,6 +17,13 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<char, FontCharDesc> glyphs = new Dictionary<char, FontCharDesc>();
         private readonly List<(int StartIndex, int Length, int Width)> wrapScratch = new List<(int, int, int)>(16);
 
+        // The font's range of characters, what stands in for one it lacks within it, and the font for those outside it.
+        private readonly char firstChar = char.MaxValue;
+        private readonly char lastChar;
+        private readonly FontCharDesc standIn;
+        private Func<UiFont> loadFallback;
+        private UiFont fallback;
+
         public uint FontId { get; }
         public int LineHeight { get; }
         public int MaxCharWidth { get; }
@@ -48,7 +55,13 @@ namespace Mag_ACClient.UI
             BackgroundHeight = bgHeight;
 
             foreach (var ch in font.CharDescs)
+            {
                 glyphs[(char)ch.Unicode] = ch;
+                firstChar = (char)Math.Min(firstChar, ch.Unicode);
+                lastChar = (char)Math.Max(lastChar, ch.Unicode);
+            }
+            if (font.CharDescs.Count > 0)
+                standIn = font.CharDescs[0];
         }
 
         public static UiFont LoadFromDat(uint fontId, Func<uint, (int Width, int Height)> getTextureSize)
@@ -62,7 +75,15 @@ namespace Mag_ACClient.UI
             var (bgW, bgH) = font.BackgroundSurfaceDataID != 0 ? getTextureSize(font.BackgroundSurfaceDataID) : (0, 0);
             var fgA8 = IsA8Texture(font.ForegroundSurfaceDataID);
             var bgA8 = IsA8Texture(font.BackgroundSurfaceDataID);
-            return new UiFont(font, fgW, fgH, bgW, bgH, fgA8, bgA8);
+            var loaded = new UiFont(font, fgW, fgH, bgW, bgH, fgA8, bgA8);
+
+            // retail: Glyph::SetFont, DBObj::GetByEnum(22, else 20, 9)
+            var fallbackId = UiElement.ResolveUiAssetDid(22u, 9u);
+            if (fallbackId == 0)
+                fallbackId = UiElement.ResolveUiAssetDid(20u, 9u);
+            if (fallbackId != 0 && fallbackId != fontId)
+                loaded.loadFallback = () => LoadFromDat(fallbackId, getTextureSize);
+            return loaded;
         }
 
         private static bool IsA8Texture(uint textureId)
@@ -303,8 +324,11 @@ namespace Mag_ACClient.UI
             UiColor? outlineColor,
             UiRect clip)
         {
-            if (!TryGetGlyph(c, out var g))
+            var source = FindGlyph(c, out var g);
+            if (source == null)
                 return cursorX + (c == ' ' ? SpaceAdvance() : 0);
+            if (source != this)
+                return source.EmitSingleChar(list, c, cursorX, lineY, pass, hasBg && source.BackgroundTextureId != 0, glyphColor, outlineColor, clip);
 
             var hBefore = (sbyte)g.HorizontalOffsetBefore;
             var hAfter = (sbyte)g.HorizontalOffsetAfter;
@@ -532,20 +556,26 @@ namespace Mag_ACClient.UI
         private int CharAdvance(char c)
         {
             // FontCharDesc offset fields are signed i8 in retail (stored as byte in ACE.DatLoader).
-            if (TryGetGlyph(c, out var g))
+            if (FindGlyph(c, out var g) != null)
                 return (sbyte)g.HorizontalOffsetBefore + g.Width + (sbyte)g.HorizontalOffsetAfter;
             return c == ' ' ? SpaceAdvance() : 0;
         }
 
         private int SpaceAdvance() => Math.Max(4, MaxCharWidth / 2);
 
-        private bool TryGetGlyph(char c, out FontCharDesc glyph)
+        // The font that has the character's glyph, or null. retail: Font::GetCharDesc and Glyph::SetFont
+        private UiFont FindGlyph(char c, out FontCharDesc glyph)
         {
             if (glyphs.TryGetValue(c, out glyph))
-                return true;
-            if (c != ' ' && glyphs.TryGetValue('?', out glyph))
-                return true;
-            return false;
+                return this;
+            if (c >= firstChar && c <= lastChar)
+            {
+                glyph = standIn;
+                return this;
+            }
+
+            fallback ??= loadFallback?.Invoke();
+            return fallback?.FindGlyph(c, out glyph);
         }
 
         private Vector4 GlyphUv(FontCharDesc g) => new Vector4(

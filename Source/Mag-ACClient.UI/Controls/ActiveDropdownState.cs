@@ -122,7 +122,11 @@ namespace Mag_ACClient.UI
                 var row = Rows[i];
                 row.AuthoredY = rowTops[i] - Scroll.Offset;
                 var hovered = List.Bounds.Contains(mouseX, mouseY) && row.Bounds.Contains(mouseX, mouseY);
-                row.SyncButtonState(!Entries[i].Disabled, hovered, pressed: false, Entries[i].Selected);
+                // an entry that names a state keeps it, whatever the mouse does
+                if (Entries[i].State == 0)
+                    row.SyncButtonState(!Entries[i].Disabled, hovered, pressed: false, Entries[i].Selected);
+                else if (row.StateId != Entries[i].State)
+                    row.SetState(Entries[i].State);
             }
             Scrollbar?.SyncScrollbar(Scroll);
         }

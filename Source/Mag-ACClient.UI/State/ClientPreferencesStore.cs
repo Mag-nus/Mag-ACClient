@@ -272,62 +272,42 @@ namespace Mag_ACClient.UI
                 var raw = GetString("Render", "LandscapeDrawDistance", null);
                 if (string.IsNullOrWhiteSpace(raw))
                     return 8;
-                if (float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) && float.IsFinite(f))
-                    return Math.Clamp((int)MathF.Round(f), 2, 25);
-                return raw.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
+                var index = FindChoice(HudOptionsState.DrawDistanceChoices, raw);
+                if (index < 0)
                 {
-                    "verylow" => 3,
-                    "low" => 5,
-                    "medium" => 8,
-                    "high" => 11,
-                    "veryhigh" => 15,
-                    "extreme" => 25,
-                    _ => 8
-                };
+                    // a number past the choices is a radius /render set, which retail would read as the first choice
+                    if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number >= DrawDistanceRadii.Length)
+                        return Math.Min(number, 25);
+                    index = ChoiceNumber(raw, DrawDistanceRadii.Length);
+                }
+                return DrawDistanceRadii[index];
             }
             set
             {
                 var clamped = Math.Clamp(value, 2, 25);
                 // Retail GlobalRegistry writes the choice token for preset values and falls back to the integer for custom /render radius values.
-                var serialized = clamped switch
-                {
-                    3 => "VeryLow",
-                    5 => "Low",
-                    8 => "Medium",
-                    11 => "High",
-                    15 => "VeryHigh",
-                    25 => "Extreme",
-                    _ => clamped.ToString(CultureInfo.InvariantCulture)
-                };
+                var preset = Array.IndexOf(DrawDistanceRadii, clamped);
+                var serialized = preset >= 0 ? HudOptionsState.DrawDistanceChoices[preset].Replace(" ", string.Empty) : clamped.ToString(CultureInfo.InvariantCulture);
                 SetString("Render", "LandscapeDrawDistance", serialized);
             }
         }
 
         public string LandscapeDrawDistanceLabel
         {
-            get => LandscapeDrawDistance switch
+            // a radius that is no choice's, as /render sets, is shown as its number
+            get
             {
-                <= 3 => "Very Low",
-                <= 5 => "Low",
-                <= 8 => "Medium",
-                <= 11 => "High",
-                <= 15 => "Very High",
-                _ => "Extreme"
-            };
+                var radius = LandscapeDrawDistance;
+                var index = Array.IndexOf(DrawDistanceRadii, radius);
+                return index >= 0 ? HudOptionsState.DrawDistanceChoices[index] : radius.ToString(CultureInfo.InvariantCulture);
+            }
             set
             {
                 if (string.IsNullOrWhiteSpace(value))
                     return;
-                LandscapeDrawDistance = value.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
-                {
-                    "verylow" => 3,
-                    "low" => 5,
-                    "medium" => 8,
-                    "high" => 11,
-                    "veryhigh" => 15,
-                    "extreme" => 25,
-                    _ => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 8
-                };
+                var index = FindChoice(HudOptionsState.DrawDistanceChoices, value);
+                LandscapeDrawDistance = index >= 0 ? DrawDistanceRadii[index]
+                    : int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 8;
             }
         }
 
@@ -458,19 +438,27 @@ namespace Mag_ACClient.UI
             _ => "XL"
         };
 
+        // by HudOptionsState.DrawDistanceChoices
+        private static readonly int[] DrawDistanceRadii = { 3, 5, 8, 11, 15, 25 };
+
+        // The file stores a choice's name without its spaces.
+        private static int FindChoice(string[] choices, string raw)
+        {
+            var token = raw.Replace(" ", string.Empty).Trim();
+            return Array.FindIndex(choices, c => c.Replace(" ", string.Empty).Equals(token, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // retail: GRPTypedVariableObject::SetFromString, what names no choice is a choice's number, the first one if there is none such
+        private static int ChoiceNumber(string raw, int count) =>
+            int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number >= 0 && number < count ? number : 0;
+
         private static string NormalizeTextureDetailToken(string raw, string fallback)
         {
             if (string.IsNullOrWhiteSpace(raw))
                 return fallback;
-            return raw.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
-            {
-                "4" or "verylow" => "VeryLow",
-                "3" or "low" => "Low",
-                "2" or "medium" => "Medium",
-                "1" or "high" => "High",
-                "0" or "veryhigh" => "VeryHigh",
-                _ => fallback
-            };
+            var choices = HudOptionsState.TextureDetailChoices;
+            var index = FindChoice(choices, raw);
+            return choices[index >= 0 ? index : ChoiceNumber(raw, choices.Length)].Replace(" ", string.Empty);
         }
 
         private static string TextureDetailTokenToLabel(string token) => token switch
@@ -593,11 +581,9 @@ namespace Mag_ACClient.UI
             var raw = GetString(section, key, null);
             if (string.IsNullOrWhiteSpace(raw))
                 return defaultValue;
-            if (raw == "1" || raw.Equals("true", StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (raw == "0" || raw.Equals("false", StringComparison.OrdinalIgnoreCase))
-                return false;
-            return defaultValue;
+            // retail: GRStrings::StringToBool, anything else is true
+            return !(raw == "0" || raw.Equals("false", StringComparison.OrdinalIgnoreCase)
+                || raw.Equals("off", StringComparison.OrdinalIgnoreCase) || raw.Equals("no", StringComparison.OrdinalIgnoreCase));
         }
 
         public void SetBool(string section, string key, bool value) =>

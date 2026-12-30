@@ -309,7 +309,7 @@ namespace Mag_ACClient.UI
         {
             RestoreChatDefaults();
             PendingChatInactiveOpacity = character.InactiveChatOpacity ?? PendingChatInactiveOpacity;
-            PendingChatActiveOpacity = Math.Max(PendingChatInactiveOpacity, character.ActiveChatOpacity ?? PendingChatActiveOpacity);
+            PendingChatActiveOpacity = character.ActiveChatOpacity ?? PendingChatActiveOpacity;
             for (var i = 0; i < ChatWindowNumbers.Length; i++)
                 PendingChatFilters[i] = character.GetGameplayWindow(ChatWindowNumbers[i]).Filter ?? PendingChatFilters[i];
 
