@@ -31,7 +31,7 @@ namespace Mag_ACClient
         private bool dataPatchStarted;
         private bool dataCheckDone;
         private double? characterListedSeconds;
-        // the dats' new copies being written, away from the window's thread, which goes on drawing
+        // the dats' new copies being written, and then the cell dat (a task with a result), away from the window's thread, which goes on drawing
         private Task writing;
         private bool serverEnded;
 
@@ -69,6 +69,8 @@ namespace Mag_ACClient
         {
             // a write that is under way is let finish, so that its files can be deleted
             writing?.ContinueWith(_ => { }).Wait();
+            if (writing is Task<DatPatchApplyResult> { IsCompletedSuccessfully: true })
+                DatsChanged?.Invoke();
             writing = null;
             serverEnded = false;
             datPatchApplier.Reset();
@@ -178,7 +180,8 @@ namespace Mag_ACClient
         }
 
         /// <summary>
-        /// Swaps in the new copies once they are written. To be called every frame on the thread that reads the dats.
+        /// Swaps in the new copies once they are written, and has the cell dat patched after them. To be called every frame on the thread that
+        /// reads the dats.
         /// </summary>
         public void Update()
         {
@@ -186,8 +189,29 @@ namespace Mag_ACClient
                 return;
 
             writing = null;
-            if (!SwapIn(done))
+            try
+            {
+                done.GetAwaiter().GetResult();
+                if (done is not Task<DatPatchApplyResult> patched)
+                {
+                    datPatchApplier.SwapIn();
+                    writing = Task.Run(datPatchApplier.PatchCellDat);
+                    return;
+                }
+
+                var result = patched.Result;
+                if (result.FilesUpdated > 0)
+                {
+                    DatsChanged?.Invoke();
+                    log.LogInformation("Patched {Dats}: {Written} records written, {Purged} purged", string.Join(", ", result.UpdatedDatNames), result.RecordsWritten, result.RecordsPurged);
+                }
+            }
+            catch (Exception ex)
+            {
+                log.LogError(ex, "The dat patch could not be written");
+                Fail(ex.Message);
                 return;
+            }
 
             if (serverEnded)
                 CheckIsDone();
@@ -208,27 +232,6 @@ namespace Mag_ACClient
         {
             dataCheckDone = true;
             Progress?.Invoke(DataPatchPhase.Done, 0, 0);
-        }
-
-        private bool SwapIn(Task written)
-        {
-            try
-            {
-                written.GetAwaiter().GetResult();
-                var result = datPatchApplier.SwapIn();
-                if (result.FilesUpdated > 0)
-                {
-                    DatsChanged?.Invoke();
-                    log.LogInformation("Patched {Dats}: {Written} records written, {Purged} purged", string.Join(", ", result.UpdatedDatNames), result.RecordsWritten, result.RecordsPurged);
-                }
-                return true;
-            }
-            catch (Exception ex)
-            {
-                log.LogError(ex, "The dat patch could not be written");
-                Fail(ex.Message);
-                return false;
-            }
         }
 
         // The download, and a whole second copy of each dat that changes.

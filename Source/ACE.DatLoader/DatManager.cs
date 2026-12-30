@@ -34,8 +34,46 @@ namespace ACE.DatLoader
             LanguageDat?.Close();
         }
 
+        /// <summary>
+        /// Takes the cell dat away while its file is written, so that nothing is read from it by an outdated directory.
+        /// </summary>
+        public static void RemoveCellDat()
+        {
+            CellDat?.Close();
+            CellDat = null;
+        }
+
+        /// <summary>
+        /// Puts a dat that was opened apart in the place of the one of its kind, which is closed.
+        /// </summary>
+        public static void Replace(DatDatabase dat)
+        {
+            switch (dat)
+            {
+                case CellDatDatabase cellDat:
+                    CellDat?.Close();
+                    CellDat = cellDat;
+                    break;
+                case PortalDatDatabase portalDat:
+                    portalDat.SkillTable.AddRetiredSkills();
+                    PortalDat?.Close();
+                    PortalDat = portalDat;
+                    break;
+                case LanguageDatDatabase languageDat:
+                    LanguageDat?.Close();
+                    LanguageDat = languageDat;
+                    break;
+                default:
+                    HighResDat?.Close();
+                    HighResDat = dat;
+                    break;
+            }
+
+            log.LogInformation("Replaced {DatFile}, containing {Count} records, iteration {Iteration}", dat.FilePath, dat.AllFiles.Count, dat.Iteration);
+        }
+
         // Records are added to the cell dat in place, and a write that was cut short is finished from the journal when a writer opens it.
-        private static void RecoverInterruptedWrite(string datPath)
+        public static void RecoverInterruptedWrite(string datPath)
         {
             try
             {

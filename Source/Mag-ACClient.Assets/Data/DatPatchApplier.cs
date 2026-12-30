@@ -4,6 +4,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 
+using Microsoft.Extensions.Logging;
+
+using ACE.Common.Logging;
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
 
@@ -20,11 +23,15 @@ namespace Mag_ACClient.Assets
 
     /// <summary>
     /// Buffers incoming DDD_BeginDDD / DDD_DataMessage records and decompresses zlib payloads. Changes the cell dat in place and atomically rewrites
-    /// the other updated DAT files via ACE.DatLoader.DatDatabaseWriter: <see cref="WriteCopies"/>, which may run on any thread, then
-    /// <see cref="SwapIn"/>.
+    /// the other updated DAT files via ACE.DatLoader.DatDatabaseWriter: <see cref="WriteCopies"/>, then <see cref="SwapIn"/>, then
+    /// <see cref="PatchCellDat()"/>. The first and the last take long and may run on any thread; the second belongs to the thread that reads the dats.
+    /// The cell dat comes last so that a dat held by another client is found before any is changed. If its write fails the others stay updated:
+    /// each has its own iteration, and the next login brings what is missing.
     /// </summary>
     public sealed class DatPatchApplier
     {
+        private static readonly ILogger log = LogManager.GetLogger(typeof(DatPatchApplier));
+
         public const int PortalFileType = 0;
         public const int PortalFileId = 1;
         public const int CellFileType = 1;
@@ -44,7 +51,10 @@ namespace Mag_ACClient.Assets
         private readonly Dictionary<(int FileType, int FileId), StagedDat> staged = new Dictionary<(int, int), StagedDat>();
         // the records still to come, each with the first iteration that lists it
         private readonly Dictionary<(int FileType, int FileId, uint DataId), uint> expectedDownloads = new Dictionary<(int, int, uint), uint>();
-        private readonly List<(string TempPath, string DestPath, string FileName)> pendingSwaps = new List<(string, string, string)>();
+        // the last two are DatManager's dat and the one opened on the copy to replace it, both null where DatManager is left alone
+        private readonly List<(string TempPath, string DestPath, DatDatabase Current, DatDatabase Copy)> pendingSwaps = new List<(string, string, DatDatabase, DatDatabase)>();
+        private readonly List<string> updatedNames = new List<string>();
+        private bool reopenDatManager;
         private bool beginReceived;
         private string copiedDir;
         private int recordsWritten;
@@ -231,19 +241,22 @@ namespace Mag_ACClient.Assets
         /// Writes all staged updates and purges: the cell dat in place, the others to temporary files that are then swapped in. Optionally reloads
         /// DatManager.
         /// </summary>
-        public DatPatchApplyResult ApplyToDatsFolder(string datDirectory, bool reopenDatManager = true, bool keepOpen = true)
+        public DatPatchApplyResult ApplyToDatsFolder(string datDirectory, bool reopenDatManager = true)
         {
-            WriteCopies(datDirectory);
-            return SwapIn(reopenDatManager, keepOpen);
+            WriteCopies(datDirectory, reopenDatManager);
+            SwapIn();
+            return PatchCellDat();
         }
 
         /// <summary>
-        /// Writes the new copy of each dat that is rewritten, leaving the dats themselves and DatManager as they are.
-        /// Nothing may be staged while this runs.
+        /// Writes the new copy of each dat that is rewritten and opens it, leaving the dats themselves and DatManager as they are.
+        /// Nothing may be staged from here until <see cref="PatchCellDat()"/> is through.
         /// </summary>
-        public void WriteCopies(string datDirectory)
+        public void WriteCopies(string datDirectory, bool reopenDatManager = true)
         {
             DeleteCopies();
+            this.reopenDatManager = reopenDatManager;
+            updatedNames.Clear();
             recordsWritten = 0;
             recordsPurged = 0;
             if (string.IsNullOrWhiteSpace(datDirectory) || !HasPendingChanges)
@@ -270,7 +283,7 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var tempPath = $"{datPath}.{System.Environment.ProcessId}.patch.tmp";
-                    pendingSwaps.Add((tempPath, datPath, fileName));
+                    pendingSwaps.Add((tempPath, datPath, null, null));
                     var existing = new DatDatabase(datPath, keepOpen: true);
                     try
                     {
@@ -333,6 +346,24 @@ namespace Mag_ACClient.Assets
                     {
                         existing.Close();
                     }
+
+                    if (reopenDatManager)
+                    {
+                        DatDatabase current = (fileType, fileId) switch
+                        {
+                            (PortalFileType, PortalFileId) => DatManager.PortalDat,
+                            (LanguageFileType, LanguageFileId) => DatManager.LanguageDat,
+                            _ => DatManager.HighResDat
+                        };
+                        var copy = (fileType, fileId) switch
+                        {
+                            (PortalFileType, PortalFileId) => new PortalDatDatabase(tempPath),
+                            (LanguageFileType, LanguageFileId) => new LanguageDatDatabase(tempPath),
+                            _ => new DatDatabase(tempPath)
+                        };
+                        copy.ReleaseDirectoryTree();
+                        pendingSwaps[^1] = (tempPath, datPath, current, copy);
+                    }
                 }
 
                 copiedDir = datDir;
@@ -346,65 +377,113 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Changes the cell dat in place and swaps in what <see cref="WriteCopies"/> wrote.
+        /// Swaps in what <see cref="WriteCopies"/> wrote. A cell dat that is to be patched is gone from DatManager until <see cref="PatchCellDat()"/> is through.
         /// </summary>
-        public DatPatchApplyResult SwapIn(bool reopenDatManager = true, bool keepOpen = true)
+        public void SwapIn()
         {
-            var datDir = copiedDir;
-            if (datDir == null)
-                return new DatPatchApplyResult(0, 0, 0, Array.Empty<string>());
+            if (copiedDir == null)
+                return;
 
+            var patchesCellDat = FindCellPatch(out var cellPath) != null;
+            var swapped = false;
             try
             {
-                var cellPath = Path.Combine(datDir, ResolveDatFileName(CellFileType, CellFileId));
-                if (!staged.TryGetValue((CellFileType, CellFileId), out var cell) || !File.Exists(cellPath))
-                    cell = null;
-
-                if (pendingSwaps.Count == 0 && cell == null)
-                {
-                    Reset();
-                    return new DatPatchApplyResult(0, 0, 0, Array.Empty<string>());
-                }
-
-                var updatedNames = new List<string>(pendingSwaps.Count + 1);
                 if (reopenDatManager)
-                    DatManager.CloseAll();
-
-                try
                 {
-                    // Another client with one of them open stops the patch before any dat is changed.
                     foreach (var swap in pendingSwaps)
-                        CheckNotInUse(swap.DestPath);
-
-                    if (cell != null)
-                    {
-                        CheckNotInUse(cellPath);
-                        var (written, purged) = PatchCellDat(cellPath, cell);
-                        recordsWritten += written;
-                        recordsPurged += purged;
-                        updatedNames.Add(Path.GetFileName(cellPath));
-                    }
-
-                    foreach (var (tempPath, destPath, fileName) in pendingSwaps)
-                    {
-                        File.Move(tempPath, destPath, overwrite: true);
-                        updatedNames.Add(fileName);
-                    }
+                        swap.Current?.Close();
+                    if (patchesCellDat)
+                        DatManager.RemoveCellDat();
                 }
-                finally
+
+                // Another client with one of them open stops the patch before any dat is changed.
+                foreach (var swap in pendingSwaps)
+                    CheckNotInUse(swap.DestPath);
+                if (patchesCellDat)
+                    CheckNotInUse(cellPath);
+
+                foreach (var (tempPath, destPath, _, copy) in pendingSwaps)
                 {
-                    if (reopenDatManager)
-                        OpenDats(datDir, keepOpen);
+                    if (copy == null)
+                        File.Move(tempPath, destPath, overwrite: true);
+                    else
+                    {
+                        copy.MoveTo(destPath);
+                        DatManager.Replace(copy);
+                    }
+                    updatedNames.Add(Path.GetFileName(destPath));
                 }
 
-                var result = new DatPatchApplyResult(updatedNames.Count, recordsWritten, recordsPurged, updatedNames);
-                Reset();
-                return result;
+                swapped = true;
+                pendingSwaps.Clear();
             }
             finally
             {
-                DeleteCopies();
+                if (!swapped)
+                {
+                    if (reopenDatManager)
+                    {
+                        DatManager.CloseAll();
+                        OpenDats(copiedDir);
+                    }
+                    DeleteCopies();
+                }
             }
+        }
+
+        /// <summary>
+        /// Changes the cell dat in place and opens it again, which ends the patch. To follow <see cref="SwapIn"/>.
+        /// </summary>
+        public DatPatchApplyResult PatchCellDat()
+        {
+            if (copiedDir == null)
+                return new DatPatchApplyResult(0, 0, 0, Array.Empty<string>());
+
+            var cell = FindCellPatch(out var cellPath);
+            if (cell != null)
+            {
+                try
+                {
+                    // another client may have opened it since SwapIn looked
+                    CheckNotInUse(cellPath);
+                    WriteCellRecords(cellPath, cell);
+                    updatedNames.Add(Path.GetFileName(cellPath));
+                }
+                catch
+                {
+                    try
+                    {
+                        ReopenCellDat(cellPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        log.LogError(ex, "{DatFile} could not be opened again after its patch failed", cellPath);
+                    }
+                    throw;
+                }
+                ReopenCellDat(cellPath);
+            }
+
+            var result = new DatPatchApplyResult(updatedNames.Count, recordsWritten, recordsPurged, updatedNames.ToArray());
+            Reset();
+            return result;
+        }
+
+        private void ReopenCellDat(string cellPath)
+        {
+            if (!reopenDatManager)
+                return;
+
+            DatManager.RecoverInterruptedWrite(cellPath);
+            var cellDat = new CellDatDatabase(cellPath, keepOpen: true);
+            cellDat.ReleaseDirectoryTree();
+            DatManager.Replace(cellDat);
+        }
+
+        private StagedDat FindCellPatch(out string cellPath)
+        {
+            cellPath = Path.Combine(copiedDir, ResolveDatFileName(CellFileType, CellFileId));
+            return staged.TryGetValue((CellFileType, CellFileId), out var cell) && File.Exists(cellPath) ? cell : null;
         }
 
         private void DeleteCopies()
@@ -426,11 +505,8 @@ namespace Mag_ACClient.Assets
         private static void CheckNotInUse(string datPath) =>
             new FileStream(datPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
 
-        private static (int Written, int Purged) PatchCellDat(string datPath, StagedDat patch)
+        private void WriteCellRecords(string datPath, StagedDat patch)
         {
-            var written = 0;
-            var purged = 0;
-
             using var writer = new DatWriter(datPath);
 
             var iterations = writer.Read(DatWriter.IterationRecordId);
@@ -438,7 +514,7 @@ namespace Mag_ACClient.Assets
 
             foreach (var objId in patch.Purges)
                 if (objId != Iteration.FILE_ID && writer.Delete(objId))
-                    purged++;
+                    recordsPurged++;
 
             foreach (var (objId, (bytes, iteration)) in patch.Writes)
             {
@@ -446,13 +522,11 @@ namespace Mag_ACClient.Assets
                     continue;
 
                 writer.Save(objId, bytes, iteration > 0 ? iteration : Math.Max(1, nextIteration));
-                written++;
+                recordsWritten++;
             }
 
             if (nextIteration > 0)
                 writer.SaveIterationRecord(nextIteration);
-
-            return (written, purged);
         }
 
         private StagedDat GetOrCreateBucket(int fileType, int fileId)

@@ -447,6 +447,10 @@ void main()
                 if (!worldInitialized)
                     return false;
 
+                // there is none while a patch writes it
+                if (ACE.DatLoader.DatManager.CellDat == null)
+                    return true;
+
                 if (worldStreamer == null)
                     return HasPendingTerrainMerges;
 

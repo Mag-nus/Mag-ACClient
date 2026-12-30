@@ -1164,6 +1164,75 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void DatPatchApplier_ReplacesTheOpenDatsInSteps()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var portalPath = Path.Combine(tempDir, "client_portal.dat");
+            var cellPath = Path.Combine(tempDir, "client_cell_1.dat");
+            try
+            {
+                foreach (var (path, spec) in new[] { (portalPath, DatContainerSpec.Portal), (cellPath, DatContainerSpec.Cell) })
+                {
+                    DatWriter.CreateEmpty(path, spec);
+                    using var writer = new DatWriter(path);
+                    writer.Save(0x06000001u, new byte[] { 1 });
+                    writer.SaveIterationRecord(10);
+                }
+                DatPatchApplier.OpenDats(tempDir);
+
+                static DatPatchApplier Stage()
+                {
+                    var applier = new DatPatchApplier();
+                    applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000002u, 11u, isCompressed: false, new byte[] { 2 });
+                    applier.StageData(DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 0xA9B4FFFFu, 11u, isCompressed: false, new byte[] { 3 });
+                    return applier;
+                }
+
+                // a cell dat held elsewhere stops the patch, and the dats stay as they were
+                var held = Stage();
+                held.WriteCopies(tempDir);
+                using (new FileStream(cellPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    Assert.ThrowsExactly<IOException>(() => held.SwapIn());
+                Assert.AreEqual(10, DatManager.PortalDat.Iteration);
+                Assert.AreEqual(10, DatManager.CellDat.Iteration);
+                Assert.AreEqual(0, Directory.GetFiles(tempDir, "*.tmp").Length);
+
+                var applier = Stage();
+                var portalBefore = DatManager.PortalDat;
+                applier.WriteCopies(tempDir);
+                Assert.AreSame(portalBefore, DatManager.PortalDat);
+                CollectionAssert.AreEqual(new byte[] { 1 }, DatManager.PortalDat.GetReaderForFile(0x06000001u).Buffer);
+
+                applier.SwapIn();
+                Assert.AreEqual(portalPath, DatManager.PortalDat.FilePath);
+                Assert.AreEqual(11, DatManager.PortalDat.Iteration);
+                CollectionAssert.AreEqual(new byte[] { 1 }, DatManager.PortalDat.GetReaderForFile(0x06000001u).Buffer);
+                CollectionAssert.AreEqual(new byte[] { 2 }, DatManager.PortalDat.GetReaderForFile(0x06000002u).Buffer);
+                Assert.IsNull(DatManager.CellDat);
+
+                // one opened elsewhere since then stops the write, and the dat is opened again as it was
+                using (new FileStream(cellPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    Assert.ThrowsExactly<IOException>(() => applier.PatchCellDat());
+                Assert.AreEqual(10, DatManager.CellDat.Iteration);
+
+                DatManager.RemoveCellDat();
+                Assert.AreEqual(2, applier.PatchCellDat().FilesUpdated);
+                Assert.AreEqual(11, DatManager.CellDat.Iteration);
+                CollectionAssert.AreEqual(new byte[] { 3 }, DatManager.CellDat.GetReaderForFile(0xA9B4FFFFu).Buffer);
+                Assert.IsFalse(applier.HasPendingChanges);
+                Assert.AreEqual(0, Directory.GetFiles(tempDir, "*.tmp").Length);
+            }
+            finally
+            {
+                DatManager.CloseAll();
+                if (FindDatsFolder() is { } dats)
+                    DatManager.Initialize(dats, true);
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
         public void ObjectBuilder_TrimAndClearTransientCaches_BoundsCachedMeshes()
         {
             var dats = FindDatsFolder();

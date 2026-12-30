@@ -18,7 +18,7 @@ namespace ACE.DatLoader
 
         private const uint DAT_HEADER_OFFSET = 0x140;
 
-        public string FilePath { get; }
+        public string FilePath { get; private set; }
 
         public int Iteration { get { return GetTotalIterations(); } }
 
@@ -66,9 +66,8 @@ namespace ACE.DatLoader
                 RootDirectory.Read(stream);
             }
 
-            // Shared with writers, to let records be added while the dat is in use.
             if (keepOpen)
-                handle = File.OpenHandle(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                handle = OpenShared(filePath);
 
             RootDirectory.AddFilesToList(AllFiles);
         }
@@ -94,6 +93,20 @@ namespace ACE.DatLoader
             handle?.Dispose();
             handle = null;
         }
+
+        /// <summary>
+        /// Moves the file over another one, which nothing may have open, and keeps it open there.
+        /// </summary>
+        public void MoveTo(string filePath)
+        {
+            Close();
+            File.Move(FilePath, filePath, overwrite: true);
+            FilePath = filePath;
+            handle = OpenShared(filePath);
+        }
+
+        // Shared with writers, to let records be added while the dat is in use.
+        private static SafeFileHandle OpenShared(string filePath) => File.OpenHandle(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
         public bool Contains(uint fileId) => AllFiles.ContainsKey(fileId) || downloaded.ContainsKey(fileId);
 
