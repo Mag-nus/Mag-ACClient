@@ -143,10 +143,10 @@ namespace Mag_ACClient.Core
                 return await TradeWithAsync(objectId, cancellationToken).ConfigureAwait(false);
 
             if ((UseRules.UsableOf(item) & Usable.TargetMask) != 0)
-                return UseResult.Declined($"Choose a target for the {item.Name}");
+                return UseResult.Declined($"Choose a target for the {item.AppropriateName}");
 
             if ((UseRules.UsableOf(item) & Usable.No) != 0)
-                return UseResult.Declined($"The {item.Name} cannot be used");
+                return UseResult.Declined($"The {item.AppropriateName} cannot be used");
 
             // retail: CPlayerSystem::UsingItem, which comes after the use has gone out.
             Action sent = item.IsContainer && !UseRules.IsOwnedByPlayer(objects, item) ? () => container.OnUsed(item) : null;
@@ -177,7 +177,7 @@ namespace Mag_ACClient.Core
 
             // The retail client uses such a thing at once, without a target.
             if ((UseRules.UsableOf(item) & Usable.TargetMask) == 0)
-                return UseResult.Declined($"The {item.Name} isn't used on a target.");
+                return UseResult.Declined($"The {item.AppropriateName} isn't used on a target.");
 
             problem = UseRules.WhyNotUsedOn(objects, item, target, trade.GetOwnItems());
             if (problem != null)
@@ -203,12 +203,12 @@ namespace Mag_ACClient.Core
             if ((UseRules.UsableOf(caster) & Usable.TargetMask) == 0)
             {
                 return (UseRules.UsableOf(caster) & Usable.No) != 0
-                    ? UseResult.Declined($"The {caster.Name} cannot be used")
+                    ? UseResult.Declined($"The {caster.AppropriateName} cannot be used")
                     : await SendAsync(new GameActionUse(caster.Id), new Request { IsCast = true }, cancellationToken).ConfigureAwait(false);
             }
 
             if (targetId == 0)
-                return UseResult.Declined($"Select your target before using the {caster.Name}");
+                return UseResult.Declined($"Select your target before using the {caster.AppropriateName}");
 
             if (!objects.TryGet(targetId, out var target))
                 return UseResult.Declined("The client doesn't know of the target.");
@@ -306,21 +306,21 @@ namespace Mag_ACClient.Core
                 case 6:
                     return new RetailUsePlan(RetailUseAction.Salvage, null);
                 case 7:
-                    return new RetailUsePlan(RetailUseAction.BeginGame, $"The retail client begins a game when the {item.Name} is used, which isn't wired yet.");
+                    return new RetailUsePlan(RetailUseAction.BeginGame, $"The retail client begins a game when the {item.AppropriateName} is used, which isn't wired yet.");
                 case 8:
                     return new RetailUsePlan(RetailUseAction.WieldLeft, null);
                 case 0:
-                    return new RetailUsePlan(RetailUseAction.None, $"The {item.Name} cannot be used");
+                    return new RetailUsePlan(RetailUseAction.None, $"The {item.AppropriateName} cannot be used");
             }
 
             if (item.WieldLocation == EquipMask.None && UseRules.LeastLimited(UseRules.UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
-                return new RetailUsePlan(RetailUseAction.None, $"You must wield the {item.Name} to use it");
+                return new RetailUsePlan(RetailUseAction.None, $"You must wield the {item.AppropriateName} to use it");
 
             if ((UseRules.UsableOf(item) & Usable.TargetMask) != 0)
                 return new RetailUsePlan(RetailUseAction.UseWithTarget, null);
 
             if ((UseRules.UsableOf(item) & Usable.No) != 0)
-                return new RetailUsePlan(RetailUseAction.None, $"The {item.Name} cannot be used");
+                return new RetailUsePlan(RetailUseAction.None, $"The {item.AppropriateName} cannot be used");
 
             return new RetailUsePlan(RetailUseAction.Use, null);
         }
@@ -515,25 +515,25 @@ namespace Mag_ACClient.Core
             switch (isDoubleClick ? DetermineUseResult(item) : 1)
             {
                 case 2:
-                    return $"The retail client puts the {item.Name} in the pack when it is used: move it there instead.";
+                    return $"The retail client puts the {item.AppropriateName} in the pack when it is used: move it there instead.";
 
                 case 3:
                 case 4:
                 case 8:
-                    return $"The retail client puts the {item.Name} on when it is used: equip it instead.";
+                    return $"The retail client puts the {item.AppropriateName} on when it is used: equip it instead.";
 
                 case 6:
-                    return $"The retail client opens its salvaging panel when the {item.Name} is used: salvage the items with it instead.";
+                    return $"The retail client opens its salvaging panel when the {item.AppropriateName} is used: salvage the items with it instead.";
 
                 case 7:
-                    return $"The retail client begins a game when the {item.Name} is used, which this client can't play.";
+                    return $"The retail client begins a game when the {item.AppropriateName} is used, which this client can't play.";
             }
 
             if (IsTraded(item))
-                return $"You cannot use the {item.Name} because you are trading it";
+                return $"You cannot use the {item.AppropriateName} because you are trading it";
 
             if (item.WieldLocation == EquipMask.None && UseRules.LeastLimited(UseRules.UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
-                return $"You must wield the {item.Name} to use it";
+                return $"You must wield the {item.AppropriateName} to use it";
 
             return null;
         }

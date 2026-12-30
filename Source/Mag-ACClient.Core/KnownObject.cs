@@ -146,27 +146,27 @@ namespace Mag_ACClient.Core
                     name += name[^1] == 's' ? "es" : "s";
             }
 
+            // The name is trimmed only when the material was in it.
+            if (weenie.Material is MaterialType material && material != MaterialType.Unknown && MaterialName(material) is { } materialName)
+                name = $"{materialName} {(name.Contains(materialName, StringComparison.Ordinal) ? name.Replace(materialName, string.Empty, StringComparison.Ordinal).Trim() : name)}";
+
             // retail: ACCWeenieObject::GetObjectName leaves off an admin's '+' while the admin is hidden.
             if ((weenie.ObjectFlags & ObjectDescriptionFlag.HiddenAdmin) != 0 && name.StartsWith('+'))
                 name = name.Substring(1);
 
-            if (weenie.Material is not MaterialType material || material == MaterialType.Unknown)
-                return name;
-
-            var materialName = MaterialName(material);
-            return $"{materialName} {name.Replace(materialName, string.Empty, StringComparison.Ordinal).Trim()}";
+            return name;
         }
 
         /// <summary>
-        /// A material as the client's text has it, such as "Green Garnet".
+        /// A material as the client's text has it, such as "Green Garnet", or null when the text has no name for it.
         /// </summary>
         public static string MaterialName(MaterialType material)
         {
             // retail: MaterialTypeEnumMapper::MaterialTypeToString. The enum's own names serve a run without the dat files.
             if (materialNames == null && DatManager.PortalDat?.AllFiles.ContainsKey(MaterialNamesFile) == true)
                 materialNames = DatManager.PortalDat.ReadFromDat<DualDidMapper>(MaterialNamesFile).ClientEnumToName;
-            if (materialNames != null && materialNames.TryGetValue((uint)material, out var stored))
-                return stored.Replace('_', ' ');
+            if (materialNames != null)
+                return materialNames.TryGetValue((uint)material, out var stored) ? stored.Replace('_', ' ') : null;
 
             var raw = material.ToString();
             var name = new StringBuilder(raw.Length + 2);

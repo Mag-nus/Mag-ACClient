@@ -60,6 +60,11 @@ namespace Mag_ACClient.UI
         private bool draggingStackSlider;
 
         public string TargetName { get; set; }
+
+        /// <summary>
+        /// The selected object's name without a count, which the cast button's tooltip has.
+        /// </summary>
+        public string TargetAppropriateName { get; set; }
         public float TargetHealthFraction { get; set; } = 1f;
 
         public TargetIndicatorState TargetIndicator { get; set; }

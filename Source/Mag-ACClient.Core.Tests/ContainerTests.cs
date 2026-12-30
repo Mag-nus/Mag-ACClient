@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -360,8 +361,17 @@ namespace Mag_ACClient.Core.Tests
                 await server.SendAsync(TestMessages.ItemCreate(Coins + 0x1000, "Shield", Corpse), GameMessageGroup.SmartboxQueue);
                 await server.SendAsync(Holder(Sack, "Sack", Vector3.Zero, ItemType.Container, ObjectDescriptionFlag.Openable, containerId: Corpse), GameMessageGroup.SmartboxQueue);
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Sack), "the sack");
-                Assert.AreEqual(EquipResult.Declined("First is completely full!"), await client.Inventory.PickUpAsync(Coins + 0x1000).WaitAsync(timeout));
+                Assert.AreEqual(EquipResult.Declined("Backpack is completely full!"), await client.Inventory.PickUpAsync(Coins + 0x1000).WaitAsync(timeout));
                 Assert.AreEqual(EquipResult.Declined("First can carry no more containers!"), await client.Inventory.PickUpAsync(Sack).WaitAsync(timeout));
+
+                // Nor for what is in the way of a wield: why there is no room comes first, then one line about the move.
+                await server.SendAsync(TestMessages.ItemCreate(Coins + 0x2000, "Axe", 0, Character, EquipMask.MeleeWeapon, validLocations: EquipMask.MeleeWeapon, combatUse: CombatUse.Melee), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Coins + 0x3000, "Mace", Character, validLocations: EquipMask.MeleeWeapon, combatUse: CombatUse.Melee), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Coins + 0x3000), "the mace");
+                var notices = new List<string>();
+                client.Inventory.Moving += notices.Add;
+                Assert.AreEqual(EquipResult.Declined("Moving Axe to your backpack - cannot unwield the Axe"), await client.Inventory.EquipAsync(Coins + 0x3000).WaitAsync(timeout));
+                CollectionAssert.AreEqual(new[] { "Backpack is completely full!" }, notices);
 
                 // What can't be picked up at all.
                 Assert.AreEqual(EquipResult.Declined("You cannot pick up creatures!"), await client.Inventory.PickUpAsync(Crier).WaitAsync(timeout));

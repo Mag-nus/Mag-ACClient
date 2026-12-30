@@ -389,6 +389,7 @@ namespace Mag_ACClient
             absentFellowId = 0;
             lastSelectionRangeCheck = inWorldSeconds;
             hud.TargetName = SelectionName(known);
+            hud.TargetAppropriateName = known.AppropriateName;
             hud.SelectedItemWeenieClassId = known.Weenie.ClassId;
             hud.SetSelectedItemDetails(objectId, Math.Max(1, (int)known.StackSize), updateManaFraction: false);
             if (examine && targetChanged && hud.ShowExaminePanel)
@@ -454,6 +455,7 @@ namespace Mag_ACClient
             if (hud != null)
             {
                 hud.TargetName = string.Empty;
+                hud.TargetAppropriateName = string.Empty;
                 hud.SelectedItemWeenieClassId = 0;
                 hud.TargetHasHealthBar = false;
                 hud.TargetHealthFraction = 0f;

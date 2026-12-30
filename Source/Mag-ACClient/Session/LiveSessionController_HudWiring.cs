@@ -87,7 +87,8 @@ namespace Mag_ACClient
                         selectedTargetId = item.ObjectId;
                         if (hud != null)
                         {
-                            hud.TargetName = item.StackCount > 1 ? $"{item.StackCount} {item.PluralName ?? item.Name}" : item.Name;
+                            hud.TargetName = item.StackCount > 1 ? $"{item.StackCount} {item.AppropriateName}" : item.Name;
+                            hud.TargetAppropriateName = item.AppropriateName;
                             hud.TargetHasHealthBar = false;
                             hud.TargetHealthFraction = 0f;
                             hud.SetSelectedItemDetails(item.ObjectId, item.StackCount, item.ManaFraction);

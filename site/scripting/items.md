@@ -31,7 +31,7 @@ What the character carries and wears, using it, and giving it away.
 | `inventory.wear(outfit, options)` | Changes into such a list: takes off everything else, and puts on what isn't on yet. `options` may have `timeout`: 120 s if not given |
 
 - **One item at a time:** until the server has answered, another request returns `false, "You can only move or use one item at a time"`. See [When two things compete](index.md#when-two-things-compete).
-- **What is picked up goes where the retail client puts it:** on a stack of the same thing with room for all of it, or else in the main pack, or else in the first side pack with room. When all are full nothing is sent, and the answer is `false, "First is completely full!"`, with the character's name.
+- **What is picked up goes where the retail client puts it:** on a stack of the same thing with room for all of it, or else in the main pack, or else in the first side pack with room. When all are full nothing is sent, and the answer is `false, "Backpack is completely full!"`.
   - Where more than one stack or side pack would do, the client may choose another than retail: it doesn't keep the order of the slots.
 - **`equip` does what a double-click does in the retail client:**
   - Clothing and armor go on wherever they fit. If something worn is in the way, nothing is sent and the answer is `false, "You must remove your Leather Boots to wear that"`.

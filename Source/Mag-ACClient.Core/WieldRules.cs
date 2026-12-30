@@ -131,7 +131,7 @@ namespace Mag_ACClient.Core
                     return WieldStep.AddTo(ammunition);
 
                 if (ammunition.Weenie.ClassId == item.Weenie.ClassId)
-                    return WieldStep.Decline($"You cannot wield more {GetPluralName(item)}");
+                    return WieldStep.Decline($"You cannot wield more {item.PluralName}");
 
                 return WieldStep.PutAway(ammunition);
             }
@@ -149,13 +149,13 @@ namespace Mag_ACClient.Core
             var weapon = wielded.Find(worn => worn.Id != item.Id && (worn.WieldLocation & WeaponSlot) != 0);
 
             if ((valid & EquipMask.MissileAmmo) != 0 && weapon != null && AmmoTypeOf(weapon) != AmmoType.None && AmmoTypeOf(weapon) != AmmoTypeOf(item))
-                return $"Cannot be used with {weapon.Name}";
+                return $"Cannot be used with {weapon.AppropriateName}";
 
             if ((valid & EquipMask.Shield) != 0 && weapon != null && NeedsBothHands(weapon))
                 return $"A shield may not be worn with the {weapon.Name}";
 
             if ((valid & EquipMask.Held) != 0 && isInCombat && (item.Weenie.Type & ItemType.Caster) == 0)
-                return $"Cannot hold {item.Name} while in combat";
+                return $"Cannot hold {item.AppropriateName} while in combat";
 
             return null;
         }
@@ -186,17 +186,6 @@ namespace Mag_ACClient.Core
         private static AmmoType AmmoTypeOf(KnownObject item)
         {
             return item.Weenie.AmmoType ?? AmmoType.None;
-        }
-
-        /// <summary>
-        /// retail: ACCWeenieObject::GetObjectName
-        /// </summary>
-        private static string GetPluralName(KnownObject item)
-        {
-            if (!string.IsNullOrEmpty(item.Weenie.PluralName))
-                return item.Weenie.PluralName;
-
-            return item.Name + (item.Name.EndsWith('s') ? "es" : "s");
         }
     }
 }

@@ -435,7 +435,7 @@ namespace Mag_ACClient.UI
                     castTip = $"You must select an appropriate\ntarget for the {caption}";
                 else
                 {
-                    castTip = $"USE the {caption} on {TargetName}";
+                    castTip = $"USE the {caption} on {TargetAppropriateName}";
                     castEnabled = true;
                 }
             }
@@ -453,7 +453,7 @@ namespace Mag_ACClient.UI
                     castTip = $"You must select an appropriate target for {selSpell.Name}";
                 else
                 {
-                    castTip = $"CAST {selSpell.Name} on {TargetName}";
+                    castTip = $"CAST {selSpell.Name} on {TargetAppropriateName}";
                     castEnabled = true;
                 }
             }

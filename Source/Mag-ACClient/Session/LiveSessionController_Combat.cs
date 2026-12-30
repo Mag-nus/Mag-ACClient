@@ -94,7 +94,7 @@ namespace Mag_ACClient
                     var w = item.Weenie;
                     endowment = new HudEndowmentInfo(
                         item.Id,
-                        w.Name ?? "Caster",
+                        w.Name != null ? item.AppropriateName : "Caster",
                         endowSpellId,
                         endowSpell.Name ?? $"Spell {endowSpellId}",
                         endowSpell.Icon,
@@ -375,7 +375,14 @@ namespace Mag_ACClient
             if (needsTarget && selectedTargetId == 0)
                 EnqueueFeedback($"Select your target before using the {endow.ItemName}");
             else
+            {
+                // retail: gmSpellcastingUI::Cast uses the caster, which says so when the target will do.
+                if (needsTarget && string.IsNullOrEmpty(client.ItemUse.ValidateTarget(endow.ItemObjectId, selectedTargetId))
+                    && client.Objects.TryGet(endow.ItemObjectId, out var caster) && client.Objects.TryGet(selectedTargetId, out var target))
+                    EnqueueUsingLine(caster, target);
+
                 Watch(client.Spellcasting.CastHeldAsync(needsTarget ? selectedTargetId : 0, shutdownCts.Token), result => ShowUseResult(result.Answer));
+            }
         }
 
         private void ExamineSpell(uint spellId)

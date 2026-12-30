@@ -238,7 +238,7 @@ namespace Mag_ACClient.Core
             var canBeCastOn = (target.Weenie.ObjectFlags & (ObjectDescriptionFlag.Player | ObjectDescriptionFlag.Attackable)) != 0;
 
             if (!isRightType || !canBeCastOn || (target.Weenie.PetOwnerId ?? 0) != 0)
-                return $"This spell cannot be cast on {target.Name}";
+                return $"This spell cannot be cast on {target.AppropriateName}";
 
             return null;
         }

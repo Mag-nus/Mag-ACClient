@@ -108,13 +108,16 @@ namespace Mag_ACClient
                 ? AppraisalSystem.CreatureName(creatureType)
                 : null;
 
-            // A character's panel is titled with its allegiance rank title.
-            var name = strings.GetValueOrDefault(PropertyString.GearPlatingName) ?? weenie?.Name
-                ?? strings.GetValueOrDefault(PropertyString.Name) ?? $"Object 0x{appraisal.ObjectId:X8}";
+            // retail: gmExaminationUI::SetAppraiseInfo titles the panel with the gear plating's name, or else the object's. CharExamineUI
+            // then puts a character's own name there, with its allegiance rank title in front.
+            var isCharacterPage = appraisal.Creature.HasValue && (strings.ContainsKey(PropertyString.Template) || ints.ContainsKey(PropertyInt.CharacterTitleId));
+            var platingName = isCharacterPage ? null : strings.GetValueOrDefault(PropertyString.GearPlatingName);
+            var name = platingName
+                ?? (weenie?.Name != null ? known.Name : strings.GetValueOrDefault(PropertyString.Name) ?? $"Object 0x{appraisal.ObjectId:X8}");
             var rank = ints.GetValueOrDefault(PropertyInt.AllegianceRank);
-            if (isCreature && rank > 0)
+            if (isCharacterPage && rank > 0 && (Gender)gender is Gender.Male or Gender.Female)
             {
-                var rankTitle = HudSocialState.ResolveAllegianceRankTitle((HeritageGroup)heritage, gender > 0 ? (Gender)gender : Gender.Male, (ushort)rank);
+                var rankTitle = HudSocialState.ResolveAllegianceRankTitle((HeritageGroup)heritage, (Gender)gender, (ushort)rank);
                 if (!string.IsNullOrWhiteSpace(rankTitle))
                     name = $"{rankTitle} {name}";
             }
@@ -124,7 +127,7 @@ namespace Mag_ACClient
                 ObjectId = appraisal.ObjectId,
                 Kind = isCreature ? AppraisalKind.Creature : AppraisalKind.Item,
                 Name = name,
-                PluralName = strings.ContainsKey(PropertyString.GearPlatingName) ? null : known?.PluralName,
+                PluralName = platingName != null ? null : known?.PluralName,
                 StackSize = Math.Max(1, (int)(known?.StackSize ?? 1)),
                 AppraisalFailed = !appraisal.Success,
                 Appraisal = appraisal,
@@ -140,7 +143,7 @@ namespace Mag_ACClient
                     : (flags & ObjectDescriptionFlag.Inscribable) != 0,
                 IsCreature = isCreature,
                 IsPlayer = (flags & ObjectDescriptionFlag.Player) != 0,
-                IsCharacterPage = appraisal.Creature.HasValue && (strings.ContainsKey(PropertyString.Template) || ints.ContainsKey(PropertyInt.CharacterTitleId)),
+                IsCharacterPage = isCharacterPage,
                 Level = ints.TryGetValue(PropertyInt.Level, out var level) ? level : null,
                 Species = species,
                 Heritage = string.Join(" ", new[]

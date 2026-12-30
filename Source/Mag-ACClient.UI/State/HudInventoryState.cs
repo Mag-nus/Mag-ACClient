@@ -12,6 +12,11 @@ namespace Mag_ACClient.UI
         public uint ObjectId { get; init; }
         public string Name { get; init; } = string.Empty;
         public string PluralName { get; set; }
+
+        /// <summary>
+        /// The name, plural when the stack holds more than one.
+        /// </summary>
+        public string AppropriateName => StackCount > 1 ? PluralName ?? Name : Name;
         public ItemIconSpec Icon { get; init; }
         public int StackCount { get; set; } = 1;
         public int MaxStackSize { get; init; }

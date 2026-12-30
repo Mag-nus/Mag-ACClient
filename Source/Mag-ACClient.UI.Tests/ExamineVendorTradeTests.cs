@@ -576,7 +576,7 @@ namespace Mag_ACClient.UI.Tests
             hud.Vendor.VendorName = "Renald";
             hud.Vendor.PlayerPyreals = 1000;
             hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x8000A001u, Name = "Health Kit", ItemType = ItemType.Misc, UnitValue = 100, StackSize = 1, StockAmount = 5 });
-            hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", UnitValue = 50, Count = 2, IsStackable = true });
+            hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", PluralName = "Mana Potions", UnitValue = 50, Count = 2, IsStackable = true });
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
 
             uint boughtVendor = 0;
@@ -617,7 +617,8 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseUp();
             Assert.AreEqual(1, hud.Vendor.BuyBasket.Count);
             Assert.AreEqual(1, hud.Vendor.BuyBasket[0].Count);
-            Assert.IsTrue(hud.ScreenNotices.Any(e => e.Text.Contains("Removing Mana Potion from shopping list")));
+            // What is selected keeps its plural, and the line is worded for the count before the one is taken off.
+            Assert.IsTrue(hud.ScreenNotices.Any(e => e.Text.Contains("Removing Mana Potions from shopping list")));
             hud.Update(0.1);
             hud.HandleMouseDown(bx, by);
             hud.HandleMouseUp();
@@ -625,6 +626,7 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseDown(bx, by);
             hud.HandleMouseUp();
             Assert.AreEqual(0, hud.Vendor.BuyBasket.Count);
+            Assert.IsTrue(hud.ScreenNotices.Any(e => e.Text.Contains("Removing Mana Potion from shopping list")));
 
             // Clicking Vendor Close button 0x100000D6 closes the vendor cleanly.
             var closeBtn = hud.FindElement(0x100000D6u);

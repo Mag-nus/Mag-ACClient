@@ -840,7 +840,7 @@ namespace Mag_ACClient.UI
         // retail: gmPaperDollUI::UpdateItemSlotTooltip
         private static string FormatWornTooltip(HudItemEntry item, EquipMask slot)
         {
-            var name = item.StackCount > 1 ? item.PluralName ?? item.Name : item.Name;
+            var name = item.AppropriateName;
             return (slot & WieldedSlotMask) != 0
                 ? $"{name} (wielded)\nDouble-click to unwield"
                 : $"{name} (worn)\nDouble-click to take off";
@@ -998,7 +998,7 @@ namespace Mag_ACClient.UI
                     {
                         var removed = Vendor.SellBasket[idx];
                         Vendor.SellBasket.RemoveAt(idx);
-                        AddChatMessage($"Removing {removed.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                        AddChatMessage($"Removing {removed.AppropriateName} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                     }
                 }
                 return;

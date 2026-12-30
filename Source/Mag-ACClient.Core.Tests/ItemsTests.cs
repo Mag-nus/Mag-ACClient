@@ -225,7 +225,7 @@ namespace Mag_ACClient.Core.Tests
                     "true",
                     "false\tYoureTooBusy",
                     "false\tThe character can't drop 31 of the Arrow: there are 30 in the stack.",
-                    "false\tYou are trading the Bolt, it cannot be dropped",
+                    "false\tYou are trading the Bolts, it cannot be dropped",
                     "false\tThe Sack is being traded",
                     "false\tYou cannot merge items while they are being traded.",
                     "false\tThe Pouch is locked",

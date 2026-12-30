@@ -109,6 +109,7 @@ namespace Mag_ACClient
             {
                 hud.SetSelectedItemDetails(selectedObj.Id, Math.Max(1, (int)selectedObj.StackSize), updateManaFraction: false);
                 hud.TargetName = SelectionName(selectedObj);
+                hud.TargetAppropriateName = selectedObj.AppropriateName;
             }
 
             var spellIds = client.Character.GetSpells();
@@ -273,7 +274,7 @@ namespace Mag_ACClient
                 var children = client.Objects.GetContainerItems(known.Id);
                 if (children.Count > 0)
                 {
-                    EnqueueFeedback($"Selling contents of {known.Name}");
+                    EnqueueFeedback($"Selling contents of {known.AppropriateName}");
                     foreach (var child in children)
                         if (!ObjectTable.IsContainerObject(child))
                             TryAddItemToVendorSellBasket(child);
@@ -647,8 +648,8 @@ namespace Mag_ACClient
             if (known != null)
             {
                 var notice = (known.Weenie.Type & ItemType.Creature) != 0
-                    ? $"Approaching {known.Name}"
-                    : $"Using the {known.Name}";
+                    ? $"Approaching {known.AppropriateName}"
+                    : $"Using the {known.AppropriateName}";
                 EnqueueFeedback(notice);
             }
         }
@@ -683,7 +684,7 @@ namespace Mag_ACClient
 
             if (obj != null && IsItemInOwnTrade(objectId))
             {
-                EnqueueFeedback($"You cannot use the {obj.Name} because you are trading it");
+                EnqueueFeedback($"You cannot use the {obj.AppropriateName} because you are trading it");
                 return;
             }
 
@@ -762,14 +763,14 @@ namespace Mag_ACClient
                     {
                         if (obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Door))
                         {
-                            EnqueueFeedback($"You can't open or close this {obj.Name} that way");
+                            EnqueueFeedback($"You can't open or close this {obj.AppropriateName} that way");
                             break;
                         }
                         // retail: ItemHolder::UseObject says nothing about a monster once the character is ready to fight
                         if (client.Combat.IsAttackable(objectId))
                         {
                             if (client.Combat.Mode == CombatMode.NonCombat)
-                                EnqueueFeedback($"To attack {obj.Name}, click on the dove icon first");
+                                EnqueueFeedback($"To attack {obj.AppropriateName}, click on the dove icon first");
                             break;
                         }
                     }
@@ -796,7 +797,7 @@ namespace Mag_ACClient
             client.Objects.TryGet(targetObjectId, out var tgtObj);
             if (srcObj != null && IsItemInOwnTrade(targetObjectId))
             {
-                EnqueueFeedback($"You can't use the {srcObj.Name} on an item you are trading");
+                EnqueueFeedback($"You can't use the {srcObj.AppropriateName} on an item you are trading");
                 return;
             }
 
@@ -809,10 +810,7 @@ namespace Mag_ACClient
 
             if (srcObj != null && tgtObj != null)
             {
-                var useLine = tgtObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
-                    ? $"Using the {srcObj.Name} on {tgtObj.Name}"
-                    : $"Using the {srcObj.Name} with the {tgtObj.Name}";
-                EnqueueFeedback(useLine);
+                EnqueueUsingLine(srcObj, tgtObj);
 
                 // Retail ItemHolder::TargetAcquired (0x588EF0): empty Mana Stone Retained guard & drain confirmation.
                 var isEmptyManaStone = (srcObj.Weenie.Type & ItemType.ManaStone) != 0
@@ -827,7 +825,7 @@ namespace Mag_ACClient
                     if (hud != null)
                     {
                         hud.ShowLocalConfirmation(
-                            $"Are you sure you want to attempt to destroy your {tgtObj.Name} and drain its mana into this stone?",
+                            $"Are you sure you want to attempt to destroy your {tgtObj.Weenie.Name} and drain its mana into this stone?",
                             accepted => { if (accepted) ExecuteUseWithTarget(sourceObjectId, targetObjectId, srcObj, tgtObj); });
                         return;
                     }
@@ -838,15 +836,22 @@ namespace Mag_ACClient
                     && !client.Character.HasOption(CharacterOptions1.UseCraftSuccessDialog)
                     && hud != null)
                 {
-                    var materialName = (srcObj.Name ?? "salvage").Replace(" (100)", string.Empty, StringComparison.Ordinal);
+                    var materialName = (srcObj.Weenie.Name ?? "salvage").Replace(" (100)", string.Empty, StringComparison.Ordinal);
                     hud.ShowLocalConfirmation(
-                        $"Are you sure you want to apply the {materialName} to the {tgtObj.Name}? The {tgtObj.Name} may be destroyed.",
+                        $"Are you sure you want to apply the {materialName} to the {tgtObj.Weenie.Name}? The {tgtObj.Weenie.Name} may be destroyed.",
                         accepted => { if (accepted) ExecuteUseWithTarget(sourceObjectId, targetObjectId, srcObj, tgtObj); });
                     return;
                 }
             }
 
             ExecuteUseWithTarget(sourceObjectId, targetObjectId, srcObj, tgtObj);
+        }
+
+        // retail: ItemHolder::TargetCompatibleWithObject
+        private void EnqueueUsingLine(KnownObject source, KnownObject target)
+        {
+            var onWhat = target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player) ? "on" : "with the";
+            EnqueueFeedback($"Using the {source.AppropriateName} {onWhat} {target.AppropriateName}");
         }
 
         // retail: gmToolbarUI::UseShortcut
@@ -1170,12 +1175,12 @@ namespace Mag_ACClient
             var itemId = payload.Item.ObjectId;
             if (!IsObjectOwnedByPlayer(itemId))
             {
-                EnqueueFeedback($"You must first pick up the {payload.Item.Name}");
+                EnqueueFeedback($"You must first pick up the {payload.Item.AppropriateName}");
                 return;
             }
             if (IsItemInOwnTrade(itemId))
             {
-                EnqueueFeedback($"You are trading the {payload.Item.Name}, it cannot be dropped");
+                EnqueueFeedback($"You are trading the {payload.Item.AppropriateName}, it cannot be dropped");
                 return;
             }
 
@@ -1235,9 +1240,9 @@ namespace Mag_ACClient
                     if (ObjectTable.IsContainerObject(target))
                     {
                         if (!target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Openable))
-                            EnqueueFeedback($"The {target.Name} is locked");
+                            EnqueueFeedback($"The {target.AppropriateName} is locked");
                         else if (pickedId != openGroundContainerId)
-                            EnqueueFeedback($"You must open the {target.Name} first");
+                            EnqueueFeedback($"You must open the {target.AppropriateName} first");
                         else
                             OnItemDroppedOnContainer(payload, pickedId, -1);
                         return;

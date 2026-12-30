@@ -25,14 +25,14 @@ namespace Mag_ACClient.Core
                 return "You cannot pick up creatures!";
 
             if ((item.Weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) != 0 && item.ContainerId == 0 && item.WielderId == 0)
-                return $"The {item.Name} cannot be picked up!";
+                return $"The {item.AppropriateName} cannot be picked up!";
 
             if (item.WielderId != 0 && item.WielderId != playerId)
-                return $"The {item.Name} is being wielded by someone else!";
+                return $"The {item.AppropriateName} is being wielded by someone else!";
 
             // A container that can hold containers.
             if ((item.Weenie.ContainersCapacity ?? 0) != 0)
-                return $"The {item.Name} can't be picked up!";
+                return $"The {item.AppropriateName} can't be picked up!";
 
             return null;
         }
@@ -50,10 +50,10 @@ namespace Mag_ACClient.Core
                 return "You cannot place an object within itself!";
 
             if (container.Id != playerId && (container.Weenie.ObjectFlags & ObjectDescriptionFlag.Openable) == 0)
-                return $"The {container.Name} is locked";
+                return $"The {container.AppropriateName} is locked";
 
             if (Array.IndexOf(traded, container.Id) >= 0)
-                return $"The {container.Name} is being traded";
+                return $"The {container.AppropriateName} is being traded";
 
             if (WhyNotHooked(container, item) is string problem)
                 return problem;
@@ -64,7 +64,7 @@ namespace Mag_ACClient.Core
             if (container.Id == playerId)
                 return WhyNoRoom(container, item);
 
-            return item.IsContainer ? $"The {container.Name} can fit no more containers!" : $"The {container.Name} is completely full!";
+            return item.IsContainer ? $"The {container.AppropriateName} can fit no more containers!" : $"The {container.AppropriateName} is completely full!";
         }
 
         /// <summary>
@@ -90,7 +90,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public static string WhyNoRoom(KnownObject player, KnownObject item)
         {
-            return item.IsContainer ? $"{player.Name} can carry no more containers!" : $"{player.Name} is completely full!";
+            return item.IsContainer ? $"{player.Name} can carry no more containers!" : "Backpack is completely full!";
         }
 
         /// <summary>

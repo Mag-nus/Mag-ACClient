@@ -237,6 +237,7 @@ namespace Mag_ACClient.UI.Tests
             StringAssert.Contains(castBtn.TooltipText, "select a target");
 
             hud.TargetName = "Drudge";
+            hud.TargetAppropriateName = "Drudge";
             hud.IsSelectedSpellTargetCompatible = true;
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual(UiElement.StateNormal, castBtn.StateId);

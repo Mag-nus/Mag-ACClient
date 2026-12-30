@@ -98,7 +98,8 @@ namespace Mag_ACClient.Core
         public event Action<uint, uint> Merging;
 
         /// <summary>
-        /// Raised with the retail client's text when something worn is put in the pack to make way.
+        /// Raised with the retail client's text when something worn is put in the pack to make way, or when there is no room to put it
+        /// there.
         /// </summary>
         public event Action<string> Moving;
 
@@ -243,7 +244,7 @@ namespace Mag_ACClient.Core
                     return "The character isn't in the world yet.";
 
                 if (!PackRules.IsCarried(objects, stack, player.Id))
-                    return $"You must first pick up the {stack.Name}";
+                    return $"You must first pick up the {stack.AppropriateName}";
 
                 var most = StackRules.GetSize(stack);
                 if (amount < 1 || amount >= most)
@@ -280,7 +281,7 @@ namespace Mag_ACClient.Core
             foreach (var one in new[] { item, stack })
             {
                 if (carriedOnly && !PackRules.IsCarried(objects, one, session.CharacterId))
-                    return EquipResult.Declined($"You must first pick up the {one.Name}");
+                    return EquipResult.Declined($"You must first pick up the {one.AppropriateName}");
             }
 
             var problem = StackRules.WhyNotMerged(stack, item, trade.GetOwnItems()) ?? WhyNotSoMany(item, amount, "move");
@@ -323,7 +324,7 @@ namespace Mag_ACClient.Core
                 return EquipResult.Declined("The character isn't in the world yet.");
 
             if (item.WielderId != player.Id && PackRules.IsCarried(objects, item, player.Id))
-                return EquipResult.Declined($"The {item.Name} is in the character's packs already.");
+                return EquipResult.Declined($"The {item.AppropriateName} is in the character's packs already.");
 
             var problem = PackRules.WhyNotPlaced(item, player.Id);
             if (problem != null)
@@ -390,7 +391,7 @@ namespace Mag_ACClient.Core
 
                 if (item.WielderId == playerId && (slot == null || (item.WieldLocation & slot.Value) != 0)
                     && (inLeftHand == null || inLeftHand == ((item.WieldLocation & EquipMask.Shield) != 0)))
-                    return EquipResult.Declined($"The {item.Name} is already being worn");
+                    return EquipResult.Declined($"The {item.AppropriateName} is already being worn");
 
                 var valid = item.Weenie.ValidLocations ?? EquipMask.None;
                 var isMelee = (valid & EquipMask.MeleeWeapon) != 0;
@@ -417,7 +418,7 @@ namespace Mag_ACClient.Core
 
                     // Armor dropped on the paper doll takes the place of what is there.
                     if (slot == null || (slot.Value & ArmorSlots) == 0)
-                        return EquipResult.Declined($"You must remove your {under.Name} to wear that");
+                        return EquipResult.Declined($"You must remove your {under.AppropriateName} to wear that");
 
                     step = WieldStep.PutAway(under);
                 }
@@ -445,14 +446,20 @@ namespace Mag_ACClient.Core
                 }
 
                 if (round >= MostUnblocking)
-                    return EquipResult.Declined($"The {step.Blocker.Name} is still in the way of the {item.Name}.");
+                    return EquipResult.Declined($"The {step.Blocker.Name} is still in the way of the {item.AppropriateName}.");
 
-                // retail: "Moving %s to your backpack", and the wielding is tried again when the server has moved it.
-                Moving?.Invoke($"Moving {step.Blocker.Name} to your backpack");
-                var moved = await PickUpAsync(step.Blocker.Id).ConfigureAwait(false);
-                if (moved.Outcome == InventoryOutcome.Declined)
-                    return EquipResult.Declined($"Moving {step.Blocker.Name} to your backpack - cannot unwield the {step.Blocker.Name}");
+                // retail: CPlayerSystem::AutoWield says why there is no room first, and then one line about the move, which the wielding is
+                // tried again after. A pickup that is declined here has nothing sent, so it is done at once.
+                var moving = $"Moving {step.Blocker.AppropriateName} to your backpack";
+                var pickUp = PickUpAsync(step.Blocker.Id);
+                if (pickUp.IsCompletedSuccessfully && pickUp.Result.Outcome == InventoryOutcome.Declined)
+                {
+                    Moving?.Invoke(pickUp.Result.Message);
+                    return EquipResult.Declined($"{moving} - cannot unwield the {step.Blocker.AppropriateName}");
+                }
 
+                Moving?.Invoke(moving);
+                var moved = await pickUp.ConfigureAwait(false);
                 if (moved.Outcome != InventoryOutcome.Moved)
                     return moved;
             }
@@ -591,10 +598,10 @@ namespace Mag_ACClient.Core
         private string WhyNotLetGo(KnownObject item)
         {
             if (!PackRules.IsCarried(objects, item, session.CharacterId))
-                return $"You must first pick up the {item.Name}";
+                return $"You must first pick up the {item.AppropriateName}";
 
             if (Array.IndexOf(trade.GetOwnItems(), item.Id) >= 0)
-                return $"You are trading the {item.Name}, it cannot be dropped";
+                return $"You are trading the {item.AppropriateName}, it cannot be dropped";
 
             return null;
         }
@@ -625,7 +632,7 @@ namespace Mag_ACClient.Core
                 return EquipResult.Declined("The client doesn't know of that object.");
 
             if (targetId == playerId)
-                return EquipResult.Declined($"The retail client puts the {item.Name} in the main pack when it is given to the character itself: move it there instead.");
+                return EquipResult.Declined($"The retail client puts the {item.AppropriateName} in the main pack when it is given to the character itself: move it there instead.");
 
             var problem = WhyNotLetGo(item);
             if (problem != null)
@@ -648,13 +655,13 @@ namespace Mag_ACClient.Core
         private string WhyNotGivenTo(KnownObject item, KnownObject target)
         {
             if ((target.Weenie.ObjectFlags & ObjectDescriptionFlag.Vendor) != 0)
-                return $"The retail client sells the {item.Name} when it is given to a vendor: sell it there instead.";
+                return $"The retail client sells the {item.AppropriateName} when it is given to a vendor: sell it there instead.";
 
             if ((target.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0 && character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
-                return $"The retail client offers the {item.Name} in a trade while the option DragItemOnPlayerOpensSecureTrade is on: offer it there instead.";
+                return $"The retail client offers the {item.AppropriateName} in a trade while the option DragItemOnPlayerOpensSecureTrade is on: offer it there instead.";
 
             if (target.Weenie.Type != ItemType.Creature)
-                return $"Cannot give {item.Name} to {target.Name}";
+                return $"Cannot give {item.AppropriateName} to {target.AppropriateName}";
 
             return null;
         }

@@ -861,14 +861,15 @@ namespace Mag_ACClient.UI
                                 lastVendorBuyClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                                 lastVendorBuyClickId = entry.ObjectId;
                                 if (!isDouble)
-                                    SelectListedItem(new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, Icon = entry.Icon, StackCount = entry.Count });
+                                    SelectListedItem(new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, PluralName = entry.PluralName, Icon = entry.Icon, StackCount = entry.Count });
                                 else
                                 {
+                                    var removing = entry.AppropriateName;
                                     if (entry.Count > 1)
                                         entry.Count--;
                                     else
                                         ClearSelectedBuyBasketItem();
-                                    AddChatMessage($"Removing {entry.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                                    AddChatMessage($"Removing {removing} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                                 }
                             }
                             return true;
@@ -887,11 +888,11 @@ namespace Mag_ACClient.UI
                                 if (isDouble)
                                 {
                                     ClearSelectedSellBasketItem();
-                                    AddChatMessage($"Removing {entry.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                                    AddChatMessage($"Removing {entry.AppropriateName} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                                 }
                                 else
                                 {
-                                    var dragItem = new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, Icon = entry.Icon, StackCount = entry.Count };
+                                    var dragItem = new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, PluralName = entry.PluralName, Icon = entry.Icon, StackCount = entry.Count };
                                     SelectListedItem(dragItem);
                                     pendingItemDrag = new PendingItemDrag(
                                         new HudItemDragPayload(dragItem, HudItemDragSource.VendorSell, 0, idx, EquipMask.None, 0),
@@ -914,7 +915,7 @@ namespace Mag_ACClient.UI
                         if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.StockItems.Count)
                         {
                             var st = Vendor.StockItems[idx];
-                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = st.ObjectId, Name = st.Name, Icon = st.Icon, StackCount = st.StackSize });
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = st.ObjectId, Name = st.Name, PluralName = st.PluralName, Icon = st.Icon, StackCount = st.StackSize });
                             return true;
                         }
                 if (Vendor.ActiveTab == 1)
@@ -922,7 +923,7 @@ namespace Mag_ACClient.UI
                         if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.BuyBasket.Count)
                         {
                             var b = Vendor.BuyBasket[idx];
-                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = b.ObjectId, Name = b.Name, Icon = b.Icon, StackCount = b.Count });
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = b.ObjectId, Name = b.Name, PluralName = b.PluralName, Icon = b.Icon, StackCount = b.Count });
                             return true;
                         }
                 if (Vendor.ActiveTab == 2)
@@ -930,7 +931,7 @@ namespace Mag_ACClient.UI
                         if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.SellBasket.Count)
                         {
                             var s = Vendor.SellBasket[idx];
-                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = s.ObjectId, Name = s.Name, Icon = s.Icon, StackCount = s.Count });
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = s.ObjectId, Name = s.Name, PluralName = s.PluralName, Icon = s.Icon, StackCount = s.Count });
                             return true;
                         }
             }

@@ -42,6 +42,11 @@ namespace Mag_ACClient.UI
         public ItemIconSpec Icon { get; init; }
         public int UnitValue { get; init; }
         public int Count { get; set; } = 1;
+
+        /// <summary>
+        /// The name, plural when the entry is of more than one.
+        /// </summary>
+        public string AppropriateName => Count > 1 && !string.IsNullOrEmpty(PluralName) ? PluralName : Name;
         public bool IsStackable { get; init; }
         public bool IsContainer { get; init; }
         public bool IsTradeNote { get; init; }
