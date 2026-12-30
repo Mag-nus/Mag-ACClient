@@ -390,6 +390,24 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** if ACE sent one, a retail client would hold every later event. Our client takes either count ([RETAIL-BUGS.md](RETAIL-BUGS.md) 22).
 - **Fix and ease:** set the sequence back to 1 whenever a player is sent their own `UpdateObject`. The update and the events go in different queues, so events still on their way need care: a retail client that gets one after the update holds it.
 
+## 59. The combat eat and drink motions are read as client commands
+
+- **Status:** Confirmed by the command table in the 11.6096 `acclient.exe` (VA 0x007C8190). Fixed here.
+- **ACE:** `MotionCommand` comments out the two combat motions, whose low 16 bits are 0x110 and 0x111, for `PreviousMonster` and `ClosestMonster`.
+- **Retail:** reads 0x110 as `CombatEat` (0x10000110) and 0x111 as `CombatDrink` (0x10000111).
+- **Impact:** eating or drinking in combat mode shows no animation.
+- **Fix and ease:** easy: add both, and map the two numbers to them.
+
+
+## 60. A client whose unique port is taken fails to connect
+
+- **Status:** Confirmed by reading `ClientNet::InitAddresses` in the 11.4186 code. Fixed here.
+- **ACE:** `ClientConnection` binds its local port once.
+- **Retail:** with `Net.ComputeUniquePort`, tries the port 256 higher as long as the bind fails.
+- **Impact:** a second client on the same PC cannot log in.
+- **Fix and ease:** easy: `ClientConnectionOptions.StepLocalPort`.
+
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

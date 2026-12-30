@@ -66,6 +66,11 @@ namespace ACE.Networking.Common.Messages.Structures
             foreach (var command in Enum.GetValues<MotionCommand>())
                 table.TryAdd((ushort)command, command);
 
+            // retail: InterpretedMotionState::UnPack reads these two as the combat eat and drink, which share their
+            // low bits with names of the client's own commands
+            table[unchecked((ushort)MotionCommand.CombatEat)] = MotionCommand.CombatEat;
+            table[unchecked((ushort)MotionCommand.CombatDrink)] = MotionCommand.CombatDrink;
+
             return table.ToFrozenDictionary();
         }
     }

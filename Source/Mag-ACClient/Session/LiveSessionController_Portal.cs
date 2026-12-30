@@ -145,13 +145,13 @@ namespace Mag_ACClient
             ctx.ReseedCameraIfFar(playerBody, prevWorld, wasIndoor || DatWorldCollision.IsIndoor(pos.Cell));
         }
 
-        private void BeginLogoff(GameWindowContext ctx)
+        private void BeginLogoff(GameWindowContext ctx, bool inAirToo = false)
         {
             if (ctx == null || phase != Phase.InWorld || client == null || logoffTask != null)
                 return;
 
             // Retail gmGamePlayUI.c:361-380 blocks logoff while airborne (transient_state & CONTACT_TS == 0) with transient notice (channel 0x1A).
-            if (playerBodyInitialized && !client.Motion.IsInContact)
+            if (!inAirToo && playerBodyInitialized && !client.Motion.IsInContact)
             {
                 hud?.AddChatMessage("Cannot log off while in mid-air.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;

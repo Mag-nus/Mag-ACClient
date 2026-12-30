@@ -269,14 +269,12 @@ namespace Mag_ACClient.Render
                 var shiftHeldCombat = held.HasFlag(ModKeyModifiers.Shift);
                 var ctrlHeldCombat = held.HasFlag(ModKeyModifiers.Control);
                 var altHeldCombat = held.HasFlag(ModKeyModifiers.Alt);
-                if (ctrlHeldCombat && key is Key.C or Key.Insert)
+                // retail: UIElement_Text::OnAction takes copy only for a text in use; otherwise the key's binding runs
+                if (ctrlHeldCombat && key is Key.C or Key.Insert && options.Hud is { HasChatLogSelection: true })
                 {
-                    if (options.Hud != null && options.Hud.HasChatLogSelection)
-                    {
-                        var copiedLog = options.Hud.CopyChatLogSelection();
-                        if (!string.IsNullOrEmpty(copiedLog) && combatKb != null)
-                            combatKb.ClipboardText = copiedLog;
-                    }
+                    var copiedLog = options.Hud.CopyChatLogSelection();
+                    if (!string.IsNullOrEmpty(copiedLog) && combatKb != null)
+                        combatKb.ClipboardText = copiedLog;
                     return;
                 }
                 var combatMode = options.Hud?.CurrentCombatMode ?? CombatMode.NonCombat;
@@ -675,9 +673,7 @@ namespace Mag_ACClient.Render
                         options.Hud?.ActivateShortcut(int.Parse(select.AsSpan("SelectShortcut".Length), CultureInfo.InvariantCulture) - 1, use: false);
                     return true;
                 case "Screenshot":
-                    var screenshotDir = ClientPaths.ScreenshotsDirectory;
-                    Directory.CreateDirectory(screenshotDir);
-                    RequestScreenshot(Path.Combine(screenshotDir, $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
+                    RequestNumberedScreenshot(ClientPaths.ScreenshotsDirectory);
                     return true;
                 case "TogglePluginManager":
                     return options.OnTogglePluginManager?.Invoke() == true;

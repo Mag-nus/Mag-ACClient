@@ -97,6 +97,7 @@ namespace Mag_ACClient
             lastQueriedHealthTargetId = 0;
             lastQueriedManaTargetId = 0;
             lastSelectionRangeCheck = 0.0;
+            lastSpeakTargetCheck = 0.0;
             openGroundContainerId = 0;
             activeGroundContainerId = 0;
             seenGroundContainerId = 0;

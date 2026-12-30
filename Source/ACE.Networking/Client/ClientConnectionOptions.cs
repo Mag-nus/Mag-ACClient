@@ -35,6 +35,12 @@ namespace ACE.Networking.Client
         public int LocalPort { get; init; }
 
         /// <summary>
+        /// Whether to try each 256th port after <see cref="LocalPort"/> while the port is taken.
+        /// retail: ClientNet::InitAddresses, for Net.ComputeUniquePort
+        /// </summary>
+        public bool StepLocalPort { get; init; }
+
+        /// <summary>
         /// The local address to use, or null for any
         /// </summary>
         public IPAddress LocalAddress { get; init; }

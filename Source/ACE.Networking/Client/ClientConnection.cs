@@ -153,7 +153,7 @@ namespace ACE.Networking.Client
 
             var anyAddress = address.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any;
 
-            socket.Bind(new IPEndPoint(options.LocalAddress ?? anyAddress, options.LocalPort));
+            Bind(options.LocalAddress ?? anyAddress);
 
             // Without this, Windows turns an ICMP "port unreachable" into an error on the next receive
             if (OperatingSystem.IsWindows())
@@ -332,6 +332,28 @@ namespace ACE.Networking.Client
         }
 
         private double Now => timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+
+        // retail: ClientNet::InitAddresses steps the port by 256, past the low ones, until one binds or all have been tried
+        private void Bind(IPAddress address)
+        {
+            var port = (ushort)options.LocalPort;
+
+            for (var step = 1; ; step++)
+            {
+                try
+                {
+                    socket.Bind(new IPEndPoint(address, port));
+                    return;
+                }
+                catch (SocketException) when (options.StepLocalPort && step < 256)
+                {
+                    // 256 steps of 256 come back to the first port.
+                    do
+                        port = unchecked((ushort)(port + 256));
+                    while (port < 0x400);
+                }
+            }
+        }
 
         private static async Task<IPAddress> ResolveAsync(string host, CancellationToken cancellationToken)
         {

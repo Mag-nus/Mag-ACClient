@@ -374,6 +374,7 @@ namespace Mag_ACClient.Core.Tests.Networking
                 LocalPort = 5000,
                 LocalAddress = IPAddress.Loopback,
                 SimulatedPacketLoss = 0.25,
+                StepLocalPort = true,
             };
 
             var untouched = new ClientConnectionOptions { Host = "", Account = "", Password = "" };

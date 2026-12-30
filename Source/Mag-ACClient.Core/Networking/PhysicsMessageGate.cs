@@ -43,6 +43,7 @@ namespace Mag_ACClient.Core.Networking
             lock (gate)
             {
                 playerKnown = false;
+                held.Clear();
             }
         }
 

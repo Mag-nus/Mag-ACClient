@@ -85,7 +85,8 @@ namespace Mag_ACClient
                         Password = options.Password,
                         ClientVersion = options.ClientVersion,
                         LocalAddress = localAddress,
-                        LocalPort = localPort
+                        LocalPort = localPort,
+                        StepLocalPort = preferences?.ComputeUniquePort == true
                     },
                     Dats = dats,
                     PatchesDats = true,
@@ -575,7 +576,8 @@ namespace Mag_ACClient
 
         public static string FormatAccountBanned(GameMessageAccountBanned banned)
         {
-            if (banned.SecondsLeft == 0)
+            // retail: CPlayerSystem::Handle_AccountBanned reads the time as signed
+            if ((int)banned.SecondsLeft <= 0)
                 return $"You have been banned from Asheron's Call{banned.Reason}.";
 
             // retail: CPlayerSystem::Handle_AccountBanned counts from the next whole minute and writes the date as asctime does

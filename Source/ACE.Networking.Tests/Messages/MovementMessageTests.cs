@@ -19,6 +19,15 @@ namespace ACE.Networking.Tests.Messages
         private static readonly WorldPosition Place = new WorldPosition(0xA9B40019, new Vector3(84.5f, 7.25f, 94.005f), new Quaternion(0, 0, 0.6f, 0.8f));
 
         [TestMethod]
+        public void ReadCommand_ReadsTheCombatEatAndDrink()
+        {
+            var reader = new MessageReader(new byte[] { 0x10, 0x01, 0x11, 0x01 });
+
+            Assert.AreEqual(MotionCommand.CombatEat, MotionItem.ReadCommand(ref reader));
+            Assert.AreEqual(MotionCommand.CombatDrink, MotionItem.ReadCommand(ref reader));
+        }
+
+        [TestMethod]
         public void UpdatePosition_LeavesOutWhatIsZeroOrNull()
         {
             // Standing still on the ground, turned about the upright axis only: W and Z are sent, X and Y are not

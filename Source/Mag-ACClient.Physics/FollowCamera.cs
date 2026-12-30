@@ -193,7 +193,8 @@ namespace Mag_ACClient.Physics
 
             if (FirstPerson)
             {
-                direction = new Vector3(direction.X, direction.Y, Math.Clamp(direction.Z - step, -0.8f, 0.8f));
+                // retail: CameraSet::Raise clamps the height, then CameraManager::SetTargetDirection normalizes
+                direction = Vector3.Normalize(new Vector3(direction.X, direction.Y, Math.Clamp(direction.Z - step, -0.8f, 0.8f)));
                 return;
             }
 

@@ -413,9 +413,10 @@ namespace Mag_ACClient
 
             // retail: ClientUISystem::UseTime logs an idle player off, unless it is an admin or a PSR; a scripted run gives no input
             if (options.Automation == null && options.LiveBridge == null && ctx.ElapsedSeconds - ctx.LastInputSeconds > IdleLogoffSeconds
-                && !IsPlayerPsr() && (!playerBodyInitialized || client.Motion.IsInContact))
+                && !IsPlayerPsr())
             {
-                BeginLogoff(ctx);
+                // retail: it goes straight to CPlayerSystem::LogOffCharacter, in the air or not
+                BeginLogoff(ctx, inAirToo: true);
                 return;
             }
 
@@ -503,7 +504,8 @@ namespace Mag_ACClient
                 {
                     var targetPos = ResolveObjectOrigin(selObj);
                     var playerIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
-                    if (!SelectionController.IsWithinSelectionRange(playerBody.WorldOrigin, targetPos, playerIndoor))
+                    // retail: CPlayerSystem::OnObjectRangeExit keeps a selection that is still drawn
+                    if (!SelectionController.IsWithinSelectionRange(playerBody.WorldOrigin, targetPos, playerIndoor) && !IsSelectionInView(ctx))
                         ClearSelection(willinglyLost: false);
                 }
             }

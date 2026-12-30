@@ -553,6 +553,7 @@ namespace Mag_ACClient.Core.Networking
                 Password = options.Password,
                 ClientVersion = options.ClientVersion,
                 LocalPort = options.LocalPort,
+                StepLocalPort = options.StepLocalPort,
                 LocalAddress = options.LocalAddress,
                 SimulatedPacketLoss = options.SimulatedPacketLoss,
                 MessageHandler = messageHandler,

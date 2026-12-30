@@ -186,7 +186,7 @@ namespace Mag_ACClient
             score = 0f;
             if (obj.Id == playerId || !obj.Position.IsInWorld || obj.ContainerId != 0)
                 return false;
-            if (obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden) || obj.State.HasFlag(PhysicsState.Hidden) || obj.State.HasFlag(PhysicsState.Cloaked))
+            if (obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden) || obj.State.HasFlag(PhysicsState.Static) || obj.State.HasFlag(PhysicsState.Cloaked))
                 return false;
             if (skipOwn && obj.WielderId == playerId)
                 return false;

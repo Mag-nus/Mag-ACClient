@@ -277,8 +277,8 @@ namespace ACE.Entity.Enum
         SkillHealSelf                         = 0x1000010e,
         //WoahDuplicate1                      = 0x1000010f,  // ushort collision with NextMonster?
         SkillHealOther                        = 0x1000010f,
-        //MimeDrinkDuplicate1                 = 0x10000110,  // ushort collision with PreviousMonster?
-        //MimeDrinkDuplicate2                 = 0x10000111,  // ushort collision with ClosestMonster?
+        CombatEat                             = 0x10000110,
+        CombatDrink                           = 0x10000111,
         //NextMonster                         = 0x900010f,
         PreviousMonster                       = 0x9000110,
         ClosestMonster                        = 0x9000111,

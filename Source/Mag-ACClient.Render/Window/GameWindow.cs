@@ -347,6 +347,7 @@ void main()
         private bool wasFwdPos, wasFwdNeg, wasStrafePos, wasStrafeNeg, wasTurnPos, wasTurnNeg;
         private bool screenshotTaken;
         private string pendingScreenshotPath;
+        private string announcedScreenshotPath;
         private int offscreenWidth;
         private int offscreenHeight;
         private long renderFrameCount;
@@ -2109,6 +2110,19 @@ void main()
                 followCamera.AlignToSlope = alignCameraToSlope;
             }
             options.Hud?.ApplyDisplayPreferences(prefs);
+        }
+
+        // retail: Device::SaveScreenshot takes the first number not in use
+        private void RequestNumberedScreenshot(string directory)
+        {
+            Directory.CreateDirectory(directory);
+            var number = 0;
+            var path = Path.Combine(directory, "ScreenShot00000.jpg");
+            while (number < 99999 && File.Exists(path))
+                path = Path.Combine(directory, $"ScreenShot{++number:D5}.jpg");
+
+            announcedScreenshotPath = path;
+            RequestScreenshot(path);
         }
 
         internal void RequestScreenshot(string path)

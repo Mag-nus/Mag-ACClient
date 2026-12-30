@@ -335,6 +335,20 @@ namespace Mag_ACClient
             return KnownObjectBridge.ToWorldOrigin(obj.Position);
         }
 
+        // retail: SmartBox::GetObjectBoundingBox boxes something without a selection sphere as a small one at its feet
+        private static (Vector3 Center, float Radius) SelectionSphere(AnimatedObject visual) =>
+            visual.HasSelectionSphere ? visual.GetWorldSelectionSphere() : (visual.WorldOrigin + new Vector3(0f, 0f, 0.1f), 0.1f);
+
+        // retail: SmartBox::is_selected_object_in_view, which drawing the object sets; here its sphere touching the view
+        private bool IsSelectionInView(GameWindowContext ctx)
+        {
+            if (!bridge.TryGetVisual(selectedTargetId, out var visual) || visual.EffectiveNoDraw)
+                return false;
+
+            var (center, radius) = SelectionSphere(visual);
+            return ctx.ProjectTargetIndicator(center, radius, default).OnScreen;
+        }
+
         private void UpdateTargetIndicator(GameWindowContext ctx)
         {
             if (hud == null)
@@ -355,10 +369,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            var (center, radius) = visual.GetWorldSelectionSphere();
-            // retail: SmartBox::GetObjectBoundingBox boxes something without a selection sphere as a small one at its feet
-            if (!visual.HasSelectionSphere)
-                (center, radius) = (visual.WorldOrigin + new Vector3(0f, 0f, 0.1f), 0.1f);
+            var (center, radius) = SelectionSphere(visual);
             var selfFlags = client.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
             var selfIsPk = (selfFlags & ObjectDescriptionFlag.PlayerKiller) != 0;
             var selfIsPkLite = (selfFlags & ObjectDescriptionFlag.PkLiteStatus) != 0;

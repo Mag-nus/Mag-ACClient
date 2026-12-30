@@ -344,9 +344,6 @@ namespace Mag_ACClient
                             case GameEventType.InventoryServerSaveFailed:
                                 inventorySyncDirty = true;
                                 break;
-                            case GameEventType.PlayerDescription:
-                                client.SetAllegiancePanelOpen(true);
-                                break;
                             case GameEventType.AllegianceLoginNotification:
                                 if (msg.TryReadEvent(out GameEventAllegianceLoginNotification allegLogin)
                                     && client.Allegiance.Members.FirstOrDefault(member => member.CharacterId == allegLogin.PlayerId).Name is { Length: > 0 } memberName)

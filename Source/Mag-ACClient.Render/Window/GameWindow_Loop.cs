@@ -9,6 +9,7 @@ using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.OpenGL;
 using Silk.NET.Windowing;
+using StbImageWriteSharp;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
@@ -507,7 +508,9 @@ namespace Mag_ACClient.Render
                 if (viewDistanceOverride is float vdist)
                     (vfov, zNear) = TeleportAnim.SetViewDistanceProjection(vdist);
                 lastWorldView = worldView;
-                if (!options.HeadlessWindow && pendingClientSize == null && size.X > 0 && size.Y > 0)
+                // A borderless full screen's size is the desktop's, not one to come back to.
+                if (!options.HeadlessWindow && !options.FullScreen && window.WindowBorder != WindowBorder.Hidden
+                    && pendingClientSize == null && size.X > 0 && size.Y > 0)
                 {
                     worldWidth = size.X;
                     worldHeight = size.Y;
@@ -786,6 +789,12 @@ namespace Mag_ACClient.Render
                 var path = pendingScreenshotPath;
                 pendingScreenshotPath = null;
                 SaveScreenshot(path, size.X, size.Y);
+                if (path == announcedScreenshotPath)
+                {
+                    announcedScreenshotPath = null;
+                    // retail: ClientUISystem::OnAction
+                    options.Hud?.AddChatMessage($"Screenshot saved to file '{path}'", type: (ChatMessageType)ChatManager.TransientNoticeChannel);
+                }
             }
 
             if (burstRemaining > 0)
@@ -990,7 +999,13 @@ namespace Mag_ACClient.Render
                     flipped[dstRow + x] = 255;
             }
 
-            PngWriter.Save(path, width, height, flipped);
+            if (path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+            {
+                using var stream = File.Create(path);
+                new ImageWriter().WriteJpg(flipped, width, height, ColorComponents.RedGreenBlueAlpha, stream, 90);
+            }
+            else
+                PngWriter.Save(path, width, height, flipped);
         }
     }
 }
