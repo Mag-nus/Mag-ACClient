@@ -585,7 +585,6 @@ void main()
             gl.BindTexture(TextureTarget.Texture2D, handle);
             fixed (byte* p = rgba)
                 gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMaxLevel, SurfaceCache.MaxMipLevels - 1);
             gl.GenerateMipmap(TextureTarget.Texture2D);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
@@ -762,14 +761,15 @@ void main()
             }
         }
 
-        // retail: ImgTex::CreateD3DTexture, which scales no texture below 8 (ImgTex::min_tex_size) and keeps the levels from the scaled size on
+        // retail: ImgTex::CreateD3DTexture, which scales no texture below 8 (ImgTex::min_tex_size) and keeps the levels from the scaled size on.
+        // It makes 4 levels at most for a compressed texture, while the driver makes them all for others (D3DUSAGE_AUTOGENMIPMAP).
         private void ApplyMipRange(ObjectSurface surface)
         {
             var smallest = (uint)Math.Max(1, Math.Min(surface.Width, surface.Height));
             var baseLevel = Math.Min(envTextureMipSkip, Math.Max(0, BitOperations.Log2(smallest) - 3));
             var lastLevel = BitOperations.Log2((uint)Math.Max(1, Math.Max(surface.Width, surface.Height)));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureBaseLevel, baseLevel);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMaxLevel, Math.Min(lastLevel, baseLevel + SurfaceCache.MaxMipLevels - 1));
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMaxLevel, surface.Compressed ? Math.Min(lastLevel, baseLevel + 3) : lastLevel);
         }
 
         // Retail get_degrade (0x51EFC0) + calc_draw_frame billboarding (modes 2..5).

@@ -2317,7 +2317,6 @@ void main()
             fixed (byte* p = rgba)
                 gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
 
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMaxLevel, SurfaceCache.MaxMipLevels - 1);
             gl.GenerateMipmap(TextureTarget.Texture2D);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);

@@ -151,7 +151,6 @@ namespace Mag_ACClient.Render
 
             var eyePos = cameraOrigin.HasValue ? Vector3.Zero : eye;
             var skyOrigin = cameraOrigin.HasValue ? new Vector3(0f, 0f, -cameraOrigin.Value.Local.Z) : new Vector3(eye.X, eye.Y, 0f);
-            var cellOriginLocal = cameraOrigin?.Local ?? Vector3.Zero;
             var batch = particleBatchScratch;
             batch.Clear();
             for (var ei = 0; ei < emitters.Count; ei++)
@@ -166,6 +165,7 @@ namespace Mag_ACClient.Render
                 if (bands == null || bands.Length == 0)
                     continue;
 
+                var sortOffset = sharedGfxMeta.TryGetValue(bands[0].GfxId, out var meta) ? meta.Bounds.SortCenter : Vector3.Zero;
                 for (var pi = 0; pi < particles.Count; pi++)
                 {
                     var p = particles[pi];
@@ -173,12 +173,13 @@ namespace Mag_ACClient.Render
                         continue;
 
                     var renderPos = p.WorldOrigin + skyOrigin;
-                    // No land cell rule, so distant sky billboards face the viewer smoothly without snapping to the 24 m cells.
-                    var (band, target) = SelectDegradeBand(bands, renderPos, renderPos, eyePos, p.CurrentScale, false, cellOriginLocal);
+                    var sortCenter = renderPos + Vector3.Transform(sortOffset * p.CurrentScale, p.WorldOrientation);
+                    // each faces the viewer by itself, as retail's do only near their emitter (RETAIL-BUGS 21)
+                    var (band, target) = SelectDegradeBand(bands, sortCenter, sortCenter, eyePos, p.CurrentScale, false, particle: true);
                     if (band.GfxId == 0)
                         continue;
 
-                    batch.Add((band.GfxId, band.Mode, renderPos, p.WorldOrientation, p.CurrentScale, p.CurrentTrans, target, Vector3.DistanceSquared(renderPos, eyePos)));
+                    batch.Add((band.GfxId, band.Mode, renderPos, p.WorldOrientation, p.CurrentScale, p.CurrentTrans, target, Vector3.DistanceSquared(sortCenter, eyePos)));
                 }
             }
 

@@ -699,6 +699,8 @@ namespace Mag_ACClient.Assets
                     result.Width = width;
                     result.Height = height;
                     result.Paletted = format == SurfacePixelFormat.PFID_P8 || format == SurfacePixelFormat.PFID_INDEX16;
+                    result.Compressed = format is SurfacePixelFormat.PFID_DXT1 or SurfacePixelFormat.PFID_DXT2 or SurfacePixelFormat.PFID_DXT3
+                        or SurfacePixelFormat.PFID_DXT4 or SurfacePixelFormat.PFID_DXT5;
                 }
                 else
                 {

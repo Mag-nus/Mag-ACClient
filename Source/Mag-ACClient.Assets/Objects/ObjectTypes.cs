@@ -31,6 +31,11 @@ namespace Mag_ACClient.Assets
         public bool Paletted;
 
         /// <summary>
+        /// True for DXT textures, which retail gives fewer mip levels.
+        /// </summary>
+        public bool Compressed;
+
+        /// <summary>
         /// The material's emissive and diffuse factors (the retail surface's luminosity and diffuse values).
         /// </summary>
         public float Emissive;
