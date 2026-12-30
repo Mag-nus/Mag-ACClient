@@ -663,11 +663,23 @@ namespace Mag_ACClient
             if (obj != null && hud != null && hud.Vendor.IsOpen && obj.ContainerId == hud.Vendor.VendorId)
                 return;
 
+            if (!MayUseNow())
+                return;
+
             if (objectId != client.Objects.PlayerId
                 && obj != null
                 && obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player))
             {
                 WatchUseTask(client.ItemUse.OpenTradeAsync(objectId, shutdownCts.Token));
+                return;
+            }
+
+            var plan = client.ItemUse.InspectUse(objectId, openGroundContainerId);
+            // retail: ItemHolder::UseObject refuses a traded item only when the use doesn't move it, put it on or open a panel for it
+            if (obj != null && IsItemInOwnTrade(objectId)
+                && plan.Action is RetailUseAction.Use or RetailUseAction.UseWithTarget or RetailUseAction.WieldLeft or RetailUseAction.None)
+            {
+                EnqueueFeedback($"You cannot use the {obj.AppropriateName} because you are trading it");
                 return;
             }
 
@@ -682,13 +694,6 @@ namespace Mag_ACClient
                 return;
             }
 
-            if (obj != null && IsItemInOwnTrade(objectId))
-            {
-                EnqueueFeedback($"You cannot use the {obj.AppropriateName} because you are trading it");
-                return;
-            }
-
-            var plan = client.ItemUse.InspectUse(objectId, openGroundContainerId);
             switch (plan.Action)
             {
                 case RetailUseAction.PickUp:
@@ -795,13 +800,11 @@ namespace Mag_ACClient
 
             client.Objects.TryGet(sourceObjectId, out var srcObj);
             client.Objects.TryGet(targetObjectId, out var tgtObj);
-            if (srcObj != null && IsItemInOwnTrade(targetObjectId))
-            {
-                EnqueueFeedback($"You can't use the {srcObj.AppropriateName} on an item you are trading");
-                return;
-            }
-
             var refusal = client.ItemUse.ValidateTarget(sourceObjectId, targetObjectId);
+            // What has been put in the trade panel counts before the server has said so
+            if (refusal == null && srcObj != null && IsItemInOwnTrade(targetObjectId))
+                refusal = $"You can't use the {srcObj.AppropriateName} on an item you are trading";
+
             if (!string.IsNullOrEmpty(refusal))
             {
                 EnqueueFeedback(refusal);
@@ -819,7 +822,7 @@ namespace Mag_ACClient
                 {
                     if (tgtObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Retained))
                     {
-                        EnqueueFeedback("You cannot drain the mana of this item because it is \"Retained\".");
+                        ShowInfo("You cannot drain the mana of this item because it is \"Retained\".");
                         return;
                     }
                     if (hud != null)
@@ -845,6 +848,20 @@ namespace Mag_ACClient
             }
 
             ExecuteUseWithTarget(sourceObjectId, targetObjectId, srcObj, tgtObj);
+        }
+
+        // retail: ItemHolder::UseObject drops a use that comes too soon after the last, then asks whether the character is ready for one
+        private bool MayUseNow()
+        {
+            if (!client.ItemUse.TryTakeUse())
+                return false;
+
+            var notReady = client.ItemUse.WhyNotReady();
+            if (notReady == null)
+                return true;
+
+            EnqueueFeedback(notReady);
+            return false;
         }
 
         // retail: ItemHolder::TargetCompatibleWithObject
@@ -874,13 +891,6 @@ namespace Mag_ACClient
                 return;
             if (!use)
                 SelectTarget(objectId, item);
-            else if (hud != null && (objectId == client.Objects.PlayerId
-                || (ObjectTable.IsContainerObject(item) && IsObjectOwnedByPlayer(objectId))))
-            {
-                hud.SelectTab(HudPanelTab.Inventory);
-                hud.ShowPanelsDock = true;
-                hud.SelectInventoryContainer(objectId);
-            }
             else
                 RequestUse(objectId);
         }

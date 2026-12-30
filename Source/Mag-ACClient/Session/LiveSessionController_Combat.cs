@@ -288,12 +288,6 @@ namespace Mag_ACClient
             hud.AddChatMessage(text, ChatManager.GetChannelColor(ChatMessageType.Magic), ChatMessageType.Magic);
         }
 
-        private static bool UsableRequiresExternalTarget(Usable usable)
-        {
-            var targetBits = (Usable)((uint)usable >> 16);
-            return (targetBits & (Usable.Wielded | Usable.Contained | Usable.Viewed | Usable.Remote)) != 0;
-        }
-
         private void SyncSelectedSpellTargetCompatibility()
         {
             if (hud == null || client == null)
@@ -366,23 +360,45 @@ namespace Mag_ACClient
             Watch(cast, result => ShowUseResult(result.Answer));
         }
 
+        // retail: gmSpellcastingUI::Cast uses the caster as ItemHolder::UseObject does, with the use forced
         private void RequestUseEndowment()
         {
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud?.CurrentEndowment is not HudEndowmentInfo endow)
                 return;
 
-            var needsTarget = UsableRequiresExternalTarget(endow.ItemUsable);
-            if (needsTarget && selectedTargetId == 0)
-                EnqueueFeedback($"Select your target before using the {endow.ItemName}");
-            else
-            {
-                // retail: gmSpellcastingUI::Cast uses the caster, which says so when the target will do.
-                if (needsTarget && string.IsNullOrEmpty(client.ItemUse.ValidateTarget(endow.ItemObjectId, selectedTargetId))
-                    && client.Objects.TryGet(endow.ItemObjectId, out var caster) && client.Objects.TryGet(selectedTargetId, out var target))
-                    EnqueueUsingLine(caster, target);
+            if (!MayUseNow() || !client.Objects.TryGet(endow.ItemObjectId, out var caster))
+                return;
 
-                Watch(client.Spellcasting.CastHeldAsync(needsTarget ? selectedTargetId : 0, shutdownCts.Token), result => ShowUseResult(result.Answer));
+            if (IsItemInOwnTrade(caster.Id))
+            {
+                EnqueueFeedback($"You cannot use the {caster.AppropriateName} because you are trading it");
+                return;
             }
+
+            // A caster that may be used on the character alone takes a target too
+            var targetId = 0u;
+            if ((endow.ItemUsable & Usable.TargetMask) != 0)
+            {
+                if (selectedTargetId == 0 || !client.Objects.TryGet(selectedTargetId, out var target))
+                {
+                    EnqueueFeedback($"Select your target before using the {caster.AppropriateName}");
+                    return;
+                }
+
+                var refusal = client.ItemUse.ValidateTarget(caster.Id, selectedTargetId);
+                if (!string.IsNullOrEmpty(refusal))
+                {
+                    EnqueueFeedback(refusal);
+                    return;
+                }
+
+                EnqueueUsingLine(caster, target);
+                targetId = selectedTargetId;
+            }
+            else if ((endow.ItemUsable & Usable.No) == 0)
+                EnqueueFeedback($"Using the {caster.AppropriateName}");
+
+            Watch(client.Spellcasting.CastHeldAsync(targetId, shutdownCts.Token), result => ShowUseResult(result.Answer));
         }
 
         private void ExamineSpell(uint spellId)

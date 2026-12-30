@@ -82,6 +82,7 @@ namespace Mag_ACClient.Core
         private readonly List<Request> pending = new List<Request>();
 
         private TimeSpan? lastUse;
+        private TimeSpan? lastTaken;
 
         internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, GroundContainer container, Trade trade, SpellCatalog spells, TimeProvider timeProvider)
         {
@@ -269,6 +270,37 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Takes a use that the player asks for, unless it comes within 0.2 s of the one taken before: the retail client then drops it and
+        /// says nothing.
+        /// A script's uses wait their turn instead.
+        /// retail: ItemHolder::UseObject, m_timeLastUsed
+        /// </summary>
+        public bool TryTakeUse()
+        {
+            lock (gate)
+            {
+                var now = timeProvider.GetElapsedTime(startTimestamp);
+                if (lastTaken is TimeSpan last && last + leastBetweenUses > now)
+                    return false;
+
+                lastTaken = now;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Why the retail client wouldn't use or move anything just now, or null.
+        /// retail: ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
+        /// </summary>
+        public string WhyNotReady()
+        {
+            if (inventory.IsRequestPending)
+                return "You can only move or use one item at a time";
+
+            return combat.IsAttackInProgress ? "You cannot move or use an item while attacking" : null;
+        }
+
+        /// <summary>
         /// Inspects what the retail client does when the player double-clicks or uses an object (without sending anything yet).
         /// retail: ItemHolder::DetermineUseResult + ItemHolder::UseObject
         /// </summary>
@@ -277,11 +309,8 @@ namespace Mag_ACClient.Core
             if (!objects.TryGet(objectId, out var item))
                 return new RetailUsePlan(RetailUseAction.None, "The client doesn't know of that object.");
 
-            if (inventory.IsRequestPending)
-                return new RetailUsePlan(RetailUseAction.None, "You can only move or use one item at a time");
-
-            if (combat.IsAttackInProgress)
-                return new RetailUsePlan(RetailUseAction.None, "You cannot move or use an item while attacking");
+            if (WhyNotReady() is { } notReady)
+                return new RetailUsePlan(RetailUseAction.None, notReady);
 
             var playerId = session.CharacterId;
             var weenie = item.Weenie;
@@ -506,11 +535,8 @@ namespace Mag_ACClient.Core
         /// <param name="isDoubleClick">Whether what a double-click on it would do counts.</param>
         private string WhyNotUsedNow(KnownObject item, bool isDoubleClick = true)
         {
-            if (inventory.IsRequestPending)
-                return "You can only move or use one item at a time";
-
-            if (combat.IsAttackInProgress)
-                return "You cannot move or use an item while attacking";
+            if (WhyNotReady() is { } notReady)
+                return notReady;
 
             switch (isDoubleClick ? DetermineUseResult(item) : 1)
             {
