@@ -112,6 +112,7 @@ namespace Mag_ACClient.Core.Movement
         {
             public PhysicsObj Body;
             public DescribedWeenie Weenie;
+            public readonly PropertySequences Sequences = new PropertySequences();
             public WorldPosition PrevPosition;
             public bool HasPrevPosition;
             public AnimationFrame PrevAnimFrame;
@@ -911,7 +912,7 @@ namespace Mag_ACClient.Core.Movement
                 foreach (var (id, entry) in objects)
                 {
                     var body = entry.Body;
-                    if (entry.HolderId != 0 || body.CurCell == null)
+                    if (entry.HolderId != 0 || body.Parent != null || body.CurCell == null)
                         continue;
 
                     var state = body.InqInterpretedMotionState();
@@ -1230,7 +1231,10 @@ namespace Mag_ACClient.Core.Movement
                 // retail: UIQueueManager::ProcessNetBlobData, CObjectMaint::AddObjectToBeDestroyed
                 case GameMessageOpcode.InventoryRemoveObject:
                     if (message.FirstField() != characterId && objects.TryGetValue(message.FirstField(), out var removed))
+                    {
                         removed.HolderId = 0;
+                        TakeOutOfWorld(removed);
+                    }
                     break;
 
                 case GameMessageOpcode.UpdatePosition:
@@ -1277,7 +1281,7 @@ namespace Mag_ACClient.Core.Movement
                     if (message.TryRead(out GameMessageParentEvent attached) && TryFind(attached.ParentId, attached.ParentInstanceSequence, message, now, out _))
                     {
                         if (objects.TryGetValue(attached.ChildId, out var child))
-                            OnTakenUp(child, attached.ChildPositionSequence, attached.ParentId);
+                            OnAttached(child, attached.ChildPositionSequence, attached.ParentId, attached.Location, attached.Placement);
                         else
                             waiting.Add(attached.ChildId, message, now);
                     }
@@ -1292,20 +1296,21 @@ namespace Mag_ACClient.Core.Movement
                 // retail: ACCWeenieObject::OnStatUpdated
                 case GameMessageOpcode.PublicUpdatePropertyInt:
                     if (message.TryRead(out GameMessagePublicUpdatePropertyInt number) && number.Property == PropertyInt.PlayerKillerStatus
-                        && objects.TryGetValue(number.ObjectId, out var other))
+                        && objects.TryGetValue(number.ObjectId, out var other) && other.Sequences.Accept(PropertyUpdateKind.Int, (uint)number.Property, number.Sequence))
                         other.Weenie.SetKillerStatus((PlayerKillerStatus)number.Value);
                     break;
 
                 case GameMessageOpcode.PrivateUpdatePropertyInt:
                     if (message.TryRead(out GameMessagePrivateUpdatePropertyInt own) && own.Property == PropertyInt.PlayerKillerStatus
-                        && objects.TryGetValue(characterId, out var self))
+                        && objects.TryGetValue(characterId, out var self) && self.Sequences.Accept(PropertyUpdateKind.Int, (uint)own.Property, own.Sequence))
                         self.Weenie.SetKillerStatus((PlayerKillerStatus)own.Value);
                     break;
 
                 // Who holds what decides what goes with whom.
                 // retail: ACCWeenieObject::OnStatUpdated
                 case GameMessageOpcode.PublicUpdateInstanceId:
-                    if (message.TryRead(out GameMessagePublicUpdateInstanceId link) && objects.TryGetValue(link.ObjectId, out var linked))
+                    if (message.TryRead(out GameMessagePublicUpdateInstanceId link) && objects.TryGetValue(link.ObjectId, out var linked)
+                        && linked.Sequences.Accept(PropertyUpdateKind.InstanceId, (uint)link.Property, link.Sequence))
                         linked.Weenie.SetInstanceId(link.Property, link.Value);
                     break;
 
@@ -1323,25 +1328,26 @@ namespace Mag_ACClient.Core.Movement
 
                 // retail: ACCWeenieObject::OnStatUpdated
                 case GameMessageOpcode.PrivateUpdatePropertyInstanceID:
-                    if (message.TryRead(out GameMessagePrivateUpdatePropertyInstanceID ownLink) && objects.TryGetValue(characterId, out var me))
+                    if (message.TryRead(out GameMessagePrivateUpdatePropertyInstanceID ownLink) && objects.TryGetValue(characterId, out var me)
+                        && me.Sequences.Accept(PropertyUpdateKind.InstanceId, (uint)ownLink.Property, ownLink.Sequence))
                         me.Weenie.SetInstanceId(ownLink.Property, ownLink.Value);
                     break;
 
                 case GameMessageOpcode.PublicUpdatePropertyBool:
                     if (message.TryRead(out GameMessagePublicUpdatePropertyBool truth) && truth.Property == PropertyBool.IgnoreHouseBarriers
-                        && objects.TryGetValue(truth.ObjectId, out var passer))
+                        && objects.TryGetValue(truth.ObjectId, out var passer) && passer.Sequences.Accept(PropertyUpdateKind.Bool, (uint)truth.Property, truth.Sequence))
                         passer.Weenie.SetIgnoresHouseBarriers(truth.Value);
                     break;
 
                 case GameMessageOpcode.PrivateUpdatePropertyBool:
                     if (message.TryRead(out GameMessagePrivateUpdatePropertyBool ownTruth) && ownTruth.Property == PropertyBool.IgnoreHouseBarriers
-                        && objects.TryGetValue(characterId, out var walker))
+                        && objects.TryGetValue(characterId, out var walker) && walker.Sequences.Accept(PropertyUpdateKind.Bool, (uint)ownTruth.Property, ownTruth.Sequence))
                         walker.Weenie.SetIgnoresHouseBarriers(ownTruth.Value);
                     break;
 
                 case GameMessageOpcode.PublicUpdatePropertyDataID:
                     if (message.TryRead(out GameMessagePublicUpdatePropertyDataID data) && data.Property == PropertyDataId.RestrictionEffect
-                        && objects.TryGetValue(data.ObjectId, out var shown))
+                        && objects.TryGetValue(data.ObjectId, out var shown) && shown.Sequences.Accept(PropertyUpdateKind.DataId, (uint)data.Property, data.Sequence))
                         shown.Weenie.SetRestrictionEffect(data.Value);
                     break;
             }
@@ -1374,7 +1380,7 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
-        /// <param name="anew">For an update of the object: it is made anew, whichever creation the description is of. The character keeps its body.</param>
+        /// <param name="anew">For an update of the object: it is made anew, whichever creation the description is of. retail: SmartBox::HandleUpdateObject</param>
         private bool OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now, bool anew = false)
         {
             // An object that is attached to another waits for it.
@@ -1389,20 +1395,46 @@ namespace Mag_ACClient.Core.Movement
 
             if (objects.TryGetValue(created.ObjectId, out var existing))
             {
-                if (anew ? ReferenceEquals(existing.Body, player) : existing.Instance == instance)
+                if (!anew && existing.Instance == instance)
                     return DescribeAgain(existing, created);
 
                 if (!anew && !ObjectSequences.IsNewer(existing.Instance, instance))
                     return false;
-
-                Remove(existing);
             }
 
             var made = Make(created);
+
+            // Retail has no character to move from here on. Here it keeps the body it had.
+            if (made == null && existing != null && ReferenceEquals(existing.Body, player))
+            {
+                player.UpdateTimes[(int)PhysicsTimeStamp.Instance] = instance;
+                return DescribeAgain(existing, created);
+            }
+
+            if (existing != null)
+                Remove(existing);
+
             if (made == null)
                 return false;
 
+            // Removing the one before it takes whatever has its ID out of the world's list.
+            world.AddObject(made.Body);
+
             objects[created.ObjectId] = made;
+
+            if (waiting.TakeAttachment(created.ObjectId, now, out var attachedTo, out var location) && parentId == 0 && objects.ContainsKey(attachedTo))
+                parentId = attachedTo;
+            else
+                location = created.Physics.ParentLocation;
+
+            // retail: CObjectMaint::SetChildren
+            foreach (var child in created.Physics.Children ?? [])
+            {
+                if (objects.TryGetValue(child.ObjectId, out var known))
+                    Attach(known, created.ObjectId, child.Location);
+                else
+                    waiting.AddAttachment(child.ObjectId, created.ObjectId, child.Location, now);
+            }
 
             if (made.Weenie.IsDoor)
                 doors.Add(made.Body);
@@ -1412,7 +1444,9 @@ namespace Mag_ACClient.Core.Movement
 
             if (created.ObjectId == characterId)
                 OnOwnObject(made.Body, created.Physics);
-            else if (parentId == 0 && created.Physics.Position is WorldPosition place && place.IsInWorld)
+            else if (parentId != 0)
+                Attach(made, parentId, location);
+            else if (created.Physics.Position is WorldPosition place && place.IsInWorld)
                 made.Body.EnterWorld(place);
 
             made.OlderPosition = made.PrevPosition = made.Body.Position;
@@ -1431,8 +1465,7 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
-        /// Makes an object as the server describes it. It isn't in the world yet.
-        /// An object that is held by another isn't attached to it here: a held object collides with nothing, and nothing is drawn.
+        /// Makes an object as the server describes it. It isn't in the world yet, or attached to another.
         /// retail: ACCObjectMaint::CreateObject, CPhysicsObj::set_description
         /// </summary>
         private void RecordVisualHook(PhysicsObj body, AnimationHook hook)
@@ -1536,6 +1569,9 @@ namespace Mag_ACClient.Core.Movement
             commands.PlayerArrived(place, isNewLand, stood: false);
             ReportPlace();
 
+            // The body that was on its way is gone when the character is made anew.
+            EndPursuit(PursuitOutcome.Interrupted);
+
             if (!manualTick)
                 frames ??= timeProvider.CreateTimer(OnFrame, null, framePeriod, framePeriod);
         }
@@ -1556,7 +1592,7 @@ namespace Mag_ACClient.Core.Movement
 
             if (description.ParentId is uint parentId && parentId != 0)
             {
-                OnTakenUp(existing, sequences.Position, parentId);
+                OnAttached(existing, sequences.Position, parentId, description.ParentLocation, description.Placement ?? Placement.Default);
             }
             else if (description.Position is WorldPosition place && place.IsInWorld)
             {
@@ -1597,6 +1633,7 @@ namespace Mag_ACClient.Core.Movement
             // In a place of its own, it is held by nobody.
             moved.HolderId = 0;
             moved.OutOfViewSince = null;
+            body.UnsetParent();
 
             if (!body.PartArray.HasAnims())
                 body.SetPlacementFrame((int)(update.Placement ?? Placement.Default));
@@ -1771,8 +1808,8 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
-        /// An object is picked up or taken in hand, and has no place of its own any more.
-        /// retail: SmartBox::DoPickupEvent, SmartBox::DoParentEvent
+        /// An object is picked up, and has no place of its own any more.
+        /// retail: SmartBox::DoPickupEvent
         /// </summary>
         private void OnTakenUp(WorldObject taken, ushort positionSequence, uint holderId)
         {
@@ -1780,9 +1817,51 @@ namespace Mag_ACClient.Core.Movement
                 return;
 
             taken.HolderId = holderId;
+            TakeOutOfWorld(taken);
+        }
 
-            if (!ReferenceEquals(taken.Body, player))
-                taken.Body.LeaveWorld();
+        private void TakeOutOfWorld(WorldObject taken)
+        {
+            if (ReferenceEquals(taken.Body, player))
+                return;
+
+            taken.Body.UnsetParent();
+            taken.Body.LeaveWorld();
+        }
+
+        /// <summary>
+        /// An object is taken in hand, or worn where everyone can see it.
+        /// retail: SmartBox::DoParentEvent
+        /// </summary>
+        private void OnAttached(WorldObject child, ushort positionSequence, uint parentId, ParentLocation location, Placement placement)
+        {
+            if (!child.Body.NewerEvent(PhysicsTimeStamp.Position, positionSequence))
+                return;
+
+            Attach(child, parentId, location);
+            child.Body.SetPlacementFrame((int)placement);
+        }
+
+        /// <summary>
+        /// Puts an object at a place on another, with which it goes from then on: whatever goes after it goes after the other.
+        /// retail: CPhysicsObj::set_parent
+        /// </summary>
+        private void Attach(WorldObject child, uint parentId, ParentLocation location)
+        {
+            objects.TryGetValue(parentId, out var parent);
+
+            // Neither to itself, nor to what is attached to it: the physics would go around for ever, as retail's does.
+            for (var above = parent?.Body; above != null; above = above.Parent)
+            {
+                if (ReferenceEquals(above, child.Body))
+                    return;
+            }
+
+            child.HolderId = parentId;
+
+            // The other's model may have no such place.
+            if (ReferenceEquals(child.Body, player) || parent == null || !child.Body.SetParent(parent.Body, (int)location))
+                TakeOutOfWorld(child);
         }
 
         /// <summary>
@@ -1798,9 +1877,14 @@ namespace Mag_ACClient.Core.Movement
         private void Remove(WorldObject gone)
         {
             objects.Remove(gone.Weenie.ObjectId);
+            waiting.RemoveAttachments(gone.Weenie.ObjectId);
             doors.Remove(gone.Body);
             portals.Remove(gone.Body);
             gone.Body.DestroyObject();
+
+            // retail: CObjectMaint::DeleteObject
+            gone.Body.UnsetParent();
+            gone.Body.UnparentChildren();
         }
 
         /// <summary>

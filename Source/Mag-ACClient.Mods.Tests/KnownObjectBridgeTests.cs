@@ -29,11 +29,17 @@ namespace Mag_ACClient.Mods.Tests
             // The holder is deleted while hidden, and described again in sight.
             bridge.Sync(new[] { item });
             Assert.IsFalse(IsHidden(bridge, Item));
-            bridge.Sync(new[] { Create(Holder), item });
+            var holder = Create(Holder);
+            bridge.Sync(new[] { holder, item });
             Assert.IsFalse(IsHidden(bridge, Item));
 
-            bridge.Sync(new[] { Create(Holder, PhysicsState.Hidden), item });
+            bridge.Sync(new[] { holder.WithState(PhysicsState.Hidden, 1), item });
             Assert.IsTrue(IsHidden(bridge, Item));
+            bridge.Sync(new[] { holder.WithState(default, 2), item });
+            Assert.IsFalse(IsHidden(bridge, Item));
+
+            // Made anew in sight while it was hidden.
+            bridge.Sync(new[] { holder.WithState(PhysicsState.Hidden, 3), item });
             bridge.Sync(new[] { Create(Holder), item });
             Assert.IsFalse(IsHidden(bridge, Item));
         }
@@ -43,21 +49,33 @@ namespace Mag_ACClient.Mods.Tests
         {
             var bridge = new KnownObjectBridge();
             var holder = Create(Holder);
+            var item = Create(Item, holder: Holder, translucency: 1f);
 
-            bridge.Sync(new[] { holder, Create(Item, holder: Holder, translucency: 1f) });
+            bridge.Sync(new[] { holder, item });
             Assert.IsTrue(IsHidden(bridge, Item));
-            bridge.Sync(new[] { holder, Create(Item, translucency: 1f) });
+            bridge.Sync(new[] { holder, item.MovedTo(Place, 1, 0) });
             Assert.IsTrue(IsHidden(bridge, Item));
         }
 
         [TestMethod]
-        public void TranslucencyBackToZero_DoesNotShowWhatTheStateHides()
+        public void AnObjectMadeAnew_IsBuiltFromItsNewDescription()
         {
             var bridge = new KnownObjectBridge();
-            bridge.Sync(new[] { Create(Item, translucency: 0.5f) });
-            Assert.IsFalse(IsHidden(bridge, Item));
-            bridge.Sync(new[] { Create(Item, PhysicsState.NoDraw) });
-            Assert.IsTrue(IsHidden(bridge, Item));
+            var first = Create(Holder, translucency: 0.5f);
+            var item = Create(Item, holder: Holder);
+
+            bridge.Sync(new[] { first, item });
+            Assert.IsTrue(bridge.TryGetVisual(Holder, out var before));
+            bridge.Sync(new[] { first.MovedTo(Place, 1, 0), item });
+            Assert.IsTrue(bridge.TryGetVisual(Holder, out var moved));
+            Assert.AreSame(before, moved);
+
+            bridge.Sync(new[] { Create(Holder, PhysicsState.NoDraw, translucency: 0f, setup: 0x01000002u, scale: 2f), item });
+            Assert.IsTrue(bridge.TryGetVisual(Holder, out var anew));
+            Assert.AreEqual(0x01000002u, anew.SetupId);
+            Assert.AreEqual(2f, anew.Scale);
+            Assert.AreEqual(1, anew.Children.Count);
+            Assert.IsTrue(IsHidden(bridge, Holder));
         }
 
         private static bool IsHidden(KnownObjectBridge bridge, uint id)
@@ -66,16 +84,19 @@ namespace Mag_ACClient.Mods.Tests
             return visual.EffectiveNoDraw;
         }
 
-        private static KnownObject Create(uint id, PhysicsState state = default, uint holder = 0, float? translucency = null) =>
+        private static readonly WorldPosition Place = new WorldPosition(0xA9B40001u, new Vector3(10f, 10f, 0f), Quaternion.Identity);
+
+        // The default setup is a bare graphic, which needs no dats
+        private static KnownObject Create(uint id, PhysicsState state = default, uint holder = 0, float? translucency = null, uint setup = 0x01000001u, float? scale = null) =>
             KnownObject.From(new GameMessageObjectCreate
             {
                 ObjectId = id,
                 Physics = new PhysicsDescription
                 {
                     State = state,
-                    // A bare graphic, which needs no dats
-                    SetupId = 0x01000001u,
-                    Position = holder != 0 ? null : new WorldPosition(0xA9B40001u, new Vector3(10f, 10f, 0f), Quaternion.Identity),
+                    SetupId = setup,
+                    Scale = scale,
+                    Position = holder != 0 ? null : Place,
                     ParentId = holder != 0 ? holder : null,
                     ParentLocation = holder != 0 ? ParentLocation.RightHand : ParentLocation.None,
                     Translucency = translucency

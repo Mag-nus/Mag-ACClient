@@ -41,7 +41,6 @@ namespace Mag_ACClient
             public bool HasSnapMotion;
             // retail: the part of a new CPhysicsObj's state that SyncState looks at
             public PhysicsState LastPhysicsState = PhysicsState.LightingOn;
-            public float LastTranslucency;
             public ACE.DatLoader.Entity.AnimationFrame LastStaticFrame;
         }
 
@@ -249,7 +248,8 @@ namespace Mag_ACClient
             var isNew = false;
             var motionChanged = false;
 
-            if (!tracked.TryGetValue(obj.Id, out var entry))
+            // An object that is made anew has nothing of the one before it. retail: SmartBox::HandleCreateObject
+            if (!tracked.TryGetValue(obj.Id, out var entry) || !entry.LastKnownObject.IsSameMaking(obj))
             {
                 var placementId = (int)(obj.Placement ?? Placement.Default);
                 var visual = new AnimatedObject(
@@ -259,7 +259,13 @@ namespace Mag_ACClient
                     ToAppearanceSpec(obj.Appearance),
                     placementId)
                 {
-                    ObjectId = obj.Id
+                    ObjectId = obj.Id,
+                    Scale = obj.Physics.Scale is float scale && scale > 0f ? scale : 1f,
+                    // retail: CPhysicsObj::set_description, which leaves nothing of the setup's own tables
+                    SoundTableId = obj.Physics.SoundTableId ?? 0,
+                    ScriptTableId = obj.Physics.PhysicsScriptTableId ?? 0,
+                    DefaultPlayScript = obj.Physics.DefaultScript ?? PlayScript.Invalid,
+                    DefaultScriptIntensity = obj.Physics.DefaultScriptIntensity ?? 0f
                 };
                 entry = new Tracked
                 {
@@ -297,14 +303,13 @@ namespace Mag_ACClient
                     }
                 }
 
-                entry.Visual.Scale = obj.Physics.Scale is float scale && scale > 0f ? scale : 1f;
-                // retail: CPhysicsObj::set_description, which leaves nothing of the setup's own tables
-                entry.Visual.SoundTableId = obj.Physics.SoundTableId ?? 0;
-                entry.Visual.ScriptTableId = obj.Physics.PhysicsScriptTableId ?? 0;
-                entry.Visual.DefaultPlayScript = obj.Physics.DefaultScript ?? PlayScript.Invalid;
-                entry.Visual.DefaultScriptIntensity = obj.Physics.DefaultScriptIntensity ?? 0f;
                 SyncState(entry, obj.State);
-                SyncTranslucency(entry, obj.Physics.Translucency ?? 0f);
+                // retail: CPhysicsObj::set_description doesn't apply a 0, which would show what NoDraw hides
+                if (isNew && obj.Physics.Translucency is float translucency && translucency != 0f)
+                {
+                    entry.Visual.Sequencer.Hooks.OriginalTranslucency = translucency;
+                    entry.Visual.Sequencer.Hooks.SetTranslucency(translucency);
+                }
                 if (entry.ParentId != obj.ParentId || entry.ParentLocation != obj.ParentLocation)
                 {
                     entry.ParentId = obj.ParentId;
@@ -413,18 +418,6 @@ namespace Mag_ACClient
                 foreach (var attached in visual.Children)
                     attached.Child.Sequencer.Hooks.SetNoDraw(hidden);
             }
-        }
-
-        private static void SyncTranslucency(Tracked entry, float translucency)
-        {
-            if (entry.LastTranslucency == translucency)
-                return;
-
-            entry.LastTranslucency = translucency;
-            entry.Visual.Sequencer.Hooks.OriginalTranslucency = translucency;
-            // retail: CPhysicsObj::set_description doesn't apply a 0, which would show what NoDraw hides
-            if (translucency != 0f)
-                entry.Visual.Sequencer.Hooks.SetTranslucency(translucency);
         }
 
         private bool CreatesParentCycle(uint childId, uint parentId)

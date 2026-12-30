@@ -347,6 +347,141 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.AreEqual(start.Frame.Orientation, place.Position.Frame.Orientation, "It faces as it did.");
         }
 
+        /// <summary>
+        /// The character is made anew where the update says, at its new size, and goes on with the keys that are held.
+        /// </summary>
+        [TestMethod]
+        public void AnUpdateOfTheCharacter_MakesItAnew()
+        {
+            float Radius() => world.Read(body => body.GetRadius());
+
+            var radius = Radius();
+            Assert.IsTrue(motion.Start(MotionCommand.WalkForward));
+            clock.Advance(1);
+
+            var there = start with { Frame = new WorldFrame(start.Frame.Origin + new Vector3(0, -3, 0), Quaternion.Identity) };
+            Send(new GameMessageUpdateObject(Character, default, new PhysicsDescription
+            {
+                State = Solid,
+                SetupId = Human,
+                MotionTableId = HumanMotions,
+                Position = there,
+                Scale = 2f,
+                Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
+                IsMovementAutonomous = true,
+                Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1),
+            }, new WeenieDescription { Name = "Someone", Type = ItemType.Creature, ObjectFlags = ObjectDescriptionFlag.Player }));
+
+            Assert.AreEqual(radius * 2, Radius(), 0.01f);
+            Assert.AreEqual(0, motion.Position.Value.Distance(there), 0.1f);
+
+            clock.Advance(1);
+            var walked = motion.Position.Value.Frame.Origin.Y;
+            Assert.IsTrue(walked > there.Frame.Origin.Y + 1);
+
+            // With a model that the dat doesn't have, it keeps the body it has.
+            Send(new GameMessageUpdateObject(Character, default, new PhysicsDescription
+            {
+                State = Solid,
+                SetupId = 0x02FFFFFF,
+                Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 2),
+            }, new WeenieDescription { Name = "Someone", Type = ItemType.Creature, ObjectFlags = ObjectDescriptionFlag.Player }));
+            clock.Advance(1);
+            Assert.AreEqual(radius * 2, Radius(), 0.01f);
+            Assert.IsTrue(motion.Position.Value.Frame.Origin.Y > walked + 1);
+        }
+
+        [TestMethod]
+        public void ObjectsAttachedInACircle_StayAsTheyWere()
+        {
+            // The first lists itself, and then is told to hang on what hangs on it.
+            Create(Other, At(84, 20), children: new[] { new ChildObject(Other, ParentLocation.RightHand) });
+            Create(Item, null, parent: Other);
+            Send(new GameMessageParentEvent(Item, Other, ParentLocation.RightHand, Placement.RightHandCombat, ParentInstanceSequence: 1, ChildPositionSequence: 2));
+            Send(new GameMessageParentEvent(Other, Other, ParentLocation.RightHand, Placement.RightHandCombat, ParentInstanceSequence: 1, ChildPositionSequence: 3));
+            clock.Advance(1);
+
+            var bodies = new List<SceneBody>();
+            world.ReadBodies(bodies);
+            Assert.AreEqual(2, bodies.Count);
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void AnItemThatItsHolderNoLongerLists_KeepsItsPlace(bool isMadeAnew)
+        {
+            Create(Other, At(84, 20), children: new[] { new ChildObject(Item, ParentLocation.RightHand) });
+            if (isMadeAnew)
+                Create(Other, At(84, 20), instance: 2);
+            else
+                Send(new GameMessageObjectDelete(Other, 1));
+
+            var there = At(84, 14);
+            Create(Item, there);
+            clock.Advance(1);
+
+            Assert.IsTrue(table.TryGet(Item, out var known));
+            Assert.AreEqual(0u, known.ParentId);
+            Assert.AreEqual(0, world.PositionOf(Item).Value.Distance(there), 0.5f);
+        }
+
+        /// <summary>
+        /// The held object is told of by its own description, by an update, or by its holder's description before it exists itself.
+        /// </summary>
+        [TestMethod]
+        [DataRow("own description")]
+        [DataRow("update")]
+        [DataRow("holder's description")]
+        public void AMoveToAnObjectThatAnotherHolds_GoesToTheHolder(string toldBy)
+        {
+            var there = start with { Frame = new WorldFrame(new Vector3(84, 20, 94.005f), Quaternion.Identity) };
+
+            Create(Other, there, children: toldBy == "holder's description" ? new[] { new ChildObject(Item, ParentLocation.RightHand) } : null);
+            Create(Item, toldBy == "update" ? start : null, parent: toldBy == "own description" ? Other : 0);
+
+            if (toldBy == "update")
+                Send(new GameMessageParentEvent(Other, Item, ParentLocation.RightHand, Placement.RightHandCombat, ParentInstanceSequence: 1, ChildPositionSequence: 2));
+
+            Assert.IsTrue(table.TryGet(Item, out var held));
+            Assert.AreEqual(Other, held.ParentId);
+            Assert.AreEqual(ParentLocation.RightHand, held.ParentLocation);
+
+            Send(new GameMessageMovementEvent(Character, 1, MovementSequence: 2, ServerControlSequence: 2, IsAutonomous: false, new MovementData
+            {
+                Type = MovementType.MoveToObject,
+                CurrentStyle = MotionStance.NonCombat,
+                TargetId = Item,
+                TargetCell = Holtburg,
+                TargetOrigin = Vector3.Zero,
+                Parameters = MovementParams.CanWalk | MovementParams.CanRun | MovementParams.CanCharge | MovementParams.MoveTowards | MovementParams.UseSpheres |
+                    MovementParams.SetHoldKey | MovementParams.ModifyRawState | MovementParams.ModifyInterpretedState | MovementParams.CancelMoveTo,
+                DistanceToObject = 0.6f,
+                FailDistance = float.MaxValue,
+                Speed = 1,
+                WalkRunThreshold = 15,
+                RunRate = 1.5f,
+            }));
+
+            clock.Advance(9);
+            Assert.AreEqual(20, motion.Position.Value.Frame.Origin.Y, 2);
+
+            // Put down, it has a place of its own again, and stays there when its former holder goes.
+            Send(new GameMessageUpdatePosition(Item, start, null, null, true, 1, PositionSequence: 3, TeleportSequence: 1, ForcePositionSequence: 1));
+            Send(new GameMessageObjectDelete(Other, 1));
+            clock.Advance(1);
+            Assert.AreEqual(0, world.PositionOf(Item).Value.Distance(start), 0.5f);
+
+            // A holder that goes leaves nothing behind.
+            Create(Other, there, instance: 2);
+            Send(new GameMessageParentEvent(Other, Item, ParentLocation.RightHand, Placement.RightHandCombat, ParentInstanceSequence: 2, ChildPositionSequence: 4));
+            Send(new GameMessageObjectDelete(Other, 2));
+            clock.Advance(1);
+            var bodies = new List<SceneBody>();
+            world.ReadBodies(bodies);
+            Assert.AreEqual(1, bodies.Count);
+        }
+
         [TestMethod]
         public void AMoveTheServerGivesTheCharacter_IsMade_AndAKeyEndsIt()
         {
@@ -1801,7 +1936,7 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         private void Create(uint id, WorldPosition? place, ushort position = 1, ushort instance = 1, uint holder = 0, uint motions = HumanMotions, uint setup = Human,
-            ItemType type = ItemType.Creature)
+            ItemType type = ItemType.Creature, uint parent = 0, IReadOnlyList<ChildObject> children = null)
         {
             Send(new GameMessageObjectCreate
             {
@@ -1812,6 +1947,9 @@ namespace Mag_ACClient.Core.Tests.Movement
                     SetupId = setup,
                     MotionTableId = motions,
                     Position = place,
+                    ParentId = parent != 0 ? parent : null,
+                    ParentLocation = parent != 0 ? ParentLocation.RightHand : ParentLocation.None,
+                    Children = children,
                     Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
                     IsMovementAutonomous = false,
                     Sequences = new ObjectSequences(position, 1, 1, 1, 1, 1, 1, 1, instance),

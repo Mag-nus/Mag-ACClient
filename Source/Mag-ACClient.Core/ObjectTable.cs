@@ -51,6 +51,7 @@ namespace Mag_ACClient.Core
         private readonly Lock gate = new Lock();
         private readonly Dictionary<uint, KnownObject> objects = new Dictionary<uint, KnownObject>();
         private readonly Dictionary<uint, ContainerOrder> containerOrders = new Dictionary<uint, ContainerOrder>();
+        private readonly Dictionary<uint, PropertySequences> sequences = new Dictionary<uint, PropertySequences>();
         private readonly WaitingMessages waiting = new WaitingMessages();
         private readonly ObjectTracking tracking;
 
@@ -317,6 +318,7 @@ namespace Mag_ACClient.Core
             lock (gate)
             {
                 objects.Clear();
+                sequences.Clear();
                 containerOrders.Clear();
                 waiting.Clear();
                 outOfViewSince.Clear();
@@ -447,6 +449,8 @@ namespace Mag_ACClient.Core
                 Note(before, null, false);
 
             objects.Remove(objectId);
+            sequences.Remove(objectId);
+            waiting.RemoveAttachments(objectId);
         }
 
         /// <summary>
@@ -580,6 +584,7 @@ namespace Mag_ACClient.Core
                     foreach (var objectId in gone)
                     {
                         objects.Remove(objectId);
+                        sequences.Remove(objectId);
                         RemoveFromContainerOrders(objectId);
                         holders.Add(objectId);
                     }
@@ -754,12 +759,10 @@ namespace Mag_ACClient.Core
 
             var instance = created.Physics.Sequences.Instance;
 
-            // What the server says of the player's own object alone is kept when it is updated.
-            if (objects.TryGetValue(created.ObjectId, out var existing)
-                && (anew ? created.ObjectId == playerId : !ObjectSequences.IsNewer(existing.InstanceSequence, instance)))
+            if (!anew && objects.TryGetValue(created.ObjectId, out var existing) && !ObjectSequences.IsNewer(existing.InstanceSequence, instance))
             {
                 // The same creation described again, or an older creation than the one already known.
-                if (anew || existing.InstanceSequence == instance)
+                if (existing.InstanceSequence == instance)
                 {
                     Keep(InItsPlace(existing.DescribedAgain(created, created.ObjectId == playerId)), isDescribed: true);
                     outOfViewSince.Remove(created.ObjectId);
@@ -768,7 +771,16 @@ namespace Mag_ACClient.Core
                 return;
             }
 
-            Keep(InItsPlace(KnownObject.From(created)), isDescribed: true);
+            var made = KnownObject.From(created);
+
+            if (waiting.TakeAttachment(created.ObjectId, now, out var attachedTo, out var location) && made.ParentId == 0 && objects.ContainsKey(attachedTo))
+                made = made.AttachedTo(attachedTo, location, made.PositionSequence);
+
+            sequences.Remove(created.ObjectId);
+            Keep(InItsPlace(made), isDescribed: true);
+
+            if (tracking == ObjectTracking.All)
+                SetChildren(created.ObjectId, created.Physics.Children, now);
 
             // What arrived for the object before it did.
             // retail: SmartBox::ProcessObjectNetBlobs
@@ -776,6 +788,34 @@ namespace Mag_ACClient.Core
             {
                 foreach (var held in messages)
                     Dispatch(held.Message, held.Since);
+            }
+        }
+
+        /// <summary>
+        /// An object that is made has the children its description lists, and none that an earlier creation had.
+        /// retail: CObjectMaint::SetChildren
+        /// </summary>
+        private void SetChildren(uint parentId, IReadOnlyList<ChildObject> children, double now)
+        {
+            waiting.RemoveAttachments(parentId);
+
+            List<KnownObject> former = null;
+            foreach (var known in objects.Values)
+                if (known.ParentId == parentId)
+                    (former ??= new List<KnownObject>()).Add(known);
+
+            foreach (var known in former ?? [])
+                Keep(known.AttachedTo(0, ParentLocation.None, known.PositionSequence));
+
+            foreach (var child in children ?? [])
+            {
+                if (child.ObjectId == parentId)
+                    continue;
+
+                if (objects.TryGetValue(child.ObjectId, out var known))
+                    Keep(known.AttachedTo(parentId, child.Location, known.PositionSequence));
+                else
+                    waiting.AddAttachment(child.ObjectId, parentId, child.Location, now);
             }
         }
 
@@ -1062,10 +1102,22 @@ namespace Mag_ACClient.Core
             if (!objects.TryGetValue(update.ObjectId, out var existing))
                 return;
 
-            if (existing.LockSequence.HasValue && PropertyUpdate.IsStale(existing.LockSequence.Value, update.Sequence))
-                return;
+            if (IsNew(update.ObjectId, PropertyUpdateKind.Bool, (uint)update.Property, update.Sequence))
+                Keep(existing.WithLock(update.Value));
+        }
 
-            Keep(existing.WithLock(update.Value, update.Sequence));
+        /// <summary>
+        /// Whether a change to a property of an object is newer than the last one, whose number it then takes the place of.
+        /// </summary>
+        private bool IsNew(uint objectId, PropertyUpdateKind kind, uint property, byte sequence)
+        {
+            if (!sequences.TryGetValue(objectId, out var applied))
+            {
+                applied = new PropertySequences();
+                sequences.Add(objectId, applied);
+            }
+
+            return applied.Accept(kind, property, sequence);
         }
 
         /// <summary>
@@ -1077,10 +1129,8 @@ namespace Mag_ACClient.Core
             if (!objects.TryGetValue(objectId, out var existing))
                 return;
 
-            if (existing.KillerStatusSequence.HasValue && PropertyUpdate.IsStale(existing.KillerStatusSequence.Value, sequence))
-                return;
-
-            objects[objectId] = existing.WithKillerStatus(status, sequence);
+            if (IsNew(objectId, PropertyUpdateKind.Int, (uint)PropertyInt.PlayerKillerStatus, sequence))
+                objects[objectId] = existing.WithKillerStatus(status);
         }
 
         /// <summary>
@@ -1093,7 +1143,9 @@ namespace Mag_ACClient.Core
         {
             var objectId = update.IsPrivate ? playerId : update.ObjectId;
 
-            if (update.IsRemoval || !objects.TryGetValue(objectId, out var existing))
+            // A removal takes nothing from the description, and its number counts.
+            // retail: ClientObjMaintSystem::RemoveStat
+            if (!objects.TryGetValue(objectId, out var existing) || !IsNew(objectId, update.Kind, update.Property, update.Sequence) || update.IsRemoval)
                 return;
 
             if (update.Kind == PropertyUpdateKind.InstanceId && (PropertyInstanceId)update.Property is PropertyInstanceId.Container or PropertyInstanceId.Wielder)
@@ -1113,22 +1165,13 @@ namespace Mag_ACClient.Core
             switch ((PropertyInstanceId)update.Property)
             {
                 case PropertyInstanceId.Container:
-                    if (existing.ContainerSequence.HasValue && PropertyUpdate.IsStale(existing.ContainerSequence.Value, update.Sequence))
-                        return;
-
-                    // The sequence counts either way.
-                    Keep(IsHeldByPlayer(existing)
-                        ? existing.WithContainer(existing.ContainerId, update.Sequence)
-                        : existing.WithContainer(holderId, update.Sequence));
+                    if (!IsHeldByPlayer(existing))
+                        Keep(existing.WithContainer(holderId));
                     break;
 
                 case PropertyInstanceId.Wielder:
-                    if (existing.WielderSequence.HasValue && PropertyUpdate.IsStale(existing.WielderSequence.Value, update.Sequence))
-                        return;
-
-                    Keep(IsHeldByPlayer(existing)
-                        ? existing.WithWielder(existing.WielderId, update.Sequence)
-                        : existing.WithWielder(holderId, update.Sequence));
+                    if (!IsHeldByPlayer(existing))
+                        Keep(existing.WithWielder(holderId));
                     break;
 
                 // Somebody has bought or given up the house that this is a part of.
@@ -1161,12 +1204,13 @@ namespace Mag_ACClient.Core
             if (update.ObjectId == 0 || !objects.TryGetValue(update.ObjectId, out var existing))
                 return;
 
-            if (existing.StackSequence.HasValue && PropertyUpdate.IsStale(existing.StackSequence.Value, update.Sequence))
+            // It is numbered with the updates of the stack size property.
+            if (!IsNew(update.ObjectId, PropertyUpdateKind.Int, (uint)PropertyInt.StackSize, update.Sequence))
                 return;
 
-            // retail: a size over what the stack can hold is noted and not applied.
-            var fits = update.StackSize <= (existing.Weenie.MaxStackSize ?? 0);
-            Keep(existing.WithStack(update.Sequence, fits ? update.StackSize : null, update.Value));
+            // retail: a size over what the stack can hold is not applied, though its number counts.
+            if (update.StackSize <= (existing.Weenie.MaxStackSize ?? 0))
+                Keep(existing.WithStack(update.StackSize, update.Value));
         }
 
         /// <summary>

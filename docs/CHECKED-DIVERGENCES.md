@@ -24,6 +24,7 @@ The client gives retail's result for any input. A difference that only other dat
 | 11 | **Scrolling textures on merged statics** | Opaque outdoor statics are merged into one mesh per landblock, which doesn't scroll, while retail scrolls every user of a graphic. | No graphic that a texture velocity hook or the sky can scroll is in a merged mesh. The only outdoor statics that scroll (landblock `0x2C30`) have sorted surfaces and are drawn one by one. | `5af4283` | A dat gives a merged graphic a velocity. |
 | 12 | **Mouse turning in first person** | With mouse turning on, a mouse movement turns the character one way in third person and the other in first. | Retail does the same: run on 2026-12-29, mouse right turned left in third person and right in first (`CameraSet::MouseLookHandler`), as `GameWindow.StepMouseLook` does. | `652ea0c` | |
 | 13 | **Record purged by a later iteration than it is sent for** | A record that the server sends for one iteration and purges in the next should be gone after the patch, but stays. | Retail does the same: `CLCache::WorkerExecuteBeginDDDRequest` carries out the purges of every iteration before the first record is saved. | `0e4a11f` | |
+| 14 | **Repeat of the first game event** | An object's first event, when it had waited for the object and is sent again, runs twice, because our count doesn't note that a first event came. | Retail does the same: `CWeenieObject::process_netblobs` takes the waiting events with `TSRecv::GetNextReadyEntry`, which leaves that flag unset too. | `881b7aa` | |
 
 ## Real, but left alone
 

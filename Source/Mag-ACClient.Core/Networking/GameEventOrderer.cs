@@ -6,6 +6,8 @@ using System.Threading;
 using ACE.Networking.Client;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
 
 namespace Mag_ACClient.Core.Networking
 {
@@ -19,7 +21,7 @@ namespace Mag_ACClient.Core.Networking
     /// created.
     /// Everything that isn't a game event passes straight through.<para />
     /// Servers address game events to the player's own object: every one in the retail captures is, and ACE's always are.
-    /// So the only object whose creation is waited for is the player's.<para />
+    /// Retail orders those of any other object in the same way.<para />
     /// retail: UIQueueManager::HandleOrderingForBlob, TSRecv::AddEntryBlocking, CWeenieObject::process_netblobs
     /// </summary>
     internal sealed class GameEventOrderer
@@ -45,6 +47,7 @@ namespace Mag_ACClient.Core.Networking
         private sealed class ObjectEvents
         {
             public bool Exists;
+            public ushort Instance;
             public bool ReceivedFirst;
             public uint Highest;
             public double HeldSince;
@@ -53,6 +56,11 @@ namespace Mag_ACClient.Core.Networking
             /// Events that can't be delivered yet, lowest stamp first.
             /// </summary>
             public readonly List<HeldEvent> Held = new List<HeldEvent>();
+
+            /// <summary>
+            /// The events from a server that numbers them from 1 again since the player's object was last made anew, or null.
+            /// </summary>
+            public ObjectEvents Renumbered;
         }
 
         private readonly Lock gate = new Lock();
@@ -110,17 +118,46 @@ namespace Mag_ACClient.Core.Networking
                 }
             }
 
-            if (data.Length < 8 || (opcode != GameMessageOpcode.ObjectCreate && opcode != GameMessageOpcode.ObjectDelete))
+            if (data.Length < 8 || opcode is not (GameMessageOpcode.ObjectCreate or GameMessageOpcode.UpdateObject or GameMessageOpcode.ObjectDelete))
                 return true;
 
-            lock (gate)
+            // Which creation of the player's object it is makes no difference, only whether it is an update.
+            if (BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)) == playerId)
             {
-                var objectId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                if (opcode != GameMessageOpcode.ObjectDelete)
+                {
+                    lock (gate)
+                        OnCreated(playerId, 0, opcode == GameMessageOpcode.UpdateObject, now, released);
+                }
 
-                if (opcode == GameMessageOpcode.ObjectCreate)
-                    OnCreated(objectId, now, released);
-                else if (objects.Remove(objectId, out var deleted))
-                    HeldCount -= deleted.Held.Count;
+                return true;
+            }
+
+            switch (opcode)
+            {
+                case GameMessageOpcode.ObjectCreate:
+                    if (message.TryRead(out GameMessageObjectCreate created))
+                    {
+                        lock (gate)
+                            OnCreated(created.ObjectId, created.Physics.Sequences.Instance, false, now, released);
+                    }
+                    break;
+
+                case GameMessageOpcode.UpdateObject:
+                    if (message.TryRead(out GameMessageUpdateObject updated))
+                    {
+                        lock (gate)
+                            OnCreated(updated.ObjectId, updated.Physics.Sequences.Instance, true, now, released);
+                    }
+                    break;
+
+                case GameMessageOpcode.ObjectDelete:
+                    if (message.TryRead(out GameMessageObjectDelete deleted))
+                    {
+                        lock (gate)
+                            OnDeleted(deleted.ObjectId, deleted.InstanceSequence);
+                    }
+                    break;
             }
 
             return true;
@@ -130,7 +167,7 @@ namespace Mag_ACClient.Core.Networking
         {
             if (!objects.TryGetValue(objectId, out var events))
             {
-                events = new ObjectEvents { Exists = objectId != playerId };
+                events = new ObjectEvents();
                 objects.Add(objectId, events);
             }
 
@@ -141,7 +178,28 @@ namespace Mag_ACClient.Core.Networking
                 return false;
             }
 
-            // retail: TSRecv::AddEntryBlocking
+            // The connection delivers nothing twice, so a number that has been before is from a new count, which replaces this one with its first event.
+            if (events.Renumbered is ObjectEvents renumbered && stamp <= events.Highest)
+            {
+                var isDelivered = AddEvent(renumbered, stamp, message, now, released);
+
+                if (renumbered.Highest > 0)
+                {
+                    HeldCount -= events.Held.Count;
+                    objects[objectId] = renumbered;
+                }
+
+                return isDelivered;
+            }
+
+            return AddEvent(events, stamp, message, now, released);
+        }
+
+        /// <summary>
+        /// retail: TSRecv::AddEntryBlocking
+        /// </summary>
+        private bool AddEvent(ObjectEvents events, uint stamp, ArrivedMessage message, double now, List<InboundMessage> released)
+        {
             if (events.ReceivedFirst)
             {
                 if (stamp <= events.Highest)
@@ -176,22 +234,52 @@ namespace Mag_ACClient.Core.Networking
             return false;
         }
 
-        private void OnCreated(uint objectId, double now, List<InboundMessage> released)
+        /// <param name="anew">For an update of the object, which makes it anew whichever creation it is of. retail: SmartBox::HandleUpdateObject</param>
+        private void OnCreated(uint objectId, ushort instance, bool anew, double now, List<InboundMessage> released)
         {
-            if (objectId != playerId)
-                return;
+            if (objects.TryGetValue(objectId, out var events) && events.Exists)
+            {
+                // Retail starts the player's count over too when its object is made anew, and then holds everything from a server that goes on from
+                // where it was. Here the server may do either.
+                if (objectId == playerId)
+                {
+                    if (anew)
+                        events.Renumbered ??= new ObjectEvents { Exists = true };
+                    return;
+                }
 
-            if (!objects.TryGetValue(objectId, out var events))
+                if (!anew && !ObjectSequences.IsNewer(events.Instance, instance))
+                    return;
+
+                Forget(objectId);
+                events = null;
+            }
+
+            if (events == null)
             {
                 events = new ObjectEvents();
                 objects.Add(objectId, events);
             }
 
-            if (events.Exists)
-                return;
-
             events.Exists = true;
+            events.Instance = instance;
             Release(events, now, released);
+        }
+
+        /// <summary>
+        /// A delete of an earlier creation is ignored.
+        /// retail: SmartBox::HandleDeleteObject
+        /// </summary>
+        private void OnDeleted(uint objectId, ushort instance)
+        {
+            if (objects.TryGetValue(objectId, out var events) && events.Exists && events.Instance == instance)
+                Forget(objectId);
+        }
+
+        private void Forget(uint objectId)
+        {
+            if (objects.Remove(objectId, out var events))
+                HeldCount -= events.Held.Count;
         }
 
         /// <summary>

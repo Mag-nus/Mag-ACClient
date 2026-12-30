@@ -4,8 +4,10 @@ using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
 using ACE.Networking.Common;
+using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Core.Tests.Helpers;
@@ -133,6 +135,37 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual((ushort)9, Get(Other).InstanceSequence);
         }
 
+        /// <summary>
+        /// The player's own object is no exception to it.
+        /// </summary>
+        [TestMethod]
+        [DataRow(Other)]
+        [DataRow(Player)]
+        public void ANewModel_IsTakenFromAnUpdate_AndNotFromTheSameCreationDescribedAgain(uint id)
+        {
+            var created = new GameMessageObjectCreate
+            {
+                ObjectId = id,
+                Physics = new PhysicsDescription { SetupId = 0x02000001, Scale = 1f, Sequences = AllAt(20) },
+                Weenie = new WeenieDescription { Name = "First" },
+            };
+            Send(RecordingSender.Write(created));
+            var first = Get(id);
+
+            var physics = created.Physics with { SetupId = 0x02000002, Scale = 2f };
+            var weenie = created.Weenie with { Name = "Second" };
+            Send(RecordingSender.Write(created with { Physics = physics, Weenie = weenie }));
+            Assert.AreEqual("Second", Get(id).Name);
+            Assert.AreEqual(0x02000001u, Get(id).Physics.SetupId);
+            Assert.AreEqual(1f, Get(id).Physics.Scale);
+            Assert.IsTrue(Get(id).IsSameMaking(first));
+
+            Send(RecordingSender.Write(new GameMessageUpdateObject(id, default, physics, weenie)));
+            Assert.AreEqual(0x02000002u, Get(id).Physics.SetupId);
+            Assert.AreEqual(2f, Get(id).Physics.Scale);
+            Assert.IsFalse(Get(id).IsSameMaking(first));
+        }
+
         [TestMethod]
         public void AChild_IsAttachedToItsParent()
         {
@@ -258,6 +291,40 @@ namespace Mag_ACClient.Core.Tests
             Assert.IsTrue(table.Contains(Sword));
             Assert.IsTrue(table.Contains(Newcomer));
             Assert.AreEqual(3, table.Count);
+        }
+
+        /// <summary>
+        /// Each property counts its own changes, and one that arrives late isn't applied.
+        /// </summary>
+        [TestMethod]
+        public void APropertyUpdate_AppliesUnlessALaterOneHas()
+        {
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(10, Other, PropertyInt.Value, 100)));
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(9, Other, PropertyInt.Value, 50)));
+            Assert.AreEqual(100u, Get(Other).Value);
+
+            // Another property has numbers of its own, and another object too.
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(1, Other, PropertyInt.UiEffects, (int)UiEffects.Magical)));
+            Assert.AreEqual(UiEffects.Magical, Get(Other).Weenie.UiEffects);
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(1, Player, PropertyInt.Value, 7)));
+            Assert.AreEqual(7u, Get(Player).Value);
+
+            // The stack size message is numbered with the property.
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(1, Other, PropertyInt.MaxStackSize, 100)));
+            Send(TestMessages.StackSize(10, Other, 5, 25));
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(9, Other, PropertyInt.StackSize, 10)));
+            Assert.AreEqual(5u, Get(Other).StackSize);
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(11, Other, PropertyInt.StackSize, 10)));
+            Send(TestMessages.StackSize(10, Other, 5, 25));
+            Assert.AreEqual(10u, Get(Other).StackSize);
+
+            // Described again, the object goes on counting. Made anew, it starts over.
+            Send(TestMessages.ObjectCreate(Other, Here, Vector3.One, Quaternion.Identity, SameCreationAt(11)));
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(9, Other, PropertyInt.Value, 50)));
+            Assert.AreEqual(0u, Get(Other).Value);
+            Send(TestMessages.ObjectCreate(Other, Here, Vector3.One, Quaternion.Identity, AllAt(12)));
+            Send(RecordingSender.Write(new GameMessagePublicUpdatePropertyInt(9, Other, PropertyInt.Value, 50)));
+            Assert.AreEqual(50u, Get(Other).Value);
         }
 
         private void Send(byte[] data)

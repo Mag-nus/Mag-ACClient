@@ -285,7 +285,7 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 **Idle cadence and checksums** (decompilation, matched against the captures cited in [ACE-ISSUES.md](ACE-ISSUES.md))
 
 - The local interval counts 0.5 s steps (`FlowQueue::Empty`), starts at 1, and goes in `interval_`.
-  - It is only brought up to date when the send queue runs: when something is waiting to be sent. So the value in a packet can lag.
+  - It is brought up to date after the send queue has run, which is at least every half second (`PacketController::CheckFlowControlTimers`). So a packet carries the count from before.
   - The first step counts at once, so interval 221 comes 109.5 s after the connect request.
 - Every 6 intervals (3 s), TimeSync (the server's clock, as the client tracks it) and EchoRequest (the client's own clock) are queued together (`ClientFlowQueue::IncrementLocalInterval`).
 - An EchoRequest from the server is answered with an EchoResponse: the request's time, then how long the answer waited before it went out (`SharedNet::ProcessOptionalHeader`, `CEchoResponseHeader::CreateFromData`). No retail server sends one in the captures, and ACE doesn't either.
@@ -322,7 +322,7 @@ Each of the 14 world entries in the three captures has all of these. In the wide
   - `GameClientOptions.ObjectTracking` sets how much is kept: everything (the default), the client's own character, or nothing.
 - **`PhysicsMessageGate`** (internal, used by the session): sets the physics queue's messages aside until the player-create message, by the retail rule above.
 - **`CarriedObjectTracker`** (internal, used by the session): holds login complete until everything the character carries has arrived, by the retail rule above. Its lists follow items that are moved or removed. It only runs from entering the world to login complete.
-- **`GameEventOrderer`** (internal, used by the session): puts game events back in the server's order, by the retail rules above. It waits for the player's object only, since that is the only object servers address events to.
+- **`GameEventOrderer`** (internal, used by the session): puts game events back in the server's order, by the retail rules above. Events wait for the object they are for, which with every known server is the player's. After an update of the player's object the server may go on counting or start from 1 again.
 - **`PropertyUpdate`** and **`ItemMove`** (internal): one shape for all the property messages, and for the three item events, over the library's definitions.
 - **`LocalInterface`**: picks the address to bind as the retail client's `Net.BindInterface` preference does: the first of the machine's addresses on the network it names (`ParseInterfaceString`, `ClientNet::InitAddresses`).
 
@@ -416,7 +416,6 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - The object table doesn't follow an object's velocity (`0xF74E`) or the properties other clients are told of. A `KnownObject`'s motion is the last one the server sent: nothing plays it, so the table doesn't know how far along a move is. It doesn't keep the order of a container's slots, and it drops a removed item at once, where retail does some seconds later.
 - The carried-object tracker doesn't use the object table, since it has to work when nothing is tracked. So the same item moves are followed in two places.
 - Without the dat files, the position report goes out a set time after the movement state, where retail's waits for its physics to find the ground, and the character stands where the server put it. With them the character moves: see [ACE.Physics.md](ACE.Physics.md).
-- Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
 - Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
 
 **Out of scope:** moving between servers (Referral, ServerSwitch, LogonServerAddr). ACE runs as one server and never sends them. They are parsed and ignored.

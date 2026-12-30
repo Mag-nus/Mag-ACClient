@@ -20,6 +20,9 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class KnownObject
     {
+        // One for each time the object is made, which every later version of it shares.
+        private readonly object making = new object();
+
         private KnownObject()
         {
         }
@@ -199,17 +202,6 @@ namespace Mag_ACClient.Core
         public bool IsLocked => IsContainer && (Weenie.ObjectFlags & (ObjectDescriptionFlag.Openable | ObjectDescriptionFlag.Player)) == 0 && Weenie.Type != ItemType.Creature
             && ContainerId == 0 && WielderId == 0;
 
-        // The last sequence applied to each of the values that have one, or null before the first.
-        internal byte? ContainerSequence { get; private set; }
-
-        internal byte? WielderSequence { get; private set; }
-
-        internal byte? StackSequence { get; private set; }
-
-        internal byte? LockSequence { get; private set; }
-
-        internal byte? KillerStatusSequence { get; private set; }
-
         internal ushort StateSequence { get; private set; }
 
         internal ushort MovementSequence { get; private set; }
@@ -228,6 +220,14 @@ namespace Mag_ACClient.Core
             return StackSize == before.StackSize && Value == before.Value && ContainerId == before.ContainerId && WielderId == before.WielderId
                 && WieldLocation == before.WieldLocation && IsOpen == before.IsOpen && IsLocked == before.IsLocked
                 && Weenie.Name == before.Weenie.Name && Weenie.Structure == before.Weenie.Structure && Weenie.HouseOwnerId == before.Weenie.HouseOwnerId;
+        }
+
+        /// <summary>
+        /// Whether both come from the same making of the object. An update of the object makes it anew without a new <see cref="InstanceSequence"/>.
+        /// </summary>
+        internal bool IsSameMaking(KnownObject other)
+        {
+            return ReferenceEquals(making, other.making);
         }
 
         internal static KnownObject From(in GameMessageObjectCreate created)
@@ -501,6 +501,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// The same creation of the object, described again.
         /// What the description says of the item is taken as it is, and each of the rest as its own update would be: only if it is newer.
+        /// The model, the scale and what else has no update of its own stay as they were.
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
         internal KnownObject DescribedAgain(in GameMessageObjectCreate created, bool isPlayer)
@@ -510,18 +511,12 @@ namespace Mag_ACClient.Core
             var place = physics.Position ?? default;
 
             var again = (KnownObject)MemberwiseClone();
-            again.Physics = physics;
             again.Weenie = created.Weenie;
             again.ContainerId = created.Weenie.ContainerId ?? 0;
             again.WielderId = created.Weenie.WielderId ?? 0;
             again.WieldLocation = created.Weenie.CurrentLocation ?? EquipMask.None;
             again.StackSize = created.Weenie.StackSize ?? 0;
             again.Value = created.Weenie.Value ?? 0;
-            again.ContainerSequence = null;
-            again.WielderSequence = null;
-            again.StackSequence = null;
-            again.LockSequence = null;
-            again.KillerStatusSequence = null;
 
             // retail: SmartBox::UpdateVisualDesc
             if (ObjectSequences.IsNewer(AppearanceSequence, sequences.Appearance))
@@ -627,11 +622,10 @@ namespace Mag_ACClient.Core
             return held;
         }
 
-        internal KnownObject WithContainer(uint containerId, byte sequence)
+        internal KnownObject WithContainer(uint containerId)
         {
             var held = (KnownObject)MemberwiseClone();
             held.ContainerId = containerId;
-            held.ContainerSequence = sequence;
             return held;
         }
 
@@ -642,11 +636,10 @@ namespace Mag_ACClient.Core
             return owned;
         }
 
-        internal KnownObject WithWielder(uint wielderId, byte sequence)
+        internal KnownObject WithWielder(uint wielderId)
         {
             var held = (KnownObject)MemberwiseClone();
             held.WielderId = wielderId;
-            held.WielderSequence = sequence;
             return held;
         }
 
@@ -654,41 +647,33 @@ namespace Mag_ACClient.Core
         /// The same object, locked or not.
         /// retail: ACCWeenieObject::SetOpenable
         /// </summary>
-        internal KnownObject WithLock(bool isLocked, byte sequence)
+        internal KnownObject WithLock(bool isLocked)
         {
             var flags = Weenie.ObjectFlags & ~ObjectDescriptionFlag.Openable;
 
             var changed = (KnownObject)MemberwiseClone();
             changed.Weenie = Weenie with { ObjectFlags = isLocked ? flags : flags | ObjectDescriptionFlag.Openable };
-            changed.LockSequence = sequence;
             return changed;
         }
 
         /// <summary>
         /// The same object, a player killer or not.
         /// </summary>
-        internal KnownObject WithKillerStatus(PlayerKillerStatus status, byte sequence)
+        internal KnownObject WithKillerStatus(PlayerKillerStatus status)
         {
             var changed = (KnownObject)MemberwiseClone();
             changed.Weenie = Weenie with { ObjectFlags = CombatRules.WithKillerStatus(Weenie.ObjectFlags, status) };
-            changed.KillerStatusSequence = sequence;
             return changed;
         }
 
         /// <summary>
-        /// The same stack, with its sequence noted and, if they are given, a new size and value.
+        /// The same stack, with a new size and value.
         /// </summary>
-        internal KnownObject WithStack(byte sequence, uint? stackSize, uint value)
+        internal KnownObject WithStack(uint stackSize, uint value)
         {
             var stack = (KnownObject)MemberwiseClone();
-            stack.StackSequence = sequence;
-
-            if (stackSize.HasValue)
-            {
-                stack.StackSize = stackSize.Value;
-                stack.Value = value;
-            }
-
+            stack.StackSize = stackSize;
+            stack.Value = value;
             return stack;
         }
     }

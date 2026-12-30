@@ -67,7 +67,7 @@ namespace Mag_ACClient.Core
         private Enchantment? vitae;
 
         // The last sequence applied to each property, as the retail client keeps it with the object.
-        private readonly Dictionary<(PropertyUpdateKind Group, uint Property), byte> sequences = new Dictionary<(PropertyUpdateKind, uint), byte>();
+        private readonly PropertySequences sequences = new PropertySequences();
 
         private uint characterId;
         private GameEventPlayerDescription? description;
@@ -1252,22 +1252,11 @@ namespace Mag_ACClient.Core
                 if (description == null)
                     return true;
 
-                // The kinds that change parts of one thing share its sequence.
-                var group = update.Kind switch
-                {
-                    PropertyUpdateKind.SkillLevel or PropertyUpdateKind.SkillAdvancementClass => PropertyUpdateKind.Skill,
-                    PropertyUpdateKind.AttributeLevel => PropertyUpdateKind.Attribute,
-                    PropertyUpdateKind.VitalLevel => PropertyUpdateKind.Vital,
-                    _ => update.Kind,
-                };
-
-                if (sequences.TryGetValue((group, update.Property), out var last) && PropertyUpdate.IsStale(last, update.Sequence))
+                if (!sequences.Accept(update.Kind, update.Property, update.Sequence))
                 {
                     Interlocked.Increment(ref staleUpdates);
                     return false;
                 }
-
-                sequences[(group, update.Property)] = update.Sequence;
 
                 if (update.IsRemoval)
                     Remove(update);

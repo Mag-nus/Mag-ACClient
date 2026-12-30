@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Client;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
@@ -151,6 +153,96 @@ namespace Mag_ACClient.Core.Tests.Networking
             CollectionAssert.AreEqual(new uint[] { 1 }, Stamps(Process(new InboundMessage(GameMessageGroup.UIQueue, TestMessages.GameEvent(Player + 1, 1)))));
         }
 
+        [TestMethod]
+        public void ADeleteOfThePlayer_ChangesNothing()
+        {
+            Created(Player);
+            Event(1);
+
+            // Retail servers send one during some logins.
+            Assert.AreEqual(1, Process(new InboundMessage(GameMessageGroup.SmartboxQueue, TestMessages.ObjectDelete(Player, 0))).Count);
+            CollectionAssert.AreEqual(new uint[] { 2 }, Event(2));
+        }
+
+        [TestMethod]
+        public void AnUpdateOfThePlayer_CountsAsItsCreation_AndTheCountGoesOn()
+        {
+            Assert.AreEqual(0, Event(1).Length);
+            CollectionAssert.AreEqual(new uint[] { 1 }, UpdatePlayer());
+
+            UpdatePlayer();
+            CollectionAssert.AreEqual(new uint[] { 2 }, Event(2));
+        }
+
+        [TestMethod]
+        public void AfterAnUpdateOfThePlayer_TheServerMayCountFromOneAgain()
+        {
+            Created(Player);
+            for (uint stamp = 1; stamp <= 5; stamp++)
+                Event(stamp);
+
+            // One that never comes before the update leaves another held.
+            Event(7);
+            UpdatePlayer();
+
+            // Sent before the update, it comes after it. The new count's first event was lost and is on its way again.
+            CollectionAssert.AreEqual(new uint[] { 6, 7 }, Event(6));
+            Event(9);
+            Assert.AreEqual(0, Event(2).Length);
+            Assert.AreEqual(2, orderer.HeldCount);
+            CollectionAssert.AreEqual(new uint[] { 1, 2 }, Event(1));
+            Assert.AreEqual(0, orderer.HeldCount);
+
+            for (uint stamp = 3; stamp <= 10; stamp++)
+                CollectionAssert.AreEqual(new[] { stamp }, Event(stamp));
+
+            // Only another update starts it over again.
+            Assert.AreEqual(0, Event(1).Length);
+            Assert.AreEqual(1, orderer.DroppedCount);
+            UpdatePlayer();
+            CollectionAssert.AreEqual(new uint[] { 1 }, Event(1));
+        }
+
+        private uint[] UpdatePlayer()
+        {
+            var update = TestMessages.ObjectCreate(Player);
+            BitConverter.TryWriteBytes(update, (uint)GameMessageOpcode.UpdateObject);
+
+            return Stamps(Process(new InboundMessage(GameMessageGroup.SmartboxQueue, update)));
+        }
+
+        [TestMethod]
+        public void EventsOfAnotherObject_WaitForItAndStartOverWithIt()
+        {
+            const uint chest = 0x80000001;
+
+            // Its events wait for its creation, apart from the player's.
+            Assert.AreEqual(0, Event(1, chest).Length);
+            CollectionAssert.AreEqual(new uint[] { 1 }, Created(chest, instance: 5));
+            CollectionAssert.AreEqual(new uint[] { 2 }, Event(2, chest));
+
+            // A delete of an earlier creation is ignored, and so is an earlier creation.
+            Process(new InboundMessage(GameMessageGroup.SmartboxQueue, TestMessages.ObjectDelete(chest, 4)));
+            Created(chest, instance: 4);
+            CollectionAssert.AreEqual(new uint[] { 3 }, Event(3, chest));
+
+            // A later creation counts from 1.
+            Created(chest, instance: 6);
+            CollectionAssert.AreEqual(new uint[] { 1 }, Event(1, chest));
+
+            // Once it is gone its events wait again.
+            Process(new InboundMessage(GameMessageGroup.SmartboxQueue, TestMessages.ObjectDelete(chest, 6)));
+            Assert.AreEqual(0, Event(2, chest).Length);
+            Assert.AreEqual(1, orderer.HeldCount);
+        }
+
+        private uint[] Created(uint objectId, ushort instance)
+        {
+            var sequences = new ObjectSequences { Instance = instance };
+
+            return Stamps(Process(new InboundMessage(GameMessageGroup.SmartboxQueue, TestMessages.ObjectCreate(objectId, 0, Vector3.Zero, Quaternion.Identity, sequences))));
+        }
+
         private void Created(uint objectId)
         {
             Process(new InboundMessage(GameMessageGroup.SmartboxQueue, TestMessages.ObjectCreate(objectId)));
@@ -172,11 +264,11 @@ namespace Mag_ACClient.Core.Tests.Networking
         }
 
         /// <summary>
-        /// Hands the orderer an event for the player, and returns the stamps of the events it lets out.
+        /// Hands the orderer an event for an object, by default the player, and returns the stamps of the events it lets out.
         /// </summary>
-        private uint[] Event(uint stamp)
+        private uint[] Event(uint stamp, uint objectId = Player)
         {
-            return Stamps(Process(new InboundMessage(GameMessageGroup.UIQueue, TestMessages.GameEvent(Player, stamp))));
+            return Stamps(Process(new InboundMessage(GameMessageGroup.UIQueue, TestMessages.GameEvent(objectId, stamp))));
         }
 
         private List<InboundMessage> Process(InboundMessage message)
