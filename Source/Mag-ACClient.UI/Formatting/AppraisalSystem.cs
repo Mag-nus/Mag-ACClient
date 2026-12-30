@@ -22,7 +22,7 @@ namespace Mag_ACClient.UI
 
         private static readonly string[] WorkmanshipAdjectives =
         {
-            string.Empty, "Poorly crafted", "Well-crafted", "Finely crafted", "Exquisitely crafted", "Magnificent",
+            "crafted", "Poorly crafted", "Well-crafted", "Finely crafted", "Exquisitely crafted", "Magnificent",
             "Nearly flawless", "Flawless", "Utterly flawless", "Incomparable", "Priceless"
         };
 
@@ -253,7 +253,8 @@ namespace Mag_ACClient.UI
             };
         }
 
-        public static string WorkmanshipAdjective(int workmanship) => WorkmanshipAdjectives[Math.Clamp(workmanship, 0, 10)];
+        // retail: AppraisalSystem::InqWorkmanshipAdjective takes it as unsigned, so a negative one is the highest.
+        public static string WorkmanshipAdjective(int workmanship) => WorkmanshipAdjectives[Math.Min((uint)workmanship, 10u)];
 
         public static string DamageTypeName(DamageType type)
         {
@@ -283,11 +284,12 @@ namespace Mag_ACClient.UI
                 text = $"{damageName}: No";
             else
             {
-                var rating = modifier <= 0.4f ? "Poor"
-                    : modifier <= 0.8f ? "Below Average"
-                    : modifier < 1.2f ? "Average"
-                    : modifier < 1.6f ? "Above Average"
-                    : modifier < 2.0f ? "Excellent"
+                // Doubles, as retail: a resistance of 0.4f or 0.8f is just over its bound.
+                var rating = modifier <= 0.4 ? "Poor"
+                    : modifier <= 0.8 ? "Below Average"
+                    : modifier < 1.2 ? "Average"
+                    : modifier < 1.6 ? "Above Average"
+                    : modifier < 2.0 ? "Excellent"
                     : "Unparalleled";
                 modifier = MathF.Min(modifier, 2.0f);
                 text = $"{damageName}: {rating}";

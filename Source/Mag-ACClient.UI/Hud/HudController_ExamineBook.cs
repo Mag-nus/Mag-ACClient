@@ -283,7 +283,7 @@ namespace Mag_ACClient.UI
             {
                 SyncExamineCreatureLists();
                 if (examineCreatureLevelEl != null)
-                    examineCreatureLevelEl.Text = CurrentExamine.Level.HasValue ? CurrentExamine.Level.Value.ToString() : "???";
+                    examineCreatureLevelEl.Text = CurrentExamine.Level is > 0 and var level ? AppraisalSystem.Commas(level) : "???";
                 if (examineCreatureSubpanelEl != null)
                     examineCreatureSubpanelEl.Visible = !CurrentExamine.IsCharacterPage;
                 if (examineCreatureSpeciesEl != null)

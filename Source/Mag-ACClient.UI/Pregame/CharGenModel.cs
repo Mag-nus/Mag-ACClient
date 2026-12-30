@@ -643,7 +643,7 @@ namespace Mag_ACClient.UI
             for (var i = 1u; i < TotalNumSkills; i++)
                 if (GetDefaultSkillClass(i) != SkillAdvancementClass.Inactive)
                     list.Add(i);
-            list.Sort((a, b) => string.Compare(GetSkillName(a), GetSkillName(b), StringComparison.OrdinalIgnoreCase));
+            list.Sort((a, b) => string.CompareOrdinal(GetSkillName(a), GetSkillName(b)));
             return list;
         }
 

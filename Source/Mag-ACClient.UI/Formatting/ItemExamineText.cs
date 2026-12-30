@@ -11,6 +11,7 @@ using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core;
 
 namespace Mag_ACClient.UI
 {
@@ -450,11 +451,11 @@ namespace Mag_ACClient.UI
                 var prefix = requirement is 2 or 4 or 6 ? "base " : string.Empty;
                 var text = requirement switch
                 {
-                    1 or 2 => $"{prefix}{AppraisalSystem.SkillName(type)} {difficulty}",
+                    1 or 2 => $"{prefix}{AppraisalSystem.InqSkillName(type)} {difficulty}",
                     3 or 4 => $"{prefix}{AppraisalSystem.AttributeName(type)} {difficulty}",
                     5 or 6 => $"{prefix}{AppraisalSystem.VitalName(type)} {difficulty}",
                     7 => $"level {difficulty}",
-                    8 => $"{Trained(difficulty, i)} {AppraisalSystem.SkillName(type)}",
+                    8 => $"{Trained(difficulty, i)} {AppraisalSystem.InqSkillName(type)}",
                     9 or 10 => $"{Standing(type)} {difficulty}",
                     11 => $"{AppraisalSystem.CreatureName(difficulty)} type",
                     12 => $"{AppraisalSystem.HeritageName(difficulty)} race",
@@ -531,7 +532,7 @@ namespace Mag_ACClient.UI
             var level = 0;
             if (scheme == ItemXpStyle.Fixed)
                 level = (int)Math.Min(xp / baseXp, maximum);
-            else
+            else if (scheme is ItemXpStyle.ScalesWithLevel or ItemXpStyle.FixedPlusBase)
             {
                 for (var cost = baseXp; level < maximum && xp >= cost; level++)
                 {
@@ -547,7 +548,8 @@ namespace Mag_ACClient.UI
         {
             ItemXpStyle.Fixed => level * baseXp,
             ItemXpStyle.ScalesWithLevel => ((1L << level) - 1) * baseXp,
-            _ => baseXp * level * (level + 1) / 2
+            ItemXpStyle.FixedPlusBase => baseXp * level * (level + 1) / 2,
+            _ => 0
         };
 
         private void ActivationRequirements()
@@ -640,7 +642,7 @@ namespace Mag_ACClient.UI
 
         private void Lock()
         {
-            if (appraisal.Hook != null)
+            if (KnownObject.IsHook(data.Object))
                 return;
 
             var hasResistance = ints.TryGetValue(PropertyInt.ResistLockpick, out var resistance);

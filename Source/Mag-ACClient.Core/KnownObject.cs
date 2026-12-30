@@ -185,6 +185,10 @@ namespace Mag_ACClient.Core
         /// </summary>
         public bool IsContainer => TakesPackSlot(Weenie);
 
+        // retail: ACCWeenieObject::IsHook
+        public static bool IsHook(WeenieDescription? weenie) =>
+            (weenie?.HookType ?? HookType.Undef) != HookType.Undef && (weenie?.HookItemTypes ?? ItemType.None) != ItemType.None;
+
         /// <summary>
         /// <see cref="IsContainer"/> for a description that no object is known by, as a shop's stock is.
         /// </summary>

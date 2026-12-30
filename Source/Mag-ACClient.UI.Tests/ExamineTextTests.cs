@@ -77,8 +77,31 @@ namespace Mag_ACClient.UI.Tests
             CollectionAssert.Contains(lines, "Armor Level: 100");
             CollectionAssert.Contains(lines, "Slashing: Above Average  (120)");
             CollectionAssert.Contains(lines, "Piercing: Unparalleled  (200)");
+            // 0.4f and 0.8f are just over retail's double bounds.
+            CollectionAssert.Contains(lines, "Bludgeoning: Below Average  (40)");
+            CollectionAssert.Contains(lines, "Acid: Average  (80)");
 
             CollectionAssert.Contains(Lines(Appraisal(), EquipMask.ChestArmor), "Covers Head, Chest");
+        }
+
+        [TestMethod]
+        public void UnknownValuesAndHooks_FollowRetail()
+        {
+            var lines = Lines(Appraisal(ints:
+            [
+                (PropertyInt.ItemWorkmanship, 0), (PropertyInt.WieldRequirements, 2), (PropertyInt.WieldSkillType, 9999), (PropertyInt.WieldDifficulty, 100)
+            ]));
+            CollectionAssert.Contains(lines, "Workmanship: crafted (0)");
+            CollectionAssert.Contains(lines, "Wield requires base  100");
+
+            var locked = Appraisal() with { Bools = [new BoolPropertyValue(PropertyBool.Locked, false)] };
+            CollectionAssert.Contains(Lines(locked), "Unlocked");
+            var hook = ItemAppraisalFormatter.Format(new AppraisalData
+            {
+                Appraisal = locked,
+                Object = new WeenieDescription { HookType = HookType.Floor, HookItemTypes = ItemType.Armor }
+            }).Select(l => l.Text).ToList();
+            CollectionAssert.DoesNotContain(hook, "Unlocked");
         }
 
         [TestMethod]

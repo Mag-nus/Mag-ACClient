@@ -473,7 +473,7 @@ namespace Mag_ACClient
             MagicSchool.ItemEnchantment => "Item Enchantment",
             MagicSchool.CreatureEnchantment => "Creature Enchantment",
             MagicSchool.VoidMagic => "Void Magic",
-            _ => school.ToString()
+            _ => "None"
         };
     }
 }

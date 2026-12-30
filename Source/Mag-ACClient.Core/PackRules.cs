@@ -76,7 +76,7 @@ namespace Mag_ACClient.Core
             var hook = container.Weenie.HookType ?? HookType.Undef;
             var types = container.Weenie.HookItemTypes ?? ItemType.None;
 
-            if (hook == HookType.Undef || types == ItemType.None)
+            if (!KnownObject.IsHook(container.Weenie))
                 return null;
 
             if ((container.Weenie.HouseOwnerId ?? 0) == 0)

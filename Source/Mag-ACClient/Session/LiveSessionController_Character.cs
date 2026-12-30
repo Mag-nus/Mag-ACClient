@@ -237,7 +237,7 @@ namespace Mag_ACClient
                         cost1, cost10, maxRanks, trainCost, nextProg, tone, formulaText, sb.Description ?? string.Empty,
                         VitaeDelta: vitaeDelta, BuffDelta: buffDelta));
                 }
-                skillsTmp.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                skillsTmp.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
                 sheet.Skills.AddRange(skillsTmp);
             }
 

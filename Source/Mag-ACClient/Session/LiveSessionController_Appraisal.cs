@@ -77,7 +77,9 @@ namespace Mag_ACClient
             var examData = ToAppraisalData(task.Result, known, client?.Character, client?.Titles);
             if (client == null || !IsPlayerPsr())
                 examData.ScribeAccount = null;
-            if (known?.Weenie.CooldownId is uint cooldown && cooldown != 0 && client.SharedCooldownLeft(cooldown) is var left && left > 0)
+            // retail: ItemExamineUI::Appraisal_ShowSpecialProperties goes by the appraisal's cooldown, so a hooked item's too.
+            var cooldown = task.Result.Ints?.Where(p => p.Property == PropertyInt.SharedCooldown).Select(p => (uint?)p.Value).FirstOrDefault();
+            if (cooldown is uint id && client?.SharedCooldownLeft(id) is > 0 and var left)
                 examData.CooldownRemaining = left;
             hud.CurrentExamine = examData;
             RefreshInscriptionEditable();
@@ -98,7 +100,7 @@ namespace Mag_ACClient
 
             var weenie = known?.Weenie;
             var flags = weenie?.ObjectFlags ?? 0;
-            var isCreature = appraisal.Creature.HasValue || ((weenie?.Type ?? 0) & ItemType.Creature) != 0;
+            var isCreature = appraisal.Creature.HasValue;
             var title = ints.TryGetValue(PropertyInt.CharacterTitleId, out var titleId) && titleId > 0
                 ? titles?.FindName((uint)titleId)
                 : null;
@@ -138,7 +140,7 @@ namespace Mag_ACClient
                 ScribeName = strings.GetValueOrDefault(PropertyString.ScribeName),
                 ScribeAccount = strings.GetValueOrDefault(PropertyString.ScribeAccount),
                 // retail: ItemExamineUI::SetInscription, a hook goes by the item on it (ACCWeenieObject::IsHook)
-                IsInscribable = (weenie?.HookType ?? HookType.Undef) != HookType.Undef && (weenie?.HookItemTypes ?? ItemType.None) != ItemType.None
+                IsInscribable = KnownObject.IsHook(weenie)
                     ? appraisal.Hook?.Flags.HasFlag(HookFlags.Inscribable) == true
                     : (flags & ObjectDescriptionFlag.Inscribable) != 0,
                 IsCreature = isCreature,
