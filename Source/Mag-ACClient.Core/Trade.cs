@@ -301,7 +301,8 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Why the retail client wouldn't take an item dropped on a player, or null. Asking such a player for a trade, it asks the server.
+        /// Why the retail client wouldn't take an item dropped on a player, or null.
+        /// Asking such a player for a trade, it asks the server.
         /// retail: ClientTradeSystem::AttemptToTradeItem
         /// </summary>
         public string WhyNotTradedTo(uint playerId)

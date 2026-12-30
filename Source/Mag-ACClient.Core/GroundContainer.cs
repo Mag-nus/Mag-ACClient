@@ -93,7 +93,8 @@ namespace Mag_ACClient.Core
         public event Action<string> Refusing;
 
         /// <summary>
-        /// Whether the open container would take an item, going by what a house's hook takes. True when none is open.
+        /// Whether the open container would take an item, going by what a house's hook takes.
+        /// True when none is open.
         /// retail: gmExternalContainerUI::DragItemAcceptable
         /// </summary>
         public bool TakesKind(uint itemId)

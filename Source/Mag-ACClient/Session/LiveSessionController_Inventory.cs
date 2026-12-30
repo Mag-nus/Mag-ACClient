@@ -1176,7 +1176,8 @@ namespace Mag_ACClient
         }
 
         /// <summary>
-        /// Gives an item to what it is aimed at, or drops it. The drop and give keys go the same way as a drag onto the world.
+        /// Gives an item to what it is aimed at, or drops it.
+        /// The drop and give keys go the same way as a drag onto the world.
         /// retail: ItemHolder::AttemptPlaceIn3D
         /// </summary>
         /// <param name="targetId">What it is dragged onto, or 0 for the ground.</param>

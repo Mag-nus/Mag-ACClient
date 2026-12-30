@@ -72,6 +72,17 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Sends what a salvaging panel has on its list, as the retail client does: at once, all of it together, and unchecked, as each thing was
+        /// checked when it was listed.
+        /// It waits for no answer, so a <see cref="SalvageAsync"/> that is waiting takes this one's report too: a report doesn't say what it answers.
+        /// retail: gmSalvageUI::Salvage
+        /// </summary>
+        public void SalvageListed(uint toolId, IReadOnlyList<uint> itemIds)
+        {
+            session.SendAction(new GameActionCreateTinkeringTool(toolId, [.. itemIds]));
+        }
+
+        /// <summary>
         /// Takes the server's answers.
         /// </summary>
         internal void Process(ArrivedMessage message)

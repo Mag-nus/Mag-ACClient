@@ -126,6 +126,10 @@ namespace Mag_ACClient
             {
                 foreach (var sr in ch.SalvageResultsSince(lastSalvageResultVersion))
                 {
+                    // retail: ClientUISystem::Handle_Inventory__Recv_SalvageOperationsResultData
+                    if (IsMessageTypeGloballySquelched(ChatMessageType.Salvaging))
+                        continue;
+
                     var entries = new List<HudSalvageResultEntry>(sr.Results?.Count ?? 0);
                     if (sr.Results != null)
                         for (var i = 0; i < sr.Results.Count; i++)
@@ -138,16 +142,19 @@ namespace Mag_ACClient
                     if (sr.NotSalvageable != null)
                         for (var i = 0; i < sr.NotSalvageable.Count; i++)
                         {
-                            var name = client.Objects.TryGet(sr.NotSalvageable[i], out var obj) && !string.IsNullOrWhiteSpace(obj.Name)
-                                ? obj.Name
-                                : "item";
-                            notSalv.Add(name);
+                            // retail: GenerateNonSuitablesString names each without its material, and leaves out what it doesn't know of
+                            if (client.Objects.TryGet(sr.NotSalvageable[i], out var obj))
+                                notSalv.Add(obj.Weenie.Name);
                         }
 
-                    var lines = HudSalvageState.FormatResultMessages(FormatEnumLabel(sr.SkillUsed.ToString()), entries, notSalv, sr.AugmentationBonus);
-                    var color = ChatManager.GetChannelColor(ChatMessageType.Salvaging);
+                    // retail: "Salvaging Failed!" goes by the report's list, so one of unknown things alone says nothing
+                    if (entries.Count == 0 && notSalv.Count == 0 && sr.NotSalvageable?.Count > 0)
+                        continue;
+
+                    var lines = HudSalvageState.FormatResultMessages(AppraisalSystem.WeaponSkillName((Skill)sr.SkillUsed), entries, notSalv, sr.AugmentationBonus);
+                    var color = ChatManager.GetChannelColor(ChatMessageType.Broadcast);
                     for (var i = 0; i < lines.Count; i++)
-                        hud.AddChatMessage(lines[i], color, ChatMessageType.Salvaging);
+                        hud.AddChatMessage(lines[i], color, ChatMessageType.Broadcast);
                 }
                 lastSalvageResultVersion = salvageVer;
             }

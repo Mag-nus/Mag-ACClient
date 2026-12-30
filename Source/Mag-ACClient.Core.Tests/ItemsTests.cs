@@ -344,6 +344,12 @@ namespace Mag_ACClient.Core.Tests
                 await CarryAsync(server, Ust, "Ust", new WeenieDescription { Type = ItemType.TinkeringTool });
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Ust), "the tool");
 
+                // A panel's list goes as it is, without a wait for the answer to the one before.
+                client.Salvaging.SalvageListed(Ust, [Chain, Helm]);
+                client.Salvaging.SalvageListed(Ust, [Shoes]);
+                Assert.AreEqual(Hex(Ust) + "02000000" + Hex(Chain) + Hex(Helm), await ReceiveAsync(server, GameActionType.CreateTinkeringTool));
+                Assert.AreEqual(Hex(Ust) + "01000000" + Hex(Shoes), await ReceiveAsync(server, GameActionType.CreateTinkeringTool));
+
                 var log = new NamedLog();
                 var script = Start(client, log, @"
                     command_delay(0)

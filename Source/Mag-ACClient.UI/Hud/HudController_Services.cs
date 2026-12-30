@@ -78,7 +78,8 @@ namespace Mag_ACClient.UI
 
             var toolId = Salvage.ToolId;
             var ids = new List<uint>(Salvage.Items.Count);
-            for (var i = 0; i < Salvage.Items.Count; i++)
+            // retail: gmSalvageUI::Salvage goes through its list from the end
+            for (var i = Salvage.Items.Count - 1; i >= 0; i--)
                 ids.Add(Salvage.Items[i].ObjectId);
 
             Salvage.ClearItems();

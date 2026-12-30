@@ -102,7 +102,7 @@ namespace Mag_ACClient.UI
                 lines.Add("Salvaging Failed!");
 
             if (notSalvageableNames != null && notSalvageableNames.Count > 0)
-                lines.Add($"The following were not suitable for salvaging: {string.Join(", ", notSalvageableNames)}.");
+                lines.Add($" The following were not suitable for salvaging: {string.Join(", ", notSalvageableNames)}.");
 
             return lines;
         }

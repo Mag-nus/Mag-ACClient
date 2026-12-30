@@ -440,7 +440,7 @@ namespace Mag_ACClient
             controller.SalvageRequested = (toolId, items) =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld && toolId != 0 && items.Count > 0)
-                    Watch(client.Salvaging.SalvageAsync(items, AnswerTimeout(), toolId), salvaged => ShowDeclined(salvaged.Result));
+                    client.Salvaging.SalvageListed(toolId, items);
             };
             controller.HouseTabOpened = () =>
             {

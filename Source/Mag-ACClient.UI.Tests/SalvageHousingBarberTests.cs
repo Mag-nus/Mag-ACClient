@@ -41,7 +41,7 @@ namespace Mag_ACClient.UI.Tests
             StringAssert.Contains(lines[0], "100 Steel (ws 7.50)");
             StringAssert.Contains(lines[0], "knowledge of Salvaging");
             StringAssert.Contains(lines[0], "15%!");
-            Assert.AreEqual("The following were not suitable for salvaging: Retained Ring.", lines[1]);
+            Assert.AreEqual(" The following were not suitable for salvaging: Retained Ring.", lines[1]);
 
             var failLines = HudSalvageState.FormatResultMessages("Salvaging", Array.Empty<HudSalvageResultEntry>(), Array.Empty<string>(), 0);
             Assert.AreEqual(1, failLines.Count);
