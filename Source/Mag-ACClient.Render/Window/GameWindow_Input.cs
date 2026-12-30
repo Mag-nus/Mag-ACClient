@@ -177,6 +177,15 @@ namespace Mag_ACClient.Render
             {
                 if (key == Key.Escape)
                     options.Hud.TryDismissEscapeModal();
+                else
+                {
+                    // retail: the key that toggles the keyboard page also closes it
+                    var modifiers = GetBindModifiers();
+                    var name = FormatBindKeyName(key);
+                    if (options.Hud.Keyboard.TryResolveAction(name, modifiers.HasFlag(ModKeyModifiers.Shift), modifiers.HasFlag(ModKeyModifiers.Control),
+                            modifiers.HasFlag(ModKeyModifiers.Alt), out var action) && action == "ToggleKeyboard")
+                        DispatchKeyboardAction(name, action);
+                }
                 return;
             }
 

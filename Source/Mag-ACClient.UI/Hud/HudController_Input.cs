@@ -200,14 +200,15 @@ namespace Mag_ACClient.UI
             }
         }
 
-        // retail: the statistics lists select with either button.
-        private bool TrySelectCharacterRow(int x, int y)
+        // retail: the statistics lists select with either button, the title list with the left one only (UIElement_ListBox::MouseDown).
+        private bool TrySelectCharacterRow(int x, int y, bool rightButton = false)
         {
             if (TryFindAttributeRowAt(x, y, out var attrIdx))
                 CharacterSheet.SelectedAttributeIndex = CharacterSheet.SelectedAttributeIndex == attrIdx ? -1 : attrIdx;
+            // retail: gmSkillUI::SetSelection, a header row holds no skill, so it clears the selection
             else if (TryFindSkillRowAt(x, y, out var skill))
                 CharacterSheet.SelectedSkillId = CharacterSheet.SelectedSkillId == skill.SkillId ? 0u : skill.SkillId;
-            else if (DockRowAt(HudPanelTab.Paperdoll, charTitlePageEl, charTitleListEl, x, y) is var titleRow && titleRow >= 0 && titleRow < CharacterSheet.Titles.Count)
+            else if (!rightButton && DockRowAt(HudPanelTab.Paperdoll, charTitlePageEl, charTitleListEl, x, y) is var titleRow && titleRow >= 0 && titleRow < CharacterSheet.Titles.Count)
                 CharacterSheet.SelectedTitleId = CharacterSheet.Titles[titleRow].TitleId;
             else
                 return false;
@@ -243,7 +244,7 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            if (ActiveTab == HudPanelTab.Paperdoll && !IsCovered(dockPanel, x, y) && TrySelectCharacterRow(x, y))
+            if (ActiveTab == HudPanelTab.Paperdoll && !IsCovered(dockPanel, x, y) && TrySelectCharacterRow(x, y, rightButton: true))
                 return true;
 
             // retail: gmMapUI takes a press of either button

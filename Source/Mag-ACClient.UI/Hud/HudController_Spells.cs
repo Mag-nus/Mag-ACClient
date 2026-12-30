@@ -9,29 +9,26 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        public void SetSpellbookEntries(IEnumerable<SpellbookEntry> spells)
+        /// <summary>Takes the known spells; <paramref name="learnedSpellId"/> is one just learned, or 0.</summary>
+        public void SetSpellbookEntries(IEnumerable<SpellbookEntry> spells, uint learnedSpellId = 0)
         {
-            var hadPrevious = spellbookById.Count > 0;
-            HashSet<uint> previousIds = hadPrevious ? new HashSet<uint>(spellbookById.Keys) : null;
             spellbookEntries.Clear();
             spellbookById.Clear();
-            uint newestSpellId = 0;
             if (spells != null)
                 foreach (var entry in spells)
                     if (entry != null)
                     {
                         spellbookEntries.Add(entry);
-                        var baseId = entry.SpellId & 0xFFFFu;
-                        spellbookById[baseId] = entry;
-                        if (previousIds != null && !previousIds.Contains(baseId))
-                            newestSpellId = entry.SpellId;
+                        spellbookById[entry.SpellId & 0xFFFFu] = entry;
                     }
 
             // retail: gmSpellbookUI selects a newly learned spell only when the filters show it.
-            var newestIndex = newestSpellId != 0 ? GetFilteredSpellbookEntries().FindIndex(s => s.SpellId == newestSpellId) : -1;
-            if (newestIndex >= 0)
+            var learned = learnedSpellId != 0
+                ? GetFilteredSpellbookEntries().Find(s => (s.SpellId & 0xFFFFu) == (learnedSpellId & 0xFFFFu))
+                : null;
+            if (learned != null)
             {
-                SelectedSpellbookSpellId = newestSpellId;
+                SelectedSpellbookSpellId = learned.SpellId;
                 ScrollSpellbookToSelection();
             }
             else if (SelectedSpellbookSpellId != 0 && !spellbookById.ContainsKey(SelectedSpellbookSpellId & 0xFFFFu))
@@ -363,6 +360,10 @@ namespace Mag_ACClient.UI
 
             // Populate active spellbar's real UIElement_ItemList child slots (0x10000341) so background grid, spell icons, selection ring, and 1..9 numerals render cleanly.
             var activeList = ActiveSpellBarIndex >= 0 && ActiveSpellBarIndex < spellbarTabLists.Length ? spellbarTabLists[ActiveSpellBarIndex] : null;
+            // retail: SpellCastSubMenu::OnItemListDragOver, any slot of the bar takes a dragged spell
+            var spellDragHoverEl = activeSpellDrag.HasValue
+                ? activeList?.Children.Find(s => s.Bounds.Contains(lastMouseX, lastMouseY) && !IsCovered(s, lastMouseX, lastMouseY))
+                : null;
             if (activeList != null && activeList.Children.Count > 0)
             {
                 var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
@@ -382,11 +383,16 @@ namespace Mag_ACClient.UI
                             ResolveSpellIcon(spellId, entry?.IconId ?? 0u),
                             selected: isSelected,
                             shortcutNumeral: idx < 9 ? idx + 1 : 0,
-                            tooltip: tip);
+                            tooltip: tip,
+                            dragAcceptState: ReferenceEquals(slot, spellDragHoverEl) ? UiElement.DragAcceptStateAccept : 0u);
                         visibleSpellbarSlots.Add((slot, default, spellId, idx));
                     }
                     else
+                    {
                         UiElement.ResetItemSlotEmpty(slot);
+                        if (ReferenceEquals(slot, spellDragHoverEl))
+                            ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                    }
                 }
             }
 

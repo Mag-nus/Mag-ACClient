@@ -695,12 +695,18 @@ namespace Mag_ACClient.UI.Tests
             hud.SelectOptionsSubPage(0x10000213u);
             Sync();
 
-            // Default takes effect at once, and a new resolution asks to be confirmed.
+            // Default takes effect at once and asks nothing; a resolution the player picks asks to be confirmed.
             var defaultBtn = hud.FindElement(0x10000213u)?.FindById(0x100001FEu);
             Assert.IsNotNull(defaultBtn);
             defaultBtn.Clicked?.Invoke(defaultBtn);
             Assert.AreEqual("1280x720", live);
             Assert.AreEqual("1920x1080", prefs.Resolution, "Nothing is kept until it is applied.");
+            Assert.IsFalse(hud.HasActiveConfirmation);
+
+            var changeConfig = typeof(HudController).GetMethod("ChangeConfig", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            void Pick(string resolution) => changeConfig.Invoke(hud, [(Action<ClientPreferencesStore>)(p => p.Resolution = resolution), true]);
+            hud.Options.LoadPreferences(prefs);
+            Pick("1280x720");
             Assert.IsTrue(hud.HasActiveConfirmation);
 
             // With no answer in 10 seconds the resolution goes back.
@@ -711,7 +717,7 @@ namespace Mag_ACClient.UI.Tests
             // A resolution that was never chosen stays unset, so the window keeps its size.
             var unset = new ClientPreferencesStore();
             hud.Options.LoadPreferences(unset);
-            defaultBtn.Clicked?.Invoke(defaultBtn);
+            Pick("1280x720");
             hud.Update(11.0);
             Assert.IsFalse(hud.Options.PendingPreferences.HasExplicitResolution);
             hud.Options.LoadPreferences(prefs);

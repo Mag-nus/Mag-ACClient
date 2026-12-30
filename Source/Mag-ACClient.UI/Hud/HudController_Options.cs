@@ -69,6 +69,18 @@ namespace Mag_ACClient.UI
                 keyboardModalPanel.Visible = open;
         }
 
+        private void ToggleKeyboardModal()
+        {
+            if (Keyboard.IsOpen)
+            {
+                CloseDropdown();
+                while (dialogs.FindInQueue(DialogQueueKeymap) is { } dialog)
+                    dialogs.Respond(dialog, false);
+                Keyboard.Revert();
+            }
+            SetKeyboardModalOpen(!Keyboard.IsOpen);
+        }
+
         private static string KeymapString(string id, string fallback, params string[] values) =>
             UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash(id), values, fallback);
 
@@ -273,7 +285,8 @@ namespace Mag_ACClient.UI
                 if (optionsConfigResetBtn != null)
                     optionsConfigResetBtn.Clicked = _ => RevertConfigPage();
                 if (defBtn != null)
-                    defBtn.Clicked = _ => ChangeConfig(p => p.ResetConfigDefaults());
+                    // retail: UIOption::HandleDialogAndNotices asks to confirm only what the player chose, not a default
+                    defBtn.Clicked = _ => ChangeConfig(p => p.ResetConfigDefaults(), confirmResolution: false);
             }
         }
 
@@ -329,7 +342,7 @@ namespace Mag_ACClient.UI
                 ChatOpacityChanged?.Invoke();
         }
 
-        private void ChangeConfig(Action<ClientPreferencesStore> change)
+        private void ChangeConfig(Action<ClientPreferencesStore> change, bool confirmResolution = true)
         {
             var p = Options.PendingPreferences;
             var resolution = p.GetString("Display", "Resolution");
@@ -339,7 +352,7 @@ namespace Mag_ACClient.UI
             ApplyLiveConfig();
 
             // retail: PlayerOptionPage::OnOptionChanged, a new resolution is kept only if confirmed in time
-            if (!string.Equals(resolution, p.GetString("Display", "Resolution"), StringComparison.OrdinalIgnoreCase))
+            if (confirmResolution && !string.Equals(resolution, p.GetString("Display", "Resolution"), StringComparison.OrdinalIgnoreCase))
             {
                 string ConfirmText(int seconds) => UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_ConfirmChange"), seconds.ToString(CultureInfo.InvariantCulture),
                     $"You are attempting to change the gameplay resolution.  The game will revert to previous settings if the 'Yes' button is not selected within {seconds} seconds.");

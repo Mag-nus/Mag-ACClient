@@ -193,7 +193,8 @@ namespace Mag_ACClient.UI
         public int TilingOffsetY { get; set; }
         public string TooltipText { get; set; }
         public string AutoTooltipText { get; private set; }
-        public string EffectiveTooltipText => !string.IsNullOrEmpty(TooltipText) ? TooltipText : AutoTooltipText;
+        // retail: UIElement_Text::RecalculateTruncation puts a cut-off text in place of the tooltip
+        public string EffectiveTooltipText => !string.IsNullOrEmpty(AutoTooltipText) ? AutoTooltipText : TooltipText;
         public bool TooltipEnabled { get; set; } = true;
         public uint TooltipRootId { get; set; }
         public uint TooltipLayoutId { get; set; }

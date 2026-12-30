@@ -213,6 +213,7 @@ namespace Mag_ACClient.UI
             selectingInput = false;
             message = string.Empty;
             requiredInput = null;
+            blinkedAt = default;
             // retail: GlyphList::GlyphList, the longest text where the layout names none
             Input.MaxLength = 0xFFFF;
             Input.SetText(null);
@@ -237,13 +238,32 @@ namespace Mag_ACClient.UI
             activeRoot.EmitDraws(list, getTextureSize, resolveFont, fullClip);
         }
 
+        private (string Text, int Caret) blinkedAt;
+        private long blinkStarted;
+
+        // retail: UIElement_Text::Global_Loop; typing or moving the caret shows it again at once
+        private bool IsCaretBlinkedOn()
+        {
+            var now = Environment.TickCount64;
+            if (blinkedAt != (Input.Text, Input.CaretIndex))
+            {
+                blinkedAt = (Input.Text, Input.CaretIndex);
+                blinkStarted = now;
+            }
+            return InputSettings.CaretBlinkSeconds <= 0.0 || ((long)((now - blinkStarted) / (InputSettings.CaretBlinkSeconds * 1000.0)) & 1) == 0;
+        }
+
         private void LayoutRetailDialog(int viewportWidth, int viewportHeight, Func<uint, UiFont> resolveFont)
         {
             var dialogWidth = (int)frameEl.AuthoredWidth;
 
             // retail: Dialog::UpdatePopupSizeAndPosition only grows the box, by what the text needs over its authored height
             var textFont = resolveFont(bodyTextEl?.FontId ?? PregameController.DefaultFontId);
-            var textHeight = textFont != null && bodyTextEl != null ? textFont.Measure(message, bodyTextEl.AuthoredWidth, oneLine: false).Height : 0;
+            // The text wraps inside its margins, which count towards the height it needs.
+            var textHeight = textFont != null && bodyTextEl != null
+                ? textFont.Measure(message, bodyTextEl.AuthoredWidth - bodyTextEl.MarginLeft - bodyTextEl.MarginRight, oneLine: false).Height
+                    + bodyTextEl.MarginTop + bodyTextEl.MarginBottom
+                : 0;
             var frameH = Math.Max(authoredFrameHeight + textHeight - authoredTextHeight, authoredFrameHeight);
             if (frameEl.MaxHeight > 0)
                 frameH = Math.Min(frameH, frameEl.MaxHeight);
@@ -268,7 +288,7 @@ namespace Mag_ACClient.UI
             if (inputFieldEl != null)
             {
                 inputFieldEl.TextOneLine = true;
-                inputFieldEl.ShowEditor(Input, caretVisible: true);
+                inputFieldEl.ShowEditor(Input, IsCaretBlinkedOn());
             }
 
             if (buttonStripEl != null)

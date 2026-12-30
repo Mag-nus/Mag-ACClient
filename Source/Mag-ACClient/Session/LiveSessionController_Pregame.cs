@@ -117,6 +117,11 @@ namespace Mag_ACClient
             client.Container.Refusing += text => EnqueueFeedback(text);
             client.Inventory.Merging += OnStackMerging;
             client.Inventory.SplitMade += id => Volatile.Write(ref newSplitStackId, id);
+            client.Character.Changed += change =>
+            {
+                if (change.Kind == CharacterChangeKind.SpellLearned)
+                    Volatile.Write(ref newSpellId, change.SpellId);
+            };
             client.Motion.MovementRefused += err =>
             {
                 var text = err switch

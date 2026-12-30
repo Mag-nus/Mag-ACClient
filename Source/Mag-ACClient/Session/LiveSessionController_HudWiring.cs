@@ -688,10 +688,8 @@ namespace Mag_ACClient
 
         private string FormatCoordinatesCached(Vector3 worldOrigin)
         {
-            var ew = worldOrigin.X / 240f - 101.95f;
-            var ns = worldOrigin.Y / 240f - 101.95f;
-            var nsTenths = (int)MathF.Round(ns * 10f);
-            var ewTenths = (int)MathF.Round(ew * 10f);
+            var nsTenths = (int)Math.Round(HudMapState.CoordOfMeters(worldOrigin.Y) * 10.0);
+            var ewTenths = (int)Math.Round(HudMapState.CoordOfMeters(worldOrigin.X) * 10.0);
             if (nsTenths != lastCoordNsTenths || ewTenths != lastCoordEwTenths)
             {
                 lastCoordNsTenths = nsTenths;
@@ -876,7 +874,8 @@ namespace Mag_ACClient
             var titles = (client.Titles.All, client.Titles.Shown);
             var characterChanged = charVer != lastCharacterVersion || !titles.Equals(lastTitles);
             var objectCountChanged = allObjects.Length != lastSyncedObjectCount;
-            if (inventorySyncDirty || characterChanged || objectCountChanged)
+            // A learned spell is told after the character's version has moved on, so it asks for the sync itself.
+            if (inventorySyncDirty || characterChanged || objectCountChanged || Volatile.Read(ref newSpellId) != 0)
             {
                 inventorySyncDirty = false;
                 lastCharacterVersion = charVer;
@@ -1112,8 +1111,8 @@ namespace Mag_ACClient
                 || type == ConfirmationType.AlterAttribute
                 || type == ConfirmationType.Augmentation)
             {
-                var trimmed = rawText.Trim();
-                return trimmed.EndsWith("?", StringComparison.Ordinal) ? trimmed : trimmed + " Continue?";
+                // retail: gmGamePlayUI's confirmation notices add it to whatever the server sent.
+                return rawText + " Continue?";
             }
 
             return type switch
@@ -1136,12 +1135,12 @@ namespace Mag_ACClient
 
         public static string FormatCoordinates(Vector3 worldOrigin)
         {
-            var ew = worldOrigin.X / 240f - 101.95f;
-            var ns = worldOrigin.Y / 240f - 101.95f;
+            var ew = HudMapState.CoordOfMeters(worldOrigin.X);
+            var ns = HudMapState.CoordOfMeters(worldOrigin.Y);
             // A coordinate of exactly 0 has no letter.
-            var nsLetter = ns > 0f ? "N" : ns < 0f ? "S" : string.Empty;
-            var ewLetter = ew > 0f ? "E" : ew < 0f ? "W" : string.Empty;
-            return string.Create(CultureInfo.InvariantCulture, $"{MathF.Abs(ns):F1}{nsLetter},{MathF.Abs(ew):F1}{ewLetter}");
+            var nsLetter = ns > 0 ? "N" : ns < 0 ? "S" : string.Empty;
+            var ewLetter = ew > 0 ? "E" : ew < 0 ? "W" : string.Empty;
+            return string.Create(CultureInfo.InvariantCulture, $"{Math.Abs(ns):F1}{nsLetter},{Math.Abs(ew):F1}{ewLetter}");
         }
 
         private string BuildJournalFilePath(string characterName)
@@ -1190,8 +1189,8 @@ namespace Mag_ACClient
             if (!isIndoors)
             {
                 map.HasPlayerPosition = true;
-                map.PlayerCoordX = playerOrigin.X / 240.0 - 101.95;
-                map.PlayerCoordY = playerOrigin.Y / 240.0 - 101.95;
+                map.PlayerCoordX = HudMapState.CoordOfMeters(playerOrigin.X);
+                map.PlayerCoordY = HudMapState.CoordOfMeters(playerOrigin.Y);
             }
             else
                 map.HasPlayerPosition = false;
@@ -1283,12 +1282,14 @@ namespace Mag_ACClient
             (int)RadarColor.Red => new UiColor(255, 64, 99, 255),
             (int)RadarColor.Pink => new UiColor(255, 168, 191, 255),
             (int)RadarColor.Green => new UiColor(0, 128, 64, 255),
-            // Retail gmRadarUI::GetBlipColor uses 0x0A for Fellowship BrightGreen while ACE defines BrightGreen as 0x10.
-            10 or (int)RadarColor.BrightGreen => new UiColor(0, 255, 0, 255),
+            // retail: gmRadarUI::GetBlipColor knows 1 to 10 only, so ACE's BrightGreen (0x10) draws white.
+            10 => FellowBlipColor,
             (int)RadarColor.Yellow => new UiColor(255, 255, 128, 255),
             (int)RadarColor.Cyan => new UiColor(0, 255, 255, 255),
             _ => UiColor.White
         };
+
+        private static readonly UiColor FellowBlipColor = new(0, 255, 0, 255);
 
         private static (UiColor Color, RadarBlipShape Shape) ResolveRadarBlipVisual(KnownObject obj, HudSocialState social, bool selfIsPk, bool selfIsPkLite, uint playerMonarchId = 0u)
         {
@@ -1318,7 +1319,7 @@ namespace Mag_ACClient
                     ? RadarColorToUi(RadarColor.Gold)
                     : UiColor.White;
             else if (isFellow)
-                color = RadarColorToUi(RadarColor.BrightGreen);
+                color = FellowBlipColor;
             else if ((flags & ObjectDescriptionFlag.Admin) != 0 && (flags & ObjectDescriptionFlag.HiddenAdmin) == 0)
                 color = RadarColorToUi(RadarColor.Cyan);
             else if ((flags & ObjectDescriptionFlag.PlayerKiller) != 0)

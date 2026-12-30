@@ -314,9 +314,6 @@ namespace Mag_ACClient.UI
         private bool zoomedIn = true;
         private float zoomFactor = 1f;
         private float headingDegrees = InitialHeadingDegrees;
-        private bool draggingTurntable;
-        private int dragStartX;
-        private float dragStartHeading;
         private double hoverIdleSeconds;
 
         public bool ShowTooltips { get; set; } = true;

@@ -356,7 +356,8 @@ namespace Mag_ACClient.UI
                     PatchStatusMessage = GetRetailString(StrPatchingData, "Patching data...");
                     break;
                 case DataPatchPhase.Progress:
-                    var lvl = totalBytes > 0 ? Math.Clamp((float)completedBytes / totalBytes, 0f, 1f) : PatchProgress;
+                    // retail: gmDataPatchUI::OnDDDEvent, nothing to fetch counts as all fetched
+                    var lvl = totalBytes > 0 ? Math.Clamp((float)completedBytes / totalBytes, 0f, 1f) : 1f;
                     var pct = Math.Clamp((int)(lvl * 100f), 0, 100);
                     var totalKb = totalBytes > 0 ? totalBytes >> 10 : 0L;
                     PatchProgress = lvl;
@@ -378,16 +379,16 @@ namespace Mag_ACClient.UI
         {
             var parts = UiElement.ResolveStringTableParts(PregameStringTableId, StrPatchQueue);
             if (parts != null && parts.Count >= 2)
-                return $"{parts[0]}{queuePos}{parts[1]}";
-            return $"Too many people patching.  We're #{queuePos} in line...";
+                return $"{parts[0]}{AppraisalSystem.Commas(queuePos)}{parts[1]}";
+            return $"Too many people patching.  We're #{AppraisalSystem.Commas(queuePos)} in line...";
         }
 
         private static string FormatPatchProgressMessage(int percent, long totalKb)
         {
             var parts = UiElement.ResolveStringTableParts(PregameStringTableId, StrPatchProgress);
             if (parts != null && parts.Count >= 3)
-                return $"{parts[0]}{percent}{parts[1]}{totalKb}{parts[2]}";
-            return $"{percent}% of {totalKb}K complete...";
+                return $"{parts[0]}{percent}{parts[1]}{AppraisalSystem.Commas(totalKb)}{parts[2]}";
+            return $"{percent}% of {AppraisalSystem.Commas(totalKb)}K complete...";
         }
 
         private static string FormatDeleteWarning(string characterName)

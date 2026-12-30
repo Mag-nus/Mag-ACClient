@@ -112,6 +112,8 @@ namespace Mag_ACClient
                 hud.TargetAppropriateName = selectedObj.AppropriateName;
             }
 
+            // Read before the list, which then holds it.
+            var learnedSpellId = Interlocked.Exchange(ref newSpellId, 0u);
             var spellIds = client.Character.GetSpells();
             if (spellTable != null)
             {
@@ -136,7 +138,7 @@ namespace Mag_ACClient
                     }
                 }
                 // retail: gmSpellbookUI::GetSortedInsertionPlace, spells with the same order stay as the spell list has them
-                hud.SetSpellbookEntries(spells.OrderBy(s => s.DisplayOrder).ToList());
+                hud.SetSpellbookEntries(spells.OrderBy(s => s.DisplayOrder).ToList(), learnedSpellId);
             }
 
             RemoveUnknownFavorites();

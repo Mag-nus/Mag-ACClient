@@ -28,17 +28,6 @@ namespace Mag_ACClient.UI
             if (Help.HandleMouseDown(x, y))
                 return true;
 
-            // Retail gmCGSummaryPage 3D preview is fixed at 180 deg and non-draggable; only Appearance turntable drags.
-            var activePreviewRect = CurrentPage == CharGenPage.Appearance ? appViewportEl?.Bounds ?? default : default;
-            if (!activePreviewRect.IsEmpty && activePreviewRect.Contains(x, y))
-            {
-                rotateDirection = 0;
-                draggingTurntable = true;
-                dragStartX = x;
-                dragStartHeading = headingDegrees;
-                return true;
-            }
-
             if (RetailLayoutsLoaded && root != null)
             {
                 if (CurrentPage == CharGenPage.Summary && summaryNameEl != null && summaryNameEl.Visible)
@@ -141,14 +130,6 @@ namespace Mag_ACClient.UI
 
             Help.HandleMouseMove(x, y, viewportWidth, viewportHeight);
 
-            if (draggingTurntable)
-            {
-                headingDegrees = (dragStartHeading - (x - dragStartX) * 0.75f) % 360f;
-                if (headingDegrees < 0f)
-                    headingDegrees += 360f;
-                return;
-            }
-
             if (draggingAttrSlider is CharGenAttr attr)
             {
                 foreach (var row in retailAttrRows)
@@ -177,7 +158,6 @@ namespace Mag_ACClient.UI
 
         public void HandleMouseUp()
         {
-            draggingTurntable = false;
             draggingAttrSlider = null;
             draggingShadeSlider = false;
             scrollbarDrag.End();

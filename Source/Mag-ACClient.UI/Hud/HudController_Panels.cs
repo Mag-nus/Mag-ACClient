@@ -115,7 +115,7 @@ namespace Mag_ACClient.UI
                 case "ToggleVitae": ToggleIndicatorPanel(HudPanelTab.Vitae); break;
                 case "ToggleLinkStatus": ToggleIndicatorPanel(HudPanelTab.LinkStatus); break;
                 case "ToggleMiniGame": ToggleIndicatorPanel(HudPanelTab.MiniGame); break;
-                case "ToggleKeyboard": SetKeyboardModalOpen(true); break;
+                case "ToggleKeyboard": ToggleKeyboardModal(); break;
                 case "OpenHelp": ShowHelp(); break;
                 case "ToggleUrgentAssistance": ShowUrgentAssistance(); break;
                 case "ToggleAbuse": ShowAbuseReport(); break;

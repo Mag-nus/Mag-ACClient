@@ -259,7 +259,7 @@ namespace Mag_ACClient.UI
                 return string.IsNullOrEmpty(attr.Description) ? attr.Name : attr.Description;
             }
 
-            if (!IsCovered(dockPanel, x, y) && TryFindSkillRowAt(x, y, out var sk))
+            if (!IsCovered(dockPanel, x, y) && TryFindSkillRowAt(x, y, out var sk) && sk.SkillId != 0)
             {
                 owner = charSkillListEl.Children[DockRowAt(HudPanelTab.Paperdoll, charSkillPageEl, charSkillListEl, x, y)];
                 if (string.IsNullOrEmpty(sk.FormulaText))

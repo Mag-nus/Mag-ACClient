@@ -526,8 +526,9 @@ namespace Mag_ACClient.UI
         private bool TryFindSkillRowAt(int x, int y, out HudSkillEntry skill)
         {
             var rowIdx = DockRowAt(HudPanelTab.Paperdoll, charSkillPageEl, charSkillListEl, x, y);
-            skill = rowIdx >= 0 && rowIdx < charSkillRows.Count ? charSkillRows[rowIdx].Skill : default;
-            return skill.SkillId != 0;
+            var isRow = rowIdx >= 0 && rowIdx < charSkillRows.Count;
+            skill = isRow ? charSkillRows[rowIdx].Skill : default;
+            return isRow;
         }
 
         private const uint PanelsCharSlotId = 0x1000018Eu;

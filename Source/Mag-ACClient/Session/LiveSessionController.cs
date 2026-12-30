@@ -119,6 +119,7 @@ namespace Mag_ACClient
         private readonly ConcurrentQueue<string> pendingFeedback = new ConcurrentQueue<string>();
         private readonly ConcurrentQueue<uint> pendingFailures = new ConcurrentQueue<uint>();
         private uint newSplitStackId;
+        private uint newSpellId;
         private readonly ConcurrentQueue<(uint ObjectId, PlayScript Script, float Intensity)> pendingBarrierHits = new ConcurrentQueue<(uint, PlayScript, float)>();
         private double lastSelectionRangeCheck;
         private double lastSpeakTargetCheck;

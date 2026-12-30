@@ -263,7 +263,7 @@ namespace Mag_ACClient.UI.Tests
 
             login.SetPatchState(DataPatchPhase.Progress, completedBytes: 512 * 1024, totalBytes: 1024 * 1024);
             login.BuildDrawList(drawList, _ => (32, 32), _ => null);
-            Assert.AreEqual("50% of 1024K complete...", patchText.Text);
+            Assert.AreEqual("50% of 1,024K complete...", patchText.Text);
 
             login.SetPatchState(DataPatchPhase.Done);
             login.BuildDrawList(drawList, _ => (32, 32), _ => null);

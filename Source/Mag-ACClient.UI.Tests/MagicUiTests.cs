@@ -12,6 +12,19 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class MagicUiTests
     {
+        // retail: CPlayerSystem::InqPlayerCoords and gmSpellbookUI::RecvNotice_SpellAdded
+        [TestMethod]
+        public void CoordinatesGoByLandCellAndAFirstLearnedSpellIsSelected()
+        {
+            Assert.AreEqual(0.0, HudMapState.CoordOfMeters(24456f));
+            Assert.AreEqual(0.0, HudMapState.CoordOfMeters(24479f));
+            Assert.AreEqual(-101.9, HudMapState.CoordOfMeters(0f), 1e-9);
+
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.SetSpellbookEntries(new[] { new SpellbookEntry { SpellId = 1001, Name = "Flame Bolt I", School = MagicSchool.WarMagic, Level = 1 } }, 1001u);
+            Assert.AreEqual(1001u, hud.SelectedSpellbookSpellId);
+        }
+
         [TestMethod]
         public void SpellFormulaResolver_LevelsTargetsFiltersAndDurations_MatchRetail()
         {
@@ -83,6 +96,8 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(1001u, removed);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(slots[0].FindById(UiElement.ItemSlotGhostId)?.Visible ?? false);
+            // retail: SpellCastSubMenu::OnItemListDragOver marks the slot under a dragged spell
+            Assert.AreEqual(UiElement.DragAcceptStateAccept, slots[1].FindById(UiElement.ItemSlotDragAcceptId)?.StateId);
 
             hud.HandleMouseUp();
             Assert.AreEqual((1001u, 1), added);
@@ -352,7 +367,7 @@ namespace Mag_ACClient.UI.Tests
             var many = new List<SpellbookEntry>();
             for (var i = 0; i < 20; i++)
                 many.Add(new SpellbookEntry { SpellId = (uint)(3000 + i), Name = $"Spell {i}", School = MagicSchool.WarMagic, Level = 1 });
-            hud.SetSpellbookEntries(many);
+            hud.SetSpellbookEntries(many, 3019u);
             Sync();
             Assert.IsTrue(book.Children[19].Visible);
             Assert.IsFalse(book.Children[0].Visible);
@@ -375,7 +390,7 @@ namespace Mag_ACClient.UI.Tests
             {
                 new SpellbookEntry { SpellId = 1001, Name = "Flame Bolt I", School = MagicSchool.WarMagic, Level = 1 },
                 new SpellbookEntry { SpellId = 2002, Name = "Strength Self IV", School = MagicSchool.CreatureEnchantment, Level = 4 }
-            });
+            }, 2002u);
             Assert.AreEqual(2002u, hud.SelectedSpellbookSpellId, "Newly learned spell should auto-select");
 
             hud.SetSpellComponents(new[]

@@ -88,6 +88,12 @@ namespace Mag_ACClient.UI
         public double HouseCoordX { get; set; }
         public double HouseCoordY { get; set; }
 
+        // retail: CPlayerSystem::InqPlayerCoords, a whole land cell has one coordinate
+        private static double CellToCoord(int cell) => (cell - 1024) * 0.1 + 0.5;
+
+        /// <summary>The coordinate of a distance in meters from the world's south-west corner.</summary>
+        public static double CoordOfMeters(float meters) => CellToCoord((int)MathF.Floor(meters / 24f));
+
         public static bool TryCellIdToCoords(uint cellId, out double coordX, out double coordY)
         {
             var localCell = cellId & 0xFFFFu;
@@ -100,8 +106,8 @@ namespace Mag_ACClient.UI
 
             var lx = ((cellId >> 24) & 0xFFu) * 8u + ((localCell - 1u) >> 3);
             var ly = ((cellId >> 16) & 0xFFu) * 8u + ((localCell - 1u) & 7u);
-            coordX = ((int)lx - 1024) * 0.1 + 0.5;
-            coordY = ((int)ly - 1024) * 0.1 + 0.5;
+            coordX = CellToCoord((int)lx);
+            coordY = CellToCoord((int)ly);
             return true;
         }
 
