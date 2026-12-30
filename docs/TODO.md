@@ -12,9 +12,6 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] ACE.DatLoader: read one file without loading the dat's whole directory, so the CLI can get iterations cheaply. The cell dat's directory costs about 85 MB. Make the change in ACE.
 - [ ] Delete the two superseded plans, [ACE.Networking-migration.md](ACE.Networking-migration.md) and [ACE.Physics-migration.md](ACE.Physics-migration.md), if nobody needs them.
 
-## Later
-
-
 ## Performance
 
 - Every step of the character's version rebuilds the whole sheet, all packs, the shortcuts and the sorted spellbook, and any creature appearing or leaving rebuilds the inventory and spellbook. Not measured. Separate versions per part, a container index in `ObjectTable` and one enchantment snapshot per sheet would cut it.
@@ -178,24 +175,12 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Terminal client: connect to it, with the plugins' commands on the input line (`/ra start`) and their lines in the chat. Leaving out the capability `ui` leaves out the windows.
 - [ ] Graphical client: the same, and then the plugins' windows (`ui`, drawn by RynthHost and sent as triangles) and what they draw in the world (`draw3d`).
 
-## Rendering and UI
+## The graphical client
 
-- [x] Choose a rendering stack: Silk.NET for the window and input, and OpenGL kept to what OpenGL ES 3.0 has.
-- [x] The graphical client's first screens, in its own design: logging in, the character list, character creation and deleting a character.
-- [x] Enter the world from the character list, and leave it with retail's key, Shift+Escape. The world is a plain view: the ground by the dat files' heights in flat colors, a post for each object, and its name.
-- [x] The console: what the character hears, and a line to type that follows retail's chat entry (its keys, its 100 lines of history) and takes no command retail doesn't have.
-- [ ] Try the world in the real window and against a live server. Its keys (Enter, Tab, Shift+Escape, pasting, a held key) have only been pressed by tests.
-- [ ] Move the character and the camera: the world has no controls yet.
-- [ ] The server's questions (`CharacterConfirmationRequest`) have no window in the graphical client and go unanswered. A popup's text goes to the console.
-- [ ] The console: selecting and copying text, and the retail commands `Chat.Submit` doesn't do yet.
-- [ ] Enter the world at once as a character just made, as retail does. The client goes back to the list.
-- [ ] Draw the character on the looks page, which now chooses the face and hair by number.
+Its differences from retail are tracked in [OPEN-DIVERGENCES.md](OPEN-DIVERGENCES.md).
+
 - [ ] A way for its player to run a script, with Core's `Script` as in the other clients: also at the character list, and in a team. Now only the live bridge starts one.
 - [ ] Its mods act through the same rule for competing actions as scripts. Now they call Core directly.
-- [ ] Restore a deleted character: retail's list has it (`0xF7D9`), and Core has no call for it yet.
-- [ ] The first screens' text field: a caret that moves, as the console's line has.
-- [ ] Try the graphical client on a scaled display (Windows at 125% or more, or two pixels to a unit). The window takes the display's scale for its fonts, its layout and its first size; that is written and has only been seen in a test's picture.
-- [ ] Texture decoding to raw pixels, without `System.Drawing`, so the graphical client runs on Linux, and possibly web and mobile. Keep the `Bitmap` export for ACE's tools; make the change in ACE.
-- [ ] Buildings, scenery, and the insides of buildings and dungeons from `client_cell_1.dat`. Indoors the world view shows only the objects.
-- [ ] Models and animations from `client_portal.dat`.
-- [ ] UI: character info, inventory.
+- [x] Restore a deleted character: retail's list has it (`0xF7D9`).
+- [ ] Try it on a scaled display (Windows at 125% or more).
+- [x] Texture decoding to raw pixels, without `System.Drawing` (`TextureDecoder` in `Mag-ACClient.Assets`). ACE.DatLoader still has its `Bitmap` export, for ACE's tools.

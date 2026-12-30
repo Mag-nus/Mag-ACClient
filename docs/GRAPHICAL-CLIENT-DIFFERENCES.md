@@ -35,7 +35,7 @@ A blank cell means that the client has nothing of the kind.
 | Server's yes-or-no questions | The script, or else no | The script, or else a dialog | The script, or else a dialog |
 | Dat files | Portal and cell, or none | Portal and cell, or none | Portal, cell, language and high-resolution |
 | Dat versions it reports | Always the end of retail's | The same | Those of its files |
-| A dat patch from the server | Logged, not applied | The same | Applied, but for the cell file; the login waits for it |
+| A dat patch from the server | Logged, not applied | The same | Applied; the login waits for it. The cell file's new records are downloaded in the world, as they are needed |
 | Server silent | Closed after 140 s | The same | Given up after 40 s |
 | Player idle | | | Logged off after 20 minutes, unless it is an administrator |
 | On quitting | Leaves the world first | Leaves the world first | Log off leaves the world; closing the window closes the connection at once |
@@ -120,7 +120,7 @@ The last two are logged in `ACE-ISSUES.md` (38 and 42), since a new copy from AC
 
 - **Opening:** the graphical client opens all four files with `DatManager.Initialize`, and gives Core the same readers (`ClientPhysics.FromDatabases`). The others open two with `ClientPhysics.Load`. `Initialize` also adds the retired weapon skills to the skill table, which `Load` avoids.
 - **Where:** `--dats`, or else `Dats` in the current folder. The others look in the program's own folder and in `Dats` inside it.
-- **Patches:** `DatPatchManager` writes the server's records into the files, and `ClientPhysics.Reload` takes them up. What is missing for the cell file is in the branch's `OPEN-DIVERGENCES.md`, row 24.
+- **Patches:** `DatPatchManager` writes the server's records into the files, and `ClientPhysics.Reload` takes them up. The cell file loses its outdated records at login, and `DatRecordDownloader` asks for the new ones in the world.
 - **Changes to `ACE.DatLoader`:** reading without caching, emptying the cache, closing the files, and freeing the directory once it is read.
 
 ## Only in the graphical client
@@ -131,7 +131,7 @@ The last two are logged in `ACE-ISSUES.md` (38 and 42), since a new copy from AC
 - **Without a server:** it shows a place from the dat files, for checking the drawing.
 - **Command line:** it has no `--script`, `--log-level`, `--version` or `--dats none`. It alone has `--password-file`, `--data-dir` and the options for mods and pictures.
 - **Projects:** `Assets`, `Audio`, `Physics`, `Render`, `UI` and `Mods.Abstractions`, each `Mag-ACClient.` and most with tests.
-- **Docs, on the branch:** `INTENDED-DEVIATIONS.md`, `OPEN-DIVERGENCES.md` and `RETAIL-BUGS.md` list where it departs from retail. The branch's `CLAUDE.md` still names classes that are gone, such as `GlRenderer` and `ClientWindow`.
+- **Docs, on the branch:** `INTENDED-DEVIATIONS.md`, `OPEN-DIVERGENCES.md` and `RETAIL-BUGS.md` list where it departs from retail, and `CHECKED-DIVERGENCES.md` the suspected differences that were dropped.
 
 ## Written on both sides
 

@@ -151,7 +151,7 @@ namespace Mag_ACClient.Render
         public SkyState Sky = SkyState.Default;
 
         /// <summary>
-        /// Explicit vertical FOV override (used by --fov / compare_retail.py); null computes retail m_fGameFOV / (aspect - 0.1).
+        /// Explicit vertical FOV override (used by --fov); null computes retail m_fGameFOV / (aspect - 0.1).
         /// </summary>
         public float? FovDegrees;
 
