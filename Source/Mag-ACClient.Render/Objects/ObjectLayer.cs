@@ -1112,9 +1112,9 @@ void main()
             fixed (byte* p = surface.Rgba)
                 gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)surface.Width, (uint)surface.Height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
 
-            ApplyMipRange(surface);
-            // after the range, which says how many levels are made
+            // before the range: the levels are made from level 0, and a later detail setting may need any of them
             gl.GenerateMipmap(TextureTarget.Texture2D);
+            ApplyMipRange(surface);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
