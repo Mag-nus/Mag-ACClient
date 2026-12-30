@@ -25,9 +25,10 @@ namespace Mag_ACClient
             jumpCancelledWhileHeld = false;
         }
 
+        // retail: the camera keeps colliding while the character logs in and out
         private bool OnViewerSweep(Vector3 pivotWorld, Vector3 soughtWorld, Quaternion soughtOrientation, float radius, out Vector3 realizedWorld, out uint realizedCellId)
         {
-            if (phase == Phase.InWorld && client != null && client.Motion.IsAvailable)
+            if (client != null && client.Motion.IsAvailable)
                 return client.Motion.SweepViewer(pivotWorld, soughtWorld, soughtOrientation, radius, out realizedWorld, out realizedCellId);
 
             realizedWorld = soughtWorld;
@@ -37,7 +38,7 @@ namespace Mag_ACClient
 
         private bool OnLocalViewerSweep(uint pivotCellId, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion soughtOrientation, float radius, out Vector3 realizedLocal, out uint realizedCellId)
         {
-            if (phase == Phase.InWorld && client != null && client.Motion.IsAvailable)
+            if (client != null && client.Motion.IsAvailable)
                 return client.Motion.SweepViewerLocal(pivotCellId, pivotLocal, soughtLocal, soughtOrientation, radius, out realizedLocal, out realizedCellId);
 
             realizedLocal = soughtLocal;
