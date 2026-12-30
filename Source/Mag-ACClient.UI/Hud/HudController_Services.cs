@@ -107,14 +107,14 @@ namespace Mag_ACClient.UI
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(item.Icon),
-                            dragAcceptState: StagingDragState(slot, HudItemDragSource.Salvage, SalvageAccepts),
+                            dragAcceptState: StagingDragState(slot, SalvageAccepts),
                             tooltip: FormatItemTooltip(item),
                             forTrade: true);
                     }
                     else
                     {
                         UiElement.ResetItemSlotEmpty(slot);
-                        var dragState = StagingDragState(slot, HudItemDragSource.Salvage, SalvageAccepts);
+                        var dragState = StagingDragState(slot, SalvageAccepts);
                         if (dragState != 0u)
                             ShowEmptySlotDragAccept(slot, dragState);
                     }
@@ -123,9 +123,9 @@ namespace Mag_ACClient.UI
         }
 
         // retail: the OnItemListDragOver of gmSalvageUI and gmSlumlordUI
-        private uint StagingDragState(UiElement slot, HudItemDragSource? own, Func<uint, bool> accepts)
+        private uint StagingDragState(UiElement slot, Func<uint, bool> accepts)
         {
-            if (!activeItemDrag.HasValue || activeItemDrag.Value.Source == own || activeItemDrag.Value.Item == null
+            if (!activeItemDrag.HasValue || activeItemDrag.Value.Item == null
                 || !slot.Visible || !slot.Bounds.Contains(lastMouseX, lastMouseY))
                 return 0u;
             return accepts?.Invoke(activeItemDrag.Value.Item.ObjectId) != false
@@ -332,12 +332,12 @@ namespace Mag_ACClient.UI
                 {
                     var item = items[idx];
                     UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon),
-                        dragAcceptState: StagingDragState(slot, null, SlumlordAccepts), tooltip: FormatItemTooltip(item), forTrade: true);
+                        dragAcceptState: StagingDragState(slot, SlumlordAccepts), tooltip: FormatItemTooltip(item), forTrade: true);
                 }
                 else
                 {
                     UiElement.ResetItemSlotEmpty(slot);
-                    var dragState = StagingDragState(slot, null, SlumlordAccepts);
+                    var dragState = StagingDragState(slot, SlumlordAccepts);
                     if (dragState != 0u)
                         ShowEmptySlotDragAccept(slot, dragState);
                 }
@@ -803,6 +803,8 @@ namespace Mag_ACClient.UI
         public Func<uint, bool> SalvageAccepts { get; set; }
         public Func<uint, bool> VendorAccepts { get; set; }
         public Func<uint, bool> SlumlordAccepts { get; set; }
+        public Func<uint, bool> GroundAccepts { get; set; }
+        public Func<uint, HudItemEntry> ItemEntryOf { get; set; }
         public Action<uint, IReadOnlyList<uint>> SalvageRequested { get; set; }
         public Action SalvageClosed { get; set; }
 

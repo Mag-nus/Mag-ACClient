@@ -8,6 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
@@ -57,6 +58,16 @@ namespace Mag_ACClient.Core.Tests
                 foreach (var failure in Failures.Take(20))
                     Console.WriteLine("  failure: " + failure);
             }
+        }
+
+        [TestMethod]
+        public void ADropOnOneSide_GoesToThatSide()
+        {
+            var ring = KnownObject.InShop(1, new WeenieDescription { Name = "Ring", ValidLocations = EquipMask.FingerWear }, 2);
+
+            Assert.AreEqual(EquipMask.FingerWearLeft, WieldRules.GetJewelryStep(ring, [], EquipMask.FingerWearLeft).Location);
+            Assert.AreEqual(EquipMask.FingerWearRight, WieldRules.GetJewelryStep(ring, [], EquipMask.FingerWearRight).Location);
+            Assert.AreEqual(EquipMask.FingerWearRight, WieldRules.GetJewelryStep(ring, []).Location);
         }
 
         [TestMethod]

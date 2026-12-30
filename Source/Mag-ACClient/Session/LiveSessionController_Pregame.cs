@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using System.Globalization;
+using System.Threading;
 
 using ACE.DatLoader;
 using ACE.Entity.Enum;
@@ -113,7 +114,9 @@ namespace Mag_ACClient
             client.Combat.AttackTarget = GetAttackTarget;
             client.Combat.Refused += text => EnqueueFeedback(text);
             client.Inventory.Moving += text => EnqueueFeedback(text);
+            client.Container.Refusing += text => EnqueueFeedback(text);
             client.Inventory.Merging += OnStackMerging;
+            client.Inventory.SplitMade += id => Volatile.Write(ref newSplitStackId, id);
             client.Motion.MovementRefused += err =>
             {
                 var text = err switch

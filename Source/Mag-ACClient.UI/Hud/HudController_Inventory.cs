@@ -529,13 +529,16 @@ namespace Mag_ACClient.UI
             var activeItems = GetActiveInventoryItems();
             if (invItemGridEl != null && invItemGridEl.Children.Count > 0)
             {
-                invItemGridEl.ScrollItemListSlots(invScroll, GetActiveInventorySlotCapacity(activeItems.Count));
+                // retail: UIElement_ItemList::UpdateFixedSlots, as many slots as the pack holds
+                var capacity = GetActiveInventorySlotCapacity(activeItems.Count);
+                invItemGridEl.ScrollItemListSlots(invScroll, capacity);
                 invGridScrollEl?.SyncScrollbar(invScroll);
                 var startIndex = invItemGridEl.ItemListFirstIndex;
                 for (var i = 0; i < invItemGridEl.Children.Count; i++)
                 {
                     var slot = invItemGridEl.Children[i];
                     var itemIdx = startIndex + i;
+                    slot.Visible = itemIdx < capacity;
                     if (itemIdx < activeItems.Count)
                     {
                         var item = activeItems[itemIdx];
@@ -608,6 +611,21 @@ namespace Mag_ACClient.UI
             Trade.Visible && Trade.SelfItems.Exists(t => t.ObjectId == objectId)
             || Salvage.IsOpen && Salvage.Contains(objectId)
             || Slumlord.IsOpen && (Slumlord.BuyStagedItems.Exists(t => t.ObjectId == objectId) || Slumlord.RentStagedItems.Exists(t => t.ObjectId == objectId));
+
+        public uint[] GetListedItems()
+        {
+            if (!Salvage.IsOpen && !Slumlord.IsOpen)
+                return [];
+
+            var listed = new List<uint>();
+
+            if (Salvage.IsOpen)
+                listed.AddRange(Salvage.Items.Select(t => t.ObjectId));
+            if (Slumlord.IsOpen)
+                listed.AddRange(Slumlord.BuyStagedItems.Concat(Slumlord.RentStagedItems).Select(t => t.ObjectId));
+
+            return listed.ToArray();
+        }
 
         private int[] envPageHeights;
 
@@ -724,7 +742,9 @@ namespace Mag_ACClient.UI
                 var rootItem = GroundContainer.RootContainer;
                 var isRootOpen = GroundContainer.ActiveContainerId == GroundContainer.RootContainerId;
                 var isRootSelected = rootItem != null && rootItem.ObjectId == selectedItemObjectId;
-                var dragAccept = ReferenceEquals(topSlot, dragHoverEl) ? UiElement.DragAcceptStateIntoContainer : 0u;
+                var dragAccept = !ReferenceEquals(topSlot, dragHoverEl) ? 0u
+                    : rootItem != null ? PackDragState(rootItem.ItemCount, rootItem.ItemsCapacity)
+                    : UiElement.DragAcceptStateIntoContainer;
                 if (rootItem != null)
                     UiElement.SetItemSlotContent(
                         topSlot,
@@ -774,17 +794,23 @@ namespace Mag_ACClient.UI
             if (groundItemsEl != null && groundItemsEl.Children.Count > 0)
             {
                 var shownItems = ShownGroundItems;
-                groundItemsEl.ScrollItemListSlots(groundScroll, shownItems.Count);
+                var openContainer = GroundContainer.ActiveContainerId == GroundContainer.RootContainerId ? GroundContainer.RootContainer
+                    : GroundContainer.SubContainers.Find(p => p.ObjectId == GroundContainer.ActiveContainerId);
+                var capacity = Math.Max(shownItems.Count, openContainer?.ItemsCapacity ?? 0);
+                groundItemsEl.ScrollItemListSlots(groundScroll, capacity);
                 groundItemsScrollEl?.SyncScrollbar(groundScroll);
                 var startIndex = groundItemsEl.ItemListFirstIndex;
+                // retail: gmExternalContainerUI::OnItemListDragOver answers for this list alone, going by what a hook takes
+                var stripState = draggedId != 0 && GroundAccepts?.Invoke(draggedId) == false ? UiElement.DragAcceptStateRefuse : UiElement.DragAcceptStateAccept;
                 for (var i = 0; i < groundItemsEl.Children.Count; i++)
                 {
                     var slot = groundItemsEl.Children[i];
                     var itemIdx = startIndex + i;
+                    slot.Visible = itemIdx < capacity;
                     if (itemIdx < shownItems.Count)
                     {
                         var item = shownItems[itemIdx];
-                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && item.ObjectId != draggedId ? UiElement.DragAcceptStateAccept : 0u;
+                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && item.ObjectId != draggedId ? stripState : 0u;
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(item.Icon),
@@ -800,7 +826,7 @@ namespace Mag_ACClient.UI
                     {
                         UiElement.ResetItemSlotEmpty(slot);
                         if (ReferenceEquals(slot, dragHoverEl))
-                            ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                            ShowEmptySlotDragAccept(slot, stripState);
                     }
                 }
             }
@@ -989,28 +1015,6 @@ namespace Mag_ACClient.UI
 
         private void ResolveItemDrop(HudItemDragPayload payload, int x, int y)
         {
-            if (payload.Source == HudItemDragSource.VendorSell)
-            {
-                if (payload.Item != null && (vendorPage == null || !vendorPage.Visible || !vendorPage.Bounds.Contains(x, y)))
-                {
-                    var idx = Vendor.SellBasket.FindIndex(s => s.ObjectId == payload.Item.ObjectId);
-                    if (idx >= 0)
-                    {
-                        var removed = Vendor.SellBasket[idx];
-                        Vendor.SellBasket.RemoveAt(idx);
-                        AddChatMessage($"Removing {removed.AppropriateName} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                    }
-                }
-                return;
-            }
-
-            if (payload.Source == HudItemDragSource.Salvage)
-            {
-                if (payload.Item != null && (salvagePage == null || !salvagePage.Visible || !salvagePage.Bounds.Contains(x, y)))
-                    Salvage.RemoveItem(payload.Item.ObjectId);
-                return;
-            }
-
             var isMainPackDrag = payload.Item != null && MainPackId != 0 && payload.Item.ObjectId == MainPackId;
             var onSlot = TryFindItemSlotAt(x, y, out var target);
             if (onSlot && target.Source == HudItemDragSource.ToolbarShortcut)
@@ -1225,7 +1229,7 @@ namespace Mag_ACClient.UI
                     for (var i = 0; i < groundItemsEl.Children.Count; i++)
                     {
                         var slot = groundItemsEl.Children[i];
-                        if (!slot.Bounds.Contains(x, y))
+                        if (!slot.Visible || !slot.Bounds.Contains(x, y))
                             continue;
                         var itemIdx = startIndex + i;
                         var item = itemIdx < ShownGroundItems.Count ? ShownGroundItems[itemIdx] : null;
@@ -1266,7 +1270,7 @@ namespace Mag_ACClient.UI
                     for (var i = 0; i < invItemGridEl.Children.Count; i++)
                     {
                         var slot = invItemGridEl.Children[i];
-                        if (!slot.Bounds.Contains(x, y))
+                        if (!slot.Visible || !slot.Bounds.Contains(x, y))
                             continue;
                         var itemIdx = startIndex + i;
                         var item = itemIdx < activeItems.Count ? activeItems[itemIdx] : null;

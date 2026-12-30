@@ -478,6 +478,18 @@ namespace Mag_ACClient.UI
         private static string TotalItemsText(int count) =>
             UiElement.FormatStringTableText(ChatStringTableId, 0x07B8DB4Cu, count.ToString(), $"Total Items: {count}");
 
+        // retail: gmVendorUI::RecvNotice_ItemListBeginDrag
+        private void BeginSellListDrag(uint objectId)
+        {
+            Vendor.SellBasket.RemoveAll(b => b.ObjectId == objectId);
+
+            if (SelectedStackSplitAmount >= SelectedItemStackCount)
+                return;
+
+            ShowTransientNotice("You cannot split items from this panel");
+            SelectedStackSplitAmount = SelectedItemStackCount;
+        }
+
         private bool IsDraggedItemAcceptableForVendorSell(HudItemDragPayload drag)
         {
             if (drag.Item == null || drag.Source == HudItemDragSource.ToolbarShortcut)
@@ -892,7 +904,9 @@ namespace Mag_ACClient.UI
                                 }
                                 else
                                 {
-                                    var dragItem = new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, PluralName = entry.PluralName, Icon = entry.Icon, StackCount = entry.Count };
+                                    // the drag goes on as the item's own, so it needs all that is known of it
+                                    var dragItem = ItemEntryOf?.Invoke(entry.ObjectId)
+                                        ?? new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, PluralName = entry.PluralName, Icon = entry.Icon, StackCount = entry.Count };
                                     SelectListedItem(dragItem);
                                     pendingItemDrag = new PendingItemDrag(
                                         new HudItemDragPayload(dragItem, HudItemDragSource.VendorSell, 0, idx, EquipMask.None, 0),

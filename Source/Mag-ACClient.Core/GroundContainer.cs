@@ -88,6 +88,21 @@ namespace Mag_ACClient.Core
         internal event Action<uint> Closed;
 
         /// <summary>
+        /// Raised with the retail client's text when a container that is used can't be looked into.
+        /// </summary>
+        public event Action<string> Refusing;
+
+        /// <summary>
+        /// Whether the open container would take an item, going by what a house's hook takes. True when none is open.
+        /// retail: gmExternalContainerUI::DragItemAcceptable
+        /// </summary>
+        public bool TakesKind(uint itemId)
+        {
+            return !objects.TryGet(OpenId, out var container) || !objects.TryGet(itemId, out var item)
+                || PackRules.WhyNotHooked(container, item) == null;
+        }
+
+        /// <summary>
         /// The container that is open, or 0.
         /// </summary>
         public uint OpenId
@@ -270,9 +285,11 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void OnUsed(KnownObject container)
         {
-            // retail: "The %s is locked", and nothing else changes. The server has been asked by then.
+            // The server has been asked by then.
             if ((container.Weenie.ObjectFlags & ObjectDescriptionFlag.Openable) != 0)
                 SetGround(container.Id, askServer: true);
+            else if ((container.Weenie.ObjectFlags & ObjectDescriptionFlag.Door) == 0 && container.Weenie.Type != ItemType.Creature)
+                Refusing?.Invoke($"The {container.AppropriateName} is locked");
         }
 
         /// <summary>
@@ -340,10 +357,15 @@ namespace Mag_ACClient.Core
                     SetGround(0, askServer: true);
                     break;
 
-                // "Unable to move to object!" retail: ClientUISystem::Handle_Item__UseDone
+                // "Unable to move to object!" retail: ClientUISystem::Handle_Item__UseDone, ClientCommunicationSystem::HandleFailureEvent
                 case GameEventType.UseDone:
-                    if (message.TryReadEvent(out GameEventUseDone done)
-                        && done.Error is WeenieError.MotionFailure or WeenieError.ObjectGone or WeenieError.NoObject or WeenieError.CantGetThere)
+                    if (message.TryReadEvent(out GameEventUseDone done) && IsNeverReached(done.Error))
+                        SetGround(0, askServer: true);
+
+                    break;
+
+                case GameEventType.WeenieError:
+                    if (message.TryReadEvent(out GameEventWeenieError failed) && IsNeverReached(failed.Error))
                         SetGround(0, askServer: true);
 
                     break;
@@ -464,14 +486,23 @@ namespace Mag_ACClient.Core
         private void OnOutOfReach(uint containerId)
         {
             if (OpenId == containerId)
-                _ = CloseUnansweredAsync();
+                _ = CloseUnansweredAsync(containerId);
         }
 
-        private async Task CloseUnansweredAsync()
+        private static bool IsNeverReached(WeenieError error)
+        {
+            return error is WeenieError.MotionFailure or WeenieError.ObjectGone or WeenieError.NoObject or WeenieError.CantGetThere;
+        }
+
+        private async Task CloseUnansweredAsync(uint containerId)
         {
             try
             {
-                await CloseAsync().ConfigureAwait(false);
+                var result = await CloseAsync().ConfigureAwait(false);
+
+                // retail: gmExternalContainerUI::CloseCurrentContainer shuts the window whether or not the use goes out
+                if (!result.Succeeded && IsGround(containerId))
+                    SetGround(0, askServer: true);
             }
             catch (OperationCanceledException)
             {

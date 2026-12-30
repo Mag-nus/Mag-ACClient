@@ -3725,7 +3725,10 @@ namespace Mag_ACClient.Core.Scripting
             if (!TryGetItem(context, 0, "trade.open", () => NearbyOf(ObjectClass.Player), "no player nearby", out var id, out var problem))
                 return context.Return(false, problem);
 
-            return await ReturnActionAsync(context, timeout, token => client.ItemUse.OpenTradeAsync(id, token)).ConfigureAwait(false);
+            // A script is told at once, with no server round trip.
+            return await ReturnActionAsync(context, timeout, token => client.Trade.WhyNotTradedTo(id) is { } refusal
+                ? Task.FromResult(UseResult.Declined(refusal))
+                : client.ItemUse.OpenTradeAsync(id, token)).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -52,10 +52,11 @@ namespace Mag_ACClient.Core
                 if ((valid & (place.First | place.Second)) == 0)
                     continue;
 
-                if ((taken & place.First) == 0)
+                // retail: a drop on one side's slot goes to that side and no other
+                if ((valid & place.First) != 0 && (taken & place.First) == 0)
                     return WieldStep.Wield(place.First);
 
-                if (place.Second != EquipMask.None && (taken & place.Second) == 0)
+                if ((valid & place.Second) != 0 && (taken & place.Second) == 0)
                     return WieldStep.Wield(place.Second);
 
                 problem ??= place.Taken;

@@ -25,6 +25,7 @@ The client gives retail's result for any input. A difference that only other dat
 | 12 | **Mouse turning in first person** | With mouse turning on, a mouse movement turns the character one way in third person and the other in first. | Retail does the same: run on 2026-12-29, mouse right turned left in third person and right in first (`CameraSet::MouseLookHandler`), as `GameWindow.StepMouseLook` does. | `652ea0c` | |
 | 13 | **Record purged by a later iteration than it is sent for** | A record that the server sends for one iteration and purges in the next should be gone after the patch, but stays. | Retail does the same: `CLCache::WorkerExecuteBeginDDDRequest` carries out the purges of every iteration before the first record is saved. | `0e4a11f` | |
 | 14 | **Repeat of the first game event** | An object's first event, when it had waited for the object and is sent again, runs twice, because our count doesn't note that a first event came. | Retail does the same: `CWeenieObject::process_netblobs` takes the waiting events with `TSRecv::GetNextReadyEntry`, which leaves that flag unset too. | `881b7aa` | |
+| 15 | **Dragging over an open chest** | A pack over the chest's item strip, or anything over a full chest's strip, should show Refuse. | Retail's `gmExternalContainerUI` is the drag handler of the strip and answers every drag itself, by `ItemHolder::CheckHookStatus` alone, so the list's own refusals never run. The chest's icon and the packs in it have no such handler and do refuse when full, as ours do. | `fb4542d` | |
 
 ## Real, but left alone
 

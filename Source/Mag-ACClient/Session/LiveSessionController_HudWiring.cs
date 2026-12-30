@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
+using System.Threading;
 
 using Microsoft.Extensions.Logging;
 
@@ -420,15 +421,16 @@ namespace Mag_ACClient
                         EnqueueFeedback("You can only trade items you are carrying");
                         return;
                     }
+                    // retail: gmSecureTradeUI::DragItemAcceptable ignores what is offered already
+                    if (Array.IndexOf(client.Trade.GetOwnItems(), known.Id) >= 0)
+                        return;
                     var stack = Math.Max(1, (int)known.StackSize);
                     if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
                     {
                         RequestSplitAndStage(known, payload.SplitAmount, PendingSplitTarget.SecureTrade);
                         return;
                     }
-                    if (ObjectTable.IsContainerObject(known) && client.Objects.GetContainerItems(known.Id).Count > 0)
-                        EnqueueFeedback($"Trading contents of {known.Name}");
-                    WatchUseTask(client.Trade.OfferAsync(known.Id, shutdownCts.Token));
+                    WatchUseTask(OfferDraggedAsync(known.Id));
                 }
             };
             controller.ItemDroppedOnSalvage = OnItemDroppedOnSalvage;
@@ -447,6 +449,10 @@ namespace Mag_ACClient
             };
             controller.ItemDroppedOnSlumlord = OnItemDroppedOnSlumlord;
             controller.SlumlordAccepts = IsAcceptedForSlumlord;
+            controller.GroundAccepts = id => client?.Container.TakesKind(id) != false;
+            controller.ItemEntryOf = id => client != null && client.Objects.TryGet(id, out var item)
+                ? ToHudItemEntry(item, selected: false, containedItemCount: client.Objects.GetContainerItems(id).Count)
+                : null;
             controller.SlumlordBuyRequested = (slumlordId, items) =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
@@ -843,7 +849,12 @@ namespace Mag_ACClient
             while (pendingFailures.TryDequeue(out var code))
                 ShowFailure(code);
 
+            var splitStackId = Interlocked.Exchange(ref newSplitStackId, 0);
+            if (splitStackId != 0 && client.Objects.TryGet(splitStackId, out var splitStack))
+                SelectTarget(splitStackId, splitStack);
+
             SyncGroundContainer();
+            client.Inventory.ListedItems = hud.GetListedItems();
 
             // retail: gmVendorUI::OpenVendor, a range handler with the vendor's use radius
             vendorRange ??= new PanelRange(client);

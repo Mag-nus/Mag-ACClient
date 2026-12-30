@@ -59,9 +59,10 @@ namespace Mag_ACClient.Core
         // The last error the server reported while the request was waiting for its answer.
         private WeenieError reportedError;
 
-        // The new stack that a split is to make: its kind, its size, and who waits to be told of it.
+        // The new stack that a split is to make: its kind, its size or 0 for none, since when, and who waits to be told of it.
         private uint splitClassId;
         private uint splitSize;
+        private long splitSince;
         private TaskCompletionSource<uint> splitStack;
 
         /// <param name="world">The character's place in the world, or null for a client without physics.</param>
@@ -104,6 +105,12 @@ namespace Mag_ACClient.Core
         public event Action<string> Moving;
 
         /// <summary>
+        /// Raised with the ID of the new stack that a split to a container or to the ground has made, which the retail client selects.
+        /// retail: ACCWeenieObject::DeclareValid
+        /// </summary>
+        public event Action<uint> SplitMade;
+
+        /// <summary>
         /// Whether a request is waiting for the server's answer, so that another would be refused.
         /// </summary>
         public bool IsRequestPending
@@ -114,6 +121,12 @@ namespace Mag_ACClient.Core
                     return pending != null;
             }
         }
+
+        /// <summary>
+        /// What a front end has on a list of its own besides a trade's, such as a salvage or housing panel's.
+        /// retail: these panels hold an item back with the same state that a trade does.
+        /// </summary>
+        public uint[] ListedItems { get; set; } = [];
 
         /// <summary>
         /// The item of the request that is waiting for the server's answer, or 0.
@@ -181,12 +194,12 @@ namespace Mag_ACClient.Core
             var part = PartOf(item, amount);
             var moved = part ?? StackRules.GetSize(item);
 
-            if (ontoStack && PackRules.FindStack(objects, container, item, trade.GetOwnItems(), moved) is KnownObject stack)
+            if (ontoStack && PackRules.FindStack(objects, container, item, GetTraded(), moved) is KnownObject stack)
                 return EquipResult.From(await MergeStacksAsync(itemId, stack.Id, moved).ConfigureAwait(false));
 
-            problem = PackRules.WhyNotPlacedIn(objects, container, item, playerId, trade.GetOwnItems(), part != null);
+            problem = PackRules.WhyNotPlacedIn(objects, container, item, playerId, GetTraded(), part != null);
             if (orSidePack && containerId == playerId && (problem != null || preferredPack != 0)
-                && PackRules.FindPack(objects, container, item, preferredPack) is KnownObject pack)
+                && PackRules.FindPack(objects, container, item, GetTraded(), preferredPack) is KnownObject pack)
                 containerId = pack.Id;
             else if (problem != null)
                 return EquipResult.Declined(problem);
@@ -201,24 +214,15 @@ namespace Mag_ACClient.Core
         /// <param name="amount">How many go to the new stack, which has to leave some in the old one.</param>
         /// <param name="containerId">Where the new stack goes: the character's ID for its main pack, or a side pack. With none, it is the main pack,
         /// or the first side pack with room when that is full.</param>
-        public async Task<SplitResult> SplitAsync(uint itemId, int amount, uint? containerId = null)
+        /// <param name="preferredPack">With no <paramref name="containerId"/>, the pack that is tried before the main pack.</param>
+        public async Task<SplitResult> SplitAsync(uint itemId, int amount, uint? containerId = null, uint preferredPack = 0)
         {
             var result = Prepare(out var item, out var container);
             if (result != null)
                 return new SplitResult(EquipResult.Declined(result), 0);
 
             var made = new TaskCompletionSource<uint>(async);
-
-            lock (gate)
-            {
-                // Told of only while no request is out, so that one that is refused as busy doesn't take the place of the split before it.
-                if (pending == null)
-                {
-                    splitClassId = item.Weenie.ClassId;
-                    splitSize = (uint)amount;
-                    splitStack = made;
-                }
-            }
+            ExpectSplit(item, amount, made);
 
             var split = EquipResult.From(await RequestAsync(itemId, new GameActionStackableSplitToContainer(itemId, container.Id, 0, amount)).ConfigureAwait(false));
             if (split.Outcome != InventoryOutcome.Moved)
@@ -252,14 +256,14 @@ namespace Mag_ACClient.Core
 
                 if (containerId == null)
                 {
-                    pack = PackRules.FindPack(objects, player, stack);
+                    pack = PackRules.FindPack(objects, player, stack, GetTraded(), preferredPack);
                     return pack == null ? PackRules.WhyNoRoom(player, stack) : null;
                 }
 
                 if (!objects.TryGet(containerId.GetValueOrDefault(), out pack))
                     return "The destination container is not valid!";
 
-                return PackRules.WhyNotPlacedIn(objects, pack, stack, player.Id, trade.GetOwnItems(), true);
+                return PackRules.WhyNotPlacedIn(objects, pack, stack, player.Id, GetTraded(), true);
             }
         }
 
@@ -284,7 +288,7 @@ namespace Mag_ACClient.Core
                     return EquipResult.Declined($"You must first pick up the {one.AppropriateName}");
             }
 
-            var problem = StackRules.WhyNotMerged(stack, item, trade.GetOwnItems()) ?? WhyNotSoMany(item, amount, "move");
+            var problem = StackRules.WhyNotMerged(stack, item, GetTraded()) ?? WhyNotSoMany(item, amount, "move");
             if (problem != null)
                 return EquipResult.Declined(problem);
 
@@ -299,7 +303,7 @@ namespace Mag_ACClient.Core
         public bool CanMerge(uint itemId, uint stackId)
         {
             return objects.TryGet(itemId, out var item) && objects.TryGet(stackId, out var stack)
-                && StackRules.WhyNotMerged(stack, item, trade.GetOwnItems()) == null;
+                && StackRules.WhyNotMerged(stack, item, GetTraded()) == null;
         }
 
         /// <summary>
@@ -333,10 +337,10 @@ namespace Mag_ACClient.Core
             var part = PartOf(item, amount);
             var moved = part ?? StackRules.GetSize(item);
 
-            if (PackRules.FindStack(objects, player, item, trade.GetOwnItems(), moved) is KnownObject stack)
+            if (PackRules.FindStack(objects, player, item, GetTraded(), moved) is KnownObject stack)
                 return EquipResult.From(await MergeStacksAsync(itemId, stack.Id, moved).ConfigureAwait(false));
 
-            if (PackRules.FindPack(objects, player, item, preferredContainerId) is KnownObject pack)
+            if (PackRules.FindPack(objects, player, item, GetTraded(), preferredContainerId) is KnownObject pack)
                 return EquipResult.From(await PutAsync(itemId, pack.Id, 0, part).ConfigureAwait(false));
 
             return EquipResult.Declined(PackRules.WhyNoRoom(player, item));
@@ -586,7 +590,10 @@ namespace Mag_ACClient.Core
                 return EquipResult.Declined("You cannot do that in mid air");
 
             if (amount is int part && part < StackRules.GetSize(item))
+            {
+                ExpectSplit(item, part);
                 return EquipResult.From(await RequestAsync(itemId, new GameActionStackableSplitTo3D(itemId, part)).ConfigureAwait(false));
+            }
 
             return EquipResult.From(await RequestAsync(itemId, new GameActionDropItem(itemId)).ConfigureAwait(false));
         }
@@ -600,10 +607,16 @@ namespace Mag_ACClient.Core
             if (!PackRules.IsCarried(objects, item, session.CharacterId))
                 return $"You must first pick up the {item.AppropriateName}";
 
-            if (Array.IndexOf(trade.GetOwnItems(), item.Id) >= 0)
+            if (Array.IndexOf(GetTraded(), item.Id) >= 0)
                 return $"You are trading the {item.AppropriateName}, it cannot be dropped";
 
             return null;
+        }
+
+        private uint[] GetTraded()
+        {
+            var listed = ListedItems;
+            return listed.Length == 0 ? trade.GetOwnItems() : [.. trade.GetOwnItems(), .. listed];
         }
 
         private static string WhyNotSoMany(KnownObject item, int? amount, string verb)
@@ -674,9 +687,35 @@ namespace Mag_ACClient.Core
 
         private Task<InventoryResult> PutAsync(uint itemId, uint containerId, uint slot, int? part)
         {
-            return part is int some
-                ? RequestAsync(itemId, new GameActionStackableSplitToContainer(itemId, containerId, (int)slot, some))
-                : PutInContainerAsync(itemId, containerId, slot);
+            if (part is not int some)
+                return PutInContainerAsync(itemId, containerId, slot);
+
+            if (objects.TryGet(itemId, out var item))
+                ExpectSplit(item, some);
+
+            return RequestAsync(itemId, new GameActionStackableSplitToContainer(itemId, containerId, (int)slot, some));
+        }
+
+        // Noted only while no request is out, so that a split that is refused as busy doesn't take the place of the one before it, and not over
+        // one whose new stack is still waited for.
+        private void ExpectSplit(KnownObject item, int amount, TaskCompletionSource<uint> made = null)
+        {
+            lock (gate)
+            {
+                if (pending != null || made == null && splitStack != null && timeProvider.GetElapsedTime(splitSince) <= longestSplit)
+                    return;
+
+                splitClassId = item.Weenie.ClassId;
+                splitSize = (uint)amount;
+                splitSince = timeProvider.GetTimestamp();
+                splitStack = made;
+            }
+        }
+
+        private void ForgetSplit()
+        {
+            splitSize = 0;
+            splitStack = null;
         }
 
         private Task<InventoryResult> MergeStacksAsync(uint itemId, uint stackId, int amount)
@@ -735,7 +774,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Takes a thing the server tells of for the new stack of a split, when it is of that kind and size.
+        /// Takes a thing the server tells of for the new stack of a split, when it is of that kind and size and not told of too late.
         /// retail: ACCWeenieObject::DeclareValid, which goes by the same two
         /// </summary>
         private void OnCreated(uint objectId)
@@ -744,14 +783,16 @@ namespace Mag_ACClient.Core
 
             lock (gate)
             {
-                if (splitStack == null || !objects.TryGet(objectId, out var known) || known.Weenie.ClassId != splitClassId || known.StackSize != splitSize || objectId == pendingItem)
+                if (splitSize == 0 || timeProvider.GetElapsedTime(splitSince) > longestSplit || !objects.TryGet(objectId, out var known)
+                    || known.Weenie.ClassId != splitClassId || known.StackSize != splitSize || objectId == pendingItem)
                     return;
 
                 made = splitStack;
-                splitStack = null;
+                ForgetSplit();
             }
 
-            made.TrySetResult(objectId);
+            made?.TrySetResult(objectId);
+            SplitMade?.Invoke(objectId);
         }
 
         /// <summary>
@@ -798,7 +839,7 @@ namespace Mag_ACClient.Core
                 pending = null;
                 pendingItem = 0;
                 splitStack?.TrySetCanceled();
-                splitStack = null;
+                ForgetSplit();
             }
 
             abandoned?.TrySetCanceled();
@@ -901,6 +942,9 @@ namespace Mag_ACClient.Core
                 pending = null;
                 pendingItem = 0;
 
+                // A split that is refused makes no stack, so one of its kind and size told of later isn't it.
+                if (request == Request.Split)
+                    ForgetSplit();
             }
 
             // The retail client words its line by the refusal's own code, whatever was reported before it.

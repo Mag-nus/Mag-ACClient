@@ -301,6 +301,16 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Why the retail client wouldn't take an item dropped on a player, or null. Asking such a player for a trade, it asks the server.
+        /// retail: ClientTradeSystem::AttemptToTradeItem
+        /// </summary>
+        public string WhyNotTradedTo(uint playerId)
+        {
+            var partner = PartnerId;
+            return partner != 0 && partner != playerId ? "You are already trading with someone else." : null;
+        }
+
+        /// <summary>
         /// Asks to trade with a player, and waits until the trade is open. The server walks the character over if it isn't near.
         /// The other player isn't asked: the trade opens for both.
         /// <see cref="ItemUse.OpenTradeAsync"/> is what checks whether the character can, and calls this.
@@ -308,15 +318,8 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal async Task<UseResult> OpenAsync(uint playerId, CancellationToken cancellationToken)
         {
-            var partner = PartnerId;
-
-            if (partner == playerId)
+            if (PartnerId == playerId)
                 return UseResult.Done;
-
-            // The retail client says this when an item is dropped on another player during a trade, and otherwise asks the server.
-            // retail: ClientTradeSystem::AttemptToTradeItem
-            if (partner != 0)
-                return UseResult.Declined("You are already trading with someone else.");
 
             var request = new Request
             {

@@ -71,7 +71,7 @@ namespace Mag_ACClient.Core
         /// Why a house's hook doesn't take an item, or null, also for a container that isn't a hook.
         /// retail: ItemHolder::CheckHookStatus
         /// </summary>
-        private static string WhyNotHooked(KnownObject container, KnownObject item)
+        internal static string WhyNotHooked(KnownObject container, KnownObject item)
         {
             var hook = container.Weenie.HookType ?? HookType.Undef;
             var types = container.Weenie.HookItemTypes ?? ItemType.None;
@@ -97,11 +97,11 @@ namespace Mag_ACClient.Core
         /// The stack in the character's packs that an item is added to: one of its kind, with room for all of it. Null when there is none.
         /// retail: ItemHolder::AttemptAutoMerge, ItemHolder::IsMergeAttemptLegal
         /// </summary>
-        /// <param name="traded">What the character offers in a trade, which nothing is added to.</param>
+        /// <param name="traded">What the character offers in a trade, which is added to nothing and has nothing added to it.</param>
         /// <param name="moved">How many of the item are added, or null for all of it.</param>
         public static KnownObject FindStack(ObjectTable objects, KnownObject player, KnownObject item, uint[] traded, int? moved = null)
         {
-            if ((item.Weenie.MaxStackSize ?? 0) <= 1)
+            if ((item.Weenie.MaxStackSize ?? 0) <= 1 || Array.IndexOf(traded, item.Id) >= 0)
                 return null;
 
             var amount = moved ?? StackRules.GetSize(item);
@@ -125,10 +125,12 @@ namespace Mag_ACClient.Core
         /// The pack that an item goes in: the main pack, or else the first side pack with room. Null when all are full.
         /// retail: ItemHolder::AttemptToPlaceInContainer, ItemHolder::WillItemFitInContainer
         /// </summary>
+        /// <param name="traded">What the character offers in a trade: a pack among it takes nothing.</param>
         /// <param name="preferredId">A pack that is tried before the others, or 0.</param>
-        public static KnownObject FindPack(ObjectTable objects, KnownObject player, KnownObject item, uint preferredId = 0)
+        public static KnownObject FindPack(ObjectTable objects, KnownObject player, KnownObject item, uint[] traded, uint preferredId = 0)
         {
             var packs = GetPacks(objects, player);
+            packs.RemoveAll(pack => Array.IndexOf(traded, pack.Id) >= 0);
 
             if (packs.Find(pack => pack.Id == preferredId) is { } preferred && GetFreeSlots(objects, preferred, item.IsContainer) > 0)
                 return preferred;

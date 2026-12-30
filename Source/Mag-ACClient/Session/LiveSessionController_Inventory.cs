@@ -144,7 +144,7 @@ namespace Mag_ACClient
             hud.SpellbookFilterMask = client.Character.SpellbookFilters;
             hud.SetSpellBars(client.Character.GetSpellBars());
             SyncSpellComponentsAndEndowment(playerId, spellTable);
-            ProcessPendingSplitStagings(playerId);
+            ProcessPendingSplitStagings();
         }
 
         // retail: SpellCastSubMenu::UpdateFromPlayerModule takes off a bar what the character doesn't know.
@@ -170,87 +170,57 @@ namespace Mag_ACClient
             if (playerId == 0)
                 return;
 
-            var existingIds = new HashSet<uint>();
-            foreach (var item in client.Objects.GetContainerItems(playerId))
-                existingIds.Add(item.Id);
-            foreach (var pack in client.Objects.GetSubContainers(playerId))
-                foreach (var item in client.Objects.GetContainerItems(pack.Id))
-                    existingIds.Add(item.Id);
-
-            pendingSplitStagings.Add(new PendingSplitStaging(
-                target,
-                known.Id,
-                known.Weenie.ClassId,
-                splitAmount,
-                existingIds,
-                inWorldSeconds));
-
             var (splitting, cannotSplit) = target switch
             {
                 PendingSplitTarget.VendorSell => ($"Splitting the {known.AppropriateName} before selling them", "Cannot split the stack to sell it"),
                 PendingSplitTarget.SecureTrade => ($"Splitting the {known.AppropriateName} before trading them", "Cannot split the stack to trade it"),
                 _ => ($"Splitting the {known.AppropriateName} before adding to housing panel", "Cannot split the stack for dwelling costs")
             };
-            EnqueueFeedback(splitting);
+            // retail: the panels' AcceptDragObject calls ItemHolder::AttemptToPlaceInContainer with the stack's own pack first
+            var split = client.Inventory.SplitAsync(known.Id, splitAmount, preferredPack: known.ContainerId);
 
-            Watch(client.Inventory.SplitAsync(known.Id, splitAmount, playerId), split =>
+            // Only what the client refuses itself, being busy included, is answered at once.
+            if (split.IsCompletedSuccessfully && split.Result.Result.Outcome != InventoryOutcome.Moved)
             {
-                if (split.Result.Outcome != InventoryOutcome.Moved)
-                    EnqueueFeedback(cannotSplit);
-            });
+                EnqueueFeedback(cannotSplit);
+                return;
+            }
+
+            pendingSplitStagings.Add(new PendingSplitStaging(target, split));
+            EnqueueFeedback(splitting);
+            Watch(split, answered => ShowRefusal(answered.Result));
         }
 
-        private void ProcessPendingSplitStagings(uint playerId)
+        private void ProcessPendingSplitStagings()
         {
             if (pendingSplitStagings.Count == 0 || client == null || hud == null)
                 return;
 
             for (var i = pendingSplitStagings.Count - 1; i >= 0; i--)
             {
-                var pending = pendingSplitStagings[i];
-                if (inWorldSeconds - pending.CreatedTime > 5.0)
-                {
-                    pendingSplitStagings.RemoveAt(i);
-                    continue;
-                }
-
-                KnownObject match = null;
-                void Scan(IReadOnlyList<KnownObject> list)
-                {
-                    if (match != null)
-                        return;
-                    foreach (var obj in list)
-                        if (obj.Id != pending.SourceObjectId
-                            && !pending.ExistingIds.Contains(obj.Id)
-                            && (pending.WeenieClassId == 0 || obj.Weenie.ClassId == pending.WeenieClassId)
-                            && Math.Max(1, (int)obj.StackSize) == pending.SplitAmount)
-                        {
-                            match = obj;
-                            return;
-                        }
-                }
-                Scan(client.Objects.GetContainerItems(playerId));
-                if (match == null)
-                    foreach (var pack in client.Objects.GetSubContainers(playerId))
-                        Scan(client.Objects.GetContainerItems(pack.Id));
-
-                if (match == null)
+                var (target, split) = pendingSplitStagings[i];
+                if (!split.IsCompleted)
                     continue;
 
                 pendingSplitStagings.RemoveAt(i);
-                switch (pending.Target)
+
+                // A split that is refused names no new stack.
+                if (!split.IsCompletedSuccessfully || !client.Objects.TryGet(split.Result.StackId, out var made))
+                    continue;
+
+                switch (target)
                 {
                     case PendingSplitTarget.VendorSell:
                         if (hud.Vendor.IsOpen)
-                            TryAddItemToVendorSellBasket(match);
+                            TryAddItemToVendorSellBasket(made);
                         break;
                     case PendingSplitTarget.SecureTrade:
                         if (client.Trade.IsOpen)
-                            WatchUseTask(client.Trade.OfferAsync(match.Id, shutdownCts.Token));
+                            WatchUseTask(client.Trade.OfferAsync(made.Id, shutdownCts.Token));
                         break;
                     case PendingSplitTarget.Slumlord:
                         if (hud.Slumlord.IsOpen)
-                            hud.Slumlord.TryStageItem(ToHudItemEntry(match, selected: false));
+                            hud.Slumlord.TryStageItem(ToHudItemEntry(made, selected: false));
                         break;
                 }
             }
@@ -579,11 +549,25 @@ namespace Mag_ACClient
         // Dropping an item on another player opens the trade when there is none, and offers it once the server has.
         private async Task<UseResult> OpenTradeAndOfferAsync(uint playerId, uint itemId)
         {
+            if (client.Trade.WhyNotTradedTo(playerId) is { } refusal)
+                return UseResult.Declined(refusal);
+
             var opened = await client.ItemUse.OpenTradeAsync(playerId, shutdownCts.Token).ConfigureAwait(false);
-            return opened.Succeeded ? await client.Trade.OfferAsync(itemId, shutdownCts.Token).ConfigureAwait(false) : opened;
+            return opened.Succeeded ? await OfferDraggedAsync(itemId).ConfigureAwait(false) : opened;
         }
 
-        // Core knows of the trade only; the salvage and housing lists are the panels'.
+        // retail: gmSecureTradeUI::AddItem names a pack whose contents it offers, and says nothing when there is nothing of them to offer
+        private async Task<UseResult> OfferDraggedAsync(uint itemId)
+        {
+            var isFilled = client.Objects.TryGet(itemId, out var item) && client.Objects.GetContainerItems(itemId).Count > 0;
+            if (isFilled)
+                EnqueueFeedback($"Trading contents of {item.Name}");
+
+            var offered = await client.Trade.OfferAsync(itemId, shutdownCts.Token).ConfigureAwait(false);
+            return isFilled && !offered.Sent && client.Trade.IsOpen ? UseResult.Done : offered;
+        }
+
+        // The panels are asked as they are now: Core has their lists only as of the last frame.
         private bool IsItemInOwnTrade(uint objectId)
         {
             if (client == null || objectId == 0)
@@ -1012,8 +996,7 @@ namespace Mag_ACClient
                         EnqueueFeedback("You must select a creature or a character to give that to.");
                         break;
                     }
-                    var split = SplitFor(item.Id);
-                    WatchEquipTask(client.Inventory.GiveAsync(item.Id, targetId, split > 0 ? split : Math.Max(1, (int)item.StackSize)));
+                    AttemptPlaceIn3D(PayloadFor(item), targetId, dropIfGiveFails: false);
                     SelectTarget(targetId, target);
                     break;
 
@@ -1021,10 +1004,14 @@ namespace Mag_ACClient
                     if (!IsObjectOwnedByPlayer(item.Id))
                         EnqueueFeedback("You must pick that up first");
                     else
-                        WatchEquipTask(client.Inventory.DropAsync(item.Id, SplitFor(item.Id) is int amount && amount > 0 && amount < item.StackSize ? amount : null));
+                        AttemptPlaceIn3D(PayloadFor(item), 0, dropIfGiveFails: true);
                     break;
             }
         }
+
+        // An item as a drag of it would bring it, with what the split slider has of it
+        private HudItemDragPayload PayloadFor(KnownObject item) =>
+            new(ToHudItemEntry(item, selected: false), HudItemDragSource.InventoryGrid, item.ContainerId, 0, EquipMask.None, SplitFor(item.Id));
 
         private bool IsObjectOwnedByPlayer(uint objectId)
         {
@@ -1176,13 +1163,44 @@ namespace Mag_ACClient
         {
             if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null)
                 return;
-            if (client.Combat.IsAttackInProgress)
+
+            var targetId = 0u;
+            if (currentContext != null)
             {
-                EnqueueFeedback("You cannot move or use an item while attacking");
+                var (rayOrigin, rayDir) = currentContext.ScreenPointToWorldRay(screenX, screenY);
+                var excludeId = currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
+                targetId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext.IsObjectAdmittedInScene, excludeId);
+            }
+
+            AttemptPlaceIn3D(payload, targetId, dropIfGiveFails: true);
+        }
+
+        /// <summary>
+        /// Gives an item to what it is aimed at, or drops it. The drop and give keys go the same way as a drag onto the world.
+        /// retail: ItemHolder::AttemptPlaceIn3D
+        /// </summary>
+        /// <param name="targetId">What it is dragged onto, or 0 for the ground.</param>
+        /// <param name="dropIfGiveFails">Whether it is dropped when the target can take nothing.</param>
+        private void AttemptPlaceIn3D(HudItemDragPayload payload, uint targetId, bool dropIfGiveFails)
+        {
+            if (client.ItemUse.WhyNotReady() is { } notReady)
+            {
+                EnqueueFeedback(notReady);
                 return;
             }
 
             var itemId = payload.Item.ObjectId;
+            var isSplit = payload.SplitAmount > 0 && payload.SplitAmount < payload.Item.StackCount;
+            var amount = isSplit ? payload.SplitAmount : Math.Max(1, payload.Item.StackCount);
+
+            // The character itself comes first: what isn't carried yet is picked up that way.
+            if (targetId != 0 && targetId == client.Objects.PlayerId)
+            {
+                WatchEquipTask(PutInPacksAsync(itemId, PreferredPack(), isSplit ? payload.SplitAmount : null));
+                ShowPickupPending(itemId, PreferredPack());
+                return;
+            }
+
             if (!IsObjectOwnedByPlayer(itemId))
             {
                 EnqueueFeedback($"You must first pick up the {payload.Item.AppropriateName}");
@@ -1194,71 +1212,64 @@ namespace Mag_ACClient
                 return;
             }
 
-            var isSplit = payload.SplitAmount > 0 && payload.SplitAmount < payload.Item.StackCount;
-            var amount = isSplit ? payload.SplitAmount : Math.Max(1, payload.Item.StackCount);
-
-            if (currentContext != null)
+            if (targetId != 0 && client.Objects.TryGet(targetId, out var target) && !target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
             {
-                var (rayOrigin, rayDir) = currentContext.ScreenPointToWorldRay(screenX, screenY);
-                var excludeId = currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
-                var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext.IsObjectAdmittedInScene, excludeId);
-                if (pickedId != 0 && client.Objects.TryGet(pickedId, out var target) && !target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
+                if (client.Inventory.CanMerge(itemId, targetId))
                 {
-                    // retail: ItemHolder::AttemptPlaceIn3D
-                    if (pickedId == client.Objects.PlayerId)
+                    WatchEquipTask(client.Inventory.MergeAsync(itemId, targetId, amount, carriedOnly: false));
+                    return;
+                }
+                if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Vendor))
+                {
+                    if (isSplit)
                     {
-                        WatchEquipTask(PutInPacksAsync(itemId, PreferredPack(), isSplit ? payload.SplitAmount : null));
-                        ShowPickupPending(itemId, PreferredPack());
+                        EnqueueFeedback("You must split the stack before selling it.");
                         return;
                     }
-                    if (client.Inventory.CanMerge(itemId, pickedId))
+                    if (hud != null && hud.Vendor.IsOpen && hud.Vendor.VendorId == targetId)
                     {
-                        WatchEquipTask(client.Inventory.MergeAsync(itemId, pickedId, amount, carriedOnly: false));
+                        OnItemDroppedOnVendor(payload);
                         return;
                     }
-                    if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Vendor))
-                    {
-                        if (isSplit)
-                        {
-                            EnqueueFeedback("You must split the stack before selling it.");
-                            return;
-                        }
-                        if (hud != null && hud.Vendor.IsOpen && hud.Vendor.VendorId == pickedId)
-                        {
-                            OnItemDroppedOnVendor(payload);
-                            return;
-                        }
-                        pendingVendorSellVendorId = pickedId;
-                        pendingVendorSellItemId = itemId;
-                        ExecuteWorldUse(pickedId, target);
-                        return;
-                    }
-                    if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
-                        && client.Character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
-                    {
-                        if (isSplit)
-                            EnqueueFeedback("You must split the stack before trading it.");
-                        else
-                            WatchUseTask(OpenTradeAndOfferAsync(pickedId, itemId));
-                        return;
-                    }
-                    if ((target.Weenie.Type & ItemType.Creature) != 0)
-                    {
-                        WatchEquipTask(client.Inventory.GiveAsync(itemId, pickedId, amount));
-                        return;
-                    }
-                    if (ObjectTable.IsContainerObject(target))
-                    {
-                        if (!target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Openable))
-                            EnqueueFeedback($"The {target.AppropriateName} is locked");
-                        else if (pickedId != openGroundContainerId)
-                            EnqueueFeedback($"You must open the {target.AppropriateName} first");
-                        else
-                            OnItemDroppedOnContainer(payload, pickedId, -1);
-                        return;
-                    }
+                    pendingVendorSellVendorId = targetId;
+                    pendingVendorSellItemId = itemId;
+                    ExecuteWorldUse(targetId, target);
+                    return;
+                }
+                if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
+                    && client.Character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
+                {
+                    if (isSplit)
+                        EnqueueFeedback("You must split the stack before trading it.");
+                    else
+                        WatchUseTask(OpenTradeAndOfferAsync(targetId, itemId));
+                    return;
+                }
+                if ((target.Weenie.Type & ItemType.Creature) != 0)
+                {
+                    WatchEquipTask(client.Inventory.GiveAsync(itemId, targetId, amount));
+                    return;
+                }
+                if (ObjectTable.IsContainerObject(target))
+                {
+                    if (!target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Openable))
+                        EnqueueFeedback($"The {target.AppropriateName} is locked");
+                    else if (targetId != openGroundContainerId)
+                        EnqueueFeedback($"You must open the {target.AppropriateName} first");
+                    else
+                        OnItemDroppedOnContainer(payload, targetId, -1);
+                    return;
+                }
+
+                if (!dropIfGiveFails)
+                {
+                    EnqueueFeedback($"Cannot give {payload.Item.AppropriateName} to {target.AppropriateName}");
+                    return;
                 }
             }
+
+            if (!dropIfGiveFails)
+                return;
 
             if (playerBodyInitialized && !playerBody.InContact)
             {

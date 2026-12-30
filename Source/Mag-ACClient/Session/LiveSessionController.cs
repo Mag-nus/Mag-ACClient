@@ -105,13 +105,7 @@ namespace Mag_ACClient
             Slumlord
         }
 
-        private readonly record struct PendingSplitStaging(
-            PendingSplitTarget Target,
-            uint SourceObjectId,
-            uint WeenieClassId,
-            int SplitAmount,
-            HashSet<uint> ExistingIds,
-            double CreatedTime);
+        private readonly record struct PendingSplitStaging(PendingSplitTarget Target, Task<SplitResult> Split);
 
         private uint pendingVendorSellVendorId;
         private uint pendingVendorSellItemId;
@@ -124,6 +118,7 @@ namespace Mag_ACClient
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
         private readonly ConcurrentQueue<string> pendingFeedback = new ConcurrentQueue<string>();
         private readonly ConcurrentQueue<uint> pendingFailures = new ConcurrentQueue<uint>();
+        private uint newSplitStackId;
         private readonly ConcurrentQueue<(uint ObjectId, PlayScript Script, float Intensity)> pendingBarrierHits = new ConcurrentQueue<(uint, PlayScript, float)>();
         private double lastSelectionRangeCheck;
         private double lastSpeakTargetCheck;

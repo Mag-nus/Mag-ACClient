@@ -511,6 +511,11 @@ namespace Mag_ACClient.UI
                     // retail: gmSlumlordUI::RecvNotice_ItemListBeginDrag; the drag then goes on as any item's
                     else if (payload.Source == HudItemDragSource.Slumlord)
                         Slumlord.RemoveStagedItem(payload.Item.ObjectId);
+                    // retail: gmSalvageUI and gmVendorUI::RecvNotice_ItemListBeginDrag take it off the list the same way
+                    else if (payload.Source == HudItemDragSource.Salvage)
+                        Salvage.RemoveItem(payload.Item.ObjectId);
+                    else if (payload.Source == HudItemDragSource.VendorSell)
+                        BeginSellListDrag(payload.Item.ObjectId);
                 }
             }
 

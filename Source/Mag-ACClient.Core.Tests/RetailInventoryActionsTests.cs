@@ -281,6 +281,97 @@ namespace Mag_ACClient.Core.Tests
             await client.DisposeAsync();
         }
 
+        [TestMethod]
+        public async Task Inventory_ItemOnAPanelList_IsNeitherMergedNorDropped()
+        {
+            using var server = new ScriptedServer();
+            var client = TestWorld.NewClient(server);
+            await TestWorld.EnterAsync(server, client);
+
+            const uint StackA = 0x80000401u;
+            const uint StackB = 0x80000402u;
+
+            await TestWorld.GiveRoomAsync(server, client);
+            await server.SendAsync(TestMessages.ItemCreate(StackA, "Arrows", Character, stackSize: 20, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+            await server.SendAsync(TestMessages.ItemCreate(StackB, "Arrows", Character, stackSize: 10, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+            await WaitForAsync(() => client.Objects.Contains(StackB));
+
+            Assert.IsTrue(client.Inventory.CanMerge(StackB, StackA));
+            client.Inventory.ListedItems = [StackA];
+
+            Assert.IsFalse(client.Inventory.CanMerge(StackB, StackA));
+            Assert.AreEqual(InventoryOutcome.Declined, (await client.Inventory.DropAsync(StackA).WaitAsync(Timeout)).Outcome);
+
+            var moved = client.Inventory.MoveAsync(StackA, Character, ontoStack: true);
+            var act = await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(Timeout);
+            Assert.AreEqual(StackA, BitConverter.ToUInt32(act.Data, 12));
+            await server.SendAsync(TestMessages.ItemPutInContainer(Character, 2, StackA, Character));
+            Assert.AreEqual(InventoryOutcome.Moved, (await moved.WaitAsync(Timeout)).Outcome);
+
+            await client.DisposeAsync();
+        }
+
+        [TestMethod]
+        public async Task Inventory_SplitMade_NamesTheNewStack()
+        {
+            using var server = new ScriptedServer();
+            var client = TestWorld.NewClient(server);
+            await TestWorld.EnterAsync(server, client);
+
+            const uint Stack = 0x80000401u;
+            const uint Made = 0x80000402u;
+
+            await TestWorld.GiveRoomAsync(server, client);
+            await server.SendAsync(TestMessages.ItemCreate(Stack, "Arrows", Character, stackSize: 20, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+            await WaitForAsync(() => client.Objects.Contains(Stack));
+
+            var selected = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.Inventory.SplitMade += id => selected.TrySetResult(id);
+
+            var split = client.Inventory.MoveAsync(Stack, Character, 0, 5);
+            await server.ReceiveActionAsync(GameActionType.StackableSplitToContainer).WaitAsync(Timeout);
+            await server.SendAsync(TestMessages.ItemCreate(Made, "Arrows", Character, stackSize: 5, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+            await server.SendAsync(TestMessages.StackSize(1, Stack, 15, 30));
+
+            Assert.AreEqual(Made, await selected.Task.WaitAsync(Timeout));
+            Assert.AreEqual(InventoryOutcome.Moved, (await split.WaitAsync(Timeout)).Outcome);
+
+            await client.DisposeAsync();
+        }
+
+        [TestMethod]
+        public async Task Inventory_RefusedSplit_NamesNoLaterStack()
+        {
+            using var server = new ScriptedServer();
+            var client = TestWorld.NewClient(server);
+            await TestWorld.EnterAsync(server, client);
+
+            const uint Stack = 0x80000401u;
+            const uint Other = 0x80000402u;
+
+            await TestWorld.GiveRoomAsync(server, client);
+            await server.SendAsync(TestMessages.ItemCreate(Stack, "Arrows", Character, stackSize: 20, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+            await WaitForAsync(() => client.Objects.Contains(Stack));
+
+            var named = 0;
+            client.Inventory.SplitMade += _ => named++;
+
+            var split = client.Inventory.MoveAsync(Stack, Character, 0, 5);
+            await server.ReceiveActionAsync(GameActionType.StackableSplitToContainer).WaitAsync(Timeout);
+            await server.SendAsync(TestMessages.CharacterEvent(Character, 2, GameEventType.InventoryServerSaveFailed, writer =>
+            {
+                writer.Write(Stack);
+                writer.Write(0u);
+            }));
+            Assert.AreEqual(InventoryOutcome.Refused, (await split.WaitAsync(Timeout)).Outcome);
+
+            await server.SendAsync(TestMessages.ItemCreate(Other, "Arrows", Character, stackSize: 5, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+            await WaitForAsync(() => client.Objects.Contains(Other));
+            Assert.AreEqual(0, named);
+
+            await client.DisposeAsync();
+        }
+
         private static InboundMessage Msg(byte[] data) => new InboundMessage(GameMessageGroup.SmartboxQueue, data);
 
         private static byte[] PutInContainerAtSlot(uint characterId, uint stamp, uint itemId, uint containerId, uint slot, ContainerType kind)
