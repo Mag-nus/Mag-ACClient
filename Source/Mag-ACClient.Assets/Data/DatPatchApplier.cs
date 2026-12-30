@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 
 using Microsoft.Extensions.Logging;
 
@@ -41,16 +42,23 @@ namespace Mag_ACClient.Assets
         public const int HighResFileType = 0x69466948; // "HiFi" little-endian
         public const int HighResFileId = 1;
 
+        private const uint LandblockMask = 0xFFFF0000;
+
         private sealed class StagedDat
         {
-            public Dictionary<uint, (byte[] Data, uint Iteration)> Writes { get; } = new Dictionary<uint, (byte[], uint)>();
+            public Dictionary<uint, (byte[] Data, uint Iteration, ushort Version)> Writes { get; } = new Dictionary<uint, (byte[], uint, ushort)>();
+            // all of them go before the first write, whatever their iterations; in the cell dat each is the first id of a landblock
             public HashSet<uint> Purges { get; } = new HashSet<uint>();
-            public uint MaxIteration;
+            // what the server offered, each with its records still to come
+            public List<(int Iteration, HashSet<uint> Missing)> Iterations { get; } = new List<(int, HashSet<uint>)>();
+
+            public IEnumerable<int> WholeIterations => Iterations.Where(offered => offered.Missing.Count == 0).Select(offered => offered.Iteration);
+            public bool HasChanges => Writes.Count > 0 || Purges.Count > 0 || WholeIterations.Any();
         }
 
         private readonly Dictionary<(int FileType, int FileId), StagedDat> staged = new Dictionary<(int, int), StagedDat>();
-        // the records still to come, each with the first iteration that lists it
-        private readonly Dictionary<(int FileType, int FileId, uint DataId), uint> expectedDownloads = new Dictionary<(int, int, uint), uint>();
+        // the records still to come, each with what is missing of the first iteration that lists it
+        private readonly Dictionary<(int FileType, int FileId, uint DataId), HashSet<uint>> expectedDownloads = new Dictionary<(int, int, uint), HashSet<uint>>();
         // the last two are DatManager's dat and the one opened on the copy to replace it, both null where DatManager is left alone
         private readonly List<(string TempPath, string DestPath, DatDatabase Current, DatDatabase Copy)> pendingSwaps = new List<(string, string, DatDatabase, DatDatabase)>();
         private readonly List<string> updatedNames = new List<string>();
@@ -60,16 +68,7 @@ namespace Mag_ACClient.Assets
         private int recordsWritten;
         private int recordsPurged;
 
-        public bool HasPendingChanges
-        {
-            get
-            {
-                foreach (var s in staged.Values)
-                    if (s.Writes.Count > 0 || s.Purges.Count > 0 || s.MaxIteration > 0)
-                        return true;
-                return false;
-            }
-        }
+        public bool HasPendingChanges => staged.Values.Any(dat => dat.HasChanges);
 
         public bool IsBeginDddComplete => beginReceived && expectedDownloads.Count == 0;
 
@@ -98,6 +97,7 @@ namespace Mag_ACClient.Assets
 
         /// <summary>
         /// Stages iteration metadata, purge lists, and expected download IDs from DDD_BeginDDD.
+        /// retail: CLCache::WorkerExecuteBeginDDDRequest and OnBeginDDDRequestFinished
         /// </summary>
         public void StageBeginDDD(IReadOnlyList<(int FileType, int FileId, uint Iteration, IReadOnlyList<uint> IdsToDownload, IReadOnlyList<uint> IdsToPurge)> missingIterations)
         {
@@ -113,36 +113,24 @@ namespace Mag_ACClient.Assets
                     continue;
 
                 var bucket = GetOrCreateBucket(mi.FileType, mi.FileId);
-                if (mi.Iteration > bucket.MaxIteration)
-                    bucket.MaxIteration = mi.Iteration;
+                var missing = new HashSet<uint>(mi.IdsToDownload ?? Array.Empty<uint>());
+                bucket.Iterations.Add(((int)mi.Iteration, missing));
 
+                // retail: SerializeIDs, which takes every id to purge from the cell dat for a landblock's, and that takes the landblock's other records along
                 if (mi.IdsToPurge != null)
-                    for (var p = 0; p < mi.IdsToPurge.Count; p++)
-                        bucket.Purges.Add(mi.IdsToPurge[p]);
+                    foreach (var id in mi.IdsToPurge)
+                        bucket.Purges.Add(IsCellDat(mi.FileType, mi.FileId) ? id & LandblockMask : id);
 
-                if (mi.IdsToDownload != null)
-                    for (var d = 0; d < mi.IdsToDownload.Count; d++)
-                    {
-                        var key = (mi.FileType, mi.FileId, mi.IdsToDownload[d]);
-                        if (!expectedDownloads.TryGetValue(key, out var first) || mi.Iteration < first)
-                            expectedDownloads[key] = mi.Iteration;
-                    }
+                foreach (var id in missing)
+                    expectedDownloads.TryAdd((mi.FileType, mi.FileId, id), missing);
             }
         }
 
         /// <summary>
-        /// Gives up on the records that have not arrived. What did arrive is still written, but a dat is stamped only up to the last iteration that
-        /// is in whole, so that the server offers the rest again.
+        /// Gives up on the records that have not arrived. What did arrive is still written, but a dat is stamped only with the iterations that are in
+        /// whole. The server can offer the rest again, which ACE doesn't once the dat has the highest iteration (docs/ACE-ISSUES.md, 54).
         /// </summary>
-        public void GiveUpOnMissing()
-        {
-            foreach (var ((fileType, fileId, _), iteration) in expectedDownloads)
-            {
-                var bucket = staged[(fileType, fileId)];
-                bucket.MaxIteration = Math.Min(bucket.MaxIteration, Math.Max(1, iteration) - 1);
-            }
-            expectedDownloads.Clear();
-        }
+        public void GiveUpOnMissing() => expectedDownloads.Clear();
 
         /// <summary>
         /// The bytes <see cref="ApplyToDatsFolder"/> needs on disk beside the download: it writes a whole copy of each dat it rewrites.
@@ -174,22 +162,26 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// Stages one DDD_DataMessage payload, decompressing it when IsCompressed is set.
         /// </summary>
-        public bool StageData(int fileType, int fileId, uint dataId, uint iteration, bool isCompressed, ReadOnlySpan<byte> payload)
+        /// <param name="version">The dat holds its lower 16 bits, and a record can't be without one.</param>
+        public bool StageData(int fileType, int fileId, uint dataId, uint iteration, int version, bool isCompressed, ReadOnlySpan<byte> payload)
         {
             if (ResolveDatFileName(fileType, fileId) == null)
                 return false;
+
+            // retail: DiskController::SaveDataEx refuses it, which ends the client
+            if ((ushort)version == 0)
+                throw new InvalidDataException("it has no version");
 
             var rawBytes = isCompressed ? DecompressPayload(payload) : payload.ToArray();
             if (rawBytes == null)
                 return false;
 
             var bucket = GetOrCreateBucket(fileType, fileId);
-            bucket.Writes[dataId] = (rawBytes, iteration);
-            bucket.Purges.Remove(dataId);
-            if (iteration > bucket.MaxIteration)
-                bucket.MaxIteration = iteration;
+            if (!bucket.Writes.TryGetValue(dataId, out var earlier) || !IsOlder(iteration, earlier.Iteration))
+                bucket.Writes[dataId] = (rawBytes, iteration, (ushort)version);
 
-            expectedDownloads.Remove((fileType, fileId, dataId));
+            if (expectedDownloads.Remove((fileType, fileId, dataId), out var missing))
+                missing.Remove(dataId);
             return true;
         }
 
@@ -271,7 +263,7 @@ namespace Mag_ACClient.Assets
                 foreach (var ((fileType, fileId), bucket) in staged)
                 {
                     // too big to rewrite, so it is changed in place below
-                    if (IsCellDat(fileType, fileId) || bucket.Writes.Count == 0 && bucket.Purges.Count == 0 && bucket.MaxIteration == 0)
+                    if (IsCellDat(fileType, fileId) || !bucket.HasChanges)
                         continue;
 
                     var fileName = ResolveDatFileName(fileType, fileId);
@@ -287,7 +279,8 @@ namespace Mag_ACClient.Assets
                     var existing = new DatDatabase(datPath, keepOpen: true);
                     try
                     {
-                        var nextIteration = Math.Max(existing.Iteration, (int)bucket.MaxIteration);
+                        var iterations = existing.ReadFromDat<Iteration>(Iteration.FILE_ID);
+                        iterations.Add(bucket.WholeIterations);
 
                         using (var writer = new DatDatabaseWriter(tempPath, existing.Header))
                         {
@@ -300,7 +293,7 @@ namespace Mag_ACClient.Assets
                                     recordsPurged++;
                                     continue;
                                 }
-                                if (bucket.Writes.ContainsKey(objId))
+                                if (bucket.Writes.TryGetValue(objId, out var write) && !IsOlder(write.Iteration, entry.Iteration))
                                     continue;
 
                                 var reader = existing.GetReaderForFile(objId);
@@ -308,38 +301,32 @@ namespace Mag_ACClient.Assets
                                     writer.Add(entry, reader.Buffer);
                             }
 
-                            foreach (var (objId, (bytes, iter)) in bucket.Writes)
+                            foreach (var (objId, (bytes, iteration, version)) in bucket.Writes)
                             {
-                                if (objId == Iteration.FILE_ID)
+                                if (objId == Iteration.FILE_ID
+                                    || !bucket.Purges.Contains(objId) && existing.AllFiles.TryGetValue(objId, out var kept) && IsOlder(iteration, kept.Iteration))
                                     continue;
 
-                                var bitFlags = existing.AllFiles.TryGetValue(objId, out var prev) ? prev.BitFlags : 0u;
                                 writer.Add(new DatFile
                                 {
-                                    BitFlags = bitFlags,
+                                    BitFlags = (uint)version << 16,
                                     ObjectId = objId,
                                     Date = nowUnix,
-                                    Iteration = iter > 0 ? iter : (uint)Math.Max(1, nextIteration)
+                                    Iteration = iteration
                                 }, bytes);
                                 recordsWritten++;
                             }
 
-                            if (nextIteration > 0)
-                            {
-                                var iterRecord = new Iteration
-                                {
-                                    TotalIterations = nextIteration,
-                                    Ints = new Dictionary<int, int> { [1] = -nextIteration }
-                                };
+                            if (iterations.TotalIterations > 0)
                                 writer.Add(new DatFile
                                 {
-                                    BitFlags = 0,
+                                    // retail: DiskController::SaveIterationList, whose version 1 LoadIterationList requires, and SaveData, which gives the
+                                    // record itself iteration 1
+                                    BitFlags = 1 << 16,
                                     ObjectId = Iteration.FILE_ID,
                                     Date = nowUnix,
-                                    // retail: DiskController::SaveData, which gives the record itself iteration 1
                                     Iteration = 1
-                                }, iterRecord);
-                            }
+                                }, iterations);
                         }
                     }
                     finally
@@ -483,7 +470,7 @@ namespace Mag_ACClient.Assets
         private StagedDat FindCellPatch(out string cellPath)
         {
             cellPath = Path.Combine(copiedDir, ResolveDatFileName(CellFileType, CellFileId));
-            return staged.TryGetValue((CellFileType, CellFileId), out var cell) && File.Exists(cellPath) ? cell : null;
+            return staged.TryGetValue((CellFileType, CellFileId), out var cell) && cell.HasChanges && File.Exists(cellPath) ? cell : null;
         }
 
         private void DeleteCopies()
@@ -509,24 +496,30 @@ namespace Mag_ACClient.Assets
         {
             using var writer = new DatWriter(datPath);
 
-            var iterations = writer.Read(DatWriter.IterationRecordId);
-            var nextIteration = Math.Max(iterations == null ? 0 : BinaryPrimitives.ReadUInt32LittleEndian(iterations), patch.MaxIteration);
+            var iterations = new Iteration();
+            if (writer.Read(DatWriter.IterationRecordId) is { } stored)
+                using (var reader = new BinaryReader(new MemoryStream(stored)))
+                    iterations.Unpack(reader);
+            iterations.Add(patch.WholeIterations);
 
-            foreach (var objId in patch.Purges)
-                if (objId != Iteration.FILE_ID && writer.Delete(objId))
-                    recordsPurged++;
-
-            foreach (var (objId, (bytes, iteration)) in patch.Writes)
+            foreach (var landblock in patch.Purges)
             {
-                if (objId == Iteration.FILE_ID)
-                    continue;
-
-                writer.Save(objId, bytes, iteration > 0 ? iteration : Math.Max(1, nextIteration));
-                recordsWritten++;
+                var first = landblock;
+                // The iteration record stays until it is replaced below, to avoid a dat without one when the patch is cut short.
+                if (landblock == (Iteration.FILE_ID & LandblockMask))
+                {
+                    recordsPurged += writer.DeleteRange(first, Iteration.FILE_ID - 1);
+                    first = Iteration.FILE_ID + 1;
+                }
+                recordsPurged += writer.DeleteRange(first, landblock | ~LandblockMask);
             }
 
-            if (nextIteration > 0)
-                writer.SaveIterationRecord(nextIteration);
+            foreach (var (objId, (bytes, iteration, version)) in patch.Writes)
+                if (objId != Iteration.FILE_ID && writer.Save(objId, bytes, iteration, version) != DatSaveOutcome.RefusedOlderIteration)
+                    recordsWritten++;
+
+            if (iterations.TotalIterations > 0)
+                writer.SaveIterationRecord(iterations);
         }
 
         private StagedDat GetOrCreateBucket(int fileType, int fileId)
@@ -539,6 +532,9 @@ namespace Mag_ACClient.Assets
             }
             return bucket;
         }
+
+        // retail: DiskController::SaveDataEx, which leaves a newer record as it is, except for one sent without an iteration
+        private static bool IsOlder(uint iteration, uint stored) => iteration != 0 && iteration < stored;
 
         private static bool IsCellDat(int fileType, int fileId) => fileType == CellFileType && fileId == CellFileId;
 

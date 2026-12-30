@@ -72,7 +72,7 @@ namespace ACE.DatLoader
             log.LogInformation("Replaced {DatFile}, containing {Count} records, iteration {Iteration}", dat.FilePath, dat.AllFiles.Count, dat.Iteration);
         }
 
-        // Records are added to the cell dat in place, and a write that was cut short is finished from the journal when a writer opens it.
+        // Records are added to a dat in place, and a write that was cut short is finished from the journal when a writer opens it.
         public static void RecoverInterruptedWrite(string datPath)
         {
             try
@@ -113,6 +113,7 @@ namespace ACE.DatLoader
             try
             {
                 datFile = Path.Combine(datDir, "client_portal.dat");
+                RecoverInterruptedWrite(datFile);
                 PortalDat = new PortalDatDatabase(datFile, keepOpen);
                 PortalDat.SkillTable.AddRetiredSkills();
                 count = PortalDat.AllFiles.Count;
@@ -130,6 +131,7 @@ namespace ACE.DatLoader
             datFile = Path.Combine(datDir, "client_highres.dat");
             if (File.Exists(datFile))
             {
+                RecoverInterruptedWrite(datFile);
                 HighResDat = new DatDatabase(datFile, keepOpen);
                 count = HighResDat.AllFiles.Count;
                 log.LogInformation("Successfully opened {DatFile} file, containing {Count} records, iteration {Iteration}", datFile, count, HighResDat.Iteration);
@@ -140,6 +142,7 @@ namespace ACE.DatLoader
             try
             {
                 datFile = Path.Combine(datDir, "client_local_English.dat");
+                RecoverInterruptedWrite(datFile);
                 LanguageDat = new LanguageDatDatabase(datFile, keepOpen);
                 count = LanguageDat.AllFiles.Count;
                 log.LogInformation("Successfully opened {DatFile} file, containing {Count} records, iteration {Iteration}", datFile, count, LanguageDat.Iteration);

@@ -825,22 +825,17 @@ namespace Mag_ACClient.Core.Networking
         }
 
         /// <summary>
-        /// Answers the server's dat check with the iterations the client holds: for each file, every one from 1 up to its count.
+        /// Answers the server's dat check with the iterations the client holds.
         /// Retail lists the portal, language and cell files, in that order, as captures show, and the high resolution one
         /// only when the server's product id asks for it.
         /// retail: CLCache::OnServerInterrogation
         /// </summary>
         private void AnswerDatCheck(uint productId)
         {
-            var iterations = new List<DatIterationList>
-            {
-                DatIterationList.UpTo(fileType: 0, fileId: 1, options.Dats.Portal),
-                DatIterationList.UpTo(fileType: 1, fileId: 3, options.Dats.Language),
-                DatIterationList.UpTo(fileType: 1, fileId: 2, options.Dats.Cell),
-            };
+            var iterations = new List<DatIterationList> { options.Dats.Portal, options.Dats.Language, options.Dats.Cell };
             // retail: CLCache::LoadHighResDat, "HiFi" as the file type
-            if ((productId & 4) != 0 && options.Dats.HighRes is int highRes)
-                iterations.Add(DatIterationList.UpTo(fileType: 0x69466948, fileId: 1, highRes));
+            if ((productId & 4) != 0 && options.Dats.HighRes is { } highRes)
+                iterations.Add(highRes);
 
             Send(new GameMessageDDDInterrogationResponse(English, iterations, Array.Empty<DatIterationList>(), Flags: 0));
             SessionLog.DatCheckAnswered(logger);

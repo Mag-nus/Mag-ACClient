@@ -147,7 +147,7 @@ namespace Mag_ACClient
                 writer ??= new DatWriter(cellDat.FilePath);
 
                 if (!writer.Contains(record.DataId))
-                    writer.Save(record.DataId, data, record.Iteration, record.Version > 0 ? (ushort)record.Version : null);
+                    writer.Save(record.DataId, data, record.Iteration, (ushort)record.Version is > 0 and var version ? version : null);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
             {

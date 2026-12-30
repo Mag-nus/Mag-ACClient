@@ -164,6 +164,27 @@ namespace ACE.DatLoader
             }
         }
 
+        // The lowest id that is not below this one, or 0
+        private uint NextId(uint id)
+        {
+            var offset = btreeRoot;
+            uint next = 0;
+
+            while (true)
+            {
+                var node = ReadNode(offset);
+                var i = node.LowerBound(id);
+
+                if (i < node.Count)
+                    next = node.GetEntry(i).Id;
+
+                if (node.IsLeaf || next == id)
+                    return next;
+
+                offset = node.Child(i);
+            }
+        }
+
         private void SplitChild(uint parentOffset, int index)
         {
             SaveTransaction(Transaction.SplitNode, parentOffset, (uint)ReadNode(parentOffset).Count, (uint)index, freeHead);

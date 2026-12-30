@@ -962,7 +962,7 @@ namespace Mag_ACClient.Assets.Tests
                 Assert.IsFalse(applier.IsBeginDddComplete);
 
                 var compressed = DatPatchApplier.CompressPayload(newRecordBytes);
-                Assert.IsTrue(applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000003u, 11u, isCompressed: true, compressed));
+                Assert.IsTrue(applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000003u, 11u, version: 3, isCompressed: true, compressed));
                 Assert.IsTrue(applier.IsBeginDddComplete);
 
                 var result = applier.ApplyToDatsFolder(tempDir, reopenDatManager: false);
@@ -972,6 +972,8 @@ namespace Mag_ACClient.Assets.Tests
 
                 var reloaded = new DatDatabase(portalPath, keepOpen: false);
                 Assert.AreEqual(11, reloaded.Iteration);
+                Assert.AreEqual(3u << 16, reloaded.AllFiles[0x06000003u].BitFlags, "The record keeps the version it was sent with.");
+                Assert.AreEqual(1u << 16, reloaded.AllFiles[Iteration.FILE_ID].BitFlags, "Retail refuses a dat whose iteration record has another version.");
                 Assert.IsFalse(reloaded.AllFiles.ContainsKey(0x06000001u), "Purged record must be removed.");
                 Assert.IsTrue(reloaded.AllFiles.ContainsKey(0x06000002u));
                 Assert.IsTrue(reloaded.AllFiles.ContainsKey(0x06000003u));
@@ -1003,7 +1005,10 @@ namespace Mag_ACClient.Assets.Tests
                 DatWriter.CreateEmpty(cellPath, DatContainerSpec.Cell);
                 using (var writer = new DatWriter(cellPath))
                 {
-                    writer.Save(0xA9B4FFFFu, new byte[] { 1 });
+                    // purging any record of a landblock takes all of them
+                    foreach (var id in new[] { 0xA9B40100u, 0xA9B40101u, 0xA9B4FFFEu, 0xA9B4FFFFu })
+                        writer.Save(id, new byte[] { 1 });
+                    writer.Save(0xA9B3FFFFu, new byte[] { 2 });
                     writer.Save(0xA9B5FFFFu, new byte[] { 2 });
                     // an iteration record stamped with its total, as a rewrite that did not follow retail left it
                     writer.Save(DatWriter.IterationRecordId, new byte[] { 0xD6, 3, 0, 0, 0x2A, 0xFC, 0xFF, 0xFF, 1, 0, 0, 0 }, 982, 1);
@@ -1012,18 +1017,17 @@ namespace Mag_ACClient.Assets.Tests
                 var applier = new DatPatchApplier();
                 applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
                 {
-                    (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 983u, Array.Empty<uint>(), new[] { 0xA9B4FFFFu })
+                    (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 983u, Array.Empty<uint>(), new[] { 0xA9B40101u })
                 });
                 Assert.IsTrue(applier.IsBeginDddComplete);
 
                 var result = applier.ApplyToDatsFolder(tempDir, reopenDatManager: false);
                 Assert.AreEqual(1, result.FilesUpdated);
-                Assert.AreEqual(1, result.RecordsPurged);
+                Assert.AreEqual(4, result.RecordsPurged);
 
                 var reloaded = new CellDatDatabase(cellPath);
                 Assert.AreEqual(983, reloaded.Iteration);
-                Assert.IsFalse(reloaded.Contains(0xA9B4FFFFu));
-                Assert.IsTrue(reloaded.Contains(0xA9B5FFFFu));
+                CollectionAssert.AreEqual(new[] { 0xA9B3FFFFu, 0xA9B5FFFFu, Iteration.FILE_ID }, reloaded.AllFiles.Keys.Order().ToArray());
             }
             finally
             {
@@ -1050,15 +1054,102 @@ namespace Mag_ACClient.Assets.Tests
                     (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 984u, new[] { 0xA9B6FFFFu }, Array.Empty<uint>())
                 });
                 foreach (var (id, iteration) in new[] { (0xA9B4FFFFu, 983u), (0xA9B6FFFFu, 984u) })
-                    Assert.IsTrue(applier.StageData(DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, id, iteration, isCompressed: false, new byte[] { 1 }));
+                    Assert.IsTrue(applier.StageData(DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, id, iteration, version: 3, isCompressed: false, new byte[] { 1 }));
 
                 applier.GiveUpOnMissing();
                 Assert.AreEqual(2, applier.ApplyToDatsFolder(tempDir, reopenDatManager: false).RecordsWritten);
 
                 var reloaded = new CellDatDatabase(cellPath);
-                Assert.AreEqual(982, reloaded.Iteration, "Neither iteration may count: the first is not whole, and the second comes after it.");
+                CollectionAssert.AreEqual(new[] { -982, 1, 984 }, reloaded.ReadFromDat<Iteration>(Iteration.FILE_ID).GetSet(), "The first iteration is not whole.");
                 Assert.IsTrue(reloaded.Contains(0xA9B4FFFFu));
                 Assert.IsTrue(reloaded.Contains(0xA9B6FFFFu));
+            }
+            finally
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        [DataRow(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000000u)]
+        [DataRow(DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 0xA9B40100u)]
+        public void DatPatchApplier_KeepsTheNewerRecordAndPurgesFirst(int fileType, int fileId, uint firstId)
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var datPath = Path.Combine(tempDir, DatPatchApplier.ResolveDatFileName(fileType, fileId));
+                uint older = firstId, newer = firstId + 1, unnumbered = firstId + 2, purged = firstId + 0x10000;
+                DatWriter.CreateEmpty(datPath, fileId == DatPatchApplier.CellFileId ? DatContainerSpec.Cell : DatContainerSpec.Portal);
+                using (var writer = new DatWriter(datPath))
+                {
+                    foreach (var id in new[] { older, newer, unnumbered, purged })
+                        writer.Save(id, new byte[] { 1 }, 20);
+                    writer.SaveIterationRecord(10);
+                }
+
+                var applier = new DatPatchApplier();
+                applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
+                {
+                    (fileType, fileId, 11u, new[] { older, newer, unnumbered, purged }, Array.Empty<uint>()),
+                    (fileType, fileId, 13u, Array.Empty<uint>(), new[] { purged })
+                });
+
+                void Send(uint id, uint iteration, byte value) => applier.StageData(fileType, fileId, id, iteration, version: 2, isCompressed: false, new[] { value });
+                Send(older, 11, 2);
+                Send(newer, 22, 3);
+                Send(newer, 21, 4);
+                Send(unnumbered, 0, 5);
+                Send(purged, 11, 6);
+                Assert.IsTrue(applier.IsBeginDddComplete);
+                applier.ApplyToDatsFolder(tempDir, reopenDatManager: false);
+
+                var reloaded = new DatDatabase(datPath);
+                byte Value(uint id) => reloaded.GetReaderForFile(id).Buffer[0];
+                Assert.AreEqual(1, Value(older), "The dat's own record is newer.");
+                Assert.AreEqual(3, Value(newer), "The one that came first is newer.");
+                Assert.AreEqual(5, Value(unnumbered), "One without an iteration replaces any.");
+                Assert.AreEqual(0u, reloaded.AllFiles[unnumbered].Iteration);
+                Assert.AreEqual(6, Value(purged), "A purge comes before every write, even of an earlier iteration.");
+                CollectionAssert.AreEqual(new[] { -11, 1, 13 }, reloaded.ReadFromDat<Iteration>(Iteration.FILE_ID).GetSet());
+
+                Assert.ThrowsExactly<InvalidDataException>(() => applier.StageData(fileType, fileId, older, 14, version: 0x10000, isCompressed: false, new byte[] { 1 }));
+            }
+            finally
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void DatPatchApplier_KeepsTheIterationRecordWhenACellPatchFails()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var cellPath = Path.Combine(tempDir, "client_cell_1.dat");
+                DatWriter.CreateEmpty(cellPath, DatContainerSpec.Cell);
+                using (var writer = new DatWriter(cellPath))
+                {
+                    writer.Save(0xFFFF0000u, new byte[] { 1 });
+                    writer.Save(0xFFFFFFFFu, new byte[] { 1 });
+                    writer.SaveIterationRecord(982);
+                }
+
+                var applier = new DatPatchApplier();
+                applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
+                {
+                    (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 983u, new[] { 0xA9B4FFFFu }, new[] { Iteration.FILE_ID })
+                });
+                // the writer refuses a record without data, after the purge
+                applier.StageData(DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 0xA9B4FFFFu, 983u, version: 3, isCompressed: false, Array.Empty<byte>());
+                Assert.ThrowsExactly<ArgumentException>(() => applier.ApplyToDatsFolder(tempDir, reopenDatManager: false));
+
+                var reloaded = new CellDatDatabase(cellPath);
+                Assert.AreEqual(982, reloaded.Iteration);
+                CollectionAssert.AreEqual(new[] { Iteration.FILE_ID }, reloaded.AllFiles.Keys.ToArray());
             }
             finally
             {
@@ -1147,8 +1238,8 @@ namespace Mag_ACClient.Assets.Tests
 
                 var portalBefore = File.ReadAllBytes(Path.Combine(tempDir, "client_portal.dat"));
                 var applier = new DatPatchApplier();
-                applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000002u, 11u, isCompressed: false, new byte[] { 2 });
-                applier.StageData(DatPatchApplier.LanguageFileType, DatPatchApplier.LanguageFileId, 0x06000002u, 11u, isCompressed: false, new byte[] { 2 });
+                applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000002u, 11u, version: 3, isCompressed: false, new byte[] { 2 });
+                applier.StageData(DatPatchApplier.LanguageFileType, DatPatchApplier.LanguageFileId, 0x06000002u, 11u, version: 3, isCompressed: false, new byte[] { 2 });
 
                 using (new FileStream(Path.Combine(tempDir, "client_local_English.dat"), FileMode.Open, FileAccess.Read, FileShare.Read))
                     Assert.ThrowsExactly<IOException>(() => applier.ApplyToDatsFolder(tempDir, reopenDatManager: false));
@@ -1184,8 +1275,13 @@ namespace Mag_ACClient.Assets.Tests
                 static DatPatchApplier Stage()
                 {
                     var applier = new DatPatchApplier();
-                    applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000002u, 11u, isCompressed: false, new byte[] { 2 });
-                    applier.StageData(DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 0xA9B4FFFFu, 11u, isCompressed: false, new byte[] { 3 });
+                    applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
+                    {
+                        (DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 11u, new[] { 0x06000002u }, Array.Empty<uint>()),
+                        (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 11u, new[] { 0xA9B4FFFFu }, Array.Empty<uint>())
+                    });
+                    applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000002u, 11u, version: 3, isCompressed: false, new byte[] { 2 });
+                    applier.StageData(DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 0xA9B4FFFFu, 11u, version: 3, isCompressed: false, new byte[] { 3 });
                     return applier;
                 }
 
@@ -1222,6 +1318,50 @@ namespace Mag_ACClient.Assets.Tests
                 CollectionAssert.AreEqual(new byte[] { 3 }, DatManager.CellDat.GetReaderForFile(0xA9B4FFFFu).Buffer);
                 Assert.IsFalse(applier.HasPendingChanges);
                 Assert.AreEqual(0, Directory.GetFiles(tempDir, "*.tmp").Length);
+            }
+            finally
+            {
+                DatManager.CloseAll();
+                if (FindDatsFolder() is { } dats)
+                    DatManager.Initialize(dats, true);
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void OpenDats_FinishesAWriteCutShortInAnyDat()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var paths = new[] { "client_cell_1.dat", "client_portal.dat", "client_highres.dat", "client_local_English.dat" }.Select(name => Path.Combine(tempDir, name)).ToArray();
+            try
+            {
+                foreach (var path in paths)
+                {
+                    DatWriter.CreateEmpty(path, DatContainerSpec.Portal);
+                    using (var writer = new DatWriter(path))
+                    {
+                        writer.Save(0x06000001u, new byte[] { 1 });
+                        writer.SaveIterationRecord(10);
+                    }
+
+                    // the journal of a delete, whose node is the root
+                    using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite);
+                    using var reader = new BinaryReader(file);
+                    file.Position = 0x140 + 0x20;
+                    var root = reader.ReadUInt32();
+                    file.Position = 0x100;
+                    file.WriteByte(2);
+                    file.Position = 0x105;
+                    foreach (var field in new[] { 0x06000001u, root, 0u })
+                        file.Write(BitConverter.GetBytes(field));
+                }
+
+                DatPatchApplier.OpenDats(tempDir);
+                foreach (var path in paths)
+                    Assert.IsFalse(DatWriter.HasPendingTransaction(path), path);
+                foreach (var dat in new DatDatabase[] { DatManager.CellDat, DatManager.PortalDat, DatManager.HighResDat, DatManager.LanguageDat })
+                    Assert.IsFalse(dat.Contains(0x06000001u), dat.FilePath);
             }
             finally
             {

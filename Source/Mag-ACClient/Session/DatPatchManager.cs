@@ -9,10 +9,13 @@ using ACE.Common.Logging;
 using ACE.DatLoader;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.UI;
+
+using Iteration = ACE.DatLoader.FileTypes.Iteration;
 
 namespace Mag_ACClient
 {
@@ -59,10 +62,16 @@ namespace Mag_ACClient
 
         public static DatIterations ReadDatIterations()
         {
-            var portal = DatManager.PortalDat?.Iteration ?? DatIterations.EndOfRetail.Portal;
-            var cell = DatManager.CellDat?.Iteration ?? DatIterations.EndOfRetail.Cell;
-            var language = DatManager.LanguageDat?.Iteration ?? DatIterations.EndOfRetail.Language;
-            return new DatIterations(portal, cell, language, DatManager.HighResDat?.Iteration);
+            var portal = Read(DatManager.PortalDat, DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId) ?? DatIterations.EndOfRetail.Portal;
+            var cell = Read(DatManager.CellDat, DatPatchApplier.CellFileType, DatPatchApplier.CellFileId) ?? DatIterations.EndOfRetail.Cell;
+            var language = Read(DatManager.LanguageDat, DatPatchApplier.LanguageFileType, DatPatchApplier.LanguageFileId) ?? DatIterations.EndOfRetail.Language;
+            return new DatIterations(portal, cell, language, Read(DatManager.HighResDat, DatPatchApplier.HighResFileType, DatPatchApplier.HighResFileId));
+
+            static DatIterationList? Read(DatDatabase dat, int fileType, int fileId)
+            {
+                var iterations = dat?.ReadFromDat<Iteration>(Iteration.FILE_ID);
+                return iterations == null ? null : new DatIterationList(fileType, fileId, iterations.TotalIterations, iterations.GetSet());
+            }
         }
 
         public void Reset()
@@ -141,7 +150,7 @@ namespace Mag_ACClient
 
             try
             {
-                datPatchApplier.StageData(record.FileType, record.FileId, record.DataId, record.Iteration, record.IsCompressed, record.Data.Span);
+                datPatchApplier.StageData(record.FileType, record.FileId, record.DataId, record.Iteration, record.Version, record.IsCompressed, record.Data.Span);
             }
             catch (InvalidDataException ex)
             {

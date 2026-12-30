@@ -97,7 +97,7 @@ namespace Mag_ACClient
             };
 
             if (options.Verbose)
-                Console.WriteLine($"Connecting to {options.Host}:{options.Port} as '{options.Account}' (version={options.ClientVersion}, dats=P:{dats.Portal}/C:{dats.Cell}/L:{dats.Language})...");
+                Console.WriteLine($"Connecting to {options.Host}:{options.Port} as '{options.Account}' (version={options.ClientVersion}, dats=P:{dats.Portal.Count}/C:{dats.Cell.Count}/L:{dats.Language.Count})...");
 
             client = new GameClient(clientOptions);
             if (options.LiveBridge != null)

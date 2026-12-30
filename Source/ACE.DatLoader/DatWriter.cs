@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Runtime.CompilerServices;
 
+using ACE.DatLoader.FileTypes;
+
 [assembly: InternalsVisibleTo("ACE.DatLoader.Tests")]
 
 namespace ACE.DatLoader
@@ -566,6 +568,24 @@ namespace ACE.DatLoader
             return true;
         }
 
+        /// <summary>
+        /// Removes every record with an id from the first to the last.
+        /// retail: DiskController::DeleteDataByMask
+        /// </summary>
+        /// <returns>How many there were.</returns>
+        public int DeleteRange(uint first, uint last)
+        {
+            var deleted = 0;
+
+            for (var id = NextId(first); id != 0 && id <= last; id = NextId(first))
+            {
+                Delete(id);
+                deleted++;
+            }
+
+            return deleted;
+        }
+
         // retail: BTree::Delete
         private void DeleteFrom(uint start, uint id)
         {
@@ -750,11 +770,11 @@ namespace ACE.DatLoader
         /// </summary>
         /// <param name="version">The entry's version (its flags word is version &lt;&lt; 16), which the client uses to choose how the payload is
         /// unpacked. Null keeps the stored version on a replacement and uses <see cref="NewRecordVersion"/> for a new record.</param>
-        /// <param name="iteration">The entry's iteration. 0 keeps the stored iteration on a replacement (a new record gets 0); a non-zero value older
-        /// than the stored one refuses the write.</param>
+        /// <param name="iteration">The entry's iteration. Null keeps the stored iteration on a replacement (a new record gets 0); a non-zero value older
+        /// than the stored one refuses the write, and 0 replaces any.</param>
         /// <param name="date">Unix time stored in the entry. 0 uses <see cref="RecordDate"/>; when that is 0 too, a replacement keeps the stored date and
         /// a new record gets the current time.</param>
-        public DatSaveOutcome Save(uint id, byte[] payload, uint iteration = 0, ushort? version = null, uint date = 0)
+        public DatSaveOutcome Save(uint id, byte[] payload, uint? iteration = null, ushort? version = null, uint date = 0)
         {
             if (id == 0)
                 throw new ArgumentException("Record id 0 is not valid.", nameof(id));
@@ -773,8 +793,8 @@ namespace ACE.DatLoader
             if (date == 0)
                 date = RecordDate;
 
-            if (date != 0 && iteration == 0 && IterationForDate != null)
-                iteration = IterationForDate(date);
+            if (date != 0 && iteration == null && IterationForDate != null && IterationForDate(date) is > 0 and var dated)
+                iteration = dated;
 
             if (date == 0)
                 date = found ? old.Date : (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -785,7 +805,7 @@ namespace ACE.DatLoader
                 Id = id,
                 Size = (uint)payload.Length,
                 Date = date,
-                Iteration = iteration != 0 || !found ? iteration : old.Iteration,
+                Iteration = iteration ?? (found ? old.Iteration : 0),
             };
 
             DatSaveOutcome outcome;
@@ -797,7 +817,7 @@ namespace ACE.DatLoader
             }
             else
             {
-                if (iteration != 0 && iteration < old.Iteration)
+                if (iteration > 0 && iteration < old.Iteration)
                     return DatSaveOutcome.RefusedOlderIteration;
 
                 ReplaceEntry(nodeOffset, index, entry, payload, old);
@@ -813,14 +833,31 @@ namespace ACE.DatLoader
         /// </summary>
         public void SaveIterationRecord(uint total, uint date = 0)
         {
-            var payload = new byte[12];
+            var iterations = new Iteration { TotalIterations = (int)total };
 
-            BitConverter.GetBytes(total).CopyTo(payload, 0);
-            BitConverter.GetBytes(-(int)total).CopyTo(payload, 4);
-            BitConverter.GetBytes(1).CopyTo(payload, 8);
+            if (total > 0)
+                iterations.Ints.Add(1, -(int)total);
+
+            SaveIterationRecord(iterations, date);
+        }
+
+        /// <summary>
+        /// Writes the iteration record for a set that can have gaps.
+        /// </summary>
+        public void SaveIterationRecord(Iteration iterations, uint date = 0)
+        {
+            byte[] payload;
+
+            using (var memoryStream = new MemoryStream())
+            using (var packer = new BinaryWriter(memoryStream))
+            {
+                iterations.Pack(packer);
+                packer.Flush();
+                payload = memoryStream.ToArray();
+            }
 
             // A dat patched by a writer that stamps the entry with the total keeps that stamp: an older one would be refused
-            var iteration = TryGetEntryInfo(IterationRecordId, out _, out var stored, out _) && stored > 1 ? 0u : 1u;
+            var iteration = TryGetEntryInfo(IterationRecordId, out _, out var stored, out _) && stored > 1 ? (uint?)null : 1;
 
             if (Save(IterationRecordId, payload, iteration, 1, date) == DatSaveOutcome.RefusedOlderIteration)
                 throw new InvalidDataException($"{FilePath}: the iteration record is newer than the one being written.");

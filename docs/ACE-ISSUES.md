@@ -342,6 +342,22 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** the character stops dead where retail slides.
 - **Fix and ease:** changes how movement behaves: needs its own trial.
 
+## 53. A dat with a short run of iterations can't be read
+
+- **Status:** Confirmed by reading `CMostlyConsecutiveIntSet::Serialize` in the 11.4186 code and at 0x671040 in 11.6096, and by tests. Fixed here.
+- **ACE:** `Iteration.Unpack` takes every entry of the set for a run: its length, negated, and its first number.
+- **Retail:** writes only runs of three or more that way. An iteration alone, or two in a row, are written as they are: `984` after `-982, 1`.
+- **Impact:** reading such a dat throws `EndOfStreamException`. Retail leaves one when a patch is cut short, or when the server skips an iteration.
+- **Fix and ease:** easy: a number that isn't negative is one iteration. `Iteration.Pack` writes them back the same way.
+
+## 54. A gap below the highest dat iteration is never filled
+
+- **Status:** Confirmed by reading ACE's server and `CLCache::RemovePendingDownload`. Not run.
+- **ACE:** `DDDManager.GetMissingIterationsFromClient` returns nothing as soon as a number in the client's set equals the highest iteration, without looking at the rest.
+- **Retail:** the client adds an iteration to its set once that iteration's own records are in, so a patch cut short can leave `{1 to 982, 984}`.
+- **Impact:** such a client is told at each login that it is missing iterations, is offered none, and never gets the records of 983. ACE itself ends a patch only after the client does, so the gap has to come from another server or from an older dat.
+- **Fix and ease:** easy: take the client's iterations out of the full list, and offer what is left.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
