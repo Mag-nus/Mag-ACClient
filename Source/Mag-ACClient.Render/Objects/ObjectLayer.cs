@@ -171,6 +171,7 @@ void main()
         {
             public readonly List<Draw> Draws = new List<Draw>();
             public readonly List<DynamicObject> DynamicObjects = new List<DynamicObject>();
+            public readonly List<uint> BuildingCells = new List<uint>();
             public Vector3 Min = Vector3.Zero;
             public Vector3 Max = new Vector3(TerrainBuilder.BlockLength, TerrainBuilder.BlockLength, 256f);
         }
@@ -857,6 +858,9 @@ void main()
             gl.ActiveTexture(TextureUnit.Texture0);
             InvalidateDrawState();
             skyMode = skyPass;
+            roomOrders = null;
+            viewerCellX = LandCell(renderOrigin.BlockX, renderOrigin.Local.X);
+            viewerCellY = LandCell(renderOrigin.BlockY, renderOrigin.Local.Y);
             ResetPart();
             gl.Uniform1(uForceFarDepthLoc, 0);
             this.eye = shaderEye;
@@ -965,7 +969,7 @@ void main()
                 else if (blend && !detailed)
                 {
                     var list = draw.IsClipMap ? clipList : alphaList;
-                    list.Add(new QueuedDraw(draw, currentModel, currentUvOffset, alphaOverride, emissiveOverride, diffuseOverride, forceWrap, currentScissor, currentDistSq, list.Count));
+                    list.Add(new QueuedDraw(draw, currentModel, currentUvOffset, alphaOverride, emissiveOverride, diffuseOverride, forceWrap, currentScissor, currentOrder, currentDistSq, list.Count));
                     if (!multiPass)
                         return;
                 }

@@ -27,7 +27,6 @@ namespace Mag_ACClient.Assets
             List<StaticScriptPlacement> scriptTarget,
             List<PointLight> lightsTarget)
         {
-            var blockPrefix = (uint)(blockX << 24 | blockY << 16);
             var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
             var region = DatManager.PortalDat.RegionDesc;
             var globalBlockX = (uint)blockX * 8;
@@ -86,7 +85,8 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var frame = new Frame(origin, orientation);
-                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, dynamicTarget, animatedTarget, scriptTarget, blockPrefix, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightsTarget);
+                    var scale = Scale(obj, globalCellX, globalCellY, j);
+                    AddObject(groups, obj.ObjId, frame, blockOrigin, scale, false, dynamicTarget, animatedTarget, scriptTarget, GetLandCell(blockX, blockY, origin), worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightsTarget, findShadowCells: () => GetLandCells(obj.ObjId, frame, scale, blockX, blockY));
                 }
             }
         }
@@ -127,7 +127,7 @@ namespace Mag_ACClient.Assets
             }
 
             var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
-            if (!setup.Parts.Exists(p => DatManager.PortalDat.ReadFromDat<GfxObj>(p).Flags.HasFlag(GfxObjFlags.HasPhysics)))
+            if (!HasPhysicsBsp(setup))
             {
                 if (setup.CylSpheres.Count > 0)
                     return setup.CylSpheres.TrueForAll(c => Fits(c.Origin, c.Radius));

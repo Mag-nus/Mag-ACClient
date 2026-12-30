@@ -28,6 +28,7 @@ namespace Mag_ACClient.Render
                 var bands = EnsureParticleBands(gfxId);
                 var emitterPos = renderOrigin.ToRelativeWorld(emitter.Origin);
                 var bounds = sharedGfxMeta.TryGetValue(bands[0].GfxId, out var meta) ? meta.Bounds : default;
+                currentOrder = GetDrawOrder(emitter.CellId, null, emitterPos);
                 for (var pi = 0; pi < particles.Count; pi++)
                 {
                     var p = particles[pi];
@@ -208,6 +209,7 @@ namespace Mag_ACClient.Render
         /// </summary>
         public void RenderOutdoorStatic(Matrix4x4 viewProjection, RenderOrigin cameraOrigin, SkyState sky, Func<AnimatedObject, bool> animatedFilter = null, Vector4[] frustumPlanes = null)
         {
+            buildingOrders.Clear();
             if (draws.Count == 0 && dynamicObjects.Count == 0 && staticAnimatedObjects.Count == 0)
                 return;
 
@@ -216,6 +218,10 @@ namespace Mag_ACClient.Render
             {
                 if (bucket.Draws.Count == 0 || !IsBlockDrawn(bx, by))
                     continue;
+
+                foreach (var cellId in bucket.BuildingCells)
+                    if (TryGetCellOrder(cellId, out var order))
+                        buildingOrders.Add(order);
 
                 var offset = renderOrigin.BlockOffset(bx, by);
                 if (frustumPlanes != null && !BoxInFrustum(frustumPlanes, bucket.Min + offset, bucket.Max + offset))
@@ -240,12 +246,20 @@ namespace Mag_ACClient.Render
         }
 
         /// <summary>
-        /// Draws the clip-mapped and translucent surfaces left by the outdoor passes together with the particles, far to near.
+        /// Draws the clip-mapped and translucent surfaces left by the outdoor passes together with the particles, far to near, up to the last group.
+        /// That one waits for <see cref="RenderOutdoorLastTranslucent"/>, as retail draws the weather before it.
         /// </summary>
         public void RenderOutdoorTranslucent(Matrix4x4 viewProjection, RenderOrigin cameraOrigin, SkyState sky, IReadOnlyList<ParticleEmitter> emitters, Func<ParticleEmitter, bool> emitterFilter)
         {
             BeginOutdoor(viewProjection, cameraOrigin, sky);
             QueueParticles(emitters, emitterFilter);
+            FlushLandGroups();
+            End();
+        }
+
+        public void RenderOutdoorLastTranslucent(Matrix4x4 viewProjection, RenderOrigin cameraOrigin, SkyState sky)
+        {
+            BeginOutdoor(viewProjection, cameraOrigin, sky);
             FlushAlphaLists();
             End();
         }
@@ -287,11 +301,23 @@ namespace Mag_ACClient.Render
         private (DegradeBand Band, Vector3 Target) SelectDynamicBand(DynamicObject obj, Vector3 pos, Vector3 cellOffset) =>
             SelectDegradeBand(obj.Bands, obj.IsBuilding ? pos + obj.SortCenterOffset : pos + obj.ObjectOffset, pos + obj.SortCenterOffset, eye, obj.Scale.Z, !obj.Indoor && !obj.IsBuilding, cellOffset);
 
+        private readonly record struct DynamicDraw(DynamicObject Object, DegradeBand Band, Vector3 Target, Vector3 Position, List<Draw> Draws, int Order, float DistSq, int Sequence);
+
+        private static readonly IComparer<DynamicDraw> DynamicDrawComparer =
+            Comparer<DynamicDraw>.Create((a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : a.DistSq != b.DistSq ? b.DistSq.CompareTo(a.DistSq) : a.Sequence.CompareTo(b.Sequence));
+
+        private readonly List<DynamicDraw> dynamicDrawScratch = new List<DynamicDraw>();
+
+        /// <summary>
+        /// Draws the parts in retail's order.
+        /// It shows where two are in one place, as in some plants: the first drawn stays.
+        /// </summary>
         private void DrawDynamic(List<DynamicObject> objects, Vector4[] frustumPlanes = null)
         {
             if (objects.Count == 0)
                 return;
 
+            dynamicDrawScratch.Clear();
             var cellOffset = cameraRelative ? renderOrigin.Local : Vector3.Zero;
             for (var i = 0; i < objects.Count; i++)
             {
@@ -303,16 +329,29 @@ namespace Mag_ACClient.Render
                 if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
                     continue;
 
-                var (boundRadius, bounds) = sharedGfxMeta[band.GfxId];
-                var maxScale = MathF.Max(MathF.Abs(obj.Scale.X), MathF.Max(MathF.Abs(obj.Scale.Y), MathF.Abs(obj.Scale.Z)));
-                if (frustumPlanes != null && !SphereInFrustum(frustumPlanes, pos, boundRadius * maxScale))
+                if (obj.IsBuilding && TryGetCellOrder(obj.CellId, out var buildingOrder))
+                    buildingOrders.Add(buildingOrder);
+
+                if (frustumPlanes != null && !SphereInFrustum(frustumPlanes, pos, sharedGfxMeta[band.GfxId].BoundRadius * MaxScale(obj)))
                     continue;
 
+                // retail: CSortCell draws its building before its objects
+                var distSq = obj.IsBuilding ? float.MaxValue : Vector3.DistanceSquared(pos + obj.SortCenterOffset, eye);
+                dynamicDrawScratch.Add(new DynamicDraw(obj, band, target, pos, meshDraws, GetDrawOrder(obj.CellId, obj.ShadowCellIds, pos + obj.ObjectOffset), distSq, i));
+            }
+
+            dynamicDrawScratch.Sort(DynamicDrawComparer);
+            foreach (var (obj, band, target, pos, meshDraws, order, distSq, _) in dynamicDrawScratch)
+            {
                 var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
                 if (obj.Indoor)
-                    BindObjectLights(Vector3.Transform(bounds.SphereCenter, model), bounds.SphereRadius * maxScale);
+                {
+                    var bounds = sharedGfxMeta[band.GfxId].Bounds;
+                    BindObjectLights(Vector3.Transform(bounds.SphereCenter, model), bounds.SphereRadius * MaxScale(obj));
+                }
                 SetModel(model);
-                currentDistSq = Vector3.DistanceSquared(pos + obj.SortCenterOffset, eye);
+                currentOrder = order;
+                currentDistSq = distSq;
                 var scrolls = UploadTexScroll(band.GfxId);
                 for (var j = 0; j < meshDraws.Count; j++)
                 {
@@ -323,6 +362,8 @@ namespace Mag_ACClient.Render
             }
             ResetPart();
         }
+
+        private static float MaxScale(DynamicObject obj) => MathF.Max(MathF.Abs(obj.Scale.X), MathF.Max(MathF.Abs(obj.Scale.Y), MathF.Abs(obj.Scale.Z)));
 
         private static Matrix4x4 BuildBillboardMatrix(Vector3 origin, Quaternion orientation, Vector3 scale, int mode, Vector3 target)
         {

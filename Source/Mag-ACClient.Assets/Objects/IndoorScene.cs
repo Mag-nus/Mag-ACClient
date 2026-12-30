@@ -352,16 +352,16 @@ namespace Mag_ACClient.Assets
         /// Retail CPhysicsObj/CShadowObj cross-cell shadow admission: finds adjacent indoor cells whose connecting portal opening
         /// intersects the object's bounding sphere so doorway-straddling objects render and pick seamlessly from either cell.
         /// </summary>
+        /// <param name="cells">The cells to look among, or null for any.</param>
         public static void CollectShadowCells(
+            IndoorCellData primaryCell,
             IReadOnlyDictionary<uint, IndoorCellData> cells,
-            uint blockPrefix,
-            uint primaryCellId,
             Vector3 sphereCenterInScene,
             float boundingRadius,
             List<uint> shadowCellIds)
         {
             shadowCellIds.Clear();
-            if (cells == null || primaryCellId == 0 || boundingRadius <= 0f || !cells.TryGetValue(primaryCellId, out var primaryCell))
+            if (boundingRadius <= 0f)
                 return;
 
             var radiusSq = boundingRadius * boundingRadius;
@@ -381,8 +381,8 @@ namespace Mag_ACClient.Assets
                 if (!IsPointWithinPolygonDistanceSq(projected, portal.WorldVertices, portal.PlaneNormal, sliceRadiusSq))
                     continue;
 
-                var otherCellId = blockPrefix | portal.OtherCellIndex;
-                if (otherCellId != primaryCellId && cells.ContainsKey(otherCellId) && !shadowCellIds.Contains(otherCellId))
+                var otherCellId = primaryCell.CellId & 0xFFFF0000u | portal.OtherCellIndex;
+                if (otherCellId != primaryCell.CellId && (cells == null || cells.ContainsKey(otherCellId)) && !shadowCellIds.Contains(otherCellId))
                     shadowCellIds.Add(otherCellId);
             }
         }

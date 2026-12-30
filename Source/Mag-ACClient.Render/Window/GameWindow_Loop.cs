@@ -47,14 +47,14 @@ namespace Mag_ACClient.Render
                 for (var i = 0; i < obj.ShadowCellIds.Length; i++)
                     if (vis.ContainsCell(obj.ShadowCellIds[i]))
                         return true;
-            if (viewerIndoorScene == null || !viewerIndoorScene.Cells.ContainsKey(obj.CellId))
+            if (viewerIndoorScene == null || !viewerIndoorScene.Cells.TryGetValue(obj.CellId, out var cell))
                 return false;
 
             var sceneBX = (int)(viewerIndoorScene.BlockPrefix >> 24);
             var sceneBY = (int)(viewerIndoorScene.BlockPrefix >> 16 & 0xFFu);
             var originInScene = obj.WorldOrigin - new Vector3(sceneBX * RenderOrigin.BlockLength, sceneBY * RenderOrigin.BlockLength, 0f);
             var (sphereCenter, sphereRadius) = obj.GetSelectionSphere(originInScene);
-            PortalVisibility.CollectShadowCells(viewerIndoorScene.Cells, viewerIndoorScene.BlockPrefix, obj.CellId, sphereCenter, MathF.Max(0.5f, sphereRadius), sceneShadowCellScratch);
+            PortalVisibility.CollectShadowCells(cell, viewerIndoorScene.Cells, sphereCenter, MathF.Max(0.5f, sphereRadius), sceneShadowCellScratch);
             for (var i = 0; i < sceneShadowCellScratch.Count; i++)
                 if (vis.ContainsCell(sceneShadowCellScratch[i]))
                     return true;
@@ -578,13 +578,18 @@ namespace Mag_ACClient.Render
                         FillFrustumPlanes(viewProjection, frustumPlanes);
                         PopulateSortedBlocks(renderOrigin);
                         visibleBlocks.Clear();
+                        blocksInView.Clear();
                         var culled = 0;
                         var waiting = 0;
                         var clock = options.Verbose && !reported ? System.Diagnostics.Stopwatch.StartNew() : null;
                         for (var i = 0; i < sortedBlocks.Count; i++)
                         {
                             var block = sortedBlocks[i];
-                            if (!InFrustum(frustumPlanes, block, renderOrigin))
+                            var inView = InFrustum(frustumPlanes, block, renderOrigin);
+                            if (inView)
+                                blocksInView.Add((block.BlockX, block.BlockY));
+
+                            if (!inView)
                                 culled++;
                             else if (worldStreamer != null)
                             {
@@ -671,6 +676,10 @@ namespace Mag_ACClient.Render
                             objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin, fogOverride: skyOverride.Enabled);
                             tSky += (System.Diagnostics.Stopwatch.GetTimestamp() - pSky1) * freqMs;
                         }
+
+                        var pTr1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        objectLayer?.RenderOutdoorLastTranslucent(viewProjection, renderOrigin, options.Sky);
+                        tTranslucent += (System.Diagnostics.Stopwatch.GetTimestamp() - pTr1) * freqMs;
 
                         if (viewerIndoorScene != null)
                         {

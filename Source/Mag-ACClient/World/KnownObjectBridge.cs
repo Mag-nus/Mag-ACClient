@@ -372,7 +372,8 @@ namespace Mag_ACClient
                 entry.LostCellHidden = false;
                 entry.Visual.HasLocalOrigin = false;
                 entry.Visual.CellId = obj.Position.Cell;
-                entry.Visual.Indoor = (obj.Position.Cell & 0xFFFF) >= 0x0100;
+                entry.Visual.ShadowCellIds = null;
+                entry.Visual.Indoor =(obj.Position.Cell & 0xFFFF) >= 0x0100;
                 entry.Interpolator.SetTarget(ToWorldOrigin(obj.Position), obj.Position.Frame.Orientation, obj.PositionSequence, obj.TeleportSequence);
                 entry.Interpolator.Velocity = entry.Visual.Motion != null
                     ? Vector3.Transform(entry.Visual.Motion.Velocity, obj.Position.Frame.Orientation)

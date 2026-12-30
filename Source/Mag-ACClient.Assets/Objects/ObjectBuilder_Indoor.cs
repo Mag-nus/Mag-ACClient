@@ -136,7 +136,7 @@ namespace Mag_ACClient.Assets
             AddEnvCellGeometry(envGroups, cell, geomOrigin, cellData.Portals);
 
             foreach (var stab in cell.StaticObjects)
-                AddObject(null, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: cellData.Lights);
+                AddObject(null, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: cellData.Lights, findShadowCells: () => GetRoomCells(cellData, stab.Id, stab.Frame, geomOrigin));
 
             foreach (var ((surfaceId, tiled), vertices) in envGroups)
             {

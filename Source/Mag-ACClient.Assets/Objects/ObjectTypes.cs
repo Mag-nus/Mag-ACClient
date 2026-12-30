@@ -82,6 +82,13 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public Vector3 ObjectOffset;
         public Vector3 SortCenterOffset;
+
+        /// <summary>
+        /// The cell of the whole object, and the others it reaches.
+        /// They decide when it is drawn.
+        /// </summary>
+        public uint CellId;
+        public uint[] ShadowCellIds;
     }
 
     /// <summary>
@@ -131,6 +138,11 @@ namespace Mag_ACClient.Assets
         public int BlockY { get; init; }
         public List<ObjectDraw> Draws { get; init; }
         public List<DynamicObject> DynamicObjects { get; init; }
+
+        /// <summary>
+        /// The land cells of the buildings whose shell is in <see cref="Draws"/>.
+        /// </summary>
+        public List<uint> BuildingCells { get; init; }
         public List<PointLight> Lights { get; init; }
         public List<AnimatedObject> StaticAnimatedObjects { get; init; }
         public List<StaticScriptPlacement> StaticScripts { get; init; }

@@ -57,8 +57,13 @@ namespace Mag_ACClient.Render
 
             var cellRects = cellRectsScratch;
             cellRects.Clear();
-            foreach (var (cellId, rect) in visibility.VisibleCells)
+            ResetRoomOrders();
+            for (var i = 0; i < visibility.VisibleCells.Count; i++)
+            {
+                var (cellId, rect) = visibility.VisibleCells[i];
                 cellRects[cellId] = rect;
+                SetRoomOrder(cellId, i);
+            }
 
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
@@ -283,10 +288,14 @@ namespace Mag_ACClient.Render
                     // Pass C: draw portal-clipped interior cells and indoor objects once inside the building's stenciled openings.
                     gl.ColorMask(true, true, true, true);
                     gl.DepthMask(true);
-                    gl.DepthFunc(DepthFunction.Lequal);
+                    gl.DepthFunc(DepthFunction.Less);
                     gl.Enable(EnableCap.CullFace);
                     gl.CullFace(TriangleFace.Back);
                     InvalidateDrawState();
+
+                    ResetRoomOrders();
+                    for (var i = 0; i < group.CellOrder.Count; i++)
+                        SetRoomOrder(group.CellOrder[i], i);
 
                     BindCellLights();
                     SetModel(blockModel);
@@ -337,7 +346,7 @@ namespace Mag_ACClient.Render
                 SetScissor(null);
                 gl.Disable(EnableCap.StencilTest);
                 gl.StencilMask(0xFF);
-                gl.DepthFunc(DepthFunction.Lequal);
+                gl.DepthFunc(DepthFunction.Less);
                 gl.ColorMask(true, true, true, true);
             }
 
@@ -484,9 +493,9 @@ namespace Mag_ACClient.Render
             {
                 var originInScene = cameraRelOrigin - sceneBlockOffset;
                 var (sphereCenter, sphereRadius) = obj.GetSelectionSphere(originInScene);
-                if (sceneCells.ContainsKey(obj.CellId))
+                if (sceneCells.TryGetValue(obj.CellId, out var cell))
                 {
-                    PortalVisibility.CollectShadowCells(sceneCells, blockPrefix, obj.CellId, sphereCenter, MathF.Max(0.5f, sphereRadius), shadowCellScratch);
+                    PortalVisibility.CollectShadowCells(cell, sceneCells, sphereCenter, MathF.Max(0.5f, sphereRadius), shadowCellScratch);
                     for (var i = 0; i < shadowCellScratch.Count; i++)
                         if (cellRects.TryGetValue(shadowCellScratch[i], out var shadowRect))
                         {
@@ -530,7 +539,10 @@ namespace Mag_ACClient.Render
             {
                 var origin = ResolveAnimatedOrigin(obj);
                 if (TryResolveIndoorObjectRect(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects, out _))
+                {
+                    currentOrder = GetDrawOrder(obj.CellId, obj.ShadowCellIds, origin, obj.IsLocalPlayer);
                     DrawAnimatedObject(obj, origin, obj.WorldOrientation);
+                }
             }
             ResetPart();
         }

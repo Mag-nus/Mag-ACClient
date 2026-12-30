@@ -301,6 +301,7 @@ namespace Mag_ACClient.Render
                 if (frustumPlanes != null && !obj.IsLocalPlayer && !SphereInFrustum(frustumPlanes, obj, rootOrigin))
                     continue;
 
+                currentOrder = GetDrawOrder(obj.CellId, obj.ShadowCellIds, rootOrigin, obj.IsLocalPlayer);
                 DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation);
             }
             ResetPart();

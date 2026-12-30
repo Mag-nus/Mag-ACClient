@@ -47,6 +47,8 @@ namespace Mag_ACClient.Render
                 Payload = payload,
                 BuildGfx = buildGfx
             };
+            if (payload.BuildingCells != null)
+                pending.Bucket.BuildingCells.AddRange(payload.BuildingCells);
             if (payload.Buildings != null && payload.Buildings.Portals.Count > 0 && payload.Buildings.Cells.Count > 0)
             {
                 pending.Buildings = new UploadedBlockBuildings { Scene = payload.Buildings };
@@ -267,7 +269,7 @@ namespace Mag_ACClient.Render
         /// <summary>
         /// Uploads and replaces all static draws, and dynamic objects belonging to one landblock.
         /// </summary>
-        public void SetBlockObjects(int blockX, int blockY, IEnumerable<ObjectDraw> objectDraws, IEnumerable<DynamicObject> dynObjs, Func<uint, List<ObjectDraw>> buildGfx, bool deferRebuild = false)
+        public void SetBlockObjects(int blockX, int blockY, IEnumerable<ObjectDraw> objectDraws, IEnumerable<DynamicObject> dynObjs, IEnumerable<uint> buildingCells, Func<uint, List<ObjectDraw>> buildGfx, bool deferRebuild = false)
         {
             if (blockBuckets.Remove((blockX, blockY), out var oldBucket))
                 DeleteDraws(oldBucket.Draws);
@@ -306,6 +308,8 @@ namespace Mag_ACClient.Render
                     bucket.DynamicObjects.Add(obj);
                     RegisterSharedGfx(obj, buildGfx);
                 }
+            if (buildingCells != null)
+                bucket.BuildingCells.AddRange(buildingCells);
 
             blockBuckets[(blockX, blockY)] = bucket;
             if (deferRebuild)

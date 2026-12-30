@@ -510,7 +510,7 @@ namespace Mag_ACClient.Render
 
         private void ApplyBuiltObjectBlock(BuiltObjectBlock payload, bool deferRebuild, ref bool staticAnimChanged)
         {
-            objectLayer.SetBlockObjects(payload.BlockX, payload.BlockY, payload.Draws, payload.DynamicObjects, objectBuilder.BuildGfxDraws, deferRebuild);
+            objectLayer.SetBlockObjects(payload.BlockX, payload.BlockY, payload.Draws, payload.DynamicObjects, payload.BuildingCells, objectBuilder.BuildGfxDraws, deferRebuild);
             objectLayer.SetBlockBuildings(payload.BlockX, payload.BlockY, payload.Buildings, objectBuilder.BuildGfxDraws);
             FinalizeBuiltObjectBlock(payload, ref staticAnimChanged);
         }

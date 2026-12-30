@@ -216,6 +216,7 @@ void main()
         private readonly List<DrawBlock> sortedBlocks = new List<DrawBlock>();
         private readonly DrawBlockDistanceComparer blockDistanceComparer = new DrawBlockDistanceComparer();
         private readonly List<DrawBlock> visibleBlocks = new List<DrawBlock>();
+        private readonly HashSet<(int X, int Y)> blocksInView = new HashSet<(int X, int Y)>();
         private readonly Vector4[] frustumPlanes = new Vector4[6];
         private readonly List<ParticleEmitter> allEmittersScratch = new List<ParticleEmitter>();
         private readonly Dictionary<uint, List<ParticleEmitter>> beforeSkyEmittersScratch = new Dictionary<uint, List<ParticleEmitter>>();
@@ -647,7 +648,9 @@ void main()
         {
             gl = window.CreateOpenGL();
             gl.Enable(EnableCap.DepthTest);
-            gl.DepthFunc(DepthFunction.Lequal);
+            // retail: zfuncVal, D3DCMP_LESS.
+            // Of two surfaces in one place the first drawn stays, and the second pass of a clip-mapped one leaves the core of the first.
+            gl.DepthFunc(DepthFunction.Less);
             if (options.Verbose)
             {
                 gl.GetFramebufferAttachmentParameter(FramebufferTarget.Framebuffer, (FramebufferAttachment)GLEnum.Depth, FramebufferAttachmentParameterName.DepthSize, out var depthBits);
@@ -977,6 +980,7 @@ void main()
                     BuildingDetailEnabled = options.BuildingDetail,
                     DegradeDistance = degradeDistance,
                     DrawnBlocks = desiredObjectTargets,
+                    BlocksInView = blocksInView,
                     GfxTexScroll = gfxTexScroll,
                     DegradeBias = preferencesApplied ? (automaticDegrades ? autoDegradeBias : graphicsPerformance) : 1f,
                     MultiPassAlpha = multiPassAlpha,

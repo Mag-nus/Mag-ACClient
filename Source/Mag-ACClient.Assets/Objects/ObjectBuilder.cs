@@ -193,16 +193,21 @@ namespace Mag_ACClient.Assets
             var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
             var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
             var buildingCells = new HashSet<(int, int)>();
+            var shellCells = new List<uint>();
 
             if (DatManager.CellDat.Contains(infoId))
             {
                 var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
                 foreach (var stab in info.Objects)
-                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, blockPrefix, collectLights: false, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList);
+                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, GetLandCell(blockX, blockY, stab.Frame.Origin), collectLights: false, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList, findShadowCells: () => GetLandCells(stab.Id, stab.Frame, 1f, blockX, blockY));
 
                 foreach (var building in info.Buildings)
                 {
-                    AddObject(buildingGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, blockPrefix, collectLights: false, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList, isBuilding: true);
+                    var shellCell = GetLandCell(blockX, blockY, building.Frame.Origin);
+                    var shellParts = dynList.Count;
+                    AddObject(buildingGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, shellCell, collectLights: false, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList, isBuilding: true);
+                    if (dynList.Count == shellParts)
+                        shellCells.Add(shellCell);
                     var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
                     var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
                     if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
@@ -230,6 +235,7 @@ namespace Mag_ACClient.Assets
                 BlockY = blockY,
                 Draws = draws,
                 DynamicObjects = dynList,
+                BuildingCells = shellCells,
                 Lights = lightList,
                 StaticAnimatedObjects = animList,
                 StaticScripts = scriptList,
@@ -255,8 +261,22 @@ namespace Mag_ACClient.Assets
             int blockX = 0,
             int blockY = 0,
             List<PointLight> lightsTarget = null,
-            bool isBuilding = false)
+            bool isBuilding = false,
+            Func<uint[]> findShadowCells = null)
         {
+            // Asked for only by an object of its own, as most are merged into the block's geometry.
+            uint[] shadowCellIds = null;
+            var shadowCellsFound = false;
+            uint[] ShadowCells()
+            {
+                if (!shadowCellsFound)
+                {
+                    shadowCellIds = findShadowCells?.Invoke();
+                    shadowCellsFound = true;
+                }
+                return shadowCellIds;
+            }
+
             var worldOriginBase = worldBlockOrigin ?? blockOrigin;
             var shouldCollectLights = collectLights ?? indoor;
             if (modelId >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(modelId))
@@ -269,7 +289,8 @@ namespace Mag_ACClient.Assets
 
                     var anim = new AnimatedObject(modelId, placementId: (int)DefaultPlacement)
                     {
-                        Scale = objectScale
+                        Scale = objectScale,
+                        ShadowCellIds = ShadowCells()
                     };
                     if (cellId != 0)
                         anim.SetCellPose(cellId, frame.Origin, frame.Orientation);
@@ -344,7 +365,9 @@ namespace Mag_ACClient.Assets
                         IsBuilding = isBuilding,
                         Bands = bands ?? SingleBand(gfxId),
                         ObjectOffset = -partOffset,
-                        SortCenterOffset = Vector3.Transform(DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId).SortCenter * scale * objectScale, worldOrientation)
+                        SortCenterOffset = Vector3.Transform(DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId).SortCenter * scale * objectScale, worldOrientation),
+                        CellId = cellId,
+                        ShadowCellIds = ShadowCells()
                     });
                     continue;
                 }

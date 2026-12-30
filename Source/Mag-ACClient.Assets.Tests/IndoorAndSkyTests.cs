@@ -838,16 +838,16 @@ namespace Mag_ACClient.Assets.Tests
             var shadows = new List<uint>();
 
             // Straddling doorway at Y = 5 inside X in [-1, 1]: admitted into adjacent cell.
-            PortalVisibility.CollectShadowCells(cells, Block, room0.CellId, new Vector3(0f, 4.4f, 1f), 1.0f, shadows);
+            PortalVisibility.CollectShadowCells(room0, cells, new Vector3(0f, 4.4f, 1f), 1.0f, shadows);
             Assert.AreEqual(1, shadows.Count);
             Assert.AreEqual(room1.CellId, shadows[0]);
 
             // Far from doorway plane: not admitted.
-            PortalVisibility.CollectShadowCells(cells, Block, room0.CellId, new Vector3(0f, 1.0f, 1f), 0.8f, shadows);
+            PortalVisibility.CollectShadowCells(room0, cells, new Vector3(0f, 1.0f, 1f), 0.8f, shadows);
             Assert.AreEqual(0, shadows.Count);
 
             // Near the doorway plane (Y = 4.4) but beside the wall outside X in [-1, 1]: not admitted.
-            PortalVisibility.CollectShadowCells(cells, Block, room0.CellId, new Vector3(4.0f, 4.4f, 1f), 1.0f, shadows);
+            PortalVisibility.CollectShadowCells(room0, cells, new Vector3(4.0f, 4.4f, 1f), 1.0f, shadows);
             Assert.AreEqual(0, shadows.Count);
         }
 
