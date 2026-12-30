@@ -768,6 +768,32 @@ namespace ACE.Networking.Tests.Client
             }
         }
 
+        /// <summary>
+        /// With nothing arriving to wake it, two of every three acknowledgements carry the time, as in the captures of idle retail clients.
+        /// </summary>
+        [TestMethod]
+        public void TimeSync_GoesEverySixIntervals_WhenIdle()
+        {
+            var harness = new ClientHarness();
+
+            harness.Connect();
+
+            // Short of the 140 seconds without a word from the server that end the connection
+            harness.AdvanceTo(121);
+
+            var sent = harness.Host.TakeSent();
+            var syncs = sent.Count(datagram => datagram.Has(PacketHeaderFlags.TimeSync));
+
+            Assert.IsTrue(syncs >= 39 && syncs <= 41, syncs.ToString());
+
+            // Each carries the half second it went out in
+            foreach (var datagram in sent.Where(datagram => datagram.Has(PacketHeaderFlags.TimeSync)))
+            {
+                Assert.IsTrue(InboundPacket.TryParse(datagram.Data, out var packet));
+                Assert.AreEqual(datagram.Time * 2, packet.Time, 2, datagram.Time.ToString());
+            }
+        }
+
         [TestMethod]
         public void KeepAlive_GoesToTheSecondPortEvery220Intervals()
         {

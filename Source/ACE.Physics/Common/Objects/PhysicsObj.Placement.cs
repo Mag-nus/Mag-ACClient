@@ -766,7 +766,7 @@ namespace ACE.Physics.Common
                 Parent.Children.RemoveChild(this);
 
             if ((Parent.State & PhysicsState.Hidden) != 0)
-                State &= ~PhysicsState.Hidden;
+                State &= ~PhysicsState.NoDraw;
 
             Parent = null;
             UpdateTime = World.CurrentTime;

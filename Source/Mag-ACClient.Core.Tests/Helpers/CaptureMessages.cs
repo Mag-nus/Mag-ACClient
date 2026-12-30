@@ -95,7 +95,7 @@ namespace Mag_ACClient.Core.Tests.Helpers
 
             foreach (var fragment in packet.GetFragments())
             {
-                if (stream.Assembler.Add(fragment, out var message) == FragmentResult.Complete && message.Length >= 4)
+                if (stream.Assembler.Add(fragment, datagram.Time, out var message) == FragmentResult.Complete && message.Length >= 4)
                 {
                     completed.Add(new CapturedMessage
                     {

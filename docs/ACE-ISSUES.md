@@ -358,6 +358,38 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** such a client is told at each login that it is missing iterations, is offered none, and never gets the records of 983. ACE itself ends a patch only after the client does, so the gap has to come from another server or from an older dat.
 - **Fix and ease:** easy: take the client's iterations out of the full list, and offer what is left.
 
+## 55. The client's interval counter stands still while nothing is sent
+
+- **Status:** Confirmed by reading `PacketController::CheckFlowControlTimers` in the EoR client and in captures A and B, where TimeSyncs are 2 s or 4 s apart and CICMDCommands 110.0 s. Fixed here.
+- **ACE:** `ClientProtocol.GetNextUpdateTime` wakes for the next half second only when a header is held back. Several steps are then counted at once.
+- **Retail:** runs the send queue every half second, so the counter moves one step at a time.
+- **Impact:** about half of an idle client's TimeSyncs and EchoRequests are skipped, and a CICMDCommand can be.
+- **Fix and ease:** trivial.
+
+## 56. An out-of-date ephemeral message is delivered
+
+- **Status:** Latent. Confirmed by reading `Indicator::FragIsObsoleteEmphemeral` in the EoR client. Fixed here.
+- **ACE:** `FragmentAssembler` takes any ephemeral message, whatever came before it.
+- **Retail:** remembers for 5 s the newest stamp of each ephemeral sequence, and drops a fragment with an older one.
+- **Impact:** none with ACE, which gives every message its own number. With a server that reuses them, as retail's stamps allow, an older message can arrive after a newer one.
+- **Fix and ease:** easy. `FragmentAssembler.Add` takes the time.
+
+## 57. An object that a hidden holder lets go stays undrawn
+
+- **Status:** Confirmed by reading the EoR client (`CPhysicsObj::unset_parent`). Fixed here.
+- **ACE:** `PhysicsObj.UnsetParent` takes `Hidden` off the object.
+- **Retail:** takes `NoDraw` off, which `set_parent` had put on.
+- **Impact:** only for a host that draws from the physics state.
+- **Fix and ease:** trivial.
+
+## 58. Game events aren't numbered from 1 after an update of the player's own object
+
+- **Status:** Latent: no ACE code found sends a player an `UpdateObject` (0xF7DB) of their own object. By reading the 11.4186 client, not run. No retail server's answer is known: 7 captures have none.
+- **ACE:** `Session.GameEventSequence` starts at 1 when a character enters the world, and only then.
+- **Retail:** the client makes the object anew, and counts its events from 1 again (`CObjectMaint::DeleteObject`, `TSRecv::AddEntryBlocking`).
+- **Impact:** if ACE sent one, a retail client would hold every later event. Our client takes either count ([RETAIL-BUGS.md](RETAIL-BUGS.md) 22).
+- **Fix and ease:** set the sequence back to 1 whenever a player is sent their own `UpdateObject`. The update and the events go in different queues, so events still on their way need care: a retail client that gets one after the update holds it.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
@@ -380,7 +412,7 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Queue 7:** ACE's only message on a queue retail doesn't register, `GameMessageAutonomousPosition`, is never sent (commented out at `Player.cs:686`).
 - **Resend checksums:** retail computes the header checksum at send time over the header as sent, flags included (acclient.c:369247; `FlowQueue::TransmitAcks` keeps only the payload checksum). ACE recomputes it the same way after setting `Retransmission`.
 - **ServerSwitch:** ACE never sends one (`PacketOutboundServerSwitch` is never constructed). The client then takes its current server from the first ConnectRequest (acclient.c:373306–373309), which is right for one server. Retail servers send one after each world connect, with a rising sequence number (A). The dead class's payload `{0x18, 0}` fits retail's `{dwSeqNo, Type}`; its "server ID" comment is wrong.
-- **Fragment blob IDs:** ACE sets `Id = 0x80000000`: ephemeral, ordering type 0, stamp 0. Retail servers mix ephemeral and not, with type 3, their server ID and real stamps (A–C). The client doesn't need them. Every queue 9 blob goes through `HandleOrderingForBlob`, which orders by the `0xF7B0` header in the payload (acclient.c:395454, 395570). Ephemeral dedup (`FragIsObsoleteEmphemeral`) is keyed on the sequence ID, which ACE never reuses, so it drops nothing.
+- **Fragment blob IDs:** ACE sets `Id = 0x80000000`: ephemeral, ordering type 0, stamp 0. Retail servers mix ephemeral and not, with type 3, their server ID and real stamps (A–C). The client doesn't need them. Every queue 9 blob goes through `HandleOrderingForBlob`, which orders by the `0xF7B0` header in the payload (acclient.c:395454, 395570). Ephemeral dedup (`FragIsObsoleteEmphemeral`) is keyed on the sequence ID, which ACE never reuses, so it drops nothing (issue 56 is for other servers).
 - **Flow:** the client ignores Flow it receives (`ClientNet::ProcessOptionalHeader` returns at `0x8000000`, and `SharedNet` has no case), so ACE not sending it has no effect. Retail servers do send it (A–C). ACE ignoring the client's Flow affects only ACE's own pacing.
 - **`interval_`:** retail servers advance it every 0.5 s per connection, from 0 (A–C); ACE writes `(ushort)` seconds. The client only checks that it's newer, to decide when to send Flow (acclient.c:372137), and ACE ignores Flow.
 - **EchoResponse from a client isn't parsed:** `PacketHeaderOptional.Unpack` has no case for `0x4000000`. Nothing sends one today, because ACE never sends an EchoRequest. If ACE ever does, it has to parse the answer first: the answer comes in a sequenced packet, and one that fails its checksum would be asked for again and again.

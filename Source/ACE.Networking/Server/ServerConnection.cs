@@ -323,7 +323,7 @@ namespace ACE.Networking.Server
 
             foreach (var fragment in packet.GetFragments())
             {
-                var result = assembler.Add(fragment, out var message);
+                var result = assembler.Add(fragment, now, out var message);
 
                 if (result == FragmentResult.Complete)
                     Deliver(fragment.Sequence, message, now);

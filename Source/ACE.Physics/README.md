@@ -160,8 +160,7 @@ none was fixed before ACE.Server moved onto the library. Retail's side is in the
     host of the object that is told, in retail by the other's. The end of a collision with an
     object that is gone is told to nobody. `CheckCollision` scales the stand-in sphere.
   - `SetPositionInternal` skips the collision check for storage and corpses, retail for hooks
-    too. `SetPosition` does not read flag 0x200 and adjusts the caller's position. `UnsetParent`
-    takes Hidden off, retail NoDraw. A part's model is the setup's, in retail the first of that
+    too. `SetPosition` does not read flag 0x200 and adjusts the caller's position. A part's model is the setup's, in retail the first of that
     model's degrade list.
 - Frames, in ACE.Entity's `WorldFrame` ([CFrame.c]):
   - `GRotate` builds a turn by a vector from yaw, pitch and roll, in the object's space.

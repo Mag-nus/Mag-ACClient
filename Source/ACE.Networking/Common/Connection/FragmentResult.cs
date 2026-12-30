@@ -13,7 +13,7 @@ namespace ACE.Networking.Common.Connection
         Complete,
 
         /// <summary>
-        /// The fragment can't be used: it is there already, or it doesn't fit the message that it belongs to.
+        /// The fragment can't be used: it is there already, a newer message has taken its place, or it doesn't fit the message that it belongs to.
         /// </summary>
         Ignored,
 

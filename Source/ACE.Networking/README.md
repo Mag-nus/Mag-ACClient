@@ -253,8 +253,6 @@ Not done yet:
 - The account, the password and the version are sent as Latin-1. Retail sends them in its
   system's code page, mostly Windows-1252. A character that Latin-1 lacks, such as the euro sign,
   is sent as a question mark.
-- No filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`,
-  [CIndicator.c]). It would drop nothing of ACE's: every message has its own number and the stamp 0.
 - No report that the client's own clock runs fast. Retail sends a net error when the server's
   times find its clock over 60 s ahead for more than 60 s (`ClientNet::HandleTimeSynch`,
   [ClientNet.c]).

@@ -24,7 +24,7 @@ namespace ACE.Networking.Tests.Connection
             var data = Bytes(1, 50);
             var fragment = Fragment(sequence: 7, ClientId, count: 1, index: 0, data);
 
-            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(fragment), out var message));
+            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(fragment), 0, out var message));
             Assert.IsTrue(message.SequenceEqual(data));
 
             // It is the fragment's own data, not a copy
@@ -56,7 +56,7 @@ namespace ACE.Networking.Tests.Connection
 
                 for (var i = 0; i < fragments.Count; i++)
                 {
-                    var result = assembler.Add(new InboundFragment(fragments[i]), out var message);
+                    var result = assembler.Add(new InboundFragment(fragments[i]), 0, out var message);
 
                     if (i < fragments.Count - 1)
                     {
@@ -97,7 +97,7 @@ namespace ACE.Networking.Tests.Connection
             Assert.AreEqual(FragmentResult.Ignored, Add(assembler, Fragment(7, ClientId, count: 4, index: 1, Bytes(1, Full))));
 
             Assert.AreEqual(FragmentResult.Incomplete, Add(assembler, fragments[2]));
-            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(fragments[1]), out var message));
+            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(fragments[1]), 0, out var message));
             Assert.IsTrue(message.SequenceEqual(data));
         }
 
@@ -128,7 +128,7 @@ namespace ACE.Networking.Tests.Connection
                 {
                     var fragment = new InboundFragment(bytes);
 
-                    if (assembler.Add(fragment, out var message) != FragmentResult.Complete)
+                    if (assembler.Add(fragment, 0, out var message) != FragmentResult.Complete)
                         continue;
 
                     completed++;
@@ -156,10 +156,10 @@ namespace ACE.Networking.Tests.Connection
             Assert.AreEqual(FragmentResult.Incomplete, Add(assembler, Split(7, ClientId | 6, second)[0]));
             Assert.AreEqual(2, assembler.PartialCount);
 
-            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(Split(7, ClientId | 6, second)[1]), out var message));
+            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(Split(7, ClientId | 6, second)[1]), 0, out var message));
             Assert.IsTrue(message.SequenceEqual(second));
 
-            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(Split(7, ClientId | 5, first)[1]), out message));
+            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(Split(7, ClientId | 5, first)[1]), 0, out message));
             Assert.IsTrue(message.SequenceEqual(first));
         }
 
@@ -181,13 +181,54 @@ namespace ACE.Networking.Tests.Connection
             Assert.AreEqual(FragmentResult.Ignored, Add(assembler, Split(7, Ephemeral | 6, newer)[0]));
             Assert.AreEqual(1, assembler.PartialCount);
 
-            // The stored stamp is the newer one: the stored message is replaced
-            Assert.AreEqual(FragmentResult.Incomplete, Add(assembler, Split(7, Ephemeral | 4, older)[0]));
+            // The stored stamp is the newer one: too old at first, and once the newer one is forgotten the stored message is replaced
+            Assert.AreEqual(FragmentResult.Ignored, Add(assembler, Split(7, Ephemeral | 4, older)[0]));
+            Assert.AreEqual(FragmentResult.Incomplete, Add(assembler, Split(7, Ephemeral | 4, older)[0], now: 6));
             Assert.AreEqual(1, assembler.PartialCount);
             Assert.AreEqual(2, assembler.HeldFragments);
 
-            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(Split(7, Ephemeral | 4, older)[1]), out var message));
+            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(Split(7, Ephemeral | 4, older)[1]), 6, out var message));
             Assert.IsTrue(message.SequenceEqual(older));
+        }
+
+        /// <summary>
+        /// Captures have a retail server's ephemeral messages in packets that arrive out of order.
+        /// </summary>
+        [TestMethod]
+        public void AnEphemeralMessage_OlderThanTheNewestOfItsSequence_IsDropped()
+        {
+            var assembler = NewAssembler();
+            var data = Bytes(1, 50);
+
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(7, Ephemeral | 11, count: 1, index: 0, data)));
+            Assert.AreEqual(FragmentResult.Ignored, Add(assembler, Fragment(7, Ephemeral | 10, count: 1, index: 0, data), now: 4));
+
+            // Another sequence, a newer stamp, and a stamp that has wrapped around
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(8, Ephemeral | 10, count: 1, index: 0, data), now: 4));
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(7, Ephemeral | 12, count: 1, index: 0, data), now: 4));
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(9, Ephemeral | 0xFFFF, count: 1, index: 0, data), now: 4));
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(9, Ephemeral | 1, count: 1, index: 0, data), now: 4));
+
+            // Remembered for five seconds, and until the next clearing out
+            Assert.AreEqual(FragmentResult.Ignored, Add(assembler, Fragment(7, Ephemeral | 10, count: 1, index: 0, data), now: 9));
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(7, Ephemeral | 10, count: 1, index: 0, data), now: 14.5));
+
+            // Messages that aren't ephemeral are never too old
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(7, ClientId | 11, count: 1, index: 0, data), now: 15));
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(7, ClientId | 10, count: 1, index: 0, data), now: 15));
+        }
+
+        [TestMethod]
+        public void EphemeralSequences_BeyondTheLimit_AreNotRemembered()
+        {
+            var assembler = new FragmentAssembler(maxMessageFragments: 2, maxHeldFragments: 2);
+            var data = Bytes(1, 50);
+
+            for (uint sequence = 1; sequence <= 3; sequence++)
+                Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(sequence, Ephemeral | 11, count: 1, index: 0, data)));
+
+            Assert.AreEqual(FragmentResult.Ignored, Add(assembler, Fragment(2, Ephemeral | 10, count: 1, index: 0, data)));
+            Assert.AreEqual(FragmentResult.Complete, Add(assembler, Fragment(3, Ephemeral | 10, count: 1, index: 0, data)));
         }
 
         [TestMethod]
@@ -239,7 +280,7 @@ namespace ACE.Networking.Tests.Connection
 
             // What was there is gone, so the second half alone completes nothing
             Assert.AreEqual(FragmentResult.Incomplete, Add(assembler, fragments[1]));
-            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(fragments[0]), out var message));
+            Assert.AreEqual(FragmentResult.Complete, assembler.Add(new InboundFragment(fragments[0]), 0, out var message));
             Assert.IsTrue(message.SequenceEqual(data));
         }
 
@@ -274,7 +315,7 @@ namespace ACE.Networking.Tests.Connection
 
             for (var i = 0; i < fragments.Count; i++)
             {
-                if (assembler.Add(new InboundFragment(fragments[i]), out var message) == FragmentResult.Complete)
+                if (assembler.Add(new InboundFragment(fragments[i]), 0, out var message) == FragmentResult.Complete)
                     length += message.Length;
             }
 
@@ -286,9 +327,9 @@ namespace ACE.Networking.Tests.Connection
             return new FragmentAssembler(ushort.MaxValue, int.MaxValue);
         }
 
-        private static FragmentResult Add(FragmentAssembler assembler, byte[] fragment)
+        private static FragmentResult Add(FragmentAssembler assembler, byte[] fragment, double now = 0)
         {
-            return assembler.Add(new InboundFragment(fragment), out _);
+            return assembler.Add(new InboundFragment(fragment), now, out _);
         }
 
         /// <summary>

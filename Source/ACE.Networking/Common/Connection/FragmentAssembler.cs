@@ -21,6 +21,12 @@ namespace ACE.Networking.Common.Connection
         /// </summary>
         private const ulong SequenceIdMask = 0x00FF0000FFFFFFFF;
 
+        /// <summary>
+        /// How long the stamp of an ephemeral message is remembered, in seconds, and how often the old ones are cleared out.<para />
+        /// retail: SharedNet::UseTime
+        /// </summary>
+        private const double EphemeralLifetime = 5.0;
+
         private sealed class PartialMessage
         {
             public ulong BlobId;
@@ -39,6 +45,14 @@ namespace ACE.Networking.Common.Connection
         private readonly int maxHeldFragments;
 
         private readonly Dictionary<ulong, PartialMessage> partial = new Dictionary<ulong, PartialMessage>();
+
+        /// <summary>
+        /// The newest blob id that has arrived for each ephemeral sequence, and when.<para />
+        /// retail: Indicator's arrivedEphBlobs_
+        /// </summary>
+        private readonly Dictionary<ulong, (ulong BlobId, double Time)> arrivedEphemeral = new Dictionary<ulong, (ulong BlobId, double Time)>();
+        private double lastEphemeralSweep;
+
         private readonly Stack<PartialMessage> unused = new Stack<PartialMessage>();
 
         /// <summary>
@@ -69,13 +83,21 @@ namespace ACE.Networking.Common.Connection
         /// When it was the last one missing, <paramref name="message"/> is the whole message.
         /// It is valid until the next call of this assembler, and no longer than the fragment itself.
         /// </summary>
-        public FragmentResult Add(in InboundFragment fragment, out ReadOnlySpan<byte> message)
+        /// <param name="now">Seconds, on any clock that only moves forward</param>
+        public FragmentResult Add(in InboundFragment fragment, double now, out ReadOnlySpan<byte> message)
         {
             message = default;
 
             ReleaseCompleted();
 
             if (fragment.Count == 0 || fragment.Index >= fragment.Count)
+                return FragmentResult.Ignored;
+
+            var blobId = ((ulong)fragment.Id << 32) | fragment.Sequence;
+            var isEphemeral = (fragment.Id & EphemeralFlag) != 0;
+            var key = isEphemeral ? blobId & SequenceIdMask : blobId;
+
+            if (isEphemeral && IsObsolete(key, blobId, now))
                 return FragmentResult.Ignored;
 
             if (fragment.Count == 1)
@@ -90,9 +112,6 @@ namespace ACE.Networking.Common.Connection
 
             if (isLast ? fragment.Data.Length > WireFormat.MaxFragmentDataSize : fragment.Data.Length != WireFormat.MaxFragmentDataSize)
                 return FragmentResult.Ignored;
-
-            var blobId = ((ulong)fragment.Id << 32) | fragment.Sequence;
-            var key = (fragment.Id & EphemeralFlag) != 0 ? blobId & SequenceIdMask : blobId;
 
             if (partial.TryGetValue(key, out var entry) && entry.BlobId != blobId)
             {
@@ -166,6 +185,43 @@ namespace ACE.Networking.Common.Connection
 
             partial.Clear();
             HeldFragments = 0;
+            arrivedEphemeral.Clear();
+        }
+
+        /// <summary>
+        /// Whether a newer message of the same ephemeral sequence has already arrived. If not, this one is remembered as the newest.<para />
+        /// retail: Indicator::FragIsObsoleteEmphemeral
+        /// </summary>
+        private bool IsObsolete(ulong key, ulong blobId, double now)
+        {
+            if (now - lastEphemeralSweep >= EphemeralLifetime)
+            {
+                lastEphemeralSweep = now;
+
+                foreach (var entry in arrivedEphemeral)
+                {
+                    if (now - entry.Value.Time > EphemeralLifetime)
+                        arrivedEphemeral.Remove(entry.Key);
+                }
+            }
+
+            var isKnown = arrivedEphemeral.TryGetValue(key, out var newest);
+
+            if (isKnown)
+            {
+                // The time stays that of the first fragment
+                if (newest.BlobId == blobId)
+                    return false;
+
+                if (IsNewerStamp(newest.BlobId, blobId))
+                    return true;
+            }
+
+            // Beyond the limit a new sequence isn't remembered, so that a client can't fill a server's memory
+            if (isKnown || arrivedEphemeral.Count < maxHeldFragments)
+                arrivedEphemeral[key] = (blobId, now);
+
+            return false;
         }
 
         private void ReleaseCompleted()

@@ -22,11 +22,14 @@ namespace ACE.Networking.Tests.Packets
             if (magic != 0xA1B2C3D4 && magic != 0xA1B23C4D)
                 throw new InvalidDataException($"{path} is not a little-endian pcap file.");
 
+            var ticksPerSecond = magic == 0xA1B23C4D ? 1e9 : 1e6;
             var linkType = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(20));
             var offset = 24;
 
             while (offset + 16 <= data.Length)
             {
+                var seconds = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));
+                var fraction = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 4));
                 var length = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 8));
                 var frame = offset + 16;
 
@@ -69,6 +72,7 @@ namespace ACE.Networking.Tests.Packets
 
                 yield return new CapturedDatagram
                 {
+                    Time = seconds + fraction / ticksPerSecond,
                     SourcePort = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(udp)),
                     DestinationPort = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(udp + 2)),
                     Payload = data.AsSpan(udp + 8, payloadLength).ToArray(),

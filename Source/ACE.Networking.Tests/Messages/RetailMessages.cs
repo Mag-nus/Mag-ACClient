@@ -87,7 +87,7 @@ namespace ACE.Networking.Tests.Messages
 
                 foreach (var fragment in packet.GetFragments())
                 {
-                    if (assembler.Add(fragment, out var message) == FragmentResult.Complete)
+                    if (assembler.Add(fragment, datagram.Time, out var message) == FragmentResult.Complete)
                         messages.Add(new RetailMessage { FromServer = fromServer, Queue = fragment.Queue, Data = message.ToArray() });
                 }
             }

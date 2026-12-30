@@ -193,7 +193,7 @@ namespace ACE.Networking.Tests.Packets
 
                     foreach (var fragment in packet.GetFragments())
                     {
-                        var result = assembler.Add(fragment, out var message);
+                        var result = assembler.Add(fragment, datagram.Time, out var message);
 
                         if (result == FragmentResult.Ignored)
                             ignoredFragments++;

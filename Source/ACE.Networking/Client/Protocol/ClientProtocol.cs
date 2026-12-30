@@ -284,12 +284,9 @@ namespace ACE.Networking.Client.Protocol
                     var ackDelay = inbound.MissingCount > 0 ? RetailTiming.RetransmitRequestInterval : RetailTiming.AckInterval;
                     var next = Math.Min(ackTimestamp - serverTimeOffset + ackDelay, lastReceiveTime + RetailTiming.ReceiveTimeout);
 
-                    // Retail runs its send queue every frame while a header is held back, so its interval counter moves one step at a time.
-                    // Counting several steps at once can skip a TimeSync, because of how retail tests for one being due.
-                    if (pendingTimeSync || pendingEchoRequest || pendingEchoResponses.Count > 0 || pendingFlow.Count > 0)
-                        next = Math.Min(next, nextIntervalTime);
-
-                    return next;
+                    // retail: PacketController::CheckFlowControlTimers runs the send queue every half second, so the interval counter moves one step at a time.
+                    // Counting several steps at once can skip a TimeSync or a keep-alive, because of how retail tests for one being due.
+                    return Math.Min(next, nextIntervalTime);
 
                 default:
                     return double.PositiveInfinity;
@@ -512,7 +509,7 @@ namespace ACE.Networking.Client.Protocol
                     if (fragment.Queue == 0 || fragment.Queue >= WireFormat.QueueCount)
                         continue;
 
-                    if (assembler.Add(fragment, out var message) != FragmentResult.Complete)
+                    if (assembler.Add(fragment, now, out var message) != FragmentResult.Complete)
                         continue;
 
                     host.OnMessage((GameMessageGroup)fragment.Queue, message);
@@ -726,7 +723,7 @@ namespace ACE.Networking.Client.Protocol
 
         /// <summary>
         /// Counts the half-second intervals that have passed.
-        /// Retail does this only when its send queue runs, so the counter in its packets catches up in steps too.<para />
+        /// Retail does this after its send queue has run, so a packet carries the count from before.<para />
         /// retail: FlowQueue::Empty, ClientFlowQueue::IncrementLocalInterval
         /// </summary>
         private void AdvanceLocalInterval(double now)

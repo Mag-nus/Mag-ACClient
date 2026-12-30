@@ -260,7 +260,7 @@ namespace ACE.Networking.Tests.Server
 
             foreach (var fragment in packet.GetFragments())
             {
-                var result = assembler.Add(fragment, out var message);
+                var result = assembler.Add(fragment, 0, out var message);
 
                 Assert.AreNotEqual(FragmentResult.Ignored, result, "The server sent a fragment that doesn't fit its message.");
 

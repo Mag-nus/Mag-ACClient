@@ -5,6 +5,7 @@ namespace ACE.Networking.Tests.Packets
     /// </summary>
     internal sealed class CapturedDatagram
     {
+        public double Time;
         public ushort SourcePort;
         public ushort DestinationPort;
         public byte[] Payload;

@@ -160,7 +160,7 @@ namespace Mag_ACClient.Core.Tests.Helpers
 
             foreach (var fragment in packet.GetFragments())
             {
-                if (assembler.Add(fragment, out var message) == FragmentResult.Complete)
+                if (assembler.Add(fragment, Now, out var message) == FragmentResult.Complete)
                     messages.Add(new ReceivedMessage((GameMessageGroup)fragment.Queue, message.ToArray()));
             }
 
