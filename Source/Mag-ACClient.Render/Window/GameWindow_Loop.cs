@@ -229,8 +229,16 @@ namespace Mag_ACClient.Render
                 mouseLookBinding = null;
                 portalTunnel?.Update(deltaTime);
             }
+            // retail: CreatureMode::Render hears a preview's sounds from the preview's own view
+            var hearingPreview = false;
+            void HearFrom(in CharacterPreviewState state)
+            {
+                hearingPreview = true;
+                audioBackend?.SetListener(state.CameraPosition, Vector3.UnitY, Vector3.UnitZ);
+            }
             if (characterPreview.Visible)
             {
+                HearFrom(characterPreview);
                 if (characterPreview.AnimationId == 0 || characterPreview.AnimationFps > 0f)
                     previewCharacter?.Update(deltaTime);
                 previewBackground?.Update(deltaTime);
@@ -238,10 +246,13 @@ namespace Mag_ACClient.Render
             foreach (var inline in inlinePreviews.Values)
                 if (inline.State.Visible)
                 {
+                    HearFrom(inline.State);
                     if (inline.State.AnimationId == 0 || inline.State.AnimationFps > 0f)
                         inline.Character?.Update(deltaTime);
                     inline.Background?.Update(deltaTime);
                 }
+            if (hearingPreview)
+                audioBackend?.SetListener(position, Forward, Up);
             objectLayer?.Update((float)deltaTime);
             TickSkyLighting();
             var drawParticles = !options.SkipWorldRender;
@@ -261,7 +272,7 @@ namespace Mag_ACClient.Render
                 runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles, landInView: landInView);
                 objectLayer?.ApplyTexVelocities(runner.Hooks, placement.PartGfxIds);
             }
-            if (PlayerOutside && !inPortalSpace)
+            if (SkyActive && !inPortalSpace)
             {
                 for (var i = 0; i < weatherScripts.Count; i++)
                 {

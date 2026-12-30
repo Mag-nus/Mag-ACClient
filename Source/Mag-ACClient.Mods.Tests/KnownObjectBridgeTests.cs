@@ -78,6 +78,19 @@ namespace Mag_ACClient.Mods.Tests
             Assert.IsTrue(IsHidden(bridge, Holder));
         }
 
+        [TestMethod]
+        public void EveryVisual_HeldOnesToo_IsGivenOutAsItIsMade()
+        {
+            var bridge = new KnownObjectBridge();
+            var made = 0;
+            bridge.VisualMade = _ => made++;
+            var objects = new[] { Create(Holder), Create(Item, holder: Holder) };
+
+            bridge.Sync(objects);
+            bridge.Sync(objects);
+            Assert.AreEqual(2, made);
+        }
+
         private static bool IsHidden(KnownObjectBridge bridge, uint id)
         {
             Assert.IsTrue(bridge.TryGetVisual(id, out var visual));

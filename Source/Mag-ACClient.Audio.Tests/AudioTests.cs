@@ -136,6 +136,8 @@ namespace Mag_ACClient.Audio.Tests
             Assert.AreEqual(AudioCategory.Interface, fake.Waves[^1].Category);
 
             ctrl.PlayUiMediaSound(0, (uint)Sound.UI_ButtonPress);
+            Assert.AreEqual(0, fake.TableCalls.Count, "a media sound without a table plays nothing");
+            ctrl.PlayUiMediaSound(0x2000004Bu, (uint)Sound.UI_ButtonPress);
             Assert.AreEqual((0x2000004Bu, Sound.UI_ButtonPress, (Vector3?)null, AudioCategory.Interface, 1f, false), fake.TableCalls[0]);
 
             // 0xF750 SoundEvent on local player routes to Effect (not Interface) and overrides volume directly.
@@ -278,20 +280,47 @@ namespace Mag_ACClient.Audio.Tests
             Assert.IsTrue(fake.TableCalls[1].Pos.HasValue);
 
             // Sub-0.5s MinRate (0.2s) is honored without 0.5s clamp; continuous re-triggers on its 1.5s MinRate cadence.
-            scheduler.Tick(new Vector3(10f, 20f, 0f), 0.25);
+            scheduler.Tick(0.25);
             Assert.AreEqual(3, fake.TableCalls.Count);
             Assert.AreEqual(Sound.Ambient2, fake.TableCalls[2].SoundType);
 
-            scheduler.Tick(new Vector3(10f, 20f, 0f), 1.30);
+            scheduler.Tick(1.30);
             Assert.IsTrue(fake.TableCalls.Exists(c => c.SoundType == Sound.Ambient1 && c.Pos == null));
 
             // Entering indoors (not SeenOutside) silences them; each leaves the queue when its turn comes.
             var played = fake.TableCalls.Count;
-            scheduler.UpdateForPosition(0xA9B40100u, Vector3.Zero, 0.1, seenOutside: false);
+            scheduler.UpdateForPosition(0xA9B40100u, Vector3.Zero, Vector3.Zero, 0.1, seenOutside: false);
             Assert.AreEqual(0u, scheduler.ActiveStbId);
-            scheduler.Tick(Vector3.Zero, 2.0);
+            scheduler.Tick(2.0);
             Assert.AreEqual(0, scheduler.ActiveSoundCount);
             Assert.AreEqual(played, fake.TableCalls.Count);
+        }
+
+        [TestMethod]
+        public void AmbientSoundScheduler_KeepsEntriesOfOneTypeApart_PlacesAroundTheViewer_AndHoldsTheQueue()
+        {
+            var fake = new FakeAudioBackend();
+            var scheduler = new AmbientSoundScheduler(fake, () => 0.25);
+            var desc = new ACE.DatLoader.Entity.AmbientSTBDesc { STBId = 0x20000099u };
+            desc.AmbientSounds.Add(new ACE.DatLoader.Entity.AmbientSoundDesc { SType = (uint)Sound.Ambient1, Volume = 0.6f, MinRate = 10f });
+            desc.AmbientSounds.Add(new ACE.DatLoader.Entity.AmbientSoundDesc { SType = (uint)Sound.Ambient1, Volume = 0.2f, MinRate = 12f });
+            desc.AmbientSounds.Add(new ACE.DatLoader.Entity.AmbientSoundDesc { SType = (uint)Sound.Ambient1, Volume = 0.1f, BaseChance = 1f, MinRate = 20f, MaxRate = 20f });
+
+            var viewer = new Vector3(500f, 600f, 0f);
+            scheduler.UpdateForPosition(0xA9B40100u, Vector3.Zero, viewer, 0.1, seenOutside: false);
+            scheduler.SetActiveDesc(desc);
+            CollectionAssert.AreEqual(new[] { 0.6f, 0.2f, 0.1f }, fake.TableCalls.ConvertAll(c => c.VolumeScale));
+            var distance = Vector3.Distance(viewer, fake.TableCalls[2].Pos.Value);
+            Assert.IsTrue(distance >= 4f && distance <= 10f, $"{distance} m from the viewer");
+
+            // in portal space and while ambient sounds are off, what comes due waits and then plays once
+            scheduler.Hold(11.0);
+            fake.AmbientEnabled = false;
+            scheduler.Tick(2.0);
+            Assert.AreEqual(3, fake.TableCalls.Count);
+            fake.AmbientEnabled = true;
+            scheduler.Tick(0.1);
+            Assert.AreEqual(5, fake.TableCalls.Count);
         }
 
         private static Wave MakeWave(uint id, ushort formatTag, ushort channels, uint sampleRate, ushort bitsPerSample, int payloadLen)

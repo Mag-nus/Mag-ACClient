@@ -80,6 +80,9 @@ namespace Mag_ACClient.Audio
             public float BaseVolume;
             public float ConcurrencyScale;
             public Vector3? WorldPos;
+            // retail fixes a sound's pan and volume when it starts, so a later change of volume measures it from here again
+            public Vector3 ListenerPos;
+            public float ListenerHeadingRad;
             public double StartTimeSeconds;
             public uint OwnedBuffer;
             public int Generation;
@@ -420,13 +423,13 @@ namespace Mag_ACClient.Audio
         // the list's first entry, which is all the string read returns, is the system's default output
         private string QueryDefaultDevice() => alc.GetContextProperty(null, (GetContextString)AlcAllDevicesSpecifier);
 
-        private float ComputeGain(AudioCategory category, float volume, Vector3? worldPos)
+        private float ComputeGain(AudioCategory category, float volume, Vector3? worldPos, Vector3 listener)
         {
             var categoryVolume = GetEffectiveCategoryVolume(category);
             // retail SoundManager::PlayAmbientSound takes the ambient slider into the volume before the distance clamp as well as after it
             if (category == AudioCategory.Ambient)
                 volume *= categoryVolume;
-            var distance = worldPos.HasValue ? Vector3.Distance(listenerPos, worldPos.Value) : 0f;
+            var distance = worldPos.HasValue ? Vector3.Distance(listener, worldPos.Value) : 0f;
             return SpatialAttenuation.ComputeGain(distance, volume, categoryVolume);
         }
 
@@ -438,7 +441,7 @@ namespace Mag_ACClient.Audio
             if (!initialized || waveId == 0)
                 return -1;
 
-            var gain = ComputeGain(category, volume, worldPos);
+            var gain = ComputeGain(category, volume, worldPos, listenerPos);
             if (gain <= 0f)
                 return -1;
 
@@ -452,11 +455,11 @@ namespace Mag_ACClient.Audio
             {
                 var existing = decision.VoiceIndex;
                 voices[existing].BaseVolume = volume;
-                voices[existing].WorldPos = worldPos;
+                Place(existing, worldPos);
                 var scale = ApplySameWaveEqualPowerScale(existing, waveId, category, gain);
                 voices[existing].ConcurrencyScale = scale;
                 al.SetSourceProperty(voices[existing].Source, SourceFloat.Gain, gain * scale);
-                ApplySpatialPosition(voices[existing].Source, worldPos);
+                ApplySpatialPosition(existing);
                 return VoiceHandle(existing);
             }
 
@@ -502,7 +505,7 @@ namespace Mag_ACClient.Audio
                 return -1;
 
             // a muted one still plays, so a movie started while the window is in the background is heard on return
-            var gain = ComputeGain(category, volume, null);
+            var gain = ComputeGain(category, volume, null, listenerPos);
             var idx = AllocateVoice();
             if (idx < 0)
                 return -1;
@@ -588,7 +591,7 @@ namespace Mag_ACClient.Audio
 
         private float ComputeVoiceBaseGain(int idx)
         {
-            return ComputeGain(voices[idx].Category, voices[idx].BaseVolume, voices[idx].WorldPos);
+            return ComputeGain(voices[idx].Category, voices[idx].BaseVolume, voices[idx].WorldPos, voices[idx].ListenerPos);
         }
 
         private float ApplySameWaveEqualPowerScale(int targetIdx, uint waveId, AudioCategory category, float targetGain)
@@ -646,7 +649,7 @@ namespace Mag_ACClient.Audio
             voices[idx].WaveId = waveId;
             voices[idx].Category = category;
             voices[idx].BaseVolume = baseVolume;
-            voices[idx].WorldPos = worldPos;
+            Place(idx, worldPos);
             voices[idx].StartTimeSeconds = startTimeSeconds;
             voices[idx].OwnedBuffer = ownedBuffer;
 
@@ -655,16 +658,25 @@ namespace Mag_ACClient.Audio
 
             al.SetSourceProperty(src, SourceInteger.Buffer, (int)buffer);
             al.SetSourceProperty(src, SourceFloat.Gain, gain * scale);
-            ApplySpatialPosition(src, worldPos);
+            ApplySpatialPosition(idx);
             al.SourcePlay(src);
         }
 
-        private void ApplySpatialPosition(uint src, Vector3? worldPos)
+        private void Place(int idx, Vector3? worldPos)
         {
+            voices[idx].WorldPos = worldPos;
+            voices[idx].ListenerPos = listenerPos;
+            voices[idx].ListenerHeadingRad = listenerHeadingRad;
+        }
+
+        private void ApplySpatialPosition(int idx)
+        {
+            var src = voices[idx].Source;
+            var worldPos = voices[idx].WorldPos;
             al.SetSourceProperty(src, SourceBoolean.SourceRelative, true);
             if (worldPos.HasValue && stereoEnabled)
             {
-                var panDb = SpatialAttenuation.ComputePanDb(listenerPos, listenerHeadingRad, worldPos.Value);
+                var panDb = SpatialAttenuation.ComputePanDb(voices[idx].ListenerPos, voices[idx].ListenerHeadingRad, worldPos.Value);
                 var panPos = SpatialAttenuation.ComputeDirectSoundPanPosition(panDb);
                 al.SetSourceProperty(src, SourceVector3.Position, panPos.X, panPos.Y, panPos.Z);
             }
@@ -686,7 +698,7 @@ namespace Mag_ACClient.Audio
 
                 var gain = ComputeVoiceBaseGain(i);
                 al.SetSourceProperty(src, SourceFloat.Gain, gain * voices[i].ConcurrencyScale);
-                ApplySpatialPosition(src, voices[i].WorldPos);
+                ApplySpatialPosition(i);
             }
         }
 

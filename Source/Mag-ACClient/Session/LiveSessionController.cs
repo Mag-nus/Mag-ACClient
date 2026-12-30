@@ -305,6 +305,9 @@ namespace Mag_ACClient
             if (subscriptionEndSeconds is double end && ctx.ElapsedSeconds >= end)
                 ShowDisconnected(ctx, FormatCharacterError(CharacterError.SubscriptionExpired));
 
+            // before any phase that makes visuals, entering the world included
+            bridge.VisualMade ??= ctx.WireObjectAudio;
+
             switch (phase)
             {
                 case Phase.Connecting:

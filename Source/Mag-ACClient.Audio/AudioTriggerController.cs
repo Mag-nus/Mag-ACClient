@@ -48,19 +48,17 @@ namespace Mag_ACClient.Audio
 
         /// <summary>
         /// Retail MediaMachine::Update_Sound (0x004658B0): soundType 0 plays tableOrWaveId directly as a wave at volume 1.0;
-        /// otherwise resolves soundType from the specified SoundTable (defaulting to the UI sound table).
+        /// otherwise resolves soundType from the SoundTable tableOrWaveId, and plays nothing without one.
         /// </summary>
         public void PlayUiMediaSound(uint tableOrWaveId, uint soundType)
         {
-            if (soundType == 0)
-            {
-                if (tableOrWaveId != 0)
-                    backend.PlayWave(tableOrWaveId, 1f, null, AudioCategory.Interface);
+            if (tableOrWaveId == 0)
                 return;
-            }
 
-            var table = tableOrWaveId != 0 ? tableOrWaveId : UiSoundTableId;
-            backend.PlaySoundTable(table, (Sound)soundType, null, AudioCategory.Interface);
+            if (soundType == 0)
+                backend.PlayWave(tableOrWaveId, 1f, null, AudioCategory.Interface);
+            else
+                backend.PlaySoundTable(tableOrWaveId, (Sound)soundType, null, AudioCategory.Interface);
         }
 
         /// <summary>

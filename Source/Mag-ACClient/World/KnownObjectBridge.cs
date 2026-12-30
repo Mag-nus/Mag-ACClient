@@ -44,6 +44,9 @@ namespace Mag_ACClient
             public ACE.DatLoader.Entity.AnimationFrame LastStaticFrame;
         }
 
+        /// <summary>Called with a visual as it is made, before anything of it runs, for what has to hear its first hooks.</summary>
+        public Action<AnimatedObject> VisualMade { get; set; }
+
         private readonly Dictionary<uint, Tracked> tracked = new Dictionary<uint, Tracked>();
         private readonly HashSet<uint> seenScratch = new HashSet<uint>();
         private readonly List<uint> removedScratch = new List<uint>();
@@ -267,6 +270,7 @@ namespace Mag_ACClient
                     DefaultPlayScript = obj.Physics.DefaultScript ?? PlayScript.Invalid,
                     DefaultScriptIntensity = obj.Physics.DefaultScriptIntensity ?? 0f
                 };
+                VisualMade?.Invoke(visual);
                 entry = new Tracked
                 {
                     Visual = visual,
@@ -335,8 +339,11 @@ namespace Mag_ACClient
                         entry.Visual.ApplyPhysicsHook(physSnap.ExecutedHooks[h]);
 
                 // Prefer the authoritative physics sequence frame for motion-driven creatures (attacks returning to Ready, sidesteps, turns, jumping/falling).
-                // Objects without a motion state keep SetPlacementFrames so AnimatedObject's 30 fps DefaultAnimation loop (portals, lifestones) stays active.
-                if (physSnap.HasMotionState && physSnap.StaticAnimFrame != null)
+                // retail: one CSequence draws an object and runs its hooks.
+                // For an object the physics animates, the visual drops its own default loop, which would sound each hook a second time.
+                // The physics leaves a static object alone, so that one keeps the loop.
+                var physicsAnimates = physSnap.HasMotionState || entry.Visual.Motion == null && (obj.State & PhysicsState.Static) == 0;
+                if (physicsAnimates && physSnap.StaticAnimFrame != null)
                 {
                     drivenByPhysicsFrame = true;
                     var prevFrame = physSnap.PreviousStaticAnimFrame;

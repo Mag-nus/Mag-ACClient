@@ -198,8 +198,14 @@ namespace Mag_ACClient.Render
         public void PlayEnvironSound(int environId) =>
             viewer.PlayEnvironSound(environId);
 
-        public void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
-            viewer.UpdateAmbientAudio(cellId, listenerPos, dt);
+        public void UpdateAmbientAudio(uint cellId, Vector3 playerPos, double dt) =>
+            viewer.UpdateAmbientAudio(cellId, playerPos, dt);
+
+        public void HoldAmbientAudio(double dt) =>
+            viewer.HoldAmbientAudio(dt);
+
+        public void WireObjectAudio(AnimatedObject anim) =>
+            viewer.WireAnimatedAudio(anim);
 
         public void StopAmbientAudio() =>
             viewer.StopAmbientAudio();

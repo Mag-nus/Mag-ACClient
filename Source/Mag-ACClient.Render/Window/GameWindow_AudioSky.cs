@@ -158,9 +158,13 @@ namespace Mag_ACClient.Render
                 var created = new PhysicsScriptRunner();
                 if (!created.QueueScript(piece.DefaultScriptId))
                     continue;
+                WireWeatherAudio(created, piece);
 
-                var anchor = ResolveWeatherAnchorOrigin(piece);
-                created.Update(0.016, anchor, piece.Rotation, indoor: false, cellId: 0u, ResolveWeatherPartPose(anchor, piece));
+                if (SkyActive && !inPortalSpace)
+                {
+                    var anchor = ResolveWeatherAnchorOrigin(piece);
+                    created.Update(0.016, anchor, piece.Rotation, indoor: false, cellId: 0u, ResolveWeatherPartPose(anchor, piece));
+                }
                 next.Add((created, piece));
             }
 
@@ -180,6 +184,21 @@ namespace Mag_ACClient.Render
 
             return new Vector3(eye.X, eye.Y, piece.DropWeather ? -120f : eye.Z);
         }
+
+        private void WireWeatherAudio(PhysicsScriptRunner runner, SkyPiece piece)
+        {
+            if (audioTriggers == null)
+                return;
+
+            runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayHookWave(waveId, vol, WeatherSoundOrigin(piece));
+            var tableId = piece.ModelId >> 24 == 0x02 ? ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.SetupModel>(piece.ModelId).DefaultSoundTable : 0u;
+            if (tableId != 0)
+                runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(tableId, st, WeatherSoundOrigin(piece));
+        }
+
+        // retail: GameSky::UpdatePosition keeps the weather at the viewer; the rest of the sky is centred there too (RETAIL-BUGS 20)
+        private Vector3 WeatherSoundOrigin(SkyPiece piece) =>
+            piece.IsWeather || piece.After ? ResolveWeatherAnchorOrigin(piece) : followCamera != null ? followCamera.Position : position;
 
         internal void PlaySoundWave(uint waveId, float volume, Vector3? pos)
         {
@@ -221,8 +240,11 @@ namespace Mag_ACClient.Render
 
         internal void PlayEnvironSound(int environId) => audioTriggers?.PlayEnvironSound(environId);
 
-        internal void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
-            ambientScheduler?.UpdateForPosition(cellId, listenerPos, dt, seenOutside: viewerIndoorScene?.RootSeenOutside ?? false);
+        internal void UpdateAmbientAudio(uint cellId, Vector3 playerPos, double dt) =>
+            ambientScheduler?.UpdateForPosition(cellId, playerPos, position, dt, SeesOutside(cellId));
+
+        internal void HoldAmbientAudio(double dt) =>
+            ambientScheduler?.Hold(dt);
 
         internal void StopAmbientAudio() =>
             ambientScheduler?.Reset();

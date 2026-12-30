@@ -929,7 +929,7 @@ namespace Mag_ACClient
             hud.Contracts.CurrentClockSeconds = client.ElapsedSeconds;
             hud.Options.SyncCharacterOptions(client.Character.Options1, client.Character.Options2);
             if (inPortalSpace)
-                ctx.StopAmbientAudio();
+                ctx.HoldAmbientAudio(lastFrameDt);
             else
                 ctx.UpdateAmbientAudio(playerCellId, playerOrigin, lastFrameDt);
             if (client.Contracts.Version != lastContractVersion || (hud.Contracts.Contracts.Count > 0 && hud.ShowPanelsDock && hud.ActiveTab == HudPanelTab.Journal && now - lastContractSyncTime >= 0.5))

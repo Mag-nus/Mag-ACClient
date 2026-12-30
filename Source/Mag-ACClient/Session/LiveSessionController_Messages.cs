@@ -535,11 +535,14 @@ namespace Mag_ACClient
             if (tableId == 0)
                 return;
 
-            Vector3? pos = null;
+            Vector3 pos;
             if (bridge.TryGetVisual(objectId, out var shown))
                 pos = shown.WorldOrigin;
-            else if (obj.Position.IsInWorld)
+            else if (obj.IsInWorld && obj.Position.IsInWorld)
                 pos = ResolveObjectOrigin(obj);
+            else
+                // retail: CPhysicsObj::leave_world leaves a carried object in cell 0, far from nearly anywhere, and its sound is measured from there
+                pos = obj.Position.Frame.Origin;
 
             // Retail SoundManager::PlaySoundA(SoundType, CPhysicsObj*, float) routes all 0xF750 events to Effect using packet volume.
             ctx.PlaySoundEvent(tableId, soundType, pos, volume);

@@ -1061,10 +1061,9 @@ void main()
                 return;
 
             foreach (var anim in options.AnimatedObjects)
-            {
-                anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayHookWave(waveId, vol, pos);
-                anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
-            }
+                WireAnimatedAudio(anim);
+            foreach (var (runner, piece) in weatherScripts)
+                WireWeatherAudio(runner, piece);
             foreach (var (runner, getOrigin, _, _, _) in options.ScriptRunners)
             {
                 runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayHookWave(waveId, vol, getOrigin());
@@ -1073,7 +1072,7 @@ void main()
             if (portalTunnel != null)
                 WirePortalTunnelAudio();
             foreach (var anim in combinedStaticAnimated)
-                WireStaticAnimatedAudio(anim);
+                WireAnimatedAudio(anim);
             foreach (var list in blockScripts.Values)
                 foreach (var (runner, placement) in list)
                     WireStaticScriptAudio(runner, placement);
@@ -1092,13 +1091,18 @@ void main()
             };
         }
 
-        private void WireStaticAnimatedAudio(AnimatedObject anim)
+        internal void WireAnimatedAudio(AnimatedObject anim)
         {
-            if (audioTriggers == null || anim.SoundTriggered != null)
+            if (audioTriggers == null || anim == null)
                 return;
 
-            anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayHookWave(waveId, vol, pos);
-            anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
+            if (anim.SoundTriggered == null)
+            {
+                anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayHookWave(waveId, vol, pos);
+                anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
+            }
+            foreach (var child in anim.Children)
+                WireAnimatedAudio(child.Child);
         }
 
         private void WireStaticScriptAudio(PhysicsScriptRunner runner, StaticScriptPlacement placement)
@@ -1270,6 +1274,7 @@ void main()
                 character = preview.SetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.SetupId)
                     ? new AnimatedObject(preview.SetupId, preview.MotionTableId != 0 ? preview.MotionTableId : null, appearance: preview.Appearance) { IsLocalPlayer = true }
                     : null;
+                WireAnimatedAudio(character);
             }
             else if (preview.AppearanceVersion != appearanceVersion && character != null)
             {
@@ -1306,6 +1311,7 @@ void main()
                 background = preview.BackgroundSetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.BackgroundSetupId)
                     ? new AnimatedObject(preview.BackgroundSetupId) { IsLocalPlayer = true }
                     : null;
+                WireAnimatedAudio(background);
             }
         }
 
@@ -1887,11 +1893,7 @@ void main()
                 foreach (var anim in liveObjects)
                 {
                     options.AnimatedObjects.Add(anim);
-                    if (audioTriggers != null && anim.SoundTriggered == null)
-                    {
-                        anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayHookWave(waveId, vol, pos);
-                        anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
-                    }
+                    WireAnimatedAudio(anim);
                 }
             }
 
@@ -2202,6 +2204,12 @@ void main()
 
         // retail: SmartBox::is_player_outside switches the weather, whatever cell the camera is in
         private bool PlayerOutside => options.PlayerBody != null ? !DatWorldCollision.IsIndoor(options.PlayerBody.CellId) : viewerIndoorScene == null;
+
+        // retail: CellManager::ChangePosition keeps the sky and the ambient sounds going in a cell that sees outside, though weather isn't drawn there
+        private bool SkyActive => options.PlayerBody != null ? SeesOutside(options.PlayerBody.CellId) : viewerIndoorScene?.RootSeenOutside ?? true;
+
+        private static bool SeesOutside(uint cellId) => !DatWorldCollision.IsIndoor(cellId)
+            || ACE.DatLoader.DatManager.CellDat?.ReadFromDat<ACE.DatLoader.FileTypes.EnvCell>(cellId).SeenOutside == true;
 
         private List<ParticleEmitter> CollectAllEmitters()
         {

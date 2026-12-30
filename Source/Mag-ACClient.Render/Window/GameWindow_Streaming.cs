@@ -212,13 +212,13 @@ namespace Mag_ACClient.Render
                 foreach (var anim in list)
                     if (desiredObjectTargets.Contains(key) && combinedStaticAnimSet.Add(anim))
                     {
-                        WireStaticAnimatedAudio(anim);
+                        WireAnimatedAudio(anim);
                         combinedStaticAnimated.Add(anim);
                     }
             foreach (var anim in indoorAnimated)
                 if (combinedStaticAnimSet.Add(anim))
                 {
-                    WireStaticAnimatedAudio(anim);
+                    WireAnimatedAudio(anim);
                     combinedStaticAnimated.Add(anim);
                 }
 

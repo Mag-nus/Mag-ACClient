@@ -28,7 +28,6 @@ namespace Mag_ACClient.Audio
         private const float CenterMaxDistance = 10f;
         private const float CellSize = 24f;
         private const float BlockLength = 192f;
-        private const double ScanIntervalSeconds = 0.25;
 
         private sealed class ActiveSound
         {
@@ -46,11 +45,11 @@ namespace Mag_ACClient.Audio
 
             public bool CanBeHeard => Desc.IsContinuous ? CurrentVolume >= MinVolume : PlayChance > 0f;
 
-            public void Clear()
+            // a continuous sound keeps its volume until the queue is updated
+            public void ResetCount()
             {
                 WeightedCount = 0f;
                 SectorMask = 0;
-                CurrentVolume = 0f;
                 PlayChance = 0f;
             }
 
@@ -69,13 +68,14 @@ namespace Mag_ACClient.Audio
 
         private readonly IAudioBackend backend;
         private readonly Func<double> nextUnitRandom;
-        private readonly Dictionary<(uint StbId, uint SType), ActiveSound> activeSounds = new Dictionary<(uint, uint), ActiveSound>();
-        private readonly List<(uint StbId, uint SType)> pruneScratch = new List<(uint, uint)>();
+        // one sound for each entry of each table, as one table often has a sound type more than once
+        private readonly Dictionary<AmbientSoundDesc, ActiveSound> activeSounds = new Dictionary<AmbientSoundDesc, ActiveSound>();
+        private readonly List<AmbientSoundDesc> pruneScratch = new List<AmbientSoundDesc>();
         private readonly List<int> sectorScratch = new List<int>(8);
         private uint activeStbId;
         private uint lastCellId;
         private bool lastSeenOutside;
-        private double scanTimer;
+        private Vector3 viewerPos;
 
         public uint ActiveStbId => activeStbId;
         public int ActiveSoundCount => activeSounds.Count;
@@ -118,10 +118,13 @@ namespace Mag_ACClient.Audio
             return dy < 0f ? 8 : 2;
         }
 
+        private static bool HearsTerrain(uint cellId, bool seenOutside) =>
+            (cellId & 0xFFFFu) != 0 && ((cellId & 0xFFFFu) <= 64u || seenOutside);
+
         public static AmbientSTBDesc ResolveAmbientDescForCell(uint cellId, bool seenOutside = false)
         {
             var localCellNum = cellId & 0xFFFFu;
-            if (cellId == 0 || localCellNum == 0 || (localCellNum > 64u && !seenOutside))
+            if (!HearsTerrain(cellId, seenOutside))
                 return null;
 
             var region = DatManager.PortalDat?.RegionDesc;
@@ -163,31 +166,37 @@ namespace Mag_ACClient.Audio
             return region.SoundInfo.STBDesc[stbIdx];
         }
 
-        public void UpdateForPosition(uint cellId, Vector3 listenerPos, double dt, bool seenOutside)
+        /// <param name="playerPos">Where the terrain around is weighed from.</param>
+        /// <param name="viewerPos">Where the camera is, which intermittent sounds are placed around.</param>
+        public void UpdateForPosition(uint cellId, Vector3 playerPos, Vector3 viewerPos, double dt, bool seenOutside)
         {
-            var localCellNum = cellId & 0xFFFFu;
-            if (cellId == 0 || localCellNum == 0 || (localCellNum > 64u && !seenOutside))
-            {
-                // indoors they fall silent but keep their turn, so one still playing isn't started again on the way out
-                foreach (var sound in activeSounds.Values)
-                    sound.Clear();
-                activeStbId = 0;
-                lastCellId = cellId;
-                lastSeenOutside = seenOutside;
-                Tick(listenerPos, dt);
-                return;
-            }
+            this.viewerPos = viewerPos;
 
-            scanTimer -= dt;
-            if (cellId != lastCellId || seenOutside != lastSeenOutside || scanTimer <= 0.0)
+            // retail: CellManager::ChangePosition looks around again only when the player's cell changes
+            if (cellId != lastCellId || seenOutside != lastSeenOutside)
             {
                 lastCellId = cellId;
                 lastSeenOutside = seenOutside;
-                scanTimer = ScanIntervalSeconds;
-                ScanSurroundingCells(cellId, listenerPos);
+                ResetCounts();
+                // retail: Ambient::AddSound and UpdatePlayQueue do nothing while ambient sounds are off
+                if (backend.AmbientEnabled)
+                {
+                    activeStbId = 0;
+                    UpdatePlayQueue(HearsTerrain(cellId, seenOutside) ? ScanSurroundingCells(cellId, playerPos) : 0f);
+                }
             }
 
-            Tick(listenerPos, dt);
+            Tick(dt);
+        }
+
+        /// <summary>
+        /// Time passing in portal space: nothing plays, and what is around is looked at again on arrival.
+        /// Sounds keep their turn.
+        /// </summary>
+        public void Hold(double dt)
+        {
+            lastCellId = 0;
+            Tick(dt, play: false);
         }
 
         public void SetActiveDesc(AmbientSTBDesc desc)
@@ -198,25 +207,27 @@ namespace Mag_ACClient.Audio
                 return;
             }
 
-            foreach (var sound in activeSounds.Values)
-                sound.Clear();
-
+            ResetCounts();
             activeStbId = desc.STBId;
             for (var i = 0; i < desc.AmbientSounds.Count; i++)
                 AccumulateSound(desc.STBId, desc.AmbientSounds[i], weight: 1f, dist: 0f, dir: 0);
 
-            FinalizeWeightsAndTriggerNew(totalWeight: 1f, Vector3.Zero);
+            UpdatePlayQueue(totalWeight: 1f);
         }
 
-        private void ScanSurroundingCells(uint cellId, Vector3 listenerPos)
+        private void ResetCounts()
+        {
+            foreach (var sound in activeSounds.Values)
+                sound.ResetCount();
+        }
+
+        // the total weight of the terrain in hearing
+        private float ScanSurroundingCells(uint cellId, Vector3 playerPos)
         {
             var region = DatManager.PortalDat?.RegionDesc;
             var cellDat = DatManager.CellDat;
             if (region == null || cellDat == null)
-                return;
-
-            foreach (var sound in activeSounds.Values)
-                sound.Clear();
+                return 0f;
 
             var centerBx = (int)(cellId >> 24);
             var centerBy = (int)((cellId >> 16) & 0xFFu);
@@ -250,15 +261,15 @@ namespace Mag_ACClient.Audio
                     {
                         // retail measures to the cell's south-west corner, height included
                         var wx = blockOriginX + cx * CellSize;
-                        var dx = wx - listenerPos.X;
+                        var dx = wx - playerPos.X;
                         if (dx * dx > MaxDistanceSq)
                             continue;
 
                         for (var cy = 0; cy < 8; cy++)
                         {
                             var wy = blockOriginY + cy * CellSize;
-                            var dy = wy - listenerPos.Y;
-                            var dz = region.LandDefs.LandHeightTable[lb.Height[cx * 9 + cy]] - listenerPos.Z;
+                            var dy = wy - playerPos.Y;
+                            var dz = region.LandDefs.LandHeightTable[lb.Height[cx * 9 + cy]] - playerPos.Z;
                             var distSq = dx * dx + dy * dy + dz * dz;
                             var w = CalcWeight(distSq);
                             if (w <= 0f)
@@ -285,17 +296,15 @@ namespace Mag_ACClient.Audio
             }
 
             activeStbId = centerStb;
-            if (totalWeight > 0f)
-                FinalizeWeightsAndTriggerNew(totalWeight, listenerPos);
+            return totalWeight;
         }
 
         private void AccumulateSound(uint stbId, AmbientSoundDesc entry, float weight, float dist, int dir)
         {
-            var key = (stbId, entry.SType);
-            if (!activeSounds.TryGetValue(key, out var sound))
+            if (!activeSounds.TryGetValue(entry, out var sound))
             {
                 sound = new ActiveSound { StbId = stbId, Desc = entry };
-                activeSounds[key] = sound;
+                activeSounds[entry] = sound;
             }
             sound.WeightedCount += weight;
             if (dir != 0)
@@ -305,36 +314,41 @@ namespace Mag_ACClient.Audio
                     sound.AddSector(sector, CenterMinDistance, CenterMaxDistance);
         }
 
-        private void FinalizeWeightsAndTriggerNew(float totalWeight, Vector3 listenerPos)
+        // retail: Ambient::UpdatePlayQueue
+        private void UpdatePlayQueue(float totalWeight)
         {
             foreach (var sound in activeSounds.Values)
             {
-                if (sound.WeightedCount <= 0f)
-                    continue;
-
-                var ratio = Math.Clamp(sound.WeightedCount / totalWeight, 0f, 1f);
-                if (sound.Desc.IsContinuous)
-                    sound.CurrentVolume = sound.Desc.Volume * ratio;
-                else
+                if (sound.WeightedCount > 0f)
                 {
-                    sound.CurrentVolume = sound.Desc.Volume;
-                    sound.PlayChance = sound.Desc.BaseChance * ratio;
+                    var ratio = Math.Clamp(sound.WeightedCount / totalWeight, 0f, 1f);
+                    if (sound.Desc.IsContinuous)
+                        sound.CurrentVolume = sound.Desc.Volume * ratio;
+                    else
+                    {
+                        sound.CurrentVolume = sound.Desc.Volume;
+                        sound.PlayChance = sound.Desc.BaseChance * ratio;
+                    }
                 }
+                else if (sound.Desc.IsContinuous)
+                    sound.CurrentVolume = 0f;
 
-                // Retail Ambient::UpdatePlayQueue triggers sounds immediately when they first enter the queue.
+                // a sound plays at once when it first enters the queue
                 if (!sound.OnQueue && sound.CanBeHeard)
                 {
                     sound.OnQueue = true;
-                    PlayEntry(sound, listenerPos);
+                    PlayEntry(sound);
                 }
             }
         }
 
-        public void Tick(Vector3 listenerPos, double dt)
+        public void Tick(double dt, bool play = true)
         {
             if (activeSounds.Count == 0 || dt <= 0.0)
                 return;
 
+            // retail: Ambient::UseTime leaves what is due in the queue while ambient sounds are off
+            play &= backend.AmbientEnabled;
             pruneScratch.Clear();
             foreach (var (key, sound) in activeSounds)
             {
@@ -345,17 +359,20 @@ namespace Mag_ACClient.Audio
                         continue;
                 }
 
+                if (!play)
+                    continue;
+
                 if (!sound.CanBeHeard)
                     pruneScratch.Add(key);
                 else if (sound.OnQueue)
-                    PlayEntry(sound, listenerPos);
+                    PlayEntry(sound);
             }
 
             for (var i = 0; i < pruneScratch.Count; i++)
                 activeSounds.Remove(pruneScratch[i]);
         }
 
-        private void PlayEntry(ActiveSound sound, Vector3 listenerPos)
+        private void PlayEntry(ActiveSound sound)
         {
             if (sound.Desc.IsContinuous)
             {
@@ -368,12 +385,12 @@ namespace Mag_ACClient.Audio
             sound.RemainingSeconds = SampleInterval(sound.Desc.MinRate, sound.Desc.MaxRate);
             if (nextUnitRandom() < sound.PlayChance)
             {
-                var pos = ComputeDirectionalPos(sound, listenerPos);
+                var pos = ComputeDirectionalPos(sound);
                 backend.PlaySoundTable(sound.StbId, (Sound)sound.Desc.SType, pos, AudioCategory.Ambient, sound.CurrentVolume, overrideVolume: true);
             }
         }
 
-        private Vector3 ComputeDirectionalPos(ActiveSound sound, Vector3 listenerPos)
+        private Vector3 ComputeDirectionalPos(ActiveSound sound)
         {
             sectorScratch.Clear();
             for (var s = 1; s <= 8; s++)
@@ -385,7 +402,7 @@ namespace Mag_ACClient.Audio
             var angle = (sector - 1) * (MathF.PI / 4f) + jitter;
             var r = (float)nextUnitRandom();
             var dist = r * r * (sound.MaxDist[sector] - sound.MinDist[sector]) + sound.MinDist[sector];
-            return listenerPos + new Vector3(MathF.Cos(angle) * dist, MathF.Sin(angle) * dist, 0f);
+            return viewerPos + new Vector3(MathF.Cos(angle) * dist, MathF.Sin(angle) * dist, 0f);
         }
 
         public void Reset()
@@ -394,7 +411,6 @@ namespace Mag_ACClient.Audio
             activeStbId = 0;
             lastCellId = 0;
             lastSeenOutside = false;
-            scanTimer = 0.0;
         }
 
         private double SampleInterval(float minRate, float maxRate)
