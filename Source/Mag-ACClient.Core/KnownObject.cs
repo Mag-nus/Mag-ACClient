@@ -183,8 +183,13 @@ namespace Mag_ACClient.Core
         /// Whether the object can hold others: a pack, a chest, a corpse, and a player too.
         /// retail: ACCWeenieObject::IsContainer
         /// </summary>
-        public bool IsContainer => (Weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || (Weenie.ItemsCapacity ?? 0) != 0 ||
-            (Weenie.ContainersCapacity ?? 0) != 0;
+        public bool IsContainer => TakesPackSlot(Weenie);
+
+        /// <summary>
+        /// <see cref="IsContainer"/> for a description that no object is known by, as a shop's stock is.
+        /// </summary>
+        public static bool TakesPackSlot(in WeenieDescription weenie) =>
+            (weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || (weenie.ItemsCapacity ?? 0) != 0 || (weenie.ContainersCapacity ?? 0) != 0;
 
         /// <summary>
         /// Whether it is in the world by itself, and not carried, wielded or part of something else.

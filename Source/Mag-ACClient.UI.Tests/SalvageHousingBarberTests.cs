@@ -115,6 +115,36 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void SlumlordTradeNotes_AreTheDatsAndPayWholeNotesOnly()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            Assert.IsTrue(HudSlumlordState.TryGetTradeNoteValue(20628u, out var value));
+            Assert.AreEqual(150_000, value);
+            Assert.IsTrue(HudSlumlordState.TryGetTradeNoteValue(7377u, out value));
+            Assert.AreEqual(75_000, value);
+            Assert.IsFalse(HudSlumlordState.TryGetTradeNoteValue(2628u, out _), "2628 is no trade note.");
+
+            var slumlord = new HudSlumlordState();
+            slumlord.Open(0x70001000u, 101u, 0u, string.Empty, 1, false,
+                new[] { new HudHousePaymentEntry(300_000, 0, HudSlumlordState.CoinstackWcid, "Pyreal", "Pyreals") },
+                Array.Empty<HudHousePaymentEntry>());
+
+            // Only one of the two 250,000 notes fits; the rest is still wanted.
+            Assert.IsTrue(slumlord.TryStageItem(new HudItemEntry { ObjectId = 1u, WeenieClassId = 20630u, StackCount = 2 }));
+            Assert.IsFalse(slumlord.IsBuyEnabled());
+            Assert.IsFalse(slumlord.NeedsMore(20630u));
+            Assert.IsTrue(slumlord.TryStageItem(new HudItemEntry { ObjectId = 2u, WeenieClassId = 273u, StackCount = 80_000 }));
+            Assert.IsTrue(slumlord.IsBuyEnabled());
+
+            // Taking the notes off takes their whole stack's worth, so only the coins are left counted.
+            Assert.IsTrue(slumlord.RemoveStagedItem(1u));
+            Assert.IsFalse(slumlord.IsBuyEnabled());
+            Assert.IsTrue(slumlord.NeedsMore(20630u));
+        }
+
+        [TestMethod]
         public void RetailLayouts_SalvageSlumlordHouseAndBarberBindAndInteract()
         {
             if (!RetailDats.TryLoad())
@@ -179,6 +209,20 @@ namespace Mag_ACClient.UI.Tests
             hud.BuildDrawList(new UiDrawList(), _ => (16, 16), null);
             var buyBtn = hud.FindElement(0x10000094u);
             Assert.IsNotNull(buyBtn, "Retail HouseBuy_Button (0x10000094) should be bound.");
+
+            // A right click on a staged item examines it, and dragging it takes it off the list.
+            var slot = hud.FindElement(0x10000095u).Children[0].Bounds;
+            HudItemEntry examined = null;
+            hud.ItemRightClicked = item => examined = item;
+            hud.HandleRightClick(slot.X + 4, slot.Y + 4);
+            Assert.AreEqual(0x50000030u, examined?.ObjectId);
+            Assert.AreEqual(1, hud.Slumlord.BuyStagedItems.Count);
+            hud.HandleMouseDown(slot.X + 4, slot.Y + 4);
+            hud.HandleMouseMove(slot.X + 24, slot.Y + 4);
+            Assert.AreEqual(0, hud.Slumlord.BuyStagedItems.Count);
+            hud.HandleMouseUp();
+            hud.Slumlord.TryStageItem(new HudItemEntry { ObjectId = 0x50000030u, WeenieClassId = 273u, StackCount = 1000 });
+            hud.BuildDrawList(new UiDrawList(), _ => (16, 16), null);
             buyBtn.Clicked?.Invoke(buyBtn);
             Assert.AreEqual(0u, boughtLord, "Non-apartment buy must ask confirmation first.");
             Assert.IsTrue(hud.HasActiveConfirmation);

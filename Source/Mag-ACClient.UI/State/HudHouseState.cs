@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
+using ACE.DatLoader;
+using ACE.DatLoader.FileTypes;
+
 namespace Mag_ACClient.UI
 {
     public readonly record struct HudHousePaymentEntry(int Amount, int Paid, uint ClassId, string Name, string PluralName)
@@ -128,6 +131,10 @@ namespace Mag_ACClient.UI
         public List<HudItemEntry> BuyStagedItems { get; } = new List<HudItemEntry>();
         public List<HudItemEntry> RentStagedItems { get; } = new List<HudItemEntry>();
 
+        // The costs with what is staged counted as paid; the texts show the profile's.
+        private readonly List<HudHousePaymentEntry> buyDue = new List<HudHousePaymentEntry>();
+        private readonly List<HudHousePaymentEntry> rentDue = new List<HudHousePaymentEntry>();
+
         public bool IsOwned => OwnerId != 0;
         public bool IsApartment => HouseTypeId == 4;
 
@@ -158,16 +165,25 @@ namespace Mag_ACClient.UI
             if (rentPayments != null)
                 RentPayments.AddRange(rentPayments);
 
+            ClearStagedItems();
+        }
+
+        // retail: gmSlumlordUI::CleanItemLists
+        public void ClearStagedItems()
+        {
             BuyStagedItems.Clear();
             RentStagedItems.Clear();
+            buyDue.Clear();
+            buyDue.AddRange(BuyPayments);
+            rentDue.Clear();
+            rentDue.AddRange(RentPayments);
         }
 
         public void Close()
         {
             IsOpen = false;
             SlumlordId = 0;
-            BuyStagedItems.Clear();
-            RentStagedItems.Clear();
+            ClearStagedItems();
             BuyScroll.Offset = 0;
             RentScroll.Offset = 0;
         }
@@ -185,67 +201,51 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        public const uint CoinstackWcid = 273u;
+        private const uint TradeNoteEnum = 10u;
+        private const uint TradeNoteEnumGroup = 0x10000001u;
+        private const uint CoinstackEnum = 0x10000002u;
+        private const uint WeenieClassEnumGroup = 12u;
+        private const uint EorCoinstackWcid = 273u;
 
-        /// <summary>
-        /// Retail HouseSystem::IsTradeNote (0x5BB210): maps a Trade Note WCID to its pyreal face value via DualDidMapper (MasterDidMapper[10]),
-        /// with retail EoR WCID fallbacks when PortalDat is unavailable.
-        /// </summary>
+        // retail: WClassIDHelper::IsCoinstack
+        public static uint CoinstackWcid =>
+            GetDidByEnum(CoinstackEnum, WeenieClassEnumGroup) is var wcid and not 0 ? wcid : EorCoinstackWcid;
+
+        // retail: HouseSystem::IsTradeNote, the dat's table of which class is the note of which value
         public static bool TryGetTradeNoteValue(uint wcid, out int pyrealValue)
         {
             pyrealValue = 0;
-            if (wcid == 0)
+            var tableId = GetDidByEnum(TradeNoteEnum, TradeNoteEnumGroup);
+            if (wcid == 0 || tableId == 0 || !DatManager.PortalDat.AllFiles.ContainsKey(tableId))
                 return false;
 
-            var portalDat = ACE.DatLoader.DatManager.PortalDat;
-            if (portalDat != null && portalDat.AllFiles.ContainsKey(0x25000000u))
-            {
-                var master = portalDat.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(0x25000000u);
-                if (master.ClientEnumToID.TryGetValue(10u, out var mapId) && portalDat.AllFiles.ContainsKey(mapId))
-                {
-                    var dual = portalDat.ReadFromDat<ACE.DatLoader.FileTypes.DualDidMapper>(mapId);
-                    foreach (var kv in dual.ClientEnumToID)
-                        if (kv.Value == wcid && kv.Key > 0)
-                        {
-                            pyrealValue = (int)kv.Key;
-                            return true;
-                        }
-                }
-            }
-
-            pyrealValue = wcid switch
-            {
-                2621u => 100,
-                2622u => 500,
-                2623u => 1000,
-                2624u => 5000,
-                2625u => 10000,
-                2626u => 50000,
-                2627u => 100000,
-                2628u => 250000,
-                2629u => 500000,
-                2630u => 1000000,
-                20628u => 50000,
-                20629u => 100000,
-                20630u => 250000,
-                _ => 0
-            };
+            foreach (var (value, classId) in DatManager.PortalDat.ReadFromDat<DualDidMapper>(tableId).ClientEnumToID)
+                if (classId == wcid)
+                    pyrealValue = (int)value;
             return pyrealValue > 0;
         }
 
-        // retail: gmSlumlordUI::IsPaymentAllowed and NeedsMore; a trade note pays for pyreals
+        // retail: DBObj::GetDIDByEnum
+        private static uint GetDidByEnum(uint enumId, uint group)
+        {
+            var portal = DatManager.PortalDat;
+            if (portal == null || !portal.AllFiles.ContainsKey(MasterDidMapperId)
+                || !portal.ReadFromDat<DidMapper>(MasterDidMapperId).ClientEnumToID.TryGetValue(group, out var mapperId)
+                || !portal.AllFiles.ContainsKey(mapperId))
+                return 0;
+            return portal.ReadFromDat<DidMapper>(mapperId).ClientEnumToID.TryGetValue(enumId, out var did) ? did : 0;
+        }
+
+        private const uint MasterDidMapperId = 0x25000000u;
+
+        // retail: gmSlumlordUI::IsPaymentAllowed and HousePaymentList::NeedsMore; a trade note pays for pyreals
         public bool NeedsMore(uint classId)
         {
             if (!IsOpen || (ActiveTab == 0 ? IsOwned : !IsOwned || MaintenanceFree))
                 return false;
 
-            var payments = ActiveTab == 0 ? BuyPayments : RentPayments;
-            var staged = ActiveStagedItems;
-            if (GetRemainingNeedForClass(payments, staged, classId) > 0)
-                return true;
-
-            // retail: HousePayment::PayWithTradeNote
-            return TryGetTradeNoteValue(classId, out var noteValue) && GetRemainingNeedForClass(payments, staged, CoinstackWcid) >= noteValue;
+            var cost = FindCost(ActiveDue, classId, out var unitValue);
+            return cost >= 0 && ActiveDue[cost].Remaining >= unitValue;
         }
 
         public bool TryStageItem(HudItemEntry item)
@@ -253,49 +253,62 @@ namespace Mag_ACClient.UI
             if (item == null || item.ObjectId == 0 || ContainsStaged(item.ObjectId) || !NeedsMore(item.WeenieClassId))
                 return false;
 
+            // retail: HousePaymentList::AttemptToPay; coins pay up to what is left, trade notes only as many whole ones as fit
+            var due = ActiveDue;
+            var cost = FindCost(due, item.WeenieClassId, out var unitValue);
+            var count = Math.Min(Math.Max(1, item.StackCount), due[cost].Remaining / unitValue);
+            due[cost] = due[cost] with { Paid = due[cost].Paid + count * unitValue };
             ActiveStagedItems.Add(item);
             return true;
         }
 
-        public bool RemoveStagedItem(uint objectId)
-        {
-            var staged = ActiveTab == 0 ? BuyStagedItems : RentStagedItems;
-            for (var i = 0; i < staged.Count; i++)
-                if (staged[i].ObjectId == objectId)
-                {
-                    staged.RemoveAt(i);
-                    return true;
-                }
-            return false;
-        }
+        public bool RemoveStagedItem(uint objectId) =>
+            RemoveStagedItem(BuyStagedItems, buyDue, objectId) || RemoveStagedItem(RentStagedItems, rentDue, objectId);
 
-        public bool IsBuyEnabled()
+        // retail: HousePaymentList::RemovePayment takes off the whole stack's worth, whatever part of it counted
+        private static bool RemoveStagedItem(List<HudItemEntry> staged, List<HudHousePaymentEntry> due, uint objectId)
         {
-            if (!IsOpen || IsOwned)
+            var index = staged.FindIndex(s => s.ObjectId == objectId);
+            if (index < 0)
                 return false;
 
-            for (var i = 0; i < BuyPayments.Count; i++)
-            {
-                var p = BuyPayments[i];
-                if (p.Remaining > 0 && GetStagedCountForClass(BuyStagedItems, p.ClassId) < p.Remaining)
-                    return false;
-            }
+            var item = staged[index];
+            staged.RemoveAt(index);
+            var cost = FindCost(due, item.WeenieClassId, out var unitValue);
+            if (cost >= 0)
+                due[cost] = due[cost] with { Paid = (int)Math.Max(0, due[cost].Paid - (long)unitValue * Math.Max(1, item.StackCount)) };
             return true;
         }
 
-        public bool IsRentEnabled()
-        {
-            if (!IsOpen || !IsOwned || MaintenanceFree || RentStagedItems.Count == 0)
-                return false;
+        private List<HudHousePaymentEntry> ActiveDue => ActiveTab == 0 ? buyDue : rentDue;
 
-            for (var i = 0; i < RentPayments.Count; i++)
+        // The cost that a class pays toward, and what one of it is worth there; -1 when it pays none.
+        private static int FindCost(List<HudHousePaymentEntry> due, uint classId, out int unitValue)
+        {
+            var coins = CoinstackWcid;
+            var isNote = TryGetTradeNoteValue(classId, out var noteValue);
+            for (var i = 0; i < due.Count; i++)
             {
-                var p = RentPayments[i];
-                if (p.Remaining > 0 && GetStagedCountForClass(RentStagedItems, p.ClassId) > 0)
-                    return true;
+                if (isNote && due[i].ClassId == coins)
+                {
+                    unitValue = noteValue;
+                    return i;
+                }
+                if (due[i].ClassId == classId)
+                {
+                    unitValue = 1;
+                    return i;
+                }
             }
-            return false;
+            unitValue = 1;
+            return -1;
         }
+
+        // retail: HouseProfile::IsPaidInFull
+        public bool IsBuyEnabled() => IsOpen && !IsOwned && buyDue.All(c => c.IsPaid);
+
+        // retail: gmSlumlordUI::UpdateButtons
+        public bool IsRentEnabled() => IsOpen && IsOwned && !MaintenanceFree && RentStagedItems.Count > 0;
 
         // retail: gmSlumlordUI::RefreshHouse, the texts of the profile, which staging does not change
         public string FormatOwnerText() => "Owner: " + (OwnerName.Length > 0 ? OwnerName : "None");
@@ -303,35 +316,5 @@ namespace Mag_ACClient.UI
         public string FormatRequirementsText(bool buyTab) => buyTab
             ? string.Join(", ", BuyPayments.Select(p => p.FormatRequired()))
             : string.Join(", ", RentPayments.Select(p => p.FormatProgress()));
-
-        private static int GetStagedCountForClass(List<HudItemEntry> staged, uint classId)
-        {
-            if (classId == 0)
-                return 0;
-
-            long total = 0;
-            for (var i = 0; i < staged.Count; i++)
-            {
-                var stack = Math.Max(1, staged[i].StackCount);
-                if (staged[i].WeenieClassId == classId)
-                    total += stack;
-                else if (classId == CoinstackWcid && TryGetTradeNoteValue(staged[i].WeenieClassId, out var noteValue))
-                    total += (long)noteValue * stack;
-            }
-            return total > int.MaxValue ? int.MaxValue : (int)total;
-        }
-
-        private static int GetRemainingNeedForClass(List<HudHousePaymentEntry> payments, List<HudItemEntry> staged, uint classId)
-        {
-            if (classId == 0)
-                return 0;
-
-            var remaining = 0;
-            for (var i = 0; i < payments.Count; i++)
-                if (payments[i].ClassId == classId)
-                    remaining += payments[i].Remaining;
-
-            return Math.Max(0, remaining - GetStagedCountForClass(staged, classId));
-        }
     }
 }

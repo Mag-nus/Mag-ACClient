@@ -145,6 +145,7 @@ namespace Mag_ACClient
                 ItemCooldownPhase = id => client?.ItemCooldownPhase(id) ?? 0,
                 IsWieldLegal = id => client?.Inventory.IsWieldLegal(id) ?? true,
                 IsWearLegal = id => client?.Inventory.IsWearLegal(id) ?? true,
+                IsShopBusy = () => client?.Inventory.IsRequestPending == true,
                 ItemDroppedOnPaperdoll = OnItemDroppedOnPaperdoll,
                 ItemDroppedOnWorld = OnItemDroppedOnWorld,
                 UseTargetSelected = targetId =>
@@ -386,7 +387,7 @@ namespace Mag_ACClient
                 {
                     if (client == null || client.Session.State != ClientSessionState.InWorld || items == null || items.Count == 0)
                         return;
-                    WatchAskedTask(client.Shop.SellAsync(items.Select(item => item.Item1).ToList(), shutdownCts.Token));
+                    WatchAskedTask(client.Shop.SellListedAsync(items.Select(item => item.Item1).ToList(), shutdownCts.Token));
                     inventorySyncDirty = true;
                 },
                 ItemDroppedOnVendor = OnItemDroppedOnVendor,
@@ -843,12 +844,12 @@ namespace Mag_ACClient
 
             SyncGroundContainer();
 
+            // retail: gmVendorUI::OpenVendor, a range handler with the vendor's use radius
+            vendorRange ??= new PanelRange(client);
+            if (vendorRange.HasLeft(hud.Vendor.VendorId))
+                hud.CloseVendor(confirmIfBasketsNonEmpty: false);
             if (hud.Vendor.IsOpen)
-            {
-                if (!client.Objects.TryGet(hud.Vendor.VendorId, out var vObj) || IsOutOfUseRange(playerOrigin, vObj))
-                    hud.CloseVendor(confirmIfBasketsNonEmpty: false);
                 SyncVendorPurseAndRoom();
-            }
 
             if (hud.WaitingItemId != 0 && client.Inventory.PendingItemId != hud.WaitingItemId)
                 hud.EndWaiting();
@@ -1241,23 +1242,6 @@ namespace Mag_ACClient
                         hasRepeat));
                 }
             });
-        }
-
-        // retail: a range handler with the object's own use radius, between the two bodies and not their centres
-        private bool IsOutOfUseRange(Vector3 playerOrigin, KnownObject obj)
-        {
-            if (!obj.Position.IsInWorld)
-                return true;
-
-            var range = (obj.Weenie.UseRadius ?? 0f) + BodyRadius(obj) + BodyRadius(client.Objects.Player);
-            return Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(obj)) > range * range;
-        }
-
-        private static float BodyRadius(KnownObject obj)
-        {
-            if (obj?.Physics.SetupId is not uint setupId || setupId == 0 || DatManager.PortalDat == null)
-                return 0f;
-            return DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.SetupModel>(setupId).Radius * (obj.Physics.Scale ?? 1f);
         }
 
         private void SyncVendorPurseAndRoom()

@@ -587,9 +587,10 @@ namespace Mag_ACClient
                 v.BuyBasket.Clear();
                 v.SellBasket.Clear();
                 v.SelectedStockIndex = -1;
-                v.SelectedBuyIndex = -1;
-                v.SelectedSellIndex = -1;
                 v.ActiveTab = 0;
+                // retail: gmVendorUI::OpenVendor keeps these while it shows the same shop anew
+                v.CategoryIndex = 0;
+                v.LastSale = 0;
             }
 
             v.VendorId = ev.VendorId;
@@ -603,7 +604,6 @@ namespace Mag_ACClient
             v.CurrencyClassId = ev.Profile.CurrencyClassId;
             v.CurrencyAmount = ev.Profile.CurrencyAmount;
             v.CurrencyName = ev.Profile.CurrencyName ?? string.Empty;
-            v.LastSale = 0;
 
             v.StockItems.Clear();
             var stockById = new Dictionary<uint, VendorStockItem>();
@@ -619,7 +619,7 @@ namespace Mag_ACClient
                     ObjectId = item.ObjectId,
                     Name = KnownObject.NameOf(wd, 1),
                     PluralName = KnownObject.NameOf(wd, 2),
-                    IsContainer = (wd.ItemsCapacity ?? 0) != 0 || (wd.ContainersCapacity ?? 0) != 0,
+                    IsContainer = KnownObject.TakesPackSlot(wd),
                     Icon = new ItemIconSpec(wd.IconId, OverlayId: wd.IconOverlayId ?? 0, UnderlayId: wd.IconUnderlayId ?? 0, wd.Type, wd.UiEffects ?? UiEffects.Undef),
                     UnitValue = unitVal,
                     StockAmount = item.Amount,

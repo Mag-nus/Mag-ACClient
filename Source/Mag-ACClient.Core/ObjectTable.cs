@@ -278,16 +278,7 @@ namespace Mag_ACClient.Core
             return found;
         }
 
-        public static bool IsContainerObject(KnownObject known)
-        {
-            if (known == null)
-                return false;
-
-            var weenie = known.Weenie;
-            return (weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0
-                || (weenie.ItemsCapacity ?? 0) != 0
-                || (weenie.ContainersCapacity ?? 0) != 0;
-        }
+        public static bool IsContainerObject(KnownObject known) => known?.IsContainer == true;
 
         /// <summary>
         /// The objects someone wears or wields now.

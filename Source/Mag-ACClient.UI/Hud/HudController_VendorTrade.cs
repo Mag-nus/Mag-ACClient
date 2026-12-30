@@ -149,7 +149,6 @@ namespace Mag_ACClient.UI
             vendorBuyClearListBtn = BindClick(page, VendorBuyClearListBtnId, () =>
             {
                 Vendor.BuyBasket.Clear();
-                Vendor.SelectedBuyIndex = -1;
             });
 
             vendorSellListEl = page.FindById(VendorSellListId);
@@ -168,7 +167,6 @@ namespace Mag_ACClient.UI
             vendorSellClearListBtn = BindClick(page, VendorSellClearListBtnId, () =>
             {
                 Vendor.SellBasket.Clear();
-                Vendor.SelectedSellIndex = -1;
             });
             BindClick(page, VendorCloseBtnId, () => CloseVendor(confirmIfBasketsNonEmpty: true));
         }
@@ -274,10 +272,19 @@ namespace Mag_ACClient.UI
             return false;
         }
 
+        // The shop refuses a request while another is unanswered, so nothing is taken off a list then.
+        private bool CanSendToShop()
+        {
+            if (IsShopBusy?.Invoke() != true)
+                return true;
+            ShowTransientNotice("You can only move or use one item at a time");
+            return false;
+        }
+
         private bool BuyFromVendorStock(VendorStockItem stock, int amount)
         {
             var cost = VendorState.ComputeVendorSellPrice(Vendor.SellRate, stock.UnitValue, amount, stock.IsTradeNote);
-            if (!CanAfford(cost) || !HasRoomFor(stock.IsContainer ? 0 : 1, stock.IsContainer ? 1 : 0))
+            if (!CanAfford(cost) || !HasRoomFor(stock.IsContainer ? 0 : 1, stock.IsContainer ? 1 : 0) || !CanSendToShop())
                 return false;
 
             if (Vendor.UsesAlternateCurrency)
@@ -331,8 +338,9 @@ namespace Mag_ACClient.UI
             return true;
         }
 
-        private VendorBasketEntry SelectedBuyEntry =>
-            Vendor.SelectedBuyIndex >= 0 && Vendor.SelectedBuyIndex < Vendor.BuyBasket.Count ? Vendor.BuyBasket[Vendor.SelectedBuyIndex] : null;
+        // retail: VendorBuyUI::UpdateBuyUI and VendorSellUI::UpdateSellUI, what is on a list is selected when the client's selected object is it
+        private VendorBasketEntry SelectedBuyEntry => Vendor.BuyBasket.Find(entry => entry.ObjectId == selectedItemObjectId);
+        private VendorBasketEntry SelectedSellEntry => Vendor.SellBasket.Find(entry => entry.ObjectId == selectedItemObjectId);
 
         private void ExecuteVendorBuySelectedBasketItem()
         {
@@ -360,13 +368,12 @@ namespace Mag_ACClient.UI
                     itemSlots += slots;
                 batch.Add((item.ObjectId, item.Count));
             }
-            if (!CanAfford(total) || !HasRoomFor(itemSlots, containerSlots))
+            if (!CanAfford(total) || !HasRoomFor(itemSlots, containerSlots) || !CanSendToShop())
                 return;
 
             if (Vendor.UsesAlternateCurrency)
                 Vendor.LastSale = total;
             Vendor.BuyBasket.Clear();
-            Vendor.SelectedBuyIndex = -1;
             VendorBuyRequested?.Invoke(Vendor.VendorId, batch);
         }
 
@@ -382,8 +389,7 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            Vendor.BuyBasket.RemoveAt(Vendor.SelectedBuyIndex);
-            Vendor.SelectedBuyIndex = Math.Min(Vendor.SelectedBuyIndex, Vendor.BuyBasket.Count - 1);
+            Vendor.BuyBasket.Remove(item);
         }
 
         // retail: the buy list has an icon for each piece of what doesn't stack
@@ -398,9 +404,8 @@ namespace Mag_ACClient.UI
 
         private void ExecuteVendorSellSelectedBasketItem()
         {
-            if (!Vendor.IsOpen || Vendor.SelectedSellIndex < 0 || Vendor.SelectedSellIndex >= Vendor.SellBasket.Count)
+            if (!Vendor.IsOpen || SelectedSellEntry is not { } item)
                 return;
-            var item = Vendor.SellBasket[Vendor.SelectedSellIndex];
 
             // retail: gmVendorUI::SellSingleItem
             if (sidePackContents.TryGetValue(item.ObjectId, out var contents) && contents.Count > 0)
@@ -413,33 +418,30 @@ namespace Mag_ACClient.UI
                 ShowTransientNotice("Cannot sell part of a stack");
                 return;
             }
+            if (!CanSendToShop())
+                return;
 
-            Vendor.SellBasket.RemoveAt(Vendor.SelectedSellIndex);
-            Vendor.SelectedSellIndex = Math.Min(Vendor.SelectedSellIndex, Vendor.SellBasket.Count - 1);
+            Vendor.SellBasket.Remove(item);
             Vendor.LastSale = 0;
             VendorSellRequested?.Invoke(Vendor.VendorId, new[] { (item.ObjectId, 1) });
         }
 
         private void ExecuteVendorSellAll()
         {
-            if (!Vendor.IsOpen || Vendor.SellBasket.Count == 0)
+            if (!Vendor.IsOpen || Vendor.SellBasket.Count == 0 || !CanSendToShop())
                 return;
             var batch = new List<(uint, int)>(Vendor.SellBasket.Count);
             foreach (var item in Vendor.SellBasket)
                 batch.Add((item.ObjectId, item.Count));
             Vendor.SellBasket.Clear();
-            Vendor.SelectedSellIndex = -1;
             Vendor.LastSale = 0;
             VendorSellRequested?.Invoke(Vendor.VendorId, batch);
         }
 
         private void ClearSelectedSellBasketItem()
         {
-            if (Vendor.SelectedSellIndex >= 0 && Vendor.SelectedSellIndex < Vendor.SellBasket.Count)
-            {
-                Vendor.SellBasket.RemoveAt(Vendor.SelectedSellIndex);
-                Vendor.SelectedSellIndex = Math.Min(Vendor.SelectedSellIndex, Vendor.SellBasket.Count - 1);
-            }
+            if (SelectedSellEntry is { } item)
+                Vendor.SellBasket.Remove(item);
         }
 
         private void SyncTradeElements()
@@ -618,7 +620,7 @@ namespace Mag_ACClient.UI
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(entry.Icon),
-                            selected: entryIndex == Vendor.SelectedBuyIndex,
+                            selected: entry.ObjectId == selectedItemObjectId,
                             tooltip: FormatStackName(entry.IsStackable ? entry.Count : 1, entry.Name, entry.PluralName));
                         if (Vendor.ActiveTab == 1)
                             visibleVendorBuySlots.Add((slot, default, entryIndex));
@@ -647,7 +649,7 @@ namespace Mag_ACClient.UI
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(entry.Icon),
-                            selected: idx == Vendor.SelectedSellIndex,
+                            selected: entry.ObjectId == selectedItemObjectId,
                             dragAcceptState: hoverSlot ? sellDragState : 0u,
                             tooltip: FormatStackName(entry.Count, entry.Name, entry.PluralName),
                             forSale: true);
@@ -686,7 +688,7 @@ namespace Mag_ACClient.UI
             SyncButtonEnabled(vendorBuyClearItemBtn, hasSelBuy);
             SyncButtonEnabled(vendorBuyClearListBtn, Vendor.BuyBasket.Count > 0);
 
-            var hasSelSell = Vendor.SelectedSellIndex >= 0 && Vendor.SelectedSellIndex < Vendor.SellBasket.Count;
+            var hasSelSell = SelectedSellEntry != null;
             SyncButtonEnabled(vendorSellItemBtn, hasSelSell);
             SyncButtonEnabled(vendorSellAllBtn, Vendor.SellBasket.Count > 0);
             SyncButtonEnabled(vendorSellClearItemBtn, hasSelSell);
@@ -818,6 +820,7 @@ namespace Mag_ACClient.UI
 
         public Action<uint, IReadOnlyList<(uint ObjectId, int Count)>> VendorBuyRequested { get; set; }
         public Action<uint, IReadOnlyList<(uint ObjectId, int Count)>> VendorSellRequested { get; set; }
+        public Func<bool> IsShopBusy { get; set; }
         public Action VendorClosed { get; set; }
 
         public Action<bool> TradeAcceptToggled { get; set; }
@@ -851,7 +854,6 @@ namespace Mag_ACClient.UI
                         if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
                         {
                             BlurTextInputs();
-                            Vendor.SelectedBuyIndex = idx;
                             if (idx >= 0 && idx < Vendor.BuyBasket.Count)
                             {
                                 var entry = Vendor.BuyBasket[idx];
@@ -876,7 +878,6 @@ namespace Mag_ACClient.UI
                         if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
                         {
                             BlurTextInputs();
-                            Vendor.SelectedSellIndex = idx;
                             if (idx >= 0 && idx < Vendor.SellBasket.Count)
                             {
                                 var entry = Vendor.SellBasket[idx];

@@ -284,7 +284,11 @@ namespace Mag_ACClient
             var stack = Math.Max(1, (int)known.StackSize);
             if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
             {
-                RequestSplitAndStage(known, payload.SplitAmount, PendingSplitTarget.VendorSell);
+                // retail: VendorSellUI::AcceptDragObject splits nothing off for a shop that wouldn't take it
+                if (WhyNotSoldHere(known) is { } refusal)
+                    EnqueueFeedback(refusal);
+                else
+                    RequestSplitAndStage(known, payload.SplitAmount, PendingSplitTarget.VendorSell);
                 return;
             }
 

@@ -234,13 +234,13 @@ namespace Mag_ACClient.UI
                         }
                         if (!Slumlord.IsOpen || Slumlord.SlumlordId != slumlordId)
                             return;
-                        Slumlord.BuyStagedItems.Clear();
+                        Slumlord.ClearStagedItems();
                         SlumlordBuyRequested?.Invoke(slumlordId, ids);
                     });
                 return;
             }
 
-            Slumlord.BuyStagedItems.Clear();
+            Slumlord.ClearStagedItems();
             SlumlordBuyRequested?.Invoke(slumlordId, ids);
         }
 
@@ -268,13 +268,13 @@ namespace Mag_ACClient.UI
                         }
                         if (!Slumlord.IsOpen || Slumlord.SlumlordId != slumlordId)
                             return;
-                        Slumlord.RentStagedItems.Clear();
+                        Slumlord.ClearStagedItems();
                         SlumlordRentRequested?.Invoke(slumlordId, ids);
                     });
                 return;
             }
 
-            Slumlord.RentStagedItems.Clear();
+            Slumlord.ClearStagedItems();
             SlumlordRentRequested?.Invoke(slumlordId, ids);
         }
 
@@ -840,30 +840,15 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private bool HandleSalvageListMouseDown(int x, int y)
+        // The lists of things put down for salvage or for a house, which give them up by dragging.
+        private bool HandleStagedListMouseDown(int x, int y)
         {
-            // Salvage item list drag-out removal (<ENVP> -> 0x10000496).
-            if (Salvage.IsOpen && salvageItemsListEl != null && salvageItemsListEl.Visible && salvageItemsListEl.Bounds.Contains(x, y))
-            {
-                for (var i = 0; i < salvageItemsListEl.Children.Count; i++)
-                {
-                    var slot = salvageItemsListEl.Children[i];
-                    if (!slot.Bounds.Contains(x, y))
-                        continue;
-                    var itemIdx = salvageItemsListEl.ItemListFirstIndex + i;
-                    if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
-                    {
-                        BlurTextInputs();
-                        var entry = Salvage.Items[itemIdx];
-                        pendingItemDrag = new PendingItemDrag(
-                            new HudItemDragPayload(entry, HudItemDragSource.Salvage, 0, itemIdx, EquipMask.None, 0),
-                            x,
-                            y);
-                        return true;
-                    }
-                }
-            }
-            return false;
+            if (!TryHitStagedItem(x, y, out var entry, out var source))
+                return false;
+
+            BlurTextInputs();
+            pendingItemDrag = new PendingItemDrag(new HudItemDragPayload(entry, source, 0, -1, EquipMask.None, 0), x, y);
+            return true;
         }
 
         private bool HandleBarberMouseDown(int x, int y)
@@ -897,45 +882,30 @@ namespace Mag_ACClient.UI
             return true;
         }
 
-        private bool HandleSalvageListRightClick(int x, int y)
+        private bool HandleStagedListRightClick(int x, int y)
         {
-            if (Salvage.IsOpen && salvageItemsListEl != null && salvageItemsListEl.Visible && salvageItemsListEl.Bounds.Contains(x, y))
-            {
-                for (var i = 0; i < salvageItemsListEl.Children.Count; i++)
-                {
-                    var slot = salvageItemsListEl.Children[i];
-                    if (!slot.Bounds.Contains(x, y))
-                        continue;
-                    var itemIdx = salvageItemsListEl.ItemListFirstIndex + i;
-                    if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
-                    {
-                        SelectHudItem(Salvage.Items[itemIdx]);
-                        ItemRightClicked?.Invoke(Salvage.Items[itemIdx]);
-                    }
-                    return true;
-                }
-            }
-            return false;
+            if (!TryHitStagedItem(x, y, out var entry, out _))
+                return false;
+
+            SelectHudItem(entry);
+            ItemRightClicked?.Invoke(entry);
+            return true;
         }
 
-        private bool HandleSlumlordRightClick(int x, int y)
+        private bool TryHitStagedItem(int x, int y, out HudItemEntry entry, out HudItemDragSource source)
         {
-            if (Slumlord.IsOpen && slumlordPage != null && slumlordPage.Visible && slumlordPage.Bounds.Contains(x, y))
+            if (Salvage.IsOpen && !IsCovered(salvageItemsListEl, x, y) && TryHitTradeListItem(salvageItemsListEl, Salvage.Items, x, y, out entry))
             {
-                var listEl = Slumlord.ActiveTab == 0 ? slumlordBuyListEl : slumlordMaintListEl;
-                var staged = Slumlord.ActiveStagedItems;
-                if (listEl != null && listEl.Visible && listEl.Bounds.Contains(x, y))
-                    for (var i = 0; i < listEl.Children.Count; i++)
-                    {
-                        var slot = listEl.Children[i];
-                        if (!slot.Bounds.Contains(x, y))
-                            continue;
-                        var itemIdx = listEl.ItemListFirstIndex + i;
-                        if (itemIdx >= 0 && itemIdx < staged.Count)
-                            Slumlord.RemoveStagedItem(staged[itemIdx].ObjectId);
-                        return true;
-                    }
+                source = HudItemDragSource.Salvage;
+                return true;
             }
+
+            source = HudItemDragSource.Slumlord;
+            var listEl = Slumlord.ActiveTab == 0 ? slumlordBuyListEl : slumlordMaintListEl;
+            if (Slumlord.IsOpen && slumlordPage != null && slumlordPage.Visible && !IsCovered(listEl, x, y))
+                return TryHitTradeListItem(listEl, Slumlord.ActiveStagedItems, x, y, out entry);
+
+            entry = null;
             return false;
         }
     }

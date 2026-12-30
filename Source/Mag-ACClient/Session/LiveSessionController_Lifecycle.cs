@@ -125,7 +125,8 @@ namespace Mag_ACClient
             houseTransactionPending = false;
             bookRange?.HasLeft(0);
             slumlordRange?.HasLeft(0);
-            bookRange = slumlordRange = null;
+            vendorRange?.HasLeft(0);
+            bookRange = slumlordRange = vendorRange = null;
             lastBarberVersion = client?.Character.BarberVersion ?? 0;
             lastEncumbranceTier = -1;
             wasInFellowship = false;

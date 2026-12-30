@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 
@@ -49,6 +50,7 @@ namespace Mag_ACClient
 
         private PanelRange bookRange;
         private PanelRange slumlordRange;
+        private PanelRange vendorRange;
 
         private void SyncHousePanelState()
         {
@@ -199,12 +201,10 @@ namespace Mag_ACClient
 
             if (hud.Slumlord.IsOpen)
             {
-                    for (var i = hud.Slumlord.BuyStagedItems.Count - 1; i >= 0; i--)
-                        if (!IsObjectOwnedByPlayer(hud.Slumlord.BuyStagedItems[i].ObjectId))
-                            hud.Slumlord.BuyStagedItems.RemoveAt(i);
-                    for (var i = hud.Slumlord.RentStagedItems.Count - 1; i >= 0; i--)
-                        if (!IsObjectOwnedByPlayer(hud.Slumlord.RentStagedItems[i].ObjectId))
-                            hud.Slumlord.RentStagedItems.RemoveAt(i);
+                    // retail: gmSlumlordUI::RecvNotice_ServerSaysMoveItem and RecvNotice_BeingDeleted
+                    foreach (var item in hud.Slumlord.BuyStagedItems.Concat(hud.Slumlord.RentStagedItems).ToList())
+                        if (!IsObjectOwnedByPlayer(item.ObjectId))
+                            hud.Slumlord.RemoveStagedItem(item.ObjectId);
             }
 
             var barberVer = ch.BarberVersion;

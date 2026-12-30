@@ -75,7 +75,8 @@ namespace Mag_ACClient.UI
         ToolbarShortcut = 5,
         World = 6,
         VendorSell = 7,
-        Salvage = 8
+        Salvage = 8,
+        Slumlord = 9
     }
 
     public readonly record struct HudItemDragPayload(

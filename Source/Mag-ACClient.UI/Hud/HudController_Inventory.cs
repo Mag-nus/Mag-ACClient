@@ -924,6 +924,12 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            if (clicked.Source == HudItemDragSource.Slumlord)
+            {
+                SelectListedItem(item);
+                return;
+            }
+
             if (clicked.Source == HudItemDragSource.ToolbarShortcut)
             {
                 // Retail toolbar shortcuts select on single-click and activate on double-click (spells still cast on double-click or hotkey).
@@ -992,8 +998,6 @@ namespace Mag_ACClient.UI
                     {
                         var removed = Vendor.SellBasket[idx];
                         Vendor.SellBasket.RemoveAt(idx);
-                        if (Vendor.SelectedSellIndex >= Vendor.SellBasket.Count)
-                            Vendor.SelectedSellIndex = Vendor.SellBasket.Count - 1;
                         AddChatMessage($"Removing {removed.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                     }
                 }

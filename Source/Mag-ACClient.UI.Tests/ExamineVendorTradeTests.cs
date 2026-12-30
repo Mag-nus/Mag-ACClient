@@ -46,6 +46,45 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void VendorBaskets_PricePerPieceAndKeepWhatCantBeSent_AsRetail()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.Vendor.VendorId = 0x70001234u;
+            hud.Vendor.SellRate = 1.35f;
+            hud.Vendor.PlayerPyreals = 5000;
+            hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x80009002u, Name = "Book", ItemType = ItemType.Writable, UnitValue = 15, MaxStackSize = 1 });
+            hud.Vendor.SelectedStockIndex = 0;
+
+            // What doesn't stack has an icon for each piece, and each is priced by itself: 3 times 21, not 61 for the three.
+            hud.TryAddToBuyBasket(hud.Vendor.StockItems[0], 3);
+            Assert.AreEqual(63, hud.Vendor.GetBuyBasketTotal());
+
+            var busy = true;
+            var bought = 0;
+            hud.IsShopBusy = () => busy;
+            hud.VendorBuyRequested = (_, _) => bought++;
+            hud.SelectVendorTab(1);
+            hud.BuildDrawList(new UiDrawList(), _ => (16, 16), null);
+            var buyAll = hud.FindElement(0x100000CAu);
+            buyAll.Clicked(buyAll);
+            Assert.AreEqual(0, bought);
+            Assert.AreEqual(1, hud.Vendor.BuyBasket.Count, "A request that can't be sent leaves the list.");
+
+            busy = false;
+            buyAll.Clicked(buyAll);
+            Assert.AreEqual(1, bought);
+            Assert.AreEqual(0, hud.Vendor.BuyBasket.Count);
+
+            hud.Vendor.CategoryIndex = 3;
+            hud.CloseVendor(confirmIfBasketsNonEmpty: false);
+            Assert.AreEqual(0, hud.Vendor.CategoryIndex);
+        }
+
+        [TestMethod]
         public void PageKeys_PutTheCaretAtTheTopOfTheNewView()
         {
             if (!RetailDats.TryLoad())
@@ -848,8 +887,11 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void Pass5_SlumlordTradeNotesBookMultiAuthorEorExamineAndPanelRestore_MatchRetail()
+        public void Pass5_SlumlordTradeNotes_PayForPyreals_MatchRetail()
         {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("EoR DAT files not available.");
+
             // 1. Slumlord Trade Note (MMD 20630 = 250,000 pyreals) satisfies Coinstack (273) payment requirements.
             var slumlord = new HudSlumlordState();
             slumlord.Open(
@@ -865,7 +907,11 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(slumlord.TryStageItem(new HudItemEntry { ObjectId = 0x80001001u, WeenieClassId = 20630u, StackCount = 2, Name = "Trade Note (250,000)" }));
             Assert.IsTrue(slumlord.IsBuyEnabled(), "2x MMDs (500,000 pyreals) must satisfy a 500,000 pyreal purchase.");
             Assert.IsFalse(slumlord.TryStageItem(new HudItemEntry { ObjectId = 0x80001002u, WeenieClassId = 20630u, StackCount = 1, Name = "Extra MMD" }), "Overpaying with another Trade Note must be rejected.");
+        }
 
+        [TestMethod]
+        public void Pass5_BookMultiAuthorEorExamineAndPanelRestore_MatchRetail()
+        {
             // 2. Book multi-author: another author's page is read only, and an own blank page is what blocks a further one.
             var book = new BookState { BookId = 0x80002000u, MaxPages = 5, PlayerId = 100u };
             book.Pages.Add(new BookPageEntry { AuthorId = 200u, AuthorName = "Other", Text = "Hello guestbook", Loaded = true });

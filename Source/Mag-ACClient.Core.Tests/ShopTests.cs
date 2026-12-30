@@ -318,6 +318,14 @@ namespace Mag_ACClient.Core.Tests
 
                 Assert.AreEqual("Pack: Cannot sell container that isn't empty", (await client.Shop.SellAsync(new[] { Pack }).WaitAsync(timeout)).Message);
 
+                // A player's shopping list goes as it is, even with nothing else on it: the server is the one to leave the pack out.
+                var selling = client.Shop.SellListedAsync(new[] { Pack });
+                await ReceiveAsync(server, GameActionType.Sell);
+                await SayAsync(server, "You cannot sell that! The Pack must be empty.");
+                await ShowAsync(server, trade, stock);
+                await AnswerUseAsync(server);
+                Assert.AreEqual("You cannot sell that! The Pack must be empty.", (await selling.WaitAsync(timeout)).Message);
+
                 await client.DisposeAsync();
             }
         }

@@ -239,7 +239,18 @@ namespace Mag_ACClient.Core
         /// retail: gmVendorUI::SellSingleItem, gmVendorUI::HandleButtonClicks
         /// </summary>
         /// <param name="cancellationToken">Gives up waiting for the server.</param>
-        public async Task<UseResult> SellAsync(IReadOnlyList<uint> itemIds, CancellationToken cancellationToken = default)
+        public Task<UseResult> SellAsync(IReadOnlyList<uint> itemIds, CancellationToken cancellationToken = default) =>
+            SellAsync(itemIds, check: true, cancellationToken);
+
+        /// <summary>
+        /// <see cref="SellAsync(IReadOnlyList{uint}, CancellationToken)"/> for a player's shopping list, which is sent as it stands: the retail
+        /// client looks at a thing when it is put on the list and not again, and the server leaves out what it won't take.
+        /// retail: gmVendorUI::HandleButtonClicks
+        /// </summary>
+        public Task<UseResult> SellListedAsync(IReadOnlyList<uint> itemIds, CancellationToken cancellationToken = default) =>
+            SellAsync(itemIds, check: false, cancellationToken);
+
+        private async Task<UseResult> SellAsync(IReadOnlyList<uint> itemIds, bool check, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(itemIds);
 
@@ -262,7 +273,7 @@ namespace Mag_ACClient.Core
                 if (!objects.TryGet(id, out var item))
                     return UseResult.Declined("The client doesn't know of that object.");
 
-                var problem = WhyNotSold(vendor, item);
+                var problem = check ? WhyNotSold(vendor, item) : null;
                 if (problem != null)
                     return UseResult.Declined($"{item.Name}: {problem}");
 
@@ -477,7 +488,8 @@ namespace Mag_ACClient.Core
                 if (item.Amount > stock[index].Amount)
                     return $"The vendor has {stock[index].Amount} of the {known.Name}";
 
-                cost += ShopRules.GetCost(vendor, known, item.Amount);
+                // retail: VendorBuyUI::UpdateTransactionValue prices what doesn't stack a piece at a time
+                cost += known.Weenie.MaxStackSize > 1 ? ShopRules.GetCost(vendor, known, item.Amount) : item.Amount * ShopRules.GetCost(vendor, known, 1);
 
                 // retail: gmVendorUI::InqListSlotCount, where any number of what stacks takes one.
                 var taken = known.Weenie.MaxStackSize > 1 ? 1 : item.Amount;

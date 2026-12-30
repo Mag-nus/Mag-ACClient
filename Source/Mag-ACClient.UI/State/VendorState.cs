@@ -74,9 +74,7 @@ namespace Mag_ACClient.UI
         public int SelectedStockIndex { get; set; } = -1;
         public List<HudItemEntry> BuyItems { get; } = new List<HudItemEntry>();
         public List<HudItemEntry> SellItems { get; } = new List<HudItemEntry>();
-        public int SelectedBuyIndex { get; set; } = -1;
-        public int SelectedSellIndex { get; set; } = -1;
-        // The category menu's selected row, kept from one shop to the next. retail: VendorItemsUI::OpenVendor
+        // The category menu's selected row, the first again for another shop. retail: VendorItemsUI::OpenVendor, VendorItemsUI::CloseVendor
         public int CategoryIndex { get; set; }
 
         // Retail VendorItemsUI::OpenVendor category filter masks & labels, in the order it adds them.
@@ -192,11 +190,13 @@ namespace Mag_ACClient.UI
             return ComputeVendorSellPrice(SellRate, item.UnitValue, 1, item.IsTradeNote);
         }
 
+        // retail: VendorBuyUI::UpdateTransactionValue prices each icon of the list, and what doesn't stack has one for each piece
         public int GetBuyBasketTotal()
         {
             long total = 0;
             foreach (var entry in BuyBasket)
-                total += Math.Max(0, ComputeVendorSellPrice(SellRate, entry.UnitValue, entry.Count, entry.IsTradeNote));
+                total += (entry.IsStackable ? 1L : entry.Count)
+                    * Math.Max(0, ComputeVendorSellPrice(SellRate, entry.UnitValue, entry.IsStackable ? entry.Count : 1, entry.IsTradeNote));
             return (int)Math.Min(total, int.MaxValue);
         }
 
@@ -236,8 +236,7 @@ namespace Mag_ACClient.UI
             SellItems.Clear();
             SelectedStockIndex = -1;
             LastSale = 0;
-            SelectedBuyIndex = -1;
-            SelectedSellIndex = -1;
+            CategoryIndex = 0;
         }
     }
 }

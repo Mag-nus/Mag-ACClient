@@ -78,7 +78,7 @@ namespace Mag_ACClient.UI
             // Most go by their own bounds, so each is asked only when no other window is over it.
             if ((!IsCovered(targetStackSliderEl, x, y) && HandleStackSliderMouseDown(x, y))
                 || (!IsCovered(combPanel, x, y) && HandleCombatPanelMouseDown(x, y))
-                || (!IsCovered(salvageItemsListEl, x, y) && HandleSalvageListMouseDown(x, y))
+                || HandleStagedListMouseDown(x, y)
                 || (!IsCovered(vendorPage, x, y) && HandleVendorListMouseDown(x, y))
                 || (!IsCovered(tradePanel, x, y) && HandleTradeListMouseDown(x, y))
                 || (!IsCovered(combPanel, x, y) && HandleSpellbarMouseDown(x, y))
@@ -253,8 +253,7 @@ namespace Mag_ACClient.UI
             // The order is behaviour, as in HandleMouseDown.
             if ((!IsCovered(combPanel, x, y) && HandleSpellbarRightClick(x, y))
                 || (!IsCovered(dockPanel, x, y) && HandleSpellbookListRightClick(x, y))
-                || (!IsCovered(salvageItemsListEl, x, y) && HandleSalvageListRightClick(x, y))
-                || (!IsCovered(slumlordPage, x, y) && HandleSlumlordRightClick(x, y))
+                || HandleStagedListRightClick(x, y)
                 || (!IsCovered(vendorPage, x, y) && HandleVendorListRightClick(x, y))
                 || (!IsCovered(tradePanel, x, y) && HandleTradeListRightClick(x, y))
                 || (!IsCovered(paperdollViewportEl, x, y) && HandlePaperdollModelRightClick(x, y))
@@ -509,6 +508,9 @@ namespace Mag_ACClient.UI
                     // retail: gmToolbarUI::RecvNotice_ItemListBeginDrag
                     if (payload.Source == HudItemDragSource.ToolbarShortcut)
                         ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
+                    // retail: gmSlumlordUI::RecvNotice_ItemListBeginDrag; the drag then goes on as any item's
+                    else if (payload.Source == HudItemDragSource.Slumlord)
+                        Slumlord.RemoveStagedItem(payload.Item.ObjectId);
                 }
             }
 
