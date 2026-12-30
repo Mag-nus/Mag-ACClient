@@ -290,7 +290,10 @@ namespace Mag_ACClient.Physics
             var soughtQuat = DirectionToOrientation(soughtDir);
             var prevLocal = initialized ? RebaseToBlock(LocalPosition, ViewerCellId, target.CellId) : soughtLocal;
 
-            // Retail blends realized -> sought in cell-local space with min(1, 10 * stiffness * dt), applies the settle deadband, then resolves collision.
+            // retail: CameraManager::UpdateCamera moves the camera by min(1, 10 * stiffness * dt) of the way once per physics step, then collides it.
+            // Drawn frames are shorter, so walls and settling are judged by the step: a shorter sweep can end past the wall that stops the step.
+            var stepLocal = soughtLocal;
+            var stepShare = 1f;
             Vector3 blendedLocal;
             Quaternion blendedOrientation;
             if (!initialized || dt <= 0f)
@@ -302,58 +305,32 @@ namespace Mag_ACClient.Physics
             else
             {
                 var effectiveStiffness = mapMode || Offset.Z <= -1.8f ? 1f : Stiffness;
-                var alpha = effectiveStiffness > 0.9998f ? 1f : Math.Clamp(10f * effectiveStiffness * dt, 0f, 1f);
+                var alpha = BlendShare(effectiveStiffness, dt);
+                var stepAlpha = BlendShare(effectiveStiffness, MathF.Max(dt, PhysicsConstants.MinQuantum));
                 blendedLocal = inHead || alpha >= 1f ? soughtLocal : Vector3.Lerp(prevLocal, soughtLocal, alpha);
                 blendedOrientation = alpha >= 1f ? soughtQuat : Quaternion.Slerp(realizedOrientation, soughtQuat, alpha);
-                if (!inHead
-                    && Vector3.DistanceSquared(blendedLocal, prevLocal) < SettleDistance * SettleDistance
-                    && CloseRotation(blendedOrientation, realizedOrientation, SettleRotation))
+                if (!inHead && stepAlpha < 1f)
                 {
-                    blendedLocal = prevLocal;
+                    stepLocal = Vector3.Lerp(prevLocal, soughtLocal, stepAlpha);
+                    stepShare = alpha / stepAlpha;
+                }
+                if (!inHead
+                    && Vector3.DistanceSquared(stepLocal, prevLocal) < SettleDistance * SettleDistance
+                    && CloseRotation(stepAlpha >= 1f ? soughtQuat : Quaternion.Slerp(realizedOrientation, soughtQuat, stepAlpha), realizedOrientation, SettleRotation))
+                {
+                    stepLocal = blendedLocal = prevLocal;
                     blendedOrientation = realizedOrientation;
                 }
             }
 
             realizedOrientation = blendedOrientation;
-            var resolvedCell = target.CellId;
-            var resolvedLocal = blendedLocal;
-            if (LocalViewerSweep != null)
+            SweepViewer(target.CellId, world, pivotLocal, stepLocal, soughtQuat, out var resolvedLocal, out var resolvedCell);
+            if (blendedLocal != stepLocal)
             {
-                if (LocalViewerSweep(target.CellId, pivotLocal, blendedLocal, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedLocal, out var realizedCell))
-                {
-                    resolvedLocal = realizedLocal;
-                    if (realizedCell != 0)
-                        resolvedCell = realizedCell;
-                }
-            }
-            else if (CustomViewerSweep != null)
-            {
-                var pivotWorld = DatWorldCollision.ToWorldSpace(target.CellId, pivotLocal);
-                var blendedWorld = DatWorldCollision.ToWorldSpace(target.CellId, blendedLocal);
-                if (CustomViewerSweep(pivotWorld, blendedWorld, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedWorld, out var realizedCell))
-                {
-                    if (realizedCell != 0)
-                        resolvedCell = realizedCell;
-                    resolvedLocal = realizedWorld - DatWorldCollision.ToWorldSpace(resolvedCell, Vector3.Zero);
-                }
-            }
-            else if (world != null)
-            {
-                var hit = world.SweepViewer(
-                    target.CellId,
-                    pivotLocal,
-                    blendedLocal,
-                    soughtQuat,
-                    PhysicsConstants.ViewerSphereRadius,
-                    out var realizedLocal,
-                    out var realizedCell);
-                if (hit)
-                    resolvedLocal = realizedLocal;
-                if (realizedCell != 0)
-                {
-                    resolvedLocal = RebaseToBlock(resolvedLocal, target.CellId, realizedCell);
-                    resolvedCell = realizedCell;
-                }
+                var stepEnd = RebaseToBlock(resolvedLocal, resolvedCell, target.CellId);
+                if (Vector3.DistanceSquared(stepEnd, stepLocal) >= SettleDistance * SettleDistance)
+                    blendedLocal = Vector3.Lerp(prevLocal, stepEnd, stepShare);
+                SweepViewer(target.CellId, world, pivotLocal, blendedLocal, soughtQuat, out resolvedLocal, out resolvedCell);
             }
 
             ViewerCellId = resolvedCell;
@@ -362,6 +339,50 @@ namespace Mag_ACClient.Physics
             DistanceToPivot = Vector3.Distance(RebaseToBlock(LocalPosition, ViewerCellId, target.CellId), pivotLocal);
             Forward = Vector3.Normalize(Vector3.Transform(Vector3.UnitY, realizedOrientation));
             Up = Vector3.UnitZ;
+        }
+
+        private static float BlendShare(float stiffness, float dt)
+        {
+            return stiffness > 0.9998f ? 1f : Math.Clamp(10f * stiffness * dt, 0f, 1f);
+        }
+
+        /// <summary>
+        /// Sweeps the camera's sphere from the pivot and returns where it stops, in the block of the cell it stops in.
+        /// </summary>
+        private void SweepViewer(uint pivotCell, IWorldCollision world, Vector3 pivotLocal, Vector3 endLocal, Quaternion orientation, out Vector3 resolvedLocal, out uint resolvedCell)
+        {
+            resolvedCell = pivotCell;
+            resolvedLocal = endLocal;
+            if (LocalViewerSweep != null)
+            {
+                if (LocalViewerSweep(pivotCell, pivotLocal, endLocal, orientation, PhysicsConstants.ViewerSphereRadius, out var realizedLocal, out var realizedCell))
+                {
+                    resolvedLocal = realizedLocal;
+                    if (realizedCell != 0)
+                        resolvedCell = realizedCell;
+                }
+            }
+            else if (CustomViewerSweep != null)
+            {
+                var pivotWorld = DatWorldCollision.ToWorldSpace(pivotCell, pivotLocal);
+                var endWorld = DatWorldCollision.ToWorldSpace(pivotCell, endLocal);
+                if (CustomViewerSweep(pivotWorld, endWorld, orientation, PhysicsConstants.ViewerSphereRadius, out var realizedWorld, out var realizedCell))
+                {
+                    if (realizedCell != 0)
+                        resolvedCell = realizedCell;
+                    resolvedLocal = realizedWorld - DatWorldCollision.ToWorldSpace(resolvedCell, Vector3.Zero);
+                }
+            }
+            else if (world != null)
+            {
+                if (world.SweepViewer(pivotCell, pivotLocal, endLocal, orientation, PhysicsConstants.ViewerSphereRadius, out var realizedLocal, out var realizedCell))
+                    resolvedLocal = realizedLocal;
+                if (realizedCell != 0)
+                {
+                    resolvedLocal = RebaseToBlock(resolvedLocal, pivotCell, realizedCell);
+                    resolvedCell = realizedCell;
+                }
+            }
         }
 
         /// <summary>

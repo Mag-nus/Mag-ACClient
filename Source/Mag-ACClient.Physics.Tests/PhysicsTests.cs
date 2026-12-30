@@ -379,6 +379,75 @@ namespace Mag_ACClient.Physics.Tests
         }
 
         [TestMethod]
+        [DataRow(1f / 30f)]
+        [DataRow(1f / 60f)]
+        [DataRow(1f / 100f)]
+        [DataRow(1f / 144f)]
+        public void FollowCamera_StaysPutAgainstAWallAtAnyFrameRate(float dt)
+        {
+            var body = new PhysicsBody();
+            body.Teleport(0x536102EAu, new Vector3(159f, -118.5f, 0.005f), Quaternion.Identity, grounded: true);
+
+            // measured at this place: a sweep of up to 0.44 m ends where it was sent, a longer one stops at 0.3 m
+            var cam = new FollowCamera
+            {
+                LocalViewerSweep = (uint pivotCell, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion _, float _, out Vector3 realizedLocal, out uint realizedCell) =>
+                {
+                    var sweep = soughtLocal - pivotLocal;
+                    realizedLocal = sweep.Length() < 0.45f ? soughtLocal : pivotLocal + Vector3.Normalize(sweep) * 0.3f;
+                    realizedCell = pivotCell;
+                    return true;
+                }
+            };
+
+            cam.Update(body, null, 0f);
+            for (var i = 0; i < 300; i++)
+            {
+                cam.Update(body, null, dt);
+                Assert.AreEqual(0.3f, cam.DistanceToPivot, 1e-3f, $"frame {i}");
+            }
+        }
+
+        [TestMethod]
+        [DataRow(60)]
+        [DataRow(150)]
+        public void FollowCamera_FollowsATurnAlongAWallAtRetailsPace(int framesPerSecond)
+        {
+            var retail = TurnAlongWall(30);
+            var ours = TurnAlongWall(framesPerSecond);
+            Assert.IsTrue(retail is > 0.2f and < 0.8f, $"The camera must be on its way, got {retail}.");
+            Assert.AreEqual(retail, ours, 0.05f);
+        }
+
+        /// <summary>How much of a quarter turn the camera still has to make after 1/15 s, with walls 1 m away all round.</summary>
+        private static float TurnAlongWall(int framesPerSecond)
+        {
+            var body = new PhysicsBody();
+            body.Teleport(0x536102EAu, new Vector3(100f, -100f, 0f), Quaternion.Identity, grounded: true);
+            var cam = new FollowCamera
+            {
+                LocalViewerSweep = (uint pivotCell, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion _, float _, out Vector3 realizedLocal, out uint realizedCell) =>
+                {
+                    var sweep = soughtLocal - pivotLocal;
+                    realizedLocal = sweep.Length() <= 1f ? soughtLocal : pivotLocal + Vector3.Normalize(sweep);
+                    realizedCell = pivotCell;
+                    return true;
+                }
+            };
+            cam.Update(body, null, 0f);
+            for (var i = 0; i < framesPerSecond; i++)
+                cam.Update(body, null, 1f / framesPerSecond);
+
+            body.SyncFromWorld(0x536102EAu, body.Origin, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f), grounded: true);
+            for (var i = 0; i < framesPerSecond / 15; i++)
+                cam.Update(body, null, 1f / framesPerSecond);
+
+            // the turn takes it from behind (-Y) to the side (+X)
+            var offset = cam.LocalPosition - body.Origin;
+            return 1f - MathF.Atan2(offset.X, -offset.Y) / (MathF.PI / 2f);
+        }
+
+        [TestMethod]
         public void FollowCamera_MapModeIs450mAwayAndSnapsThere()
         {
             var body = new PhysicsBody();

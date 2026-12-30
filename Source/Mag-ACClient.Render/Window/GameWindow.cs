@@ -461,6 +461,14 @@ void main()
                 if (desiredTerrainTargets.Count == 0)
                     return false;
 
+                // retail: LScape::PreFetchCells, portal space holds for the records of every landblock in view
+                // All are looked at, as asking is what requests the missing records.
+                var awaitsRecords = false;
+                foreach (var key in desiredTerrainTargets.Keys)
+                    awaitsRecords |= ACE.DatLoader.DatManager.CellDat.AwaitsLandblock((uint)(key.X << 24 | key.Y << 16 | 0xFFFF));
+                if (awaitsRecords)
+                    return true;
+
                 foreach (var (key, target) in desiredTerrainTargets)
                 {
                     if (Math.Abs(key.X - streamedBlockX) > 1 || Math.Abs(key.Y - streamedBlockY) > 1)
