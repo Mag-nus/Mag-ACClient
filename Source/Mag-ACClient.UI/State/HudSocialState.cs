@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 using ACE.Entity.Enum;
@@ -101,6 +102,25 @@ namespace Mag_ACClient.UI
         public static int ComputeEvenSplitXpPercent(int fellowCount)
         {
             return fellowCount > 0 && fellowCount < EvenSplitXpTable.Length ? EvenSplitXpTable[fellowCount] : 0;
+        }
+
+        // retail: gmFellowshipUI::UpdateFellowStats and Fellowship::CalculateExperienceProportionSum count each level's
+        // experience in 32 bits; the top level counts nothing.
+        public static int[] ComputeProportionalSplitXpPercents(IReadOnlyList<ulong> xpList, IReadOnlyList<int> levels)
+        {
+            var top = xpList.Count - 1;
+            var shares = new uint[levels.Count];
+            var sum = 0u;
+            for (var i = 0; i < shares.Length; i++)
+            {
+                shares[i] = (uint)(xpList[Math.Clamp(levels[i] + 1, 0, top)] - xpList[Math.Clamp(levels[i], 0, top)]);
+                sum += shares[i];
+            }
+
+            var percents = new int[shares.Length];
+            for (var i = 0; i < shares.Length; i++)
+                percents[i] = sum == 0 ? 0 : (int)((float)((double)shares[i] / sum) * 100.0);
+            return percents;
         }
 
         public static string ResolveAllegianceRankTitle(HeritageGroup heritage, Gender gender, ushort rank)

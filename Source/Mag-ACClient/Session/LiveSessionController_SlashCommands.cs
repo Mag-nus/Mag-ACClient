@@ -432,7 +432,7 @@ namespace Mag_ACClient
         }
 
         // retail: ClientCommunicationSystem::DoHelp
-        private static bool HandleHelpSlashCommand(HudController controller, string[] parts)
+        private bool HandleHelpSlashCommand(HudController controller, string[] parts)
         {
             string text;
             if (parts.Length < 2)
@@ -443,7 +443,7 @@ namespace Mag_ACClient
                 text = parts[1].TrimStart('@', '/').ToLowerInvariant() switch
                 {
                     "mods" => "usage: @mods [list|info <id>]",
-                    var topic => HelpTexts.TryGet(topic, out var retail) ? retail : null
+                    var topic => HelpTexts.TryGet(topic, out var retail, client?.Session.Characters is { UseTurbineChat: true }) ? retail : null
                 };
             }
 
@@ -874,12 +874,13 @@ namespace Mag_ACClient
                     client.Session.SendAction(new GameActionClearPlayerConsentList());
                     return true;
                 case "remove":
-                    if (parts.Length < 3)
+                    var name = JoinName(parts.AsSpan(2));
+                    if (name.Length == 0)
                     {
                         ShowNotice("Please specify a person to remove from your consent list.");
                         return true;
                     }
-                    client.Session.SendAction(new GameActionRemoveFromPlayerConsentList(JoinName(parts.AsSpan(2))));
+                    client.Session.SendAction(new GameActionRemoveFromPlayerConsentList(name));
                     return true;
                 default:
                     ShowNotice("Please specify a valid consent command.");
@@ -902,13 +903,13 @@ namespace Mag_ACClient
                 return true;
             }
 
-            if (parts.Length < 3)
+            var targetName = JoinName(parts.AsSpan(2));
+            if (targetName.Length == 0)
             {
                 ShowNotice("Please specify a person for the permit command.");
                 return true;
             }
 
-            var targetName = JoinName(parts.AsSpan(2));
             if (sub == "add")
                 client.Session.SendAction(new GameActionAddPlayerPermission(targetName));
             else
@@ -1090,7 +1091,7 @@ namespace Mag_ACClient
             }
 
             var lines = friends
-                .Select(f => (f.Name, Online: f.IsOnline && !f.AppearsOffline))
+                .Select(f => (f.Name, Online: f.IsOnline))
                 .Where(f => f.Online || !onlineOnly)
                 .OrderByDescending(f => f.Online).ThenBy(f => f.Name, StringComparer.Ordinal)
                 .Select(f => $"  {f.Name}{(f.Online ? " (Online)" : string.Empty)}")
@@ -1104,14 +1105,15 @@ namespace Mag_ACClient
         {
             // retail: ClientCommunicationSystem::DoTitle
             var title = string.Join(' ', parts, 1, parts.Length - 1);
-            if (controller.ActiveChatWindowIndex <= 0)
+            var window = controller.Chat.CommandSourceTab;
+            if (window <= 0)
                 ShowInfo("This command must be issued from a popup chat window.");
             else if (title.Length == 0)
                 ShowInfo("You must provide a new title for the window.");
             else if (title.Length >= 99)
                 ShowInfo("Window title length cannot exceed 100 characters.");
-            else if (controller.SetFloatingChatWindowTitle(controller.ActiveChatWindowIndex, title))
-                client?.Settings.SetWindow(HudOptionsState.ChatWindowNumbers[controller.ActiveChatWindowIndex], new GameplayWindow(Title: title));
+            else if (controller.SetFloatingChatWindowTitle(window, title))
+                client?.Settings.SetWindow(HudOptionsState.ChatWindowNumbers[window], new GameplayWindow(Title: title));
             return true;
         }
 

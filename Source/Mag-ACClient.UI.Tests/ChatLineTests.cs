@@ -56,6 +56,12 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(HelpTexts.TryGet("allegiances", out var allegiances));
             StringAssert.Contains(allegiances, "@allegiance motd");
             Assert.IsFalse(HelpTexts.TryGet("help", out _));
+
+            // Without chat rooms their words are unknown, but "a" is still the allegiance channel.
+            Assert.IsFalse(HelpTexts.TryGet("cg", out _, usesRooms: false));
+            Assert.IsFalse(HelpTexts.TryGet("olthoi", out _, usesRooms: false));
+            Assert.IsTrue(HelpTexts.TryGet("a", out var channel, usesRooms: false));
+            StringAssert.EndsWith(channel, "@a - Sends a broadcast to your Allegiance.\n");
         }
 
         [TestMethod]

@@ -131,7 +131,7 @@ namespace Mag_ACClient.Core
             if (string.IsNullOrEmpty(text) || text.Length >= 0x100)
                 return false;
 
-            if (text.IndexOf('\n') >= 0 || text.IndexOf('\r') >= 0)
+            if (text.IndexOf('\n') >= 0)
                 return false;
 
             if (text.IndexOf("<tell:", StringComparison.OrdinalIgnoreCase) >= 0)

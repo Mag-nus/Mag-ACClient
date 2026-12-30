@@ -114,6 +114,11 @@ namespace Mag_ACClient.UI.Tests
 
             hud.Chat.AddMessage("Hello Dereth", ChatMessageType.Speech, timestamp: new DateTime(2026, 12, 18, 9, 5, 3));
             Assert.AreEqual("9:05:03 Hello Dereth", hud.Chat.Tabs[0].Lines[0].Text);
+
+            // A message of several lines is stamped once.
+            hud.Chat.AddMessage("First\nSecond", ChatMessageType.Speech, timestamp: new DateTime(2026, 12, 18, 9, 5, 4));
+            Assert.AreEqual("9:05:04 First", hud.Chat.Tabs[0].Lines[1].Text);
+            Assert.AreEqual("Second", hud.Chat.Tabs[0].Lines[2].Text);
         }
 
         [TestMethod]

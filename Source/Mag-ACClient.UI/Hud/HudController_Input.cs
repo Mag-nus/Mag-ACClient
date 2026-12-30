@@ -102,8 +102,6 @@ namespace Mag_ACClient.UI
 
             PickChatEntry(hit);
             var hitField = FindTextField(hit);
-            if (hitField == HudTextField.Chat)
-                ActiveChatWindowIndex = Chat.InputWindow;
             if (hitField != focusedField)
                 BlurTextInputs();
 

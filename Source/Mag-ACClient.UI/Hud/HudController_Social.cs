@@ -512,19 +512,10 @@ namespace Mag_ACClient.UI
 
         private void TriggerQuitFellowship()
         {
-            var s = Social;
-            if (!s.InFellowship)
+            if (!Social.InFellowship)
                 return;
 
-            // Retail passes leadership to the first non-leader fellow before quitting so the fellowship survives.
-            if (s.FellowshipLeaderId == s.SelfId)
-                for (var i = 0; i < s.Fellows.Count; i++)
-                    if (s.Fellows[i].CharacterId != s.SelfId)
-                    {
-                        AssignFellowshipLeaderRequested?.Invoke(s.Fellows[i].CharacterId);
-                        break;
-                    }
-
+            // A leader's quit also passes leadership on, which is Core's to do.
             QuitFellowshipRequested?.Invoke(false);
         }
 

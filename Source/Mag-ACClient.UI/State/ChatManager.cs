@@ -390,6 +390,8 @@ namespace Mag_ACClient.UI
             var cleanOffset = 0;
             foreach (var rawLine in split)
             {
+                // retail: ChatInterface::RecvNotice_DisplayFinalStringInfo appends the time once, before the whole text.
+                var linePrefix = cleanOffset == 0 ? prefix : string.Empty;
                 var lineStart = cleanOffset;
                 cleanOffset += rawLine.Length + 1;
                 List<ChatTellSpan> lineSpans = null;
@@ -402,19 +404,19 @@ namespace Mag_ACClient.UI
                         var segStart = Math.Max(sp.Start, lineStart);
                         var segEnd = Math.Min(sp.Start + sp.Length, lineEnd);
                         if (segEnd > segStart)
-                            (lineSpans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(prefix.Length + (segStart - lineStart), segEnd - segStart, sp.Target, sp.LinkId));
+                            (lineSpans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(linePrefix.Length + (segStart - lineStart), segEnd - segStart, sp.Target, sp.LinkId));
                     }
                 }
                 var firstSpan = lineSpans != null && lineSpans.Count > 0 ? lineSpans[0] : default;
                 var entry = new ChatEntry(
-                    prefix + rawLine,
+                    linePrefix + rawLine,
                     color,
                     type,
                     firstSpan.Length > 0 ? firstSpan.Target : null,
                     firstSpan.Length > 0 ? firstSpan.Start : -1,
                     firstSpan.Length,
                     lineSpans,
-                    prefix.Length);
+                    linePrefix.Length);
                 for (var t = 0; t < tabs.Length; t++)
                 {
                     var tab = tabs[t];

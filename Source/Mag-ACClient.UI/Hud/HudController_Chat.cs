@@ -767,7 +767,6 @@ namespace Mag_ACClient.UI
         private readonly UiElement[] floatingChatPanels = new UiElement[4];
         private readonly UiElement[] floatingChatScrollEls = new UiElement[4];
         private readonly float[] chatWindowOpacities = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
-        public int ActiveChatWindowIndex { get; set; }
         private UiElement chatMaximizeBtn;
         private bool chatMaximized;
         private int chatSavedY;
@@ -896,7 +895,6 @@ namespace Mag_ACClient.UI
             {
                 var wasChatFocused = ChatFocused;
                 BlurTextInputs();
-                ActiveChatWindowIndex = selTab;
                 selectingChatLog = true;
                 chatLogClickAllowTell = !wasChatFocused;
                 chatLogSelTab = selTab;

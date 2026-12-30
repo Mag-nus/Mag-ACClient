@@ -25,6 +25,12 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(44, HudSocialState.ComputeEvenSplitXpPercent(6));
             Assert.AreEqual(34, HudSocialState.ComputeEvenSplitXpPercent(8));
             Assert.AreEqual(0, HudSocialState.ComputeEvenSplitXpPercent(11));
+
+            // Each level's experience counts in 32 bits, and the top level counts nothing.
+            var xp = new ulong[] { 0, 10, 40, 100 };
+            CollectionAssert.AreEqual(new[] { 25, 75, 0 }, HudSocialState.ComputeProportionalSplitXpPercents(xp, new[] { 0, 1, 3 }));
+            CollectionAssert.AreEqual(new[] { 0, 0 }, HudSocialState.ComputeProportionalSplitXpPercents(xp, new[] { 3, 3 }));
+            CollectionAssert.AreEqual(new[] { 50, 50 }, HudSocialState.ComputeProportionalSplitXpPercents(new ulong[] { 0, 0x1_0000_0001UL, 0x1_0000_0002UL }, new[] { 0, 1 }));
         }
 
         [TestMethod]
@@ -130,7 +136,7 @@ namespace Mag_ACClient.UI.Tests
             hud.AssignFellowshipLeaderRequested = id => handedLeaderId = id;
             hud.QuitFellowshipRequested = d => quitDisband = d;
             Click(0x1000027Cu);
-            Assert.AreEqual(0x50000002u, handedLeaderId);
+            Assert.AreEqual(0u, handedLeaderId);
             Assert.AreEqual(false, quitDisband);
 
             // Friends tab (0x10000512): Tell online friend prefills chat, Add friend submits name.

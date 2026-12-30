@@ -153,6 +153,8 @@ namespace Mag_ACClient
             var squelched = client.Squelches.Characters;
             if (squelched.Count == 0)
                 list.Append("none");
+            else
+                list.Append('\n');
 
             foreach (var entry in squelched)
             {

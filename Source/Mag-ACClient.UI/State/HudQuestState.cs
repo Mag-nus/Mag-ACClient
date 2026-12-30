@@ -42,7 +42,7 @@ namespace Mag_ACClient.UI
             var minutes = secs / 60L;
             secs %= 60L;
 
-            // retail: ClientUISystem::DeltaTimeToString, always with the seconds and a space after them
+            // retail: ClientUISystem::DeltaTimeToString, always with the seconds
             var text = string.Empty;
             if (months > 0)
                 text += $"{months}mo ";
@@ -52,7 +52,7 @@ namespace Mag_ACClient.UI
                 text += $"{hours}h ";
             if (minutes > 0)
                 text += $"{minutes}m ";
-            return $"{text}{secs}s ";
+            return $"{text}{secs}s";
         }
 
         public string FormatStatus(HudContractEntry entry)
@@ -261,9 +261,9 @@ namespace Mag_ACClient.UI
                         case "<LABE>": cur.Label = val; break;
                         case "<TITL>": cur.Title = val; break;
                         case "<NOTE>": cur.Notes = val.Replace('\t', '\n'); break;
-                        case "<DAYS>": if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var d)) cur.Days = Math.Clamp(d, 0, 99); break;
-                        case "<HOUR>": if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var h)) cur.Hours = Math.Clamp(h, 0, 99); break;
-                        case "<MINU>": if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var m)) cur.Minutes = Math.Clamp(m, 0, 99); break;
+                        case "<DAYS>": if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var d)) cur.Days = d; break;
+                        case "<HOUR>": if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var h)) cur.Hours = h; break;
+                        case "<MINU>": if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var m)) cur.Minutes = m; break;
                         case "<LOC?>": cur.HasLocation = string.Equals(val.Trim(), "TRUE", StringComparison.OrdinalIgnoreCase); break;
                         case "<LOCX>": if (double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out var lx)) cur.LocX = lx; break;
                         case "<LOCY>": if (double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out var ly)) cur.LocY = ly; break;

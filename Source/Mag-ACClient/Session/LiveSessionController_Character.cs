@@ -327,21 +327,14 @@ namespace Mag_ACClient
                     ? DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.XpTable>(ACE.DatLoader.FileTypes.XpTable.FILE_ID)?.CharacterLevelXPList
                     : null;
                 var evenPct = HudSocialState.ComputeEvenSplitXpPercent(fellows.Length);
-                double totalLevelDelta = 0;
-                if (fellowSnap.ShareExperience && !fellowSnap.EvenShare && xpList != null && xpList.Count > 1)
-                    foreach (var f in fellows)
-                        totalLevelDelta += LevelXpDelta(xpList, (int)f.Level);
+                var shares = fellowSnap.ShareExperience && !fellowSnap.EvenShare && xpList != null && xpList.Count > 1
+                    ? HudSocialState.ComputeProportionalSplitXpPercents(xpList, fellows.Select(f => (int)f.Level).ToArray())
+                    : null;
 
-                foreach (var f in fellows)
+                for (var i = 0; i < fellows.Length; i++)
                 {
-                    var pct = 0;
-                    if (fellowSnap.ShareExperience)
-                    {
-                        if (fellowSnap.EvenShare || totalLevelDelta <= 0)
-                            pct = evenPct;
-                        else
-                            pct = Math.Clamp((int)((float)(LevelXpDelta(xpList, (int)f.Level) / totalLevelDelta) * 100.0), 0, 100);
-                    }
+                    var f = fellows[i];
+                    var pct = !fellowSnap.ShareExperience ? 0 : shares?[i] ?? evenPct;
                     s.Fellows.Add(new HudFellowEntry(f.CharacterId, f.Name ?? string.Empty, f.Level, pct, f.Health, f.MaxHealth, f.Stamina, f.MaxStamina, f.Mana, f.MaxMana));
                 }
             }
@@ -433,7 +426,7 @@ namespace Mag_ACClient
             for (var i = 0; i < rawFriends.Count; i++)
             {
                 var f = rawFriends[i];
-                s.Friends.Add(new HudFriendEntry(f.Id, f.Name ?? string.Empty, f.IsOnline && !f.AppearsOffline));
+                s.Friends.Add(new HudFriendEntry(f.Id, f.Name ?? string.Empty, f.IsOnline));
             }
             s.Friends.Sort((a, b) =>
             {
@@ -449,15 +442,6 @@ namespace Mag_ACClient
                 s.Squelches.Add(new HudSquelchEntry(sq.CharacterId, sq.Info.Name ?? string.Empty, sq.Info.IsAccount));
             }
             s.Squelches.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
-        }
-
-        private static double LevelXpDelta(List<ulong> xpList, int level)
-        {
-            if (xpList == null || xpList.Count < 2)
-                return 1.0;
-            var cur = Math.Clamp(level, 0, xpList.Count - 2);
-            var delta = xpList[cur + 1] > xpList[cur] ? xpList[cur + 1] - xpList[cur] : 1ul;
-            return delta;
         }
 
         private static HudAllegianceMember ToHudAllegianceMember(AllegianceData d) =>

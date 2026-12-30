@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.Core
 {
@@ -317,10 +318,24 @@ namespace Mag_ACClient.Core
 
         /// <summary>What /help with a topic prints below the header.</summary>
         /// <param name="topic">The command, with or without its slash.</param>
-        public static bool TryGet(string topic, out string text)
+        /// <param name="usesRooms">Whether the server uses chat rooms.</param>
+        public static bool TryGet(string topic, out string text, bool usesRooms = true)
         {
-            if (!Topics.TryGetValue(topic.Trim('/', '@'), out text))
+            var word = topic.Trim('/', '@');
+            if (!Topics.TryGetValue(word, out text))
                 return false;
+
+            // retail: ClientCommunicationSystem::StartupTurbineChatSystem adds the rooms' words; without it "a" is only the channel's.
+            if (!usesRooms && ChatCommandTable.TryGetRoom(word, out _))
+            {
+                if (ChatCommandTable.GetChannel(word) != Channel.AllegianceBroadcast)
+                {
+                    text = null;
+                    return false;
+                }
+
+                text = $"@{word.ToLowerInvariant()} - Sends a broadcast to your Allegiance.\n";
+            }
 
             text = "For more information, type @help <command>.\n" + text;
             return true;
