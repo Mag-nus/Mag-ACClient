@@ -124,7 +124,7 @@ namespace Mag_ACClient.Assets
         public bool IsEnvCell;
 
         /// <summary>
-        /// True when the polygon's Stippling bit (or SurfaceType.Stippled) enables tiled UV wrapping (D3DTADDRESS_WRAP); false uses CLAMP_TO_EDGE.
+        /// True when the stippling of a polygon with this surface enables tiled UV wrapping (D3DTADDRESS_WRAP); false uses CLAMP_TO_EDGE.
         /// </summary>
         public bool Tiled;
 

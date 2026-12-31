@@ -137,6 +137,7 @@ void main()
 
         private sealed class AnimatedPartEntry
         {
+            public uint DefaultGfxId;
             public List<Draw> DefaultDraws;
             public DegradeBand[] Bands;
             public Dictionary<uint, List<Draw>> BandDraws;
@@ -264,6 +265,7 @@ void main()
             public ScreenRect UnionClip = ScreenRect.Empty;
             public readonly List<uint> CellOrder = new List<uint>();
             public readonly Dictionary<uint, ScreenRect> CellRects = new Dictionary<uint, ScreenRect>();
+            public readonly List<(uint CellId, Vector2[] View)> Openings = new List<(uint, Vector2[])>();
 
             public void Reset()
             {
@@ -271,6 +273,7 @@ void main()
                 UnionClip = ScreenRect.Empty;
                 CellOrder.Clear();
                 CellRects.Clear();
+                Openings.Clear();
             }
         }
 
@@ -293,6 +296,7 @@ void main()
         private readonly PortalVisibilityResult buildingPortalVisScratch = new PortalVisibilityResult();
         private readonly Func<ParticleEmitter, bool> cachedIndoorParticleFilter;
         private readonly Func<AnimatedObject, bool> cachedPortalAnimFilter;
+        private readonly Func<ResolvedPart, uint> cachedFirstLevelOf;
         private readonly Func<ParticleEmitter, bool> cachedBuildingParticleFilter;
         private Dictionary<uint, ScreenRect> activeBuildingCellRects;
         private BlockBuildingScene activeBuildingScene;
@@ -545,9 +549,10 @@ void main()
             }
 
             cachedIndoorParticleFilter = e => e.Indoor && (e.CellId == 0 || (activeIndoorVis != null && activeIndoorVis.ContainsCell(e.CellId)));
+            cachedFirstLevelOf = part => animatedBuilder.ResolveDegradeLevel0(part.GfxId);
             cachedPortalAnimFilter = obj =>
                 obj.Indoor && obj.CellId != 0 && activeBuildingScene != null && activeBuildingCellRects != null
-                && TryResolveIndoorObjectRect(obj, ResolveAnimatedOrigin(obj), activeBuildingScene.Cells, activeBuildingScene.BlockPrefix, activeBuildingOffset, activeBuildingCellRects, out _);
+                && TryResolveIndoorObjectCells(obj, ResolveAnimatedOrigin(obj), activeBuildingScene.Cells, activeBuildingScene.BlockPrefix, activeBuildingOffset, activeBuildingCellRects);
             cachedBuildingParticleFilter = e => e.Indoor && e.CellId != 0 && activeBuildingCellRects != null && activeBuildingCellRects.ContainsKey(e.CellId);
         }
 
@@ -720,7 +725,7 @@ void main()
                 Source = draw.IsEnvCell ? draw : null,
                 LightVbo = lightVbo,
                 UseDetail = draw.IsBuilding || draw.IsEnvCell,
-                Tiled = draw.Tiled || flags.HasFlag(SurfaceType.Stippled),
+                Tiled = draw.Tiled,
                 AlphaTestRef = surface.Paletted ? 100f / 255f : 200f / 255f
             };
         }
@@ -871,6 +876,7 @@ void main()
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             gl.Disable(EnableCap.CullFace);
+            passViews = null;
         }
 
         private bool skyMode;

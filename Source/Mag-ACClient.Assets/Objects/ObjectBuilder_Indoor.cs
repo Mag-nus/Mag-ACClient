@@ -147,7 +147,7 @@ namespace Mag_ACClient.Assets
                     Vertices = vertices.ToArray(),
                     Indoor = true,
                     IsEnvCell = true,
-                    Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled)
+                    Tiled = tiled
                 });
             }
 
@@ -344,12 +344,13 @@ namespace Mag_ACClient.Assets
 
             var portalPolys = cellStruct.Portals.Count > 0 ? new HashSet<ushort>(cellStruct.Portals) : null;
             var localMesh = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
+            var tiledSurfaces = CollectTiledSurfaces(cellStruct.Polygons.Values);
             foreach (var (polyId, polygon) in cellStruct.Polygons)
             {
                 if (portalPolys != null && portalPolys.Contains(polyId))
                     continue;
 
-                AddPolygonSides(localMesh, cellStruct.VertexArray, cell.Surfaces, polygon);
+                AddPolygonSides(localMesh, cellStruct.VertexArray, cell.Surfaces, polygon, tiledSurfaces);
             }
 
             var frame = cell.Position;

@@ -11,7 +11,7 @@ namespace Mag_ACClient.Assets
 {
     /// <summary>
     /// Retail two-tier posed GfxObj ray picker (Render part scorer 0x54D350, CSphere::sphere_intersects_ray 0x5384E0, CPolygon::polygon_hits_ray 0x53A320).
-    /// Evaluates every posed part of admitted root objects and their attached children; any exact drawing-polygon hit beats any BSP-sphere fallback.
+    /// Evaluates the parts the last frame drew, as retail tests each one while drawing it; any exact drawing-polygon hit beats any BSP-sphere fallback.
     /// </summary>
     public static class WorldPicker
     {
@@ -28,107 +28,80 @@ namespace Mag_ACClient.Assets
         private static readonly Dictionary<uint, PickCandidateGfx> GfxCache = new Dictionary<uint, PickCandidateGfx>();
 
         /// <summary>
-        /// Picks the closest world object intersecting the ray (<paramref name="rayOrigin"/>, <paramref name="rayDir"/>).
+        /// A part of an object with an ID as the last frame drew it: the mesh of its detail level, where it stood, and the opening it was seen through.
+        /// </summary>
+        public readonly record struct DrawnPart(uint ObjectId, uint GfxId, Matrix4x4 Model, Vector2[] View);
+
+        /// <summary>
+        /// Picks the closest drawn object intersecting the ray, which is in the same space as the parts.
         /// Returns 0 when nothing is hit. Callers validate UI-hidden flags on the winning ID afterward (canceling rather than falling through).
         /// </summary>
-        public static uint Pick(
-            Vector3 rayOrigin,
-            Vector3 rayDir,
-            IEnumerable<(uint ObjectId, AnimatedObject Visual)> candidates,
-            Func<AnimatedObject, bool> admissionFilter = null,
-            uint excludeObjectId = 0,
-            Func<uint, PickCandidateGfx> gfxResolver = null)
+        public static uint Pick(Vector3 rayOrigin, Vector3 rayDir, IReadOnlyList<DrawnPart> parts, in Matrix4x4 viewProjection, Func<uint, PickCandidateGfx> gfxResolver = null)
         {
-            if (candidates == null)
-                return 0;
-
             var resolver = gfxResolver ?? ResolveDatGfx;
             var bestExactId = 0u;
             var bestExactT = float.PositiveInfinity;
             var bestSphereId = 0u;
             var bestSphereT = float.PositiveInfinity;
 
-            foreach (var (objectId, visual) in candidates)
+            for (var i = 0; i < parts.Count; i++)
             {
-                if (objectId == 0 || objectId == excludeObjectId || visual == null || visual.NoDraw)
-                    continue;
-                if (admissionFilter != null && !admissionFilter(visual))
-                    continue;
-
-                TestObjectTree(
-                    objectId,
-                    visual,
-                    visual.WorldOrigin,
-                    visual.WorldOrientation,
-                    rayOrigin,
-                    rayDir,
-                    resolver,
-                    ref bestExactId,
-                    ref bestExactT,
-                    ref bestSphereId,
-                    ref bestSphereT);
-            }
-
-            return bestExactId != 0 ? bestExactId : bestSphereId;
-        }
-
-        private static void TestObjectTree(
-            uint ownerObjectId,
-            AnimatedObject obj,
-            Vector3 rootOrigin,
-            Quaternion rootOrientation,
-            Vector3 rayOrigin,
-            Vector3 rayDir,
-            Func<uint, PickCandidateGfx> resolver,
-            ref uint bestExactId,
-            ref float bestExactT,
-            ref uint bestSphereId,
-            ref float bestSphereT)
-        {
-            for (var i = 0; i < obj.Parts.Count; i++)
-            {
-                var part = obj.Parts[i];
-                if (part.GfxId == 0 || obj.Sequencer.Hooks.IsPartHidden(i))
-                    continue;
-
+                var part = parts[i];
                 var candidate = resolver(part.GfxId);
-                if (candidate == null)
-                    continue;
-
-                var model = obj.GetPartWorldMatrix(i, rootOrigin, rootOrientation, obj.Scale);
-                if (!Matrix4x4.Invert(model, out var invModel))
+                if (candidate == null || !Matrix4x4.Invert(part.Model, out var invModel))
                     continue;
 
                 var localOrigin = Vector3.Transform(rayOrigin, invModel);
                 var localDir = Vector3.TransformNormal(rayDir, invModel);
-                if (localDir.LengthSquared() < MinDirLenSq)
-                    continue;
-
                 if (!TryIntersectSphere(localOrigin, localDir, candidate.SphereCenter, candidate.SphereRadius, out var tSphere))
                     continue;
 
                 // Prune any part whose drawing sphere lies farther than an existing exact polygon hit.
-                if (tSphere >= bestExactT)
+                if (tSphere > bestExactT)
+                    continue;
+
+                // retail: Render::viewconeCheck. The cursor itself may be beside the opening the part is seen through.
+                // The sphere is scaled by the part's largest axis, its center too.
+                var scale = new Vector3(
+                    Vector3.TransformNormal(Vector3.UnitX, part.Model).Length(),
+                    Vector3.TransformNormal(Vector3.UnitY, part.Model).Length(),
+                    Vector3.TransformNormal(Vector3.UnitZ, part.Model).Length());
+                var largest = MathF.Max(scale.X, MathF.Max(scale.Y, scale.Z));
+                var worldCenter = Vector3.Transform(candidate.SphereCenter * largest / scale, part.Model);
+                if (!SphereInView(worldCenter, candidate.SphereRadius * largest, part.View, viewProjection))
                     continue;
 
                 if (tSphere < bestSphereT)
                 {
                     bestSphereT = tSphere;
-                    bestSphereId = ownerObjectId;
+                    bestSphereId = part.ObjectId;
                 }
 
                 if (candidate.Gfx != null && TryIntersectGfxPolygons(localOrigin, localDir, candidate.Gfx, out var tPoly) && tPoly < bestExactT)
                 {
                     bestExactT = tPoly;
-                    bestExactId = ownerObjectId;
+                    bestExactId = part.ObjectId;
                 }
             }
 
-            foreach (var attached in obj.Children)
+            return bestExactId != 0 ? bestExactId : bestSphereId;
+        }
+
+        private static bool SphereInView(Vector3 center, float radius, Vector2[] view, in Matrix4x4 m)
+        {
+            var x = new Vector4(m.M11, m.M21, m.M31, m.M41);
+            var y = new Vector4(m.M12, m.M22, m.M32, m.M42);
+            var w = new Vector4(m.M14, m.M24, m.M34, m.M44);
+            var winding = PortalVisibility.SignedPolygonArea(view) > 0f ? 1f : -1f;
+            for (var i = 0; i < view.Length; i++)
             {
-                var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
-                TestObjectTree(attached.Child.ObjectId != 0 ? attached.Child.ObjectId : ownerObjectId, attached.Child, childOrigin, childRot, rayOrigin, rayDir, resolver, ref bestExactId, ref bestExactT, ref bestSphereId, ref bestSphereT);
+                var a = view[i];
+                var edge = (view[(i + 1) % view.Length] - a) * winding;
+                var plane = edge.X * (y - a.Y * w) - edge.Y * (x - a.X * w);
+                if (Vector4.Dot(plane, new Vector4(center, 1f)) < -radius * new Vector3(plane.X, plane.Y, plane.Z).Length())
+                    return false;
             }
+            return true;
         }
 
         /// <summary>
@@ -230,7 +203,7 @@ namespace Mag_ACClient.Assets
             {
                 var a = verts[(ushort)vertexIds[i]].Origin;
                 var b = verts[(ushort)vertexIds[(i + 1) % n]].Origin;
-                if (Vector3.Dot(Vector3.Cross(b - a, point - a), normal) < -1e-4f)
+                if (Vector3.Dot(Vector3.Cross(b - a, point - a), normal) < 0f)
                     return false;
             }
             return true;
@@ -248,13 +221,6 @@ namespace Mag_ACClient.Assets
             }
 
             var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
-            if (gfx.DIDDegrade != 0 && DatManager.PortalDat.AllFiles.ContainsKey(gfx.DIDDegrade))
-            {
-                var deg = DatManager.PortalDat.ReadFromDat<GfxObjDegradeInfo>(gfx.DIDDegrade);
-                if (deg.Degrades.Count > 0 && deg.Degrades[0].Id != 0 && DatManager.PortalDat.AllFiles.ContainsKey(deg.Degrades[0].Id))
-                    gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(deg.Degrades[0].Id);
-            }
-
             Vector3 center;
             float radius;
             if (gfx.DrawingBSP?.RootNode?.Sphere is Sphere rootSphere && rootSphere.Radius > 0f)

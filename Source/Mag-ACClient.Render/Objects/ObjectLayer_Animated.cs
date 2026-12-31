@@ -287,6 +287,60 @@ namespace Mag_ACClient.Render
             End();
         }
 
+        private static readonly Vector2[][] FullView = [PortalVisibility.FullNdcQuad];
+        private readonly List<WorldPicker.DrawnPart> drawnParts = new List<WorldPicker.DrawnPart>();
+        // what the current pass of the world is seen through, null in any other pass
+        private IReadOnlyList<Vector2[]> passViews;
+        // the visible rooms the object being drawn is in, none for one that is not in a room
+        private readonly List<uint> roomCells = new List<uint>();
+        // what the rooms of the current pass are seen through
+        private readonly List<(uint CellId, Vector2[] View)> roomOpenings = new List<(uint, Vector2[])>();
+        // what the object being drawn is seen through, the objects it holds too
+        private readonly List<Vector2[]> objectViews = new List<Vector2[]>();
+
+        /// <summary>
+        /// What the last frame drew of the objects with an ID, relative to the camera.
+        /// </summary>
+        public IReadOnlyList<WorldPicker.DrawnPart> DrawnParts => drawnParts;
+
+        /// <summary>
+        /// The parts of the screen the outside is seen through.
+        /// </summary>
+        public IReadOnlyList<Vector2[]> OutdoorViews { get; set; } = FullView;
+
+        private void BeginRooms(IReadOnlyList<Vector2[]> views, List<(uint CellId, Vector2[] View)> openings)
+        {
+            passViews = views;
+            roomOpenings.Clear();
+            foreach (var view in views)
+                foreach (var (cellId, opening) in openings)
+                    if ((view == PortalVisibility.FullNdcQuad ? opening : PortalVisibility.ClipConvexPolygonsNdc(opening, view)) is { } seen)
+                        roomOpenings.Add((cellId, seen));
+        }
+
+        private void FindObjectViews()
+        {
+            objectViews.Clear();
+            if (passViews == null)
+                return;
+
+            if (roomCells.Count == 0)
+                objectViews.AddRange(passViews);
+            else
+                foreach (var (cellId, view) in roomOpenings)
+                    if (roomCells.Contains(cellId))
+                        objectViews.Add(view);
+        }
+
+        private void RecordDrawnPart(uint objectId, uint gfxId, in Matrix4x4 model)
+        {
+            if (objectId == 0 || passViews == null)
+                return;
+
+            foreach (var view in objectViews)
+                drawnParts.Add(new WorldPicker.DrawnPart(objectId, gfxId, model, view));
+        }
+
         private void DrawAnimatedList(List<AnimatedObject> objects, Func<AnimatedObject, bool> filter = null, Vector4[] frustumPlanes = null)
         {
             if (objects.Count == 0 || animatedBuilder == null)
@@ -294,6 +348,7 @@ namespace Mag_ACClient.Render
 
             foreach (var obj in objects)
             {
+                roomCells.Clear();
                 if (filter != null && !filter(obj))
                     continue;
 
@@ -302,6 +357,7 @@ namespace Mag_ACClient.Render
                     continue;
 
                 currentOrder = GetDrawOrder(obj.CellId, obj.ShadowCellIds, rootOrigin, obj.IsLocalPlayer);
+                FindObjectViews();
                 DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation);
             }
             ResetPart();
@@ -324,7 +380,7 @@ namespace Mag_ACClient.Render
         private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, float inheritedFadeAlpha = 1f)
         {
             var hooks = obj.Sequencer.Hooks;
-            ApplyTexVelocities(hooks, obj.Parts, static part => part.GfxId);
+            ApplyTexVelocities(hooks, obj.Parts, cachedFirstLevelOf);
 
             var effectiveFade = Math.Clamp(obj.LocalFadeAlpha * inheritedFadeAlpha, 0f, 1f);
             var localFadeTrans = 1f - effectiveFade;
@@ -354,7 +410,7 @@ namespace Mag_ACClient.Render
                         emissiveOverride = bright ? 0.99f : 0f;
                         diffuseOverride = bright ? 1f : 0.35f;
                     }
-                    var drawnGfxId = obj.Parts[i].GfxId;
+                    uint drawnGfxId;
                     List<Draw> partDraws;
                     Matrix4x4 model;
                     if (partEntry.Bands != null)
@@ -369,9 +425,6 @@ namespace Mag_ACClient.Render
 
                         drawnGfxId = band.GfxId;
                         partDraws = GetOrCreateAnimatedBandDraws(obj, part, partEntry, band.GfxId);
-                        if (partDraws == null || partDraws.Count == 0)
-                            continue;
-
                         var meshScale = part.DefaultScale * effectiveScale;
                         model = band.Mode != 1
                             ? BuildBillboardMatrix(partPos, partRot, meshScale, band.Mode, target)
@@ -379,12 +432,17 @@ namespace Mag_ACClient.Render
                     }
                     else
                     {
-                        partDraws = partEntry.DefaultDraws;
-                        if (partDraws == null || partDraws.Count == 0)
+                        if (partEntry.DefaultGfxId == 0)
                             continue;
 
+                        drawnGfxId = partEntry.DefaultGfxId;
+                        partDraws = partEntry.DefaultDraws;
                         model = obj.GetPartWorldMatrix(i, rootOrigin, rootOrientation, obj.Scale);
                     }
+
+                    RecordDrawnPart(obj.ObjectId, drawnGfxId, model);
+                    if (partDraws.Count == 0)
+                        continue;
 
                     if (obj.Indoor)
                         BindObjectLights(Vector3.Transform(partEntry.Bounds.SphereCenter, model), partEntry.Bounds.SphereRadius * Vector3.TransformNormal(Vector3.UnitX, model).Length());
@@ -476,7 +534,8 @@ namespace Mag_ACClient.Render
                 return partEntry;
             }
 
-            var defaultEntry = new AnimatedPartEntry { DefaultDraws = CreatePartDraws(obj, part, part.GfxId), Bounds = ReadGfxBounds(part.GfxId) };
+            var defaultGfxId = animatedBuilder.ResolveDegradeLevel0(part.GfxId);
+            var defaultEntry = new AnimatedPartEntry { DefaultGfxId = defaultGfxId, DefaultDraws = CreatePartDraws(obj, part, defaultGfxId), Bounds = ReadGfxBounds(part.GfxId) };
             entry.Parts[partIndex] = defaultEntry;
             return defaultEntry;
         }

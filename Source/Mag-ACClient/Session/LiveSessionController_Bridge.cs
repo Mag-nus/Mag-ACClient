@@ -8,7 +8,6 @@ using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 
-using Mag_ACClient.Assets;
 using Mag_ACClient.Core;
 using Mag_ACClient.Render;
 
@@ -220,9 +219,8 @@ namespace Mag_ACClient
 
         private uint PickAt(GameWindowContext ctx, int x, int y)
         {
-            var (origin, direction) = ctx.ScreenPointToWorldRay(x, y);
-            var excludeId = ctx.IsFirstPerson ? client.Objects.PlayerId : 0u;
-            return WorldPicker.Pick(origin, direction, bridge.TrackedRootObjects, ctx.IsObjectAdmittedInScene, excludeId);
+            var (_, direction) = ctx.ScreenPointToWorldRay(x, y);
+            return ctx.PickObject(direction);
         }
 
         /// <summary>

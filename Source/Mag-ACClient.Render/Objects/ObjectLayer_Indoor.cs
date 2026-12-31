@@ -30,6 +30,7 @@ namespace Mag_ACClient.Render
             viewportWidth = viewportW;
             viewportHeight = viewportH;
             Begin(viewProjection, Vector3.Zero, GetIndoorSky(sky, indoorFog), skyPass: false, cameraOrigin: cameraOrigin);
+            BeginRooms(FullView, visibility.Openings);
             var blockModel = Matrix4x4.CreateTranslation(cameraOrigin.BlockOffset(viewerIndoorBlockX, viewerIndoorBlockY));
 
             // Retail PView::DrawCells: stamp visible non-dummy outside-exit portals into depth only so walls behind doorways cannot overwrite outdoor scenery.
@@ -210,6 +211,7 @@ namespace Mag_ACClient.Render
 
                     group.Portals.Add((vao, count, clipped));
                     group.UnionClip = group.UnionClip.Union(clipped);
+                    group.Openings.AddRange(buildingPortalVisScratch.Openings);
                     var visCells = buildingPortalVisScratch.VisibleCells;
                     for (var ci = 0; ci < visCells.Count; ci++)
                     {
@@ -233,6 +235,7 @@ namespace Mag_ACClient.Render
                         Begin(viewProjection, Vector3.Zero, indoorSky, skyPass: false, cameraOrigin: cameraOrigin);
                         buildingPassBegun = true;
                     }
+                    BeginRooms(OutdoorViews, group.Openings);
 
                     // The outdoor objects drawn before wait in the same lists.
                     var clipStart = clipList.Count;
@@ -323,8 +326,9 @@ namespace Mag_ACClient.Render
                     PartitionBuildingAnimatedObjects(block, buildingIndex, blockOffset, indoorStaticAnimScratch, buildingPortalStaticScratch, doorwayStraddleStaticScratch);
                     PartitionBuildingAnimatedObjects(block, buildingIndex, blockOffset, indoorLiveAnimScratch, buildingPortalLiveScratch, doorwayStraddleLiveScratch);
 
-                    DrawAnimatedList(buildingPortalStaticScratch);
-                    DrawAnimatedList(buildingPortalLiveScratch);
+                    // The filter has let these through before; here it finds the rooms of each for picking.
+                    DrawAnimatedList(buildingPortalStaticScratch, cachedPortalAnimFilter);
+                    DrawAnimatedList(buildingPortalLiveScratch, cachedPortalAnimFilter);
                     QueueParticles(indoorEmitters, cachedBuildingParticleFilter);
                     FlushAlphaLists(clipStart, alphaStart);
 
@@ -333,8 +337,8 @@ namespace Mag_ACClient.Render
                     {
                         gl.Disable(EnableCap.StencilTest);
                         SetScissor(null);
-                        DrawAnimatedList(doorwayStraddleStaticScratch);
-                        DrawAnimatedList(doorwayStraddleLiveScratch);
+                        DrawAnimatedList(doorwayStraddleStaticScratch, cachedPortalAnimFilter);
+                        DrawAnimatedList(doorwayStraddleLiveScratch, cachedPortalAnimFilter);
                         FlushAlphaLists(clipStart, alphaStart);
                     }
                     End();
@@ -462,32 +466,27 @@ namespace Mag_ACClient.Render
             }
         }
 
-        private bool TryResolveIndoorObjectRect(
+        /// <summary>
+        /// Whether an indoor object is in a visible room, which <see cref="roomCells"/> then has.
+        /// </summary>
+        private bool TryResolveIndoorObjectCells(
             AnimatedObject obj,
             Vector3 cameraRelOrigin,
             IReadOnlyDictionary<uint, IndoorCellData> sceneCells,
             uint blockPrefix,
             Vector3 sceneBlockOffset,
-            Dictionary<uint, ScreenRect> cellRects,
-            out ScreenRect rect)
+            Dictionary<uint, ScreenRect> cellRects)
         {
-            rect = ScreenRect.Empty;
+            roomCells.Clear();
             if (!obj.Indoor)
                 return false;
             if (obj.CellId == 0)
                 return true;
 
-            var matched = cellRects.TryGetValue(obj.CellId, out rect);
-            if (!matched)
-                rect = ScreenRect.Empty;
-
+            AddRoom(obj.CellId);
             if (obj.ShadowCellIds != null)
                 for (var i = 0; i < obj.ShadowCellIds.Length; i++)
-                    if (cellRects.TryGetValue(obj.ShadowCellIds[i], out var physShadowRect))
-                    {
-                        matched = true;
-                        rect = rect.Union(physShadowRect);
-                    }
+                    AddRoom(obj.ShadowCellIds[i]);
 
             if (sceneCells != null)
             {
@@ -497,31 +496,32 @@ namespace Mag_ACClient.Render
                 {
                     PortalVisibility.CollectShadowCells(cell, sceneCells, sphereCenter, MathF.Max(0.5f, sphereRadius), shadowCellScratch);
                     for (var i = 0; i < shadowCellScratch.Count; i++)
-                        if (cellRects.TryGetValue(shadowCellScratch[i], out var shadowRect))
-                        {
-                            matched = true;
-                            rect = rect.Union(shadowRect);
-                        }
+                        AddRoom(shadowCellScratch[i]);
                 }
-                else if (!matched && (obj.CellId & 0xFFFF0000u) == blockPrefix)
+                else if (roomCells.Count == 0 && (obj.CellId & 0xFFFF0000u) == blockPrefix)
                 {
                     // Fallback when an indoor object's cell momentarily falls outside the loaded root PVS: admit if its bounding sphere overlaps any visible cell's portal.
                     var testRadius = MathF.Max(0.75f, sphereRadius);
-                    foreach (var (visCellId, visRect) in cellRects)
+                    foreach (var visCellId in cellRects.Keys)
                     {
                         if (!sceneCells.TryGetValue(visCellId, out var visCell))
                             continue;
                         if (SphereTouchesAnyCellPortal(visCell, sphereCenter, testRadius))
                         {
-                            matched = true;
-                            rect = rect.Union(visRect);
+                            AddRoom(visCellId);
                             break;
                         }
                     }
                 }
             }
 
-            return matched;
+            return roomCells.Count > 0;
+
+            void AddRoom(uint cellId)
+            {
+                if (cellRects.ContainsKey(cellId) && !roomCells.Contains(cellId))
+                    roomCells.Add(cellId);
+            }
         }
 
         private void DrawIndoorAnimatedList(
@@ -538,9 +538,10 @@ namespace Mag_ACClient.Render
             foreach (var obj in objects)
             {
                 var origin = ResolveAnimatedOrigin(obj);
-                if (TryResolveIndoorObjectRect(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects, out _))
+                if (TryResolveIndoorObjectCells(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects))
                 {
                     currentOrder = GetDrawOrder(obj.CellId, obj.ShadowCellIds, origin, obj.IsLocalPlayer);
+                    FindObjectViews();
                     DrawAnimatedObject(obj, origin, obj.WorldOrientation);
                 }
             }

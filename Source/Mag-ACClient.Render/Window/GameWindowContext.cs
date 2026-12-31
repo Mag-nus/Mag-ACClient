@@ -126,8 +126,8 @@ namespace Mag_ACClient.Render
         public void ResetWorld() =>
             viewer.ResetWorld();
 
-        public bool IsObjectAdmittedInScene(AnimatedObject obj) =>
-            viewer.IsObjectAdmittedInScene(obj);
+        public uint PickObject(Vector3 rayDir) =>
+            viewer.PickObject(rayDir);
 
         public TargetIndicatorState ProjectTargetIndicator(Vector3 worldCenter, float worldRadius, UiColor tint) =>
             viewer.ProjectTargetIndicator(worldCenter, worldRadius, tint);

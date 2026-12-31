@@ -70,16 +70,6 @@ namespace Mag_ACClient
             return target;
         }
 
-        public IEnumerable<(uint ObjectId, AnimatedObject Visual)> TrackedRootObjects
-        {
-            get
-            {
-                foreach (var (id, entry) in tracked)
-                    if (entry.ParentId == 0 && !entry.LostCellHidden)
-                        yield return (id, entry.Visual);
-            }
-        }
-
         public void Clear() => tracked.Clear();
 
         public bool TryGetVisual(uint objectId, out AnimatedObject visual)

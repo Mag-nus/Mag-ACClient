@@ -176,6 +176,8 @@ namespace Mag_ACClient.Assets
     public sealed class PortalVisibilityResult
     {
         public List<(uint CellId, ScreenRect ViewRect)> VisibleCells { get; } = new List<(uint, ScreenRect)>();
+        /// <summary>The convex polygon of every opening a cell, or with 0 the outside, is seen through, where <see cref="VisibleCells"/> has the rectangle around them all.</summary>
+        public List<(uint CellId, Vector2[] View)> Openings { get; } = new List<(uint, Vector2[])>();
         public bool SeesOutside { get; set; }
         public ScreenRect OutdoorViewRect { get; set; } = ScreenRect.Empty;
         public List<(uint CellId, IndoorPortalPoly Portal, ScreenRect ClipRect)> VisibleOutsidePortals { get; } = new List<(uint, IndoorPortalPoly, ScreenRect)>();
@@ -183,6 +185,7 @@ namespace Mag_ACClient.Assets
         public void Reset()
         {
             VisibleCells.Clear();
+            Openings.Clear();
             SeesOutside = false;
             OutdoorViewRect = ScreenRect.Empty;
             VisibleOutsidePortals.Clear();
@@ -260,7 +263,7 @@ namespace Mag_ACClient.Assets
 
         private static Workspace GetWorkspace() => threadWorkspace ??= new Workspace();
 
-        private static readonly Vector2[] FullNdcQuad =
+        public static readonly Vector2[] FullNdcQuad =
         [
             new Vector2(-1f, -1f),
             new Vector2(1f, -1f),
@@ -441,6 +444,7 @@ namespace Mag_ACClient.Assets
 
             cellOrder.Add(rootCellId);
             cellViews[rootCellId] = rootView;
+            result.Openings.Add((rootCellId, ws.PolyArena.GetRange(rootPolyStart, rootPolyCount).ToArray()));
             pending.Enqueue((rootCellId, rootEntryPortal, rootPolyStart, rootPolyCount, rootView), (0f, seq++));
 
             while (pending.Count > 0)
@@ -488,6 +492,7 @@ namespace Mag_ACClient.Assets
                         result.SeesOutside = true;
                         result.OutdoorViewRect = result.OutdoorViewRect.Union(clipped);
                         result.VisibleOutsidePortals.Add((cellId, portal, clipped));
+                        result.Openings.Add((0u, clippedBuf.AsSpan(0, clippedCount).ToArray()));
                         continue;
                     }
 
@@ -532,6 +537,7 @@ namespace Mag_ACClient.Assets
                         inEdges[otherCellId] = preds;
                     }
                     preds.Add(cellId);
+                    result.Openings.Add((otherCellId, clippedBuf.AsSpan(0, clippedCount).ToArray()));
 
                     if (!cellViews.TryGetValue(otherCellId, out var existing))
                     {
@@ -865,7 +871,7 @@ namespace Mag_ACClient.Assets
                 : ScreenRect.Empty;
         }
 
-        private static float SignedPolygonArea(ReadOnlySpan<Vector2> poly)
+        internal static float SignedPolygonArea(ReadOnlySpan<Vector2> poly)
         {
             var area2 = 0f;
             for (var i = 0; i < poly.Length; i++)

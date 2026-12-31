@@ -73,30 +73,26 @@ namespace Mag_ACClient.Assets
             foreach (var ((surfaceId, tiled), vertices) in GetGfxMesh(gfxId))
             {
                 var surface = GetSurface(surfaceId);
-                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled });
             }
             return draws;
         }
 
         /// <summary>
-        /// Local-space triangles of a GfxObj (at degrade level 0 if degraded) with optional ObjDesc texture overrides and composited palette.
+        /// Local-space triangles of exactly this GfxObj, with optional ObjDesc texture overrides and composited palette.
         /// </summary>
         public List<ObjectDraw> BuildGfxDraws(uint gfxId, IReadOnlyDictionary<uint, uint> textureMap, uint matchPaletteId, uint[] compositePalette)
         {
-            var resolvedId = ResolveDegradeLevel0(gfxId);
-            if (resolvedId == 0)
-                return new List<ObjectDraw>();
-
-            var applyPalette = compositePalette != null && matchPaletteId != 0 && GetOriginalPaletteId(resolvedId) == matchPaletteId;
+            var applyPalette = compositePalette != null && matchPaletteId != 0 && GetOriginalPaletteId(gfxId) == matchPaletteId;
             var hasTexMap = textureMap != null && textureMap.Count > 0;
             if (!applyPalette && !hasTexMap)
-                return BuildGfxDraws(resolvedId);
+                return BuildGfxDraws(gfxId);
 
             var draws = new List<ObjectDraw>();
-            foreach (var ((surfaceId, tiled), vertices) in GetGfxMesh(resolvedId))
+            foreach (var ((surfaceId, tiled), vertices) in GetGfxMesh(gfxId))
             {
                 var surface = GetSurface(surfaceId, textureMap, applyPalette ? compositePalette : null);
-                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled });
             }
             return draws;
         }
@@ -166,7 +162,7 @@ namespace Mag_ACClient.Assets
             foreach (var ((surfaceId, tiled), vertices) in groups)
             {
                 var surface = GetSurface(surfaceId);
-                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled });
             }
             return draws;
         }
@@ -220,12 +216,12 @@ namespace Mag_ACClient.Assets
             foreach (var ((surfaceId, tiled), vertices) in outdoorGroups)
             {
                 var surface = GetSurface(surfaceId);
-                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, Tiled = tiled });
             }
             foreach (var ((surfaceId, tiled), vertices) in buildingGroups)
             {
                 var surface = GetSurface(surfaceId);
-                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true, Tiled = tiled });
             }
 
             var buildings = includeBuildings ? BuildBlockBuildings(blockX, blockY, localToBlock) : null;
@@ -566,40 +562,39 @@ namespace Mag_ACClient.Assets
             {
                 var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
                 var portalPolys = CollectPortalPolys(gfx.DrawingBSP?.RootNode);
+                var tiledSurfaces = CollectTiledSurfaces(gfx.Polygons.Values);
                 foreach (var (polyId, polygon) in gfx.Polygons)
                 {
                     if (portalPolys != null && portalPolys.Contains(polyId))
                         continue;
 
-                    AddPolygonSides(mesh, gfx.VertexArray, gfx.Surfaces, polygon);
+                    AddPolygonSides(mesh, gfx.VertexArray, gfx.Surfaces, polygon, tiledSurfaces);
                 }
             }
 
             return gfxMeshes.GetOrAdd(gfxId, mesh);
         }
 
-        private static void AddPolygonSides(Dictionary<(uint SurfaceId, bool Tiled), List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon)
+        /// <summary>
+        /// The surfaces, by their index, whose texture repeats: a single stippled polygon makes it so for all with that surface in front.
+        /// retail: D3DPolyRender::ConstructMesh, where the stippling is a signed byte
+        /// </summary>
+        private static HashSet<short> CollectTiledSurfaces(IEnumerable<Polygon> polygons)
         {
-            var posTiled = ((int)polygon.Stippling & (int)StipplingType.Positive) != 0;
-            var negTiled = ((int)polygon.Stippling & (int)StipplingType.Negative) != 0;
-            switch (polygon.SidesType)
-            {
-                case CullMode.None:
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false, posTiled);
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true, posTiled);
-                    break;
-                case CullMode.Clockwise:
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false, posTiled);
-                    if (polygon.NegSurface >= 0)
-                        AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.NegSurface, polygon.NegUVIndices, true, negTiled);
-                    break;
-                case CullMode.CounterClockwise:
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true, posTiled);
-                    break;
-                default:
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false, posTiled);
-                    break;
-            }
+            var tiled = new HashSet<short>();
+            foreach (var polygon in polygons)
+                if ((sbyte)polygon.Stippling > 0)
+                    tiled.Add(polygon.PosSurface);
+            return tiled;
+        }
+
+        private static void AddPolygonSides(Dictionary<(uint SurfaceId, bool Tiled), List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon, HashSet<short> tiledSurfaces)
+        {
+            AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false, tiledSurfaces.Contains(polygon.PosSurface));
+            if (polygon.SidesType == CullMode.None)
+                AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true, tiledSurfaces.Contains(polygon.PosSurface));
+            else if (polygon.SidesType == CullMode.Clockwise)
+                AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.NegSurface, polygon.NegUVIndices, true, tiledSurfaces.Contains(polygon.NegSurface));
         }
 
         private static HashSet<ushort> CollectPortalPolys(BSPNode node, HashSet<ushort> result = null)

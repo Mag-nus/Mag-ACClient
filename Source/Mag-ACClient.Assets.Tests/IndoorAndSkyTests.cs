@@ -231,6 +231,7 @@ namespace Mag_ACClient.Assets.Tests
             // Multi-path union must cover both left (negative NDC X) and right (positive NDC X) doorways.
             Assert.IsTrue(result.VisibleCells[1].ViewRect.MinX < -0.2f);
             Assert.IsTrue(result.VisibleCells[1].ViewRect.MaxX > 0.2f);
+            Assert.AreEqual(2, result.Openings.FindAll(o => o.CellId == result.VisibleCells[1].CellId).Count, "Each opening counts by itself, not the wall between them.");
             Assert.IsTrue(result.SeesOutside);
             Assert.AreEqual(1, result.VisibleOutsidePortals.Count);
         }
@@ -636,6 +637,13 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsTrue(headDraws.Count > 0);
             foreach (var d in headDraws)
                 Assert.IsFalse(d.Tiled, "Non-stippled character face surfaces must clamp to edge to prevent seam bleed.");
+
+            var mixedDraws = objects.BuildGfxDraws(0x010000D7u);
+            Assert.IsTrue(mixedDraws.Exists(d => d.Tiled));
+            Assert.AreEqual(mixedDraws.Count, mixedDraws.Select(d => d.Surface.Id).Distinct().Count(), "One stippled polygon makes its surface wrap for all its polygons.");
+
+            var lowDetail = objects.BuildGfxDraws(0x01000510u, null, 0, null).Sum(d => d.Vertices.Length);
+            Assert.AreNotEqual(objects.BuildGfxDraws(0x0100189Du).Sum(d => d.Vertices.Length), lowDetail, "A detail level is drawn as itself, not as the first level of its own table.");
 
             var skyDomeDraws = objects.BuildModel(0x010015F2u);
             Assert.IsTrue(skyDomeDraws.Count > 0);

@@ -148,8 +148,7 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null)
                 return;
 
-            var excludeId = currentContext != null && currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
-            var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext != null ? currentContext.IsObjectAdmittedInScene : null, excludeId);
+            var pickedId = currentContext?.PickObject(rayDir) ?? 0u;
             if (pickedId == 0 || !client.Objects.TryGet(pickedId, out var known) || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
             {
                 // Retail UIElement_SmartBoxWrapper cancels UseTargetMode when left-clicking empty space or a UI-hidden object.
@@ -206,8 +205,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            var excludeId = currentContext != null && currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
-            var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext != null ? currentContext.IsObjectAdmittedInScene : null, excludeId);
+            var pickedId = currentContext?.PickObject(rayDir) ?? 0u;
             if (pickedId == 0
                 || !client.Objects.TryGet(pickedId, out var known)
                 || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
@@ -278,8 +276,7 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null || client.Combat.Mode != CombatMode.NonCombat)
                 return;
 
-            var excludeId = currentContext != null && currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
-            var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext != null ? currentContext.IsObjectAdmittedInScene : null, excludeId);
+            var pickedId = currentContext?.PickObject(rayDir) ?? 0u;
             if (pickedId == 0 || !client.Objects.TryGet(pickedId, out var known))
                 return;
 

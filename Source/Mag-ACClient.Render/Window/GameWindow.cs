@@ -171,6 +171,7 @@ void main()
         private RenderOrigin lastRenderOrigin;
         // the parts of the screen the world outside was last seen through
         private readonly List<ScreenRect> outdoorViews = new List<ScreenRect>();
+        private readonly List<Vector2[]> outdoorOpenings = new List<Vector2[]>();
         private readonly Vector4[] landViewPlanes = new Vector4[6];
         // where in the window the world was last drawn
         private UiRect lastWorldView;
@@ -209,7 +210,6 @@ void main()
         private readonly List<AnimatedObject> indoorAnimated = new List<AnimatedObject>();
         private readonly List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> indoorScripts = new List<(PhysicsScriptRunner, StaticScriptPlacement)>();
         private readonly List<(PhysicsScriptRunner Runner, SkyPiece Piece)> weatherScripts = new List<(PhysicsScriptRunner, SkyPiece)>();
-        private readonly List<uint> sceneShadowCellScratch = new List<uint>();
         private readonly List<AnimatedObject> combinedStaticAnimated = new List<AnimatedObject>();
         private readonly HashSet<AnimatedObject> combinedStaticAnimSet = new HashSet<AnimatedObject>();
         private readonly List<DrawBlock> blocks = new List<DrawBlock>();
@@ -2159,21 +2159,16 @@ void main()
             var h = Math.Max(1f, viewRect.Height);
             var clampedX = Math.Clamp(fbX - viewRect.X, 0f, w - 1f);
             var clampedY = Math.Clamp(fbY - viewRect.Y, 0f, h - 1f);
-            var ndcX = 2f * clampedX / w - 1f;
-            var ndcY = 1f - 2f * clampedY / h;
 
+            // retail: Render::SetFOVInternal, Render::pick_ray. From the camera's axes alone, as a matrix with the world position loses pixels to rounding.
             var aspect = ViewAspect(viewRect, vpW, vpH);
-            var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
-            var projection = ObjectLayer.CreateOpenGlPerspective(GetVerticalFovRadians(aspect), aspect, 0.1f, 4000f);
-            if (!Matrix4x4.Invert(view * projection, out var invViewProj))
-                return (position, Forward);
-
-            var near4 = Vector4.Transform(new Vector4(ndcX, ndcY, -1f, 1f), invViewProj);
-            var far4 = Vector4.Transform(new Vector4(ndcX, ndcY, 1f, 1f), invViewProj);
-            var near = new Vector3(near4.X, near4.Y, near4.Z) / near4.W;
-            var far = new Vector3(far4.X, far4.Y, far4.Z) / far4.W;
-            var dir = Vector3.Normalize(far - near);
-            return (near, dir);
+            var pixel = MathF.Tan(GetVerticalFovRadians(aspect) * 0.5f) / Math.Max(0.5f, (h - 1f) * 0.5f);
+            var forward = Vector3.Normalize(Forward);
+            var right = Vector3.Normalize(Vector3.Cross(forward, Up));
+            var up = Vector3.Cross(right, forward);
+            var x = (clampedX - (w - 1f) * 0.5f) * pixel * aspect * h / w;
+            var y = ((h - 1f) * 0.5f - clampedY) * pixel;
+            return (position, Vector3.Normalize(forward + right * x + up * y));
         }
 
         private void OnClosing()

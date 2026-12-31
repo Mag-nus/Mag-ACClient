@@ -771,6 +771,7 @@ namespace Mag_ACClient.Render
         {
             LastFrameDrawCalls = currentFrameDrawCalls;
             currentFrameDrawCalls = 0;
+            drawnParts.Clear();
         }
         public int SkyDrawCount => skyDraws.Count;
         public int TextureCount => textures.Count;

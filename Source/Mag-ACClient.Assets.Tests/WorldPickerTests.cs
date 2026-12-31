@@ -29,13 +29,9 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void Pick_ExactPolygonBeatsNearerSphereFallbackAndRespectsAdmissionFilter()
+        public void Pick_ExactPolygonBeatsNearerSphereAndOnlyWhatIsSeenCounts()
         {
-            // Object A sits closer at Y=5 with a large bounding sphere (radius 2) but NO hit polygon at the ray center (polygon offset at X=+5).
-            var objA = new AnimatedObject(0x01000001u) { WorldOrigin = new Vector3(0f, 5f, 0f) };
-            // Object B sits farther at Y=10 with a front-facing quad directly on the ray at (0, 10, 0).
-            var objB = new AnimatedObject(0x01000002u) { WorldOrigin = new Vector3(0f, 10f, 0f) };
-
+            // A is nearer with a large sphere but no polygon on the ray, B is farther with a polygon right on it.
             var gfxA = MakeQuadGfx(new Vector3(4f, 0f, -1f), new Vector3(6f, 0f, -1f), new Vector3(6f, 0f, 1f), new Vector3(4f, 0f, 1f));
             var gfxB = MakeQuadGfx(new Vector3(-1f, 0f, -1f), new Vector3(1f, 0f, -1f), new Vector3(1f, 0f, 1f), new Vector3(-1f, 0f, 1f));
 
@@ -46,15 +42,30 @@ namespace Mag_ACClient.Assets.Tests
                 _ => null
             };
 
-            var candidates = new (uint, AnimatedObject)[] { (101u, objA), (202u, objB) };
+            var viewProjection = Matrix4x4.CreateLookAt(Vector3.Zero, Vector3.UnitY, Vector3.UnitZ) * Matrix4x4.CreatePerspectiveFieldOfView(1.5f, 1f, 0.1f, 100f);
+            static Vector2[] Rect(float minX, float maxX, float minY, float maxY) => [new Vector2(minX, minY), new Vector2(maxX, minY), new Vector2(maxX, maxY), new Vector2(minX, maxY)];
+            uint Pick(Vector2[] viewOfB, float heightOfB = 1f) => WorldPicker.Pick(
+                Vector3.Zero,
+                Vector3.UnitY,
+                [
+                    new WorldPicker.DrawnPart(101u, 0x01000001u, Matrix4x4.CreateTranslation(0f, 5f, 0f), PortalVisibility.FullNdcQuad),
+                    new WorldPicker.DrawnPart(202u, 0x01000002u, Matrix4x4.CreateScale(1f, 1f, heightOfB) * Matrix4x4.CreateTranslation(0f, 10f, 0f), viewOfB)
+                ],
+                viewProjection,
+                Resolver);
 
-            // Exact polygon hit on B (t=10) must beat sphere-only fallback on A (t=3).
-            var picked = WorldPicker.Pick(Vector3.Zero, Vector3.UnitY, candidates, gfxResolver: Resolver);
-            Assert.AreEqual(202u, picked);
+            Assert.AreEqual(202u, Pick(PortalVisibility.FullNdcQuad));
+            Assert.AreEqual(202u, Pick(Rect(0.1f, 0.3f, -1f, 1f)), "Its sphere reaches the doorway it is seen through, though the cursor is beside it.");
+            Assert.AreEqual(101u, Pick(Rect(0.5f, 0.8f, -1f, 1f)), "Behind the wall beside the doorway.");
 
-            // When admissionFilter excludes B (e.g. unreached indoor room), sphere fallback A wins.
-            var admitted = WorldPicker.Pick(Vector3.Zero, Vector3.UnitY, candidates, admissionFilter: o => ReferenceEquals(o, objA), gfxResolver: Resolver);
-            Assert.AreEqual(101u, admitted);
+            Vector2[] slanted = [new Vector2(0f, 0.9f), new Vector2(0.9f, 0f), new Vector2(0.9f, 0.9f)];
+            Assert.AreEqual(101u, Pick(slanted), "Inside the rectangle around the opening, but not in the opening.");
+            Array.Reverse(slanted);
+            Assert.AreEqual(101u, Pick(slanted), "The winding makes no difference.");
+
+            var window = Rect(-1f, 1f, 0.3f, 0.6f);
+            Assert.AreEqual(101u, Pick(window), "Below the window.");
+            Assert.AreEqual(202u, Pick(window, heightOfB: 3f), "Stretched upwards, it reaches the window.");
         }
 
         [TestMethod]

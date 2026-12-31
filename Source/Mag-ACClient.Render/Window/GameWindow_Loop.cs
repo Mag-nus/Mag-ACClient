@@ -20,47 +20,11 @@ namespace Mag_ACClient.Render
 {
     public sealed unsafe partial class GameWindow
     {
-        internal bool IsObjectAdmittedInScene(AnimatedObject obj)
-        {
-            if (obj == null || inPortalSpace)
-                return false;
-
-            if (viewerIndoorScene == null)
-                return true;
-
-            var vis = lastIndoorVisibility;
-            if (indoorOnly)
-                return obj.Indoor && (obj.CellId == 0 || IsIndoorObjectVisibleWithShadows(obj, vis));
-
-            if (obj.Indoor && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId)))
-                return obj.CellId == 0 || IsIndoorObjectVisibleWithShadows(obj, vis);
-
-            return vis == null || vis.SeesOutside;
-        }
-
-        private bool IsIndoorObjectVisibleWithShadows(AnimatedObject obj, PortalVisibilityResult vis)
-        {
-            if (vis == null)
-                return false;
-            if (vis.ContainsCell(obj.CellId))
-                return true;
-            if (obj.ShadowCellIds != null)
-                for (var i = 0; i < obj.ShadowCellIds.Length; i++)
-                    if (vis.ContainsCell(obj.ShadowCellIds[i]))
-                        return true;
-            if (viewerIndoorScene == null || !viewerIndoorScene.Cells.TryGetValue(obj.CellId, out var cell))
-                return false;
-
-            var sceneBX = (int)(viewerIndoorScene.BlockPrefix >> 24);
-            var sceneBY = (int)(viewerIndoorScene.BlockPrefix >> 16 & 0xFFu);
-            var originInScene = obj.WorldOrigin - new Vector3(sceneBX * RenderOrigin.BlockLength, sceneBY * RenderOrigin.BlockLength, 0f);
-            var (sphereCenter, sphereRadius) = obj.GetSelectionSphere(originInScene);
-            PortalVisibility.CollectShadowCells(cell, viewerIndoorScene.Cells, sphereCenter, MathF.Max(0.5f, sphereRadius), sceneShadowCellScratch);
-            for (var i = 0; i < sceneShadowCellScratch.Count; i++)
-                if (vis.ContainsCell(sceneShadowCellScratch[i]))
-                    return true;
-            return false;
-        }
+        /// <summary>
+        /// The object at a ray from the camera, among those the last frame drew.
+        /// </summary>
+        internal uint PickObject(Vector3 rayDir) =>
+            objectLayer == null ? 0u : WorldPicker.Pick(Vector3.Zero, rayDir, objectLayer.DrawnParts, lastView * lastProjection);
 
         // retail: RenderDevice::ComputeAspectForViewport, with the display taken to be 4:3 (Normal), 16:9 (Wide) or what it is (Auto)
         private float ViewAspect(UiRect view, int screenWidth, int screenHeight)
@@ -563,14 +527,25 @@ namespace Mag_ACClient.Render
                     var allEmitters = CollectAllEmitters();
                     var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
                     outdoorViews.Clear();
+                    outdoorOpenings.Clear();
                     if (renderOutdoor)
                     {
                         if (indoorVis == null || indoorVis.VisibleOutsidePortals.Count == 0)
+                        {
                             outdoorViews.Add(ScreenRect.Full);
+                            outdoorOpenings.Add(PortalVisibility.FullNdcQuad);
+                        }
                         else
+                        {
                             foreach (var (_, _, doorway) in indoorVis.VisibleOutsidePortals)
                                 outdoorViews.Add(doorway);
+                            foreach (var (cellId, opening) in indoorVis.Openings)
+                                if (cellId == 0)
+                                    outdoorOpenings.Add(opening);
+                        }
                     }
+                    if (objectLayer != null)
+                        objectLayer.OutdoorViews = outdoorOpenings;
                     if (renderOutdoor)
                     {
                         var pSky0 = System.Diagnostics.Stopwatch.GetTimestamp();

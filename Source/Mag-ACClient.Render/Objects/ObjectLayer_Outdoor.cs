@@ -268,6 +268,7 @@ namespace Mag_ACClient.Render
         private void BeginOutdoor(Matrix4x4 viewProjection, RenderOrigin cameraOrigin, SkyState sky)
         {
             Begin(viewProjection, Vector3.Zero, sky, skyPass: false, cameraOrigin: cameraOrigin);
+            passViews = OutdoorViews;
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
         }

@@ -1173,9 +1173,8 @@ namespace Mag_ACClient
             var targetId = 0u;
             if (currentContext != null)
             {
-                var (rayOrigin, rayDir) = currentContext.ScreenPointToWorldRay(screenX, screenY);
-                var excludeId = currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
-                targetId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext.IsObjectAdmittedInScene, excludeId);
+                var (_, rayDir) = currentContext.ScreenPointToWorldRay(screenX, screenY);
+                targetId = currentContext.PickObject(rayDir);
             }
 
             AttemptPlaceIn3D(payload, targetId, dropIfGiveFails: true);
