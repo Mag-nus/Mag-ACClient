@@ -29,11 +29,11 @@ namespace Mag_ACClient.UI
         public static readonly Guid SystemKeyboard = new("6f1d2b61-d5a0-11cf-bfc7-444553540000");
         public static readonly Guid SystemMouse = new("6f1d2b60-d5a0-11cf-bfc7-444553540000");
 
-        private const uint HelpStringTableId = 0x23000007u;
+        private static uint HelpStringTableId => DatManager.PortalDat?.GetDidByEnum(3, 4) ?? 0;
 
         // The names the client's enums 0x19 and 0x1A give the actions and input maps.
-        private static readonly uint[] ActionNameEnums = { 0x2200002Bu, 0x22000021u };
-        private static readonly uint[] MapNameEnums = { 0x22000032u, 0x22000022u };
+        private const uint ActionNameEnum = 0x19;
+        private const uint MapNameEnum = 0x1A;
 
         private static readonly Dictionary<byte, string> DeviceNames = new()
         {
@@ -139,8 +139,8 @@ namespace Mag_ACClient.UI
             Line("]");
             Line(string.Empty);
 
-            var actionNames = ReadNames(ActionNameEnums);
-            var mapNames = ReadNames(MapNameEnums);
+            var actionNames = ReadNames(ActionNameEnum);
+            var mapNames = ReadNames(MapNameEnum);
             Line("Bindings");
             Line("[");
             var first = true;
@@ -157,7 +157,7 @@ namespace Mag_ACClient.UI
                 Line("  [");
                 foreach (var binding in bindings)
                 {
-                    if (!actionNames.TryGetValue(binding.Unknown, out var action) || !TryControlText(keymap, binding.Control.Key, out var control))
+                    if (!actionNames.TryGetValue(binding.ActionId, out var action) || !TryControlText(keymap, binding.Control.Key, out var control))
                         continue;
 
                     var line = $"    {action} [ \"\" [ {control} ]";
@@ -207,17 +207,22 @@ namespace Mag_ACClient.UI
             return result;
         }
 
-        private static Dictionary<uint, string> ReadNames(uint[] enumIds)
+        private static Dictionary<uint, string> ReadNames(uint nameEnum)
         {
             var names = new Dictionary<uint, string>();
             var portal = DatManager.PortalDat;
             if (portal == null)
                 return names;
 
-            foreach (var enumId in enumIds)
-                if (portal.AllFiles.ContainsKey(enumId))
-                    foreach (var (id, name) in portal.ReadFromDat<EnumMapper>(enumId).IdToStringMap)
-                        names[id] = name;
+            // a mapper's own names win over those of the mapper it is based on
+            var read = new HashSet<uint>();
+            for (var file = portal.GetDidByEnum(nameEnum, 1); portal.AllFiles.ContainsKey(file) && read.Add(file);)
+            {
+                var mapper = portal.ReadFromDat<EnumMapper>(file);
+                foreach (var (id, name) in mapper.IdToStringMap)
+                    names.TryAdd(id, name);
+                file = mapper.BaseEnumMap;
+            }
             return names;
         }
 
@@ -325,8 +330,8 @@ namespace Mag_ACClient.UI
                 if (int.TryParse(metaKey.Name, out var number) && number >= 1 && number <= 32 && TryReadControl(metaKey, out var key))
                     result.MetaKeys.Add(new KeyMapControl { Key = key, Modifier = 0x80000000u >> (number - 1) });
 
-            var actionIds = ReadNames(ActionNameEnums).ToDictionary(n => n.Value, n => n.Key, StringComparer.Ordinal);
-            var mapIds = ReadNames(MapNameEnums).ToDictionary(n => n.Value, n => n.Key, StringComparer.Ordinal);
+            var actionIds = ReadNames(ActionNameEnum).ToDictionary(n => n.Value, n => n.Key, StringComparer.Ordinal);
+            var mapIds = ReadNames(MapNameEnum).ToDictionary(n => n.Value, n => n.Key, StringComparer.Ordinal);
             var count = 0;
             foreach (var map in maps.Children)
             {
@@ -351,7 +356,7 @@ namespace Mag_ACClient.UI
                     {
                         Control = new KeyMapControl { Key = key, Modifier = ReverseBits(metaKeys) },
                         Activation = activation,
-                        Unknown = actionId
+                        ActionId = actionId
                     });
                     count++;
                 }

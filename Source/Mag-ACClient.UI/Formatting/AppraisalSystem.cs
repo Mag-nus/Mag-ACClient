@@ -13,10 +13,11 @@ namespace Mag_ACClient.UI
     /// </summary>
     public static class AppraisalSystem
     {
-        private const uint MaterialNameMapperId = 0x27000000u;
-        private const uint GenderNameMapperId = 0x2200000Au;
-        private const uint HeritageNameMapperId = 0x2200000Bu;
-        private const uint CreatureNameMapperId = 0x2200000Eu;
+        // Where the dat lists each name table: its enum, and the enum's group
+        private static readonly (uint Enum, uint Group) MaterialNameTable = (1u, 0x10000001u);
+        private static readonly (uint Enum, uint Group) GenderNameTable = (0x10000001u, 1u);
+        private static readonly (uint Enum, uint Group) HeritageNameTable = (0x10000002u, 1u);
+        private static readonly (uint Enum, uint Group) CreatureNameTable = (0x10000005u, 1u);
 
         private static Dictionary<uint, string> materialNames, genderNames, heritageNames, creatureNames;
 
@@ -200,13 +201,13 @@ namespace Mag_ACClient.UI
 
         public static string MaterialName(int material)
         {
-            materialNames ??= Read<DualDidMapper>(MaterialNameMapperId)?.ClientEnumToName;
+            materialNames ??= Read<DualDidMapper>(MaterialNameTable)?.ClientEnumToName;
             return Name(materialNames, material)?.Replace('_', ' ');
         }
 
         public static string CreatureName(int creature)
         {
-            creatureNames ??= Read<EnumMapper>(CreatureNameMapperId)?.IdToStringMap;
+            creatureNames ??= Read<EnumMapper>(CreatureNameTable)?.IdToStringMap;
             return Name(creatureNames, creature)?.Replace('_', ' ');
         }
 
@@ -221,18 +222,18 @@ namespace Mag_ACClient.UI
                 case 13:
                     return "Olthoi";
             }
-            heritageNames ??= Read<EnumMapper>(HeritageNameMapperId)?.IdToStringMap;
+            heritageNames ??= Read<EnumMapper>(HeritageNameTable)?.IdToStringMap;
             return Name(heritageNames, heritage);
         }
 
         public static string GenderName(int gender)
         {
-            genderNames ??= Read<EnumMapper>(GenderNameMapperId)?.IdToStringMap;
+            genderNames ??= Read<EnumMapper>(GenderNameTable)?.IdToStringMap;
             return Name(genderNames, gender);
         }
 
-        private static T Read<T>(uint id) where T : FileType, new() =>
-            DatManager.PortalDat?.AllFiles.ContainsKey(id) == true ? DatManager.PortalDat.ReadFromDat<T>(id) : null;
+        private static T Read<T>((uint Enum, uint Group) table) where T : FileType, new() =>
+            DatManager.PortalDat?.GetDidByEnum(table.Enum, table.Group) is { } id and not 0 ? DatManager.PortalDat.ReadFromDat<T>(id) : null;
 
         private static string Name(Dictionary<uint, string> names, int id) =>
             names != null && names.TryGetValue((uint)id, out var name) ? name : null;

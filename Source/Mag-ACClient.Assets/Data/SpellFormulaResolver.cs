@@ -18,13 +18,11 @@ namespace Mag_ACClient.Assets
         public const ItemType ItemEnchantableTarget = (ItemType)0x00088B8Fu;
         public const ItemType RedirectableItemTarget = (ItemType)0x00008107u;
         public const ItemType PortalMagicTarget = (ItemType)0x10010000u;
-        public const uint SpellComponentDidMapperId = 0x27000002u;
-
         private static Dictionary<uint, uint> cachedWcidToScid;
-        private static bool componentDidMapLoaded;
+        private static object componentDidMapPortal; // patching replaces the portal dat
 
         /// <summary>
-        /// Retail SpellComponentTable::WCIDtoSCID via DualDidMapper 0x27000002.
+        /// Retail SpellComponentTable::WCIDtoSCID via the component DualDidMapper.
         /// </summary>
         public static uint WcidToScid(uint wcid)
         {
@@ -36,17 +34,16 @@ namespace Mag_ACClient.Assets
 
         private static void EnsureComponentDidMapLoaded()
         {
-            if (componentDidMapLoaded)
-                return;
             var portal = ACE.DatLoader.DatManager.PortalDat;
-            if (portal == null || !portal.AllFiles.ContainsKey(SpellComponentDidMapperId))
+            if (portal == null || ReferenceEquals(componentDidMapPortal, portal))
                 return;
-            componentDidMapLoaded = true;
-            var map = portal.ReadFromDat<DualDidMapper>(SpellComponentDidMapperId);
-            if (map?.ClientEnumToID == null || map.ClientEnumToID.Count == 0)
+            componentDidMapPortal = portal;
+            cachedWcidToScid = new Dictionary<uint, uint>();
+
+            var file = portal.GetDidByEnum(3, 0x10000001);
+            if (!portal.AllFiles.ContainsKey(file))
                 return;
-            cachedWcidToScid = new Dictionary<uint, uint>(map.ClientEnumToID.Count);
-            foreach (var (scid, wcid) in map.ClientEnumToID)
+            foreach (var (scid, wcid) in portal.ReadFromDat<DualDidMapper>(file).AllEnumToID())
             {
                 if (scid == 0 || wcid == 0)
                     continue;

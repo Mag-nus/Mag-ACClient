@@ -15,8 +15,10 @@ namespace Mag_ACClient.Core
     public sealed class SpellCatalog
     {
         // Which class of item each spell component is, and which class each school's focus is. retail: DBObj::GetByEnum(3 and 4, 0x10000001)
-        private const uint ComponentClassesFile = 0x27000002;
-        private const uint FocusClassesFile = 0x27000003;
+        // enums of the client's DualDidMappers
+        private const uint DualMapperEnumGroup = 0x10000001;
+        private const uint ComponentClassesEnum = 3;
+        private const uint FocusClassesEnum = 4;
 
         // By their numbers in the spell component table.
         private const uint Chorizite = 0x6F;
@@ -50,8 +52,8 @@ namespace Mag_ACClient.Core
         {
             table = portal.SpellTable;
             components = portal.SpellComponentsTable;
-            componentClasses = portal.ReadFromDat<DualDidMapper>(ComponentClassesFile).ClientEnumToID;
-            focusClasses = portal.ReadFromDat<DualDidMapper>(FocusClassesFile).ClientEnumToID;
+            componentClasses = portal.ReadFromDat<DualDidMapper>(portal.GetDidByEnum(ComponentClassesEnum, DualMapperEnumGroup)).AllEnumToID();
+            focusClasses = portal.ReadFromDat<DualDidMapper>(portal.GetDidByEnum(FocusClassesEnum, DualMapperEnumGroup)).AllEnumToID();
 
             var names = new Dictionary<uint, string>();
             foreach (var (component, classId) in componentClasses)

@@ -354,6 +354,182 @@ namespace ACE.DatLoader.Tests
             }
         }
 
+        /// <summary>
+        /// A length of 128 and more takes two bytes in the one form, and one of 65,535 and more six bytes in the other.
+        /// </summary>
+        [TestMethod]
+        [DataRow(1u, 200, new byte[] { 0x80, 0xC8 })]
+        [DataRow(2u, 65535, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00 })]
+        public void PString_WritesALongLengthAsTheClientDoes(uint sizeOfLength, int length, byte[] prefix)
+        {
+            var text = new string('a', length);
+
+            using var stream = new MemoryStream();
+            using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))
+                writer.WritePString(text, sizeOfLength);
+
+            CollectionAssert.AreEqual(prefix, stream.ToArray()[..prefix.Length]);
+            Assert.AreEqual(prefix.Length + length, stream.Length);
+
+            stream.Position = 0;
+            using var reader = new BinaryReader(stream);
+            Assert.AreEqual(text, reader.ReadPString(sizeOfLength));
+        }
+
+        [TestMethod]
+        public void PString_IsWindows1252()
+        {
+            using var stream = new MemoryStream(new byte[] { 0x03, 0x00, 0x92, 0x96, 0xE9 });
+            using var reader = new BinaryReader(stream);
+
+            Assert.AreEqual("\u2019\u2013\u00E9", reader.ReadPString());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void StringTableData_HoldsItsTablesIdAndTheVariableNamesItFlags(bool hasVarNames)
+        {
+            var data = new StringTableData { Id = 5, TableId = 0x00012345, HasVarNames = hasVarNames };
+            data.Strings.Add("text");
+            data.Variables.Add(7);
+            if (hasVarNames)
+                data.VarNames.Add("name");
+
+            var bytes = Pack(data);
+            var unpacked = Unpack<StringTableData>(bytes);
+
+            Assert.AreEqual(0x00012345u, BitConverter.ToUInt32(bytes, 4));
+            Assert.AreEqual(0x00012345u, unpacked.TableId);
+            CollectionAssert.AreEqual(data.VarNames, unpacked.VarNames);
+        }
+
+        [TestMethod]
+        public void ActionMapValue_ReadsItsList()
+        {
+            byte[] bytes =
+            {
+                0x00, 0x00, 0x00, 0x00, // magic number
+                0x00,                   // a bool
+                0x03, 0x00, 0x00, 0x00, // toggle type
+                0x02, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, // the list
+                0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, // the binding
+            };
+
+            var value = Unpack<ActionMapValue>(bytes);
+
+            Assert.AreEqual(3u, value.ToggleType);
+            CollectionAssert.AreEqual(new List<uint> { 8, 9 }, value.ListDummy);
+            Assert.AreEqual(1u, value.UserBindingData.ActionClass);
+            CollectionAssert.AreEqual(bytes, Pack(value));
+        }
+
+        [TestMethod]
+        public void StringInfo_ReadsItsVariables()
+        {
+            var info = new StringInfo { StringId = 1, TableId = 2 };
+            info.Variables.Add(10, new StringInfoData { Type = 1, VarId = 10, StringValue = new StringInfo { m_strToken = StringInfo.LiteralToken, Text = "a" } });
+            info.Variables.Add(11, new StringInfoData { Type = 3, VarId = 11, DoubleValue = 1.5, Precision = 2, Grouping = true, Base = 10 });
+            info.Variables.Add(12, new StringInfoData { Type = 4, VarId = 12, IntValue = 0x100000000 });
+
+            var bytes = Pack(info);
+            var unpacked = Unpack<StringInfo>(bytes);
+
+            Assert.AreEqual("a", unpacked.Variables[10].StringValue.Text);
+            Assert.AreEqual(1.5, unpacked.Variables[11].DoubleValue);
+            Assert.AreEqual((ushort)10, unpacked.Variables[11].Base);
+            Assert.AreEqual(0x100000000ul, unpacked.Variables[12].IntValue);
+            CollectionAssert.AreEqual(bytes, Pack(unpacked));
+        }
+
+        [TestMethod]
+        public void StateDesc_CountsItsMediaInACompressedUInt32()
+        {
+            var state = new StateDesc();
+            for (var i = 0u; i < 200; i++)
+                state.Media.Add(new MediaDesc { Type = MediaType.Alpha, File = i });
+
+            var unpacked = Unpack<StateDesc>(Pack(state));
+
+            Assert.AreEqual(200, unpacked.Media.Count);
+            Assert.AreEqual(199u, unpacked.Media[199].File);
+        }
+
+        /// <summary>
+        /// The array in the second property's default names the first, which is known only from the table being read.
+        /// </summary>
+        [TestMethod]
+        public void MasterProperty_ReadsDefaultsAndLimitsOfEveryForm()
+        {
+            var master = new MasterProperty();
+            master.m_properties.Add(1, new BasePropertyDesc
+            {
+                m_propertyName = 1, m_propertyType = BasePropertyType.LongInteger,
+                has_default_value = true, DefaultValue = new BaseProperty { PropertyType = BasePropertyType.LongInteger, ValueLongInteger = 0x100000000 },
+                hasMin = true, MinValue = new BaseProperty { PropertyType = BasePropertyType.LongInteger, ValueLongInteger = -5 },
+                hasMax = true, MaxValue = new BaseProperty { PropertyType = BasePropertyType.LongInteger, ValueLongInteger = 5 },
+            });
+            master.m_properties.Add(2, new BasePropertyDesc
+            {
+                m_propertyName = 2, m_propertyType = BasePropertyType.Array,
+                has_default_value = true,
+                DefaultValue = new BaseProperty
+                {
+                    PropertyType = BasePropertyType.Array,
+                    ValueArray = new List<BaseProperty> { new BaseProperty { Id = 1, PropertyType = BasePropertyType.LongInteger, ValueLongInteger = 9 } }
+                },
+            });
+            master.m_properties.Add(3, new BasePropertyDesc
+            {
+                m_propertyName = 3, m_propertyType = BasePropertyType.String,
+                has_default_value = true, DefaultValue = new BaseProperty { PropertyType = BasePropertyType.String, ValueText = "text" },
+            });
+
+            var bytes = Pack(master);
+            var unpacked = Unpack<MasterProperty>(bytes);
+
+            Assert.AreEqual(0x100000000, unpacked.m_properties[1].DefaultValue.ValueLongInteger);
+            Assert.AreEqual(5, unpacked.m_properties[1].MaxValue.ValueLongInteger);
+            Assert.AreEqual(9, unpacked.m_properties[2].DefaultValue.ValueArray[0].ValueLongInteger);
+            Assert.AreEqual("text", unpacked.m_properties[3].DefaultValue.ValueText);
+            CollectionAssert.AreEqual(bytes, Pack(unpacked));
+        }
+
+        [TestMethod]
+        public void SpellBase_KeepsAComponentIdOver255()
+        {
+            var spell = new SpellBase { Name = "name", Desc = "description", Formula = new List<uint> { 1, 199, 257 } };
+
+            CollectionAssert.AreEqual(spell.Formula, Unpack<SpellBase>(Pack(spell)).Formula);
+        }
+
+        [TestMethod]
+        public void TabooTableEntry_ReadsATableOfCategories()
+        {
+            var entry = new TabooTableEntry { BucketSizeIndex = 1 };
+            entry.BannedPatterns.Add(1, new List<string> { "a*" });
+            entry.BannedPatterns.Add(2, new List<string> { new string('b', 130) });
+
+            var unpacked = Unpack<TabooTableEntry>(Pack(entry));
+
+            Assert.AreEqual(2, unpacked.BannedPatterns.Count);
+            Assert.AreEqual(new string('b', 130), unpacked.BannedPatterns[2][0]);
+        }
+
+        [TestMethod]
+        public void SoundData_ReadsTheTablesInsideIt()
+        {
+            var inner = new SoundData();
+            inner.Data.Add(new SoundTableData { SoundId = 0x0A000002 });
+            var sounds = new SoundData();
+            sounds.Data.Add(new SoundTableData { SoundId = 0x0A000001 });
+            sounds.SubTables.Add(7, new SoundData { SubTables = { { 8, inner } } });
+
+            var unpacked = Unpack<SoundData>(Pack(sounds));
+
+            Assert.AreEqual(0x0A000002u, unpacked.SubTables[7].SubTables[8].Data[0].SoundId);
+        }
+
         [TestMethod]
         public void DatDatabaseWriter_RefusesAnIdTwice()
         {

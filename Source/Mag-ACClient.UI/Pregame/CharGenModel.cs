@@ -53,7 +53,6 @@ namespace Mag_ACClient.UI
         public const uint HeritageOlthoi = 12u;
         public const uint HeritageOlthoiAcid = 13u;
 
-        private const uint MasterDidMapperId = 0x25000000u;
         private const uint WeenieClassMapperEnum = 12u;
         private const uint EnumClassHuman = 0x10000003u;
         private const uint EnumClassHumanAdmin = 0x10000004u;
@@ -1529,20 +1528,7 @@ namespace Mag_ACClient.UI
                 _ => isAdmin ? EnumClassHumanAdmin : EnumClassHuman
             };
 
-            if (DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(MasterDidMapperId))
-            {
-                var master = DatManager.PortalDat.ReadFromDat<DidMapper>(MasterDidMapperId);
-                if (master != null && (master.ClientEnumToID.TryGetValue(WeenieClassMapperEnum, out var mapperId)
-                    || master.ServerEnumToID.TryGetValue(WeenieClassMapperEnum, out mapperId))
-                    && DatManager.PortalDat.AllFiles.ContainsKey(mapperId))
-                {
-                    var mapper = DatManager.PortalDat.ReadFromDat<DidMapper>(mapperId);
-                    if (mapper != null && (mapper.ClientEnumToID.TryGetValue(classEnum, out var wcid)
-                        || mapper.ServerEnumToID.TryGetValue(classEnum, out wcid)))
-                        return wcid;
-                }
-            }
-            return 1u;
+            return DatManager.PortalDat?.GetDidByEnum(classEnum, WeenieClassMapperEnum) is { } wcid and not 0 ? wcid : 1u;
         }
 
         private static bool ValidShade(double s) => !double.IsNaN(s) && s >= 0.0 && s <= 1.0;

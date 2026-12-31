@@ -166,8 +166,6 @@ namespace ACE.DatLoader.Entity
             writer.Write(ManaMod);
         }
 
-        private const uint HIGHEST_COMP_ID = 198; // "Essence of Kemeroi", for Void Spells -- not actually ever in game!
-
         /// <summary>
         /// Does the math based on the crypto keys (name and description) for the spell formula.
         /// </summary>
@@ -178,15 +176,7 @@ namespace ACE.DatLoader.Entity
             uint key = GetFormulaKey(name, desc);
 
             for (int i = 0; i < rawComps.Count; i++)
-            {
-                uint comp = (rawComps[i] - key);
-
-                // This seems to correct issues with certain spells with extended characters.
-                if (comp > HIGHEST_COMP_ID) // highest comp ID is 198 - "Essence of Kemeroi", for Void Spells
-                    comp = comp & 0xFF;
-
-                comps.Add(comp);
-            }
+                comps.Add(rawComps[i] - key);
 
             return comps;
         }

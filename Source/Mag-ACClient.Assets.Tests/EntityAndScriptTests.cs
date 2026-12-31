@@ -33,6 +33,23 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsFalse(TextureDecoder.TryReadRgba(0x06FFFFFF, out _, out _, out _, out _));
         }
 
+        // One pixel each. The two 10 bit formats hold red 1023, green 512, blue 0 and alpha 2.
+        [TestMethod]
+        [DataRow(SurfacePixelFormat.PFID_X4R4G4B4, new byte[] { 0x21, 0x0F }, new byte[] { 255, 34, 17, 255 })]
+        [DataRow(SurfacePixelFormat.PFID_A8B8G8R8, new byte[] { 1, 2, 3, 4 }, new byte[] { 1, 2, 3, 4 })]
+        [DataRow(SurfacePixelFormat.PFID_CUSTOM_A8B8G8R8, new byte[] { 1, 2, 3, 4 }, new byte[] { 1, 2, 3, 4 })]
+        [DataRow(SurfacePixelFormat.PFID_X8B8G8R8, new byte[] { 1, 2, 3, 4 }, new byte[] { 1, 2, 3, 255 })]
+        [DataRow(SurfacePixelFormat.PFID_CUSTOM_R8G8B8A8, new byte[] { 1, 2, 3, 4 }, new byte[] { 4, 3, 2, 1 })]
+        [DataRow(SurfacePixelFormat.PFID_CUSTOM_B8G8R8, new byte[] { 1, 2, 3 }, new byte[] { 1, 2, 3, 255 })]
+        [DataRow(SurfacePixelFormat.PFID_A2B10G10R10, new byte[] { 0xFF, 0x03, 0x08, 0x80 }, new byte[] { 255, 128, 0, 170 })]
+        [DataRow(SurfacePixelFormat.PFID_A2R10G10B10, new byte[] { 0x00, 0x00, 0xF8, 0xBF }, new byte[] { 255, 128, 0, 170 })]
+        public void TextureDecoder_DecodesTheRarePixelFormats(SurfacePixelFormat format, byte[] source, byte[] expected)
+        {
+            var texture = new Texture { Width = 1, Height = 1, Format = format, SourceData = source };
+
+            CollectionAssert.AreEqual(expected, TextureDecoder.ToRgba(texture));
+        }
+
         [TestMethod]
         public void TextureDecoder_P8UsesExpandedPaletteDirectlyAndClipMapZeroesFullArgb()
         {

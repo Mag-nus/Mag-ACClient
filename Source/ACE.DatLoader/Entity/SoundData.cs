@@ -9,18 +9,19 @@ namespace ACE.DatLoader.Entity
     {
 
         public List<SoundTableData> Data { get; set; } = new List<SoundTableData>();
-        public uint Unknown { get; set; }
+        // The tables inside this one, none in the retail files. retail: SoundTableData::UnPack reads each as it reads this.
+        public Dictionary<uint, SoundData> SubTables { get; set; } = new Dictionary<uint, SoundData>();
 
         public void Unpack(BinaryReader reader)
         {
             Data.Unpack(reader);
-            Unknown = reader.ReadUInt32();
+            SubTables.Unpack(reader);
         }
 
         public void Pack(BinaryWriter writer)
         {
             Data.Pack(writer);
-            writer.Write(Unknown);
+            SubTables.Pack(writer);
         }
     }
 }

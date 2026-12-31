@@ -53,7 +53,7 @@ namespace ACE.DatLoader.Tests
             Assert.AreEqual(0u,
                 firstBinding.Control.Modifier);
             Assert.AreEqual(3u, firstBinding.Activation);
-            Assert.AreEqual(0u, firstBinding.Unknown);
+            Assert.AreEqual(0u, firstBinding.ActionId);
 
             Assert.AreEqual(stream.Length, stream.Position);
         }

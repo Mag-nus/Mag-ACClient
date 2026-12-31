@@ -28,7 +28,7 @@ namespace ACE.DatLoader.FileTypes
             // Build the record in temporary collections so a failed
             // unpack never leaves a partially populated KeyMap.
             uint id = reader.ReadUInt32();
-            string name = reader.ReadString();
+            string name = reader.ReadPString(1);
             Guid mapGuid = ReadGuid(reader);
 
             var devices = new List<KeyMapDevice>();
@@ -80,7 +80,7 @@ namespace ACE.DatLoader.FileTypes
                     {
                         Control = ReadControl(reader),
                         Activation = reader.ReadUInt32(),
-                        Unknown = reader.ReadUInt32()
+                        ActionId = reader.ReadUInt32()
                     });
                 }
 
@@ -115,7 +115,7 @@ namespace ACE.DatLoader.FileTypes
                 throw new ArgumentNullException(nameof(writer));
 
             writer.Write(Id);
-            writer.Write(Name);
+            writer.WritePString(Name, 1);
             writer.Write(MapGuid.ToByteArray());
 
             writer.Write((uint)Devices.Count);
@@ -139,7 +139,7 @@ namespace ACE.DatLoader.FileTypes
                 {
                     WriteControl(writer, binding.Control);
                     writer.Write(binding.Activation);
-                    writer.Write(binding.Unknown);
+                    writer.Write(binding.ActionId);
                 }
             }
         }
@@ -217,6 +217,6 @@ namespace ACE.DatLoader.FileTypes
     {
         public KeyMapControl Control { get; set; }
         public uint Activation { get; set; }
-        public uint Unknown { get; set; }
+        public uint ActionId { get; set; }
     }
 }

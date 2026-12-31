@@ -283,7 +283,7 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 
 - **Status:** Added here.
 - **`ACE.Networking`:** `ClientConnectionStatistics.PacketsRequested`, the count of packets asked for again, for the link indicator, the opcode `DDD_PatchtimePending` (0xF7EB), and `GameMessageAwaitingSubscriptionExpiration` (0xF651).
-- **`ACE.DatLoader`:** reading without caching, emptying the cache, closing the files, and freeing the directory once it is read, for patching the dat files.
+- **`ACE.DatLoader`:** reading without caching, emptying the cache, closing the files, and freeing the directory once it is read, for patching the dat files. Members that ACE calls unknown, or names otherwise, carry the client's names or their use (`KeyMapBinding.ActionId`, `StringTableData.Variables`, `StringTable.Version` among them).
 - **Impact:** a new copy from ACE drops them, and the graphical client then doesn't build.
 
 ## 46. An allegiance that the retail client refuses is read
@@ -431,6 +431,53 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Retail:** takes every property's type from the dat files' `MasterProperty`.
 - **Impact:** none with the EoR dats. A character with an option that other dats add could not log in.
 - **Fix and ease:** easy: `PlayerOptions.GameplayPropertyType`, which the client sets from the dat files. A text with values to put into it (`StringInfo` variables) is still refused; the retail client writes none there.
+
+## 64. The taboo table is read and matched unlike the client's
+
+- **Status:** Latent. Read in `TabooTable::CheckCensors` and `TabooTable::StringMatchesFilter` (11.4186 code). Fixed here.
+- **ACE:** `TabooTableEntry` reads a fixed header and one pattern list, `TabooTable.ContainsBadWord` asks the first audience in the table, and a pattern is matched as a regular expression with only its `*` translated.
+- **Retail:** reads a table of categories, asks audience 1, and takes every character but `*` literally.
+- **Impact:** none with the EoR table. A table with two categories doesn't load, and a pattern with `.`, `(` or `[` bans other words or throws where ACE checks a new character's name.
+- **Fix and ease:** easy: `TabooTable` and `TabooTableEntry`.
+
+## 65. Compressed dat records aren't decompressed
+
+- **Status:** Latent. Read in `DiskController::LoadDataEx` and `DiskController::Decompress` (11.4186 code). Fixed here.
+- **ACE:** `DatDatabase.GetReaderForFile` ignores the entry's `BitFlags`.
+- **Retail:** inflates a record whose flag 1 is set: its length, then a zlib stream.
+- **Impact:** none with the EoR dats, which hold no compressed record. One in other dats is unpacked as it lies.
+- **Fix and ease:** easy. A record copied to another dat has to stay as it lies (`GetRawReaderForFile`).
+
+## 66. Dat strings are read with the wrong lengths and code page
+
+- **Status:** Latent. Read in `PStringBase<char>::Serialize` and `AC1Legacy::PStringBase<char>::UnPack` (11.4186 code). Fixed here.
+- **ACE:** `ReadPString(1)` takes one byte of length, `ReadPString(2)` knows no `0xFFFF`, `BinaryReader.ReadString` reads some strings, and they are decoded as UTF-8.
+- **Retail:** a compressed uint32, or a uint16 where `0xFFFF` means a uint32 follows, and Windows-1252.
+- **Impact:** none seen with the EoR dats. A string of 128 bytes or more, or a letter above 0x7F, is misread.
+- **Fix and ease:** easy: `BinaryReaderExtensions`, `BinaryWriterExtensions` and their callers.
+
+## 67. Several dat records aren't read whole
+
+- **Status:** Confirmed by reading the client (11.4186 `Serialize` of each). Fixed here.
+- **ACE:** `StringTableData` takes the table's id for two counts and leaves the variable names, `ActionMapValue` is one byte out and leaves its list, `BaseProperty` reads nothing for a `String`, `BasePropertyDesc` throws on several kinds of default, and reads every minimum and maximum as 4 bytes, `StringInfo` leaves its variables, and `StateDesc` takes one byte for its media count.
+- **Impact:** with the EoR dats, an action's toggle type always reads 0. The rest need other dats, which then fail to load.
+- **Fix and ease:** medium: the classes named, and `Entity/StringInfoData.cs`.
+
+## 68. Spell formulas of other spell tables are cut or throw
+
+- **Status:** Latent. Read in `SpellFormula::Decrypt` and `SpellFormula::RandomizeVersion1` (11.4186 code). Fixed here.
+- **ACE:** `SpellBase.DecryptFormula` cuts a component id over 198 to a byte, `SpellTable.RandomizeVersion1` throws on a formula of fewer than five components, and `RandomizeVersion2` divides by zero for one without its components, as retail does (RETAIL-BUGS 34).
+- **Retail:** subtracts the key from all 32 bits, and works on eight slots.
+- **Impact:** none with the EoR spells.
+- **Fix and ease:** trivial.
+
+## 69. A sound table with tables inside it is misread
+
+- **Status:** Latent. Read in `SoundTableData::UnPack` (11.4186 code). Fixed here.
+- **ACE:** `SoundData.Unpack` takes the count of the tables inside an entry and leaves the tables.
+- **Retail:** reads each as it reads the entry, to any depth.
+- **Impact:** none with the EoR files, which hold none. A table with one is read out of step from there.
+- **Fix and ease:** trivial: `SoundData`.
 
 ## Checked, no issue
 

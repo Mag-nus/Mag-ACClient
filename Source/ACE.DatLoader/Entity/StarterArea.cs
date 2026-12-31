@@ -10,14 +10,14 @@ namespace ACE.DatLoader.Entity
 
         public void Unpack(BinaryReader reader)
         {
-            Name = reader.ReadString();
+            Name = reader.ReadPString(1);
 
             Locations.UnpackSmartArray(reader);
         }
 
         public void Pack(BinaryWriter writer)
         {
-            writer.Write(Name);
+            writer.WritePString(Name, 1);
 
             Locations.PackSmartArray(writer);
         }

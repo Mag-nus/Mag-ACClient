@@ -20,7 +20,7 @@ namespace ACE.DatLoader.Entity
 
         public void Unpack(BinaryReader reader)
         {
-            Name                = reader.ReadString();
+            Name                = reader.ReadPString(1);
             IconImage           = reader.ReadUInt32();
             SetupID             = reader.ReadUInt32();
             EnvironmentSetupID  = reader.ReadUInt32();
@@ -37,7 +37,7 @@ namespace ACE.DatLoader.Entity
 
         public void Pack(BinaryWriter writer)
         {
-            writer.Write(Name);
+            writer.WritePString(Name, 1);
             writer.Write(IconImage);
             writer.Write(SetupID);
             writer.Write(EnvironmentSetupID);

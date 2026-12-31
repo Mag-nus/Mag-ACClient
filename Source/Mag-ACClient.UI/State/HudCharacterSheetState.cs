@@ -63,8 +63,8 @@ namespace Mag_ACClient.UI
     /// </summary>
     public sealed class HudCharacterSheetState
     {
-        public const uint AttributeIconDidMapperId = 0x25000006u;
-        public const uint VitalIconDidMapperId = 0x25000007u;
+        private const uint AttributeIconEnumGroup = 0x10000002u;
+        private const uint VitalIconEnumGroup = 0x10000003u;
         private const uint CharacterStringTableId = 0x23000001u;
 
         // The row tooltips of the attributes and vitals. retail: SkillSystem::InqAttributeDescription and InqAttribute2ndDescription
@@ -417,17 +417,15 @@ namespace Mag_ACClient.UI
 
             if (isVital)
             {
-                if (cachedVitalIcons == null && portal.AllFiles.ContainsKey(VitalIconDidMapperId))
-                    cachedVitalIcons = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(VitalIconDidMapperId)?.ClientEnumToID;
+                cachedVitalIcons ??= portal.GetEnumMapper(VitalIconEnumGroup)?.AllEnumToID();
                 if (cachedVitalIcons == null)
                     return 0u;
-                // Retail gmAttributeUI.c:965-990: DidMapper 0x25000007 keys vitals by even current-stat IDs (2=Health, 4=Stamina, 6=Mana).
+                // Retail gmAttributeUI.c:965-990: the dat keys vitals by even current-stat IDs (2=Health, 4=Stamina, 6=Mana).
                 var evenKey = (id & 1u) != 0 ? id + 1u : id;
                 return cachedVitalIcons.TryGetValue(evenKey, out var vIcon) || cachedVitalIcons.TryGetValue(id, out vIcon) ? vIcon : 0u;
             }
 
-            if (cachedAttrIcons == null && portal.AllFiles.ContainsKey(AttributeIconDidMapperId))
-                cachedAttrIcons = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(AttributeIconDidMapperId)?.ClientEnumToID;
+            cachedAttrIcons ??= portal.GetEnumMapper(AttributeIconEnumGroup)?.AllEnumToID();
             return cachedAttrIcons != null && cachedAttrIcons.TryGetValue(id, out var aIcon) ? aIcon : 0u;
         }
     }

@@ -14,7 +14,8 @@ namespace Mag_ACClient.Core
     internal sealed class TitleNames
     {
         // The titles by their numbers, with the key of each in the language file's table.
-        private const uint TitleEnumeration = 0x22000041;
+        private const uint TitleEnum = 0x10000006;
+        private const uint EnumMapperGroup = 1;
 
         private readonly Lazy<Dictionary<uint, string>> names;
 
@@ -71,7 +72,7 @@ namespace Mag_ACClient.Core
                     texts.TryAdd(entry.Id, entry.Strings[0]);
             }
 
-            foreach (var (titleId, key) in portal.ReadFromDat<EnumMapper>(TitleEnumeration).IdToStringMap)
+            foreach (var (titleId, key) in portal.ReadFromDat<EnumMapper>(portal.GetDidByEnum(TitleEnum, EnumMapperGroup)).IdToStringMap)
             {
                 if (texts.TryGetValue(SpellTable.ComputeHash(key), out var text))
                     found[titleId] = text;

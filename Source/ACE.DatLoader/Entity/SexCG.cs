@@ -148,7 +148,7 @@ namespace ACE.DatLoader.Entity
 
         public void Unpack(BinaryReader reader)
         {
-            Name            = reader.ReadString();
+            Name            = reader.ReadPString(1);
             Scale           = reader.ReadUInt32();
             SetupID         = reader.ReadUInt32();
             SoundTable      = reader.ReadUInt32();
@@ -177,7 +177,7 @@ namespace ACE.DatLoader.Entity
 
         public void Pack(BinaryWriter writer)
         {
-            writer.Write(Name);
+            writer.WritePString(Name, 1);
             writer.Write(Scale);
             writer.Write(SetupID);
             writer.Write(SoundTable);

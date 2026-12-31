@@ -10,9 +10,9 @@ namespace ACE.DatLoader.FileTypes
     {
         public static uint CharacterTitle_FileID = 0x2300000E;
 
-        public uint Language { get; set; } // This should always be 1 for English
+        public uint Version { get; set; }
 
-        public byte Unknown { get; set; }
+        public byte StringTableDataBucketSizeIndex { get; set; }
 
         public List<StringTableData> StringTableData { get; set; } = new List<StringTableData>();
 
@@ -20,9 +20,9 @@ namespace ACE.DatLoader.FileTypes
         {
             Id = reader.ReadUInt32();
 
-            Language = reader.ReadUInt32();
+            Version = reader.ReadUInt32();
 
-            Unknown = reader.ReadByte();
+            StringTableDataBucketSizeIndex = reader.ReadByte();
 
             StringTableData.UnpackSmartArray(reader);
         }
@@ -31,9 +31,9 @@ namespace ACE.DatLoader.FileTypes
         {
             writer.Write(Id);
 
-            writer.Write(Language);
+            writer.Write(Version);
 
-            writer.Write(Unknown);
+            writer.Write(StringTableDataBucketSizeIndex);
 
             StringTableData.PackSmartArray(writer);
         }

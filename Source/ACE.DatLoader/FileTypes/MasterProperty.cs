@@ -19,6 +19,10 @@ namespace ACE.DatLoader.FileTypes
         public Dictionary<uint, BasePropertyDesc> m_properties { get; set; } = new Dictionary<uint, BasePropertyDesc>();
         public byte m_propertiesBucketSizeIndex { get; set; }
 
+        // The table being read on this thread: an array or struct default in it names properties of the same table.
+        [ThreadStatic]
+        internal static Dictionary<uint, BasePropertyDesc> Loading;
+
         public override void Unpack(BinaryReader reader)
         {
             Id = reader.ReadUInt32();
@@ -38,7 +42,15 @@ namespace ACE.DatLoader.FileTypes
 
             m_propertiesBucketSizeIndex = reader.ReadByte(); // 6
 
-            m_properties.UnpackSmartArray(reader);
+            Loading = m_properties;
+            try
+            {
+                m_properties.UnpackSmartArray(reader);
+            }
+            finally
+            {
+                Loading = null;
+            }
         }
 
         public override void Pack(BinaryWriter writer)

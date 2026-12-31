@@ -71,28 +71,31 @@ namespace ACE.DatLoader
         }
 
         /// <summary>
-        /// Writes a string behind its length, which takes sizeOfLength bytes.
+        /// Writes a string behind its length, in the form ReadPString reads with the same sizeOfLength.
         /// </summary>
         public static void WritePString(this BinaryWriter writer, string value, uint sizeOfLength = 2)
         {
-            byte[] thestring = System.Text.Encoding.Default.GetBytes(value);
+            byte[] thestring = BinaryReaderExtensions.Windows1252.GetBytes(value);
 
-            switch (sizeOfLength)
-            {
-                case 1:
-                    if (thestring.Length > byte.MaxValue)
-                        throw new ArgumentException("The string is longer than 255 bytes.", nameof(value));
-                    writer.Write((byte)thestring.Length);
-                    break;
-                case 2:
-                default:
-                    if (thestring.Length > ushort.MaxValue)
-                        throw new ArgumentException("The string is longer than 65,535 bytes.", nameof(value));
-                    writer.Write((ushort)thestring.Length);
-                    break;
-            }
+            if (sizeOfLength == 1)
+                writer.WriteCompressedUInt32((uint)thestring.Length);
+            else
+                writer.WriteStringLength(thestring.Length);
 
             writer.Write(thestring);
+        }
+
+        private static void WriteStringLength(this BinaryWriter writer, int length)
+        {
+            if (length < ushort.MaxValue)
+            {
+                writer.Write((ushort)length);
+            }
+            else
+            {
+                writer.Write(ushort.MaxValue);
+                writer.Write(length);
+            }
         }
 
         /// <summary>
@@ -100,15 +103,12 @@ namespace ACE.DatLoader
         /// </summary>
         public static void WriteObfuscatedString(this BinaryWriter writer, string value)
         {
-            byte[] thestring = System.Text.Encoding.GetEncoding(1252).GetBytes(value);
-
-            if (thestring.Length > ushort.MaxValue)
-                throw new ArgumentException("The string is longer than 65,535 bytes.", nameof(value));
+            byte[] thestring = BinaryReaderExtensions.Windows1252.GetBytes(value);
 
             for (var i = 0; i < thestring.Length; i++)
                 thestring[i] = (byte)((thestring[i] >> 4) | (thestring[i] << 4));
 
-            writer.Write((ushort)thestring.Length);
+            writer.WriteStringLength(thestring.Length);
             writer.Write(thestring);
         }
 

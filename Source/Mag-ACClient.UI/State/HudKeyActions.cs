@@ -24,8 +24,12 @@ namespace Mag_ACClient.UI
         public const uint MagicMap = 0x10000005u;
         public const uint AlternateCameraMap = 0x00000006u;
 
-        private const uint ActionMapId = 0x26000000u;
-        private static readonly uint[] DefaultKeymapIds = { 0x14000000u, 0x14000002u };
+        private static uint ActionMapId => DatManager.PortalDat?.GetDidByEnum(1, 8) ?? 0;
+
+        private static uint[] DefaultKeymapIds => new[]
+        {
+            DatManager.PortalDat?.GetDidByEnum(0x10000001, 10) ?? 0, DatManager.PortalDat?.GetDidByEnum(1, 10) ?? 0
+        };
 
         // Retail's action ids, under the names the key handlers know them by.
         private static readonly Dictionary<uint, string> Names = new()
@@ -346,15 +350,15 @@ namespace Mag_ACClient.UI
             if (!keymap.InputMaps.TryGetValue(mapId, out var bindings))
                 return;
 
-            bindings.RemoveAll(b => b.Unknown == actionId);
+            bindings.RemoveAll(b => b.ActionId == actionId);
             foreach (var bind in binds)
                 if (TryGetControl(keymap, bind, out var control))
                     bindings.Add(NewBinding(control, actionId));
         }
 
-        // KeyMapBinding.Unknown is the action.
+        // KeyMapBinding.ActionId is the action.
         public static KeyMapBinding NewBinding(KeyMapControl control, uint actionId) =>
-            new() { Control = control, Activation = KeymapText.ClickActivation, Unknown = actionId };
+            new() { Control = control, Activation = KeymapText.ClickActivation, ActionId = actionId };
 
         /// <summary>
         /// The bindings of each action under the names keys are bound by: each one that has a name here.
@@ -369,7 +373,7 @@ namespace Mag_ACClient.UI
                     if (bind == null)
                         continue;
 
-                    var at = (mapId, binding.Unknown);
+                    var at = (mapId, binding.ActionId);
                     if (!result.TryGetValue(at, out var binds))
                         result[at] = binds = new List<(string, KeyMapBinding)>();
                     if (!binds.Exists(b => b.Bind == bind))

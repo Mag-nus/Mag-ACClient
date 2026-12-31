@@ -30,7 +30,7 @@ namespace Mag_ACClient.Core.Movement
 
         // The filters of properties by what they are for, and the one of those that enchantments may change.
         // retail: DBObj::GetByEnum(0x10000002, 3, 0x1000000C)
-        private const uint QualityFiltersFile = 0x25000003;
+        private const uint QualityFiltersEnumGroup = 3;
         private const uint EnchantableFilter = 0x10000002;
 
         /// <summary>
@@ -66,7 +66,7 @@ namespace Mag_ACClient.Core.Movement
         /// Which properties and vitals enchantments may change, or null if the portal file doesn't say.
         /// </summary>
         internal QualityFilter Enchantable =>
-            Data.PortalDat.ReadFromDat<DidMapper>(QualityFiltersFile).ClientEnumToID.TryGetValue(EnchantableFilter, out var file)
+            Data.PortalDat.GetDidByEnum(EnchantableFilter, QualityFiltersEnumGroup) is var file and not 0
                 ? Data.PortalDat.ReadFromDat<QualityFilter>(file)
                 : null;
 

@@ -296,7 +296,7 @@ namespace Mag_ACClient.Assets
                                 if (bucket.Writes.TryGetValue(objId, out var write) && !IsOlder(write.Iteration, entry.Iteration))
                                     continue;
 
-                                var reader = existing.GetReaderForFile(objId);
+                                var reader = existing.GetRawReaderForFile(objId);
                                 if (reader != null)
                                     writer.Add(entry, reader.Buffer);
                             }

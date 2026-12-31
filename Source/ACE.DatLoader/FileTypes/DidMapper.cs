@@ -31,6 +31,25 @@ namespace ACE.DatLoader.FileTypes
         public NumberingType ServerNameNumberingType { get; set; } // bitfield designating how the numbering is organized. Not really needed for our usage.
         public Dictionary<uint, string> ServerEnumToName { get; set; } = new Dictionary<uint, string>(); // m_EnumToName
 
+        /// <summary>
+        /// The id an enum stands for, from the client's table or else the server's.
+        /// retail: EnumIDMap::EnumToDID
+        /// </summary>
+        public bool TryGetDid(uint enumId, out uint did) => ClientEnumToID.TryGetValue(enumId, out did) || ServerEnumToID.TryGetValue(enumId, out did);
+
+        /// <summary>
+        /// Both tables as one, where the client's wins.
+        /// </summary>
+        public Dictionary<uint, uint> AllEnumToID() => Merge(ClientEnumToID, ServerEnumToID);
+
+        internal static Dictionary<uint, uint> Merge(Dictionary<uint, uint> client, Dictionary<uint, uint> server)
+        {
+            var all = new Dictionary<uint, uint>(server);
+            foreach (var kvp in client)
+                all[kvp.Key] = kvp.Value;
+            return all;
+        }
+
         public override void Unpack(BinaryReader reader)
         {
             Id = reader.ReadUInt32();

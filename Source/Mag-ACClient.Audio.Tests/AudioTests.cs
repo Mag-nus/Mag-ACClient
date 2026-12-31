@@ -363,7 +363,7 @@ namespace Mag_ACClient.Audio.Tests
                 w.Write(0f);          // Priority
                 w.Write(probability);
                 w.Write(volume);
-                w.Write(0u);          // SoundData.Unknown
+                w.Write(0u);          // no sub tables
             }
             ms.Position = 0;
             using var r = new BinaryReader(ms);

@@ -16,8 +16,8 @@ namespace ACE.DatLoader.Entity
         // The StringTable (0x23) to lookup the StringId in.
         public uint TableId { get; set; }
         public byte m_Override { get; set; }
-        public byte unknown1 { get; set; }
-        public byte unknown2 { get; set; }
+        public byte VariablesBucketSizeIndex { get; set; }
+        public Dictionary<uint, StringInfoData> Variables { get; set; } = new Dictionary<uint, StringInfoData>();
 
         public List<string> Strings { get; set; }
 
@@ -43,8 +43,8 @@ namespace ACE.DatLoader.Entity
             if (m_Override == 1)
                 Strings = new List<string> { reader.ReadPString(1), reader.ReadPString(1), reader.ReadPString(1) };
 
-            unknown1 = reader.ReadByte();
-            unknown2 = reader.ReadByte();
+            VariablesBucketSizeIndex = reader.ReadByte();
+            Variables.UnpackSmartArray(reader);
         }
 
         public void Pack(BinaryWriter writer)
@@ -66,8 +66,8 @@ namespace ACE.DatLoader.Entity
                     writer.WritePString(value, 1);
             }
 
-            writer.Write(unknown1);
-            writer.Write(unknown2);
+            writer.Write(VariablesBucketSizeIndex);
+            Variables.PackSmartArray(writer);
         }
     }
 }

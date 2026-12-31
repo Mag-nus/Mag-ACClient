@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -84,7 +85,8 @@ namespace ACE.DatLoader.FileTypes
 
         private static List<uint> RandomizeVersion1(SpellBase spell, string accountName)
         {
-            List<uint> comps = new List<uint>(spell.Formula);
+            List<uint> comps = EightSlots(spell);
+            var used = comps.FindAll(comp => comp != 0).Count;
             bool hasTaper1 = false;
             bool hasTaper2 = false;
             bool hasTaper3 = false;
@@ -94,7 +96,7 @@ namespace ACE.DatLoader.FileTypes
 
             uint scarab = comps[0];
             int herb_index = 1;
-            if (comps.Count > 5)
+            if (used > 5)
             {
                 herb_index = 2;
                 hasTaper1 = true;
@@ -102,7 +104,7 @@ namespace ACE.DatLoader.FileTypes
             uint herb = comps[herb_index];
 
             int powder_index = herb_index + 1;
-            if (comps.Count > 6)
+            if (used > 6)
             {
                 powder_index++;
                 hasTaper2 = true;
@@ -113,23 +115,36 @@ namespace ACE.DatLoader.FileTypes
             uint potion = comps[potion_index];
 
             int talisman_index = potion_index + 1;
-            if (comps.Count > 7)
+            if (used > 7)
             {
                 talisman_index++;
                 hasTaper3 = true;
             }
             uint talisman = comps[talisman_index];
 
+            // retail takes the scarab as 1 where a sum with it is 0, and keeps it so for the tapers that follow
             if (hasTaper1)
+            {
+                if (scarab + herb == 0)
+                    scarab = 1;
                 comps[1] = (powder + 2 * herb + potion + talisman + scarab) % 0xC + LOWEST_TAPER_ID;
+            }
 
             if (hasTaper2)
+            {
+                if (scarab + powder + potion == 0)
+                    scarab = 1;
                 comps[3] = (scarab + herb + talisman + 2 * (powder + potion)) * (seed / (scarab + (powder + potion))) % 0xC + LOWEST_TAPER_ID;
+            }
 
             if (hasTaper3)
+            {
+                if (talisman + scarab == 0)
+                    scarab = 1;
                 comps[6] = (powder + 2 * talisman + potion + herb + scarab) * (seed / (talisman + scarab)) % 0xC + LOWEST_TAPER_ID;
+            }
 
-            return comps;
+            return comps.FindAll(comp => comp != 0);
         }
 
         // retail: SpellFormula has eight slots, zero where the spell has no component.
@@ -154,7 +169,9 @@ namespace ACE.DatLoader.FileTypes
             uint a = comps[7];
 
             comps[3] = (a + 2 * comps[0] + 2 * c * x + comps[0] + comps[2] + comps[1]) % 0xC + LOWEST_TAPER_ID;
-            comps[6] = (a + 2 * p1 * comps[2] + 2 * x + p1 * comps[2] + c) * (seed / (comps[1] * a + 2 * c)) % 0xC + LOWEST_TAPER_ID;
+            // retail divides by 0 here for a formula without these components
+            var divisor = Math.Max(comps[1] * a + 2 * c, 1);
+            comps[6] = (a + 2 * p1 * comps[2] + 2 * x + p1 * comps[2] + c) * (seed / divisor) % 0xC + LOWEST_TAPER_ID;
 
             return comps.FindAll(comp => comp != 0);
         }

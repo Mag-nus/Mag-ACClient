@@ -181,10 +181,41 @@ namespace Mag_ACClient.Assets
                     }
                     break;
                 case SurfacePixelFormat.PFID_A4R4G4B4:
+                case SurfacePixelFormat.PFID_X4R4G4B4:
                     for (int i = 0, p = 0; i < width * height; i++, p += 2)
                     {
                         var v = src[p] | src[p + 1] << 8;
-                        SetPixel(rgba, i, (byte)((v >> 8 & 0xF) * 17), (byte)((v >> 4 & 0xF) * 17), (byte)((v & 0xF) * 17), (byte)((v >> 12 & 0xF) * 17));
+                        var a = texture.Format == SurfacePixelFormat.PFID_A4R4G4B4 ? (byte)((v >> 12 & 0xF) * 17) : (byte)255;
+                        SetPixel(rgba, i, (byte)((v >> 8 & 0xF) * 17), (byte)((v >> 4 & 0xF) * 17), (byte)((v & 0xF) * 17), a);
+                    }
+                    break;
+                // the channel masks of the formats from here on are those of retail's PixelFormatDesc::SetFormat
+                case SurfacePixelFormat.PFID_A8B8G8R8:
+                case SurfacePixelFormat.PFID_CUSTOM_A8B8G8R8:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 4)
+                        SetPixel(rgba, i, src[p], src[p + 1], src[p + 2], src[p + 3]);
+                    break;
+                case SurfacePixelFormat.PFID_X8B8G8R8:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 4)
+                        SetPixel(rgba, i, src[p], src[p + 1], src[p + 2], 255);
+                    break;
+                case SurfacePixelFormat.PFID_CUSTOM_R8G8B8A8:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 4)
+                        SetPixel(rgba, i, src[p + 3], src[p + 2], src[p + 1], src[p]);
+                    break;
+                case SurfacePixelFormat.PFID_CUSTOM_B8G8R8:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 3)
+                        SetPixel(rgba, i, src[p], src[p + 1], src[p + 2], 255);
+                    break;
+                case SurfacePixelFormat.PFID_A2B10G10R10:
+                case SurfacePixelFormat.PFID_A2R10G10B10:
+                    var redLow = texture.Format == SurfacePixelFormat.PFID_A2B10G10R10;
+                    for (int i = 0, p = 0; i < width * height; i++, p += 4)
+                    {
+                        var v = BitConverter.ToUInt32(src, p);
+                        var low = (byte)((v & 0x3FF) >> 2);
+                        var high = (byte)((v >> 20 & 0x3FF) >> 2);
+                        SetPixel(rgba, i, redLow ? low : high, (byte)((v >> 10 & 0x3FF) >> 2), redLow ? high : low, (byte)((v >> 30) * 85));
                     }
                     break;
                 case SurfacePixelFormat.PFID_INDEX16:

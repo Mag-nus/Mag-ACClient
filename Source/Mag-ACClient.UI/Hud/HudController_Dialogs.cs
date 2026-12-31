@@ -182,7 +182,8 @@ namespace Mag_ACClient.UI
             {
                 Text = trimmed,
                 Color = color ?? new UiColor(255, 255, 0, 255),
-                Row = screenNoticeList == null ? null : UiElement.FromLayoutElement(0x21000011u, 0x1000004Au),
+                Row = screenNoticeList == null ? null
+                    : UiElement.FromLayoutElement(ACE.DatLoader.DatManager.PortalDat?.GetDidByEnum(0x10000012u, 5) ?? 0, 0x1000004Au),
                 RemainingSeconds = StockScreenNoticeSeconds
             };
             screenNotices.Insert(0, notice);

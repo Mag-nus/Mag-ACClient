@@ -13,7 +13,7 @@ namespace ACE.DatLoader.Entity
         public PropertyGroupName m_propertyGroup { get; set; }
         public uint m_propertyProvider { get; set; }
         public uint m_data { get; set; }
-        public int unknown_int_1 { get; set; } // m_ePatchFlags in the client
+        public int m_ePatchFlags { get; set; }
 
         public bool has_default_value { get; set; } // Guessed Var Name based on usage
         public bool hasMax { get; set; } // Guessed Var Name based on usage
@@ -31,6 +31,11 @@ namespace ACE.DatLoader.Entity
         public float defaultValueFloat { get; set; }
         public uint defaultValueEnum { get; set; }
         public uint defaultValueDataFile { get; set; }
+
+        // The default, minimum and maximum of the types that have no member of their own above
+        public BaseProperty DefaultValue { get; set; }
+        public BaseProperty MinValue { get; set; }
+        public BaseProperty MaxValue { get; set; }
 
         public float m_fPredictionTimeout { get; set; }
         public PropertyInheritanceType m_inheritanceType { get; set; }
@@ -61,7 +66,7 @@ namespace ACE.DatLoader.Entity
             m_propertyProvider = reader.ReadUInt32();
             m_data = reader.ReadUInt32();
 
-            unknown_int_1 = reader.ReadInt32(); // Always 0
+            m_ePatchFlags = reader.ReadInt32(); // Always 0
 
             has_default_value = reader.ReadBoolean();
             if (has_default_value)
@@ -69,7 +74,6 @@ namespace ACE.DatLoader.Entity
                 switch (m_propertyType)
                 {
                     // Note that these are the only default value types in the end-of-retail MasterProperty file.
-                    // There are additional extended "BasePropertyValue" vars and handlers in the client
                     case BasePropertyType.Bool:
                         defaultValueBool = reader.ReadBoolean();
                         break;
@@ -92,8 +96,8 @@ namespace ACE.DatLoader.Entity
                         defaultValueVector = reader.ReadVector3();
                         break;
                     default:
-                        // Should never hit this!
-                        throw new NotImplementedException();
+                        DefaultValue = ReadValue(reader);
+                        break;
                 }
             }
             // The client (BasePropertyDesc::Serialize) stores the minimum before the maximum,
@@ -107,7 +111,10 @@ namespace ACE.DatLoader.Entity
                         minFloat = reader.ReadSingle();
                         break;
                     default:
-                        min = reader.ReadInt32();
+                        if (IsFourBytes(m_propertyType))
+                            min = reader.ReadInt32();
+                        else
+                            MinValue = ReadValue(reader);
                         break;
                 }
             }
@@ -121,7 +128,10 @@ namespace ACE.DatLoader.Entity
                         maxFloat = reader.ReadSingle();
                         break;
                     default:
-                        max = reader.ReadInt32();
+                        if (IsFourBytes(m_propertyType))
+                            max = reader.ReadInt32();
+                        else
+                            MaxValue = ReadValue(reader);
                         break;
                 }
             }
@@ -150,6 +160,17 @@ namespace ACE.DatLoader.Entity
             }
         }
 
+        private static bool IsFourBytes(BasePropertyType type) => type is BasePropertyType.Integer or BasePropertyType.Enum
+            or BasePropertyType.Color or BasePropertyType.DataFile or BasePropertyType.InstanceID or BasePropertyType.Bitfield32
+            or BasePropertyType.StringToken or BasePropertyType.PropertyName;
+
+        private BaseProperty ReadValue(BinaryReader reader)
+        {
+            var value = new BaseProperty { Id = m_propertyName, PropertyType = m_propertyType };
+            value.UnpackValue(reader);
+            return value;
+        }
+
         public void Pack(BinaryWriter writer)
         {
             writer.Write(m_propertyName);
@@ -158,7 +179,7 @@ namespace ACE.DatLoader.Entity
             writer.Write(m_propertyProvider);
             writer.Write(m_data);
 
-            writer.Write(unknown_int_1);
+            writer.Write(m_ePatchFlags);
 
             writer.Write(has_default_value);
             if (has_default_value)
@@ -187,7 +208,8 @@ namespace ACE.DatLoader.Entity
                         writer.WriteVector3(defaultValueVector);
                         break;
                     default:
-                        throw new NotImplementedException();
+                        DefaultValue.PackValue(writer);
+                        break;
                 }
             }
             writer.Write(hasMin);
@@ -199,7 +221,10 @@ namespace ACE.DatLoader.Entity
                         writer.Write(minFloat);
                         break;
                     default:
-                        writer.Write(min);
+                        if (IsFourBytes(m_propertyType))
+                            writer.Write(min);
+                        else
+                            MinValue.PackValue(writer);
                         break;
                 }
             }
@@ -213,7 +238,10 @@ namespace ACE.DatLoader.Entity
                         writer.Write(maxFloat);
                         break;
                     default:
-                        writer.Write(max);
+                        if (IsFourBytes(m_propertyType))
+                            writer.Write(max);
+                        else
+                            MaxValue.PackValue(writer);
                         break;
                 }
             }

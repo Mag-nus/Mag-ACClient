@@ -31,7 +31,6 @@ namespace Mag_ACClient.Assets
     public static class ItemIconComposite
     {
         public const int IconSize = 32;
-        public const uint MasterDidMapperId = 0x25000000u;
         public const uint BackgroundsMasterEnum = 0x10000004u;
         public const uint EffectsMasterEnum = 0x10000005u;
         public const uint SpellPowerBackgroundsMasterEnum = 0x10000006u;
@@ -43,7 +42,7 @@ namespace Mag_ACClient.Assets
         public const uint DefaultBackgroundId = 0x060011D4u;
         public const uint DefaultEffectId = 0x060011C5u;
 
-        // Retail EoR fallback tables (used when DidMapper 0x25000000 is not loaded, e.g. unit tests).
+        // Retail EoR fallback tables (used when the master map is not loaded, e.g. unit tests).
         private static readonly Dictionary<uint, uint> FallbackBackgrounds = new Dictionary<uint, uint>
         {
             [1] = 0x060011CBu,  // MeleeWeapon
@@ -106,10 +105,8 @@ namespace Mag_ACClient.Assets
             var bgKey = (uint)(LowestSetBit(itemType) + 1);
             if (bgKey == 0)
                 bgKey = DefaultEnumKey;
-            if (!cachedBackgrounds.TryGetValue(bgKey, out var bgId) || bgId == 0)
-                cachedBackgrounds.TryGetValue(DefaultEnumKey, out bgId);
-            if (bgId == 0)
-                bgId = DefaultBackgroundId;
+            // retail: IconData::RenderIcons takes the default only for an item of no type; a type the dat lacks has no background
+            cachedBackgrounds.TryGetValue(bgKey, out var bgId);
 
             var fxKey = (uint)(LowestSetBit((uint)spec.Effects) + 1);
             uint fxId = 0;
@@ -352,44 +349,22 @@ namespace Mag_ACClient.Assets
             cachedPlayerIcon = DefaultPlayerIconId;
             cachedPortalDat = portal;
 
-            if (portal == null || !portal.AllFiles.ContainsKey(MasterDidMapperId))
+            if (portal == null)
                 return;
 
-            var master = portal.ReadFromDat<DidMapper>(MasterDidMapperId);
-            if (master.ClientEnumToID.TryGetValue(BackgroundsMasterEnum, out var bgMapId) && portal.AllFiles.ContainsKey(bgMapId))
-            {
-                var bgMap = portal.ReadFromDat<DidMapper>(bgMapId);
-                if (bgMap.ClientEnumToID.Count > 0)
-                    cachedBackgrounds = new Dictionary<uint, uint>(bgMap.ClientEnumToID);
-            }
+            if (portal.GetEnumMapper(BackgroundsMasterEnum)?.AllEnumToID() is { Count: > 0 } backgrounds)
+                cachedBackgrounds = backgrounds;
+            if (portal.GetEnumMapper(EffectsMasterEnum)?.AllEnumToID() is { Count: > 0 } effects)
+                cachedEffects = effects;
+            if (portal.GetEnumMapper(SpellPowerBackgroundsMasterEnum)?.AllEnumToID() is { Count: > 0 } spellPowerBackgrounds)
+                cachedSpellPowerBackgrounds = spellPowerBackgrounds;
+            if (portal.GetEnumMapper(SpellOverlaysMasterEnum)?.AllEnumToID() is { Count: > 0 } spellOverlays)
+                cachedSpellOverlays = spellOverlays;
 
-            if (master.ClientEnumToID.TryGetValue(EffectsMasterEnum, out var fxMapId) && portal.AllFiles.ContainsKey(fxMapId))
+            if (portal.GetEnumMapper(UiAssetMasterEnum)?.AllEnumToID() is { Count: > 0 } uiAssets)
             {
-                var fxMap = portal.ReadFromDat<DidMapper>(fxMapId);
-                if (fxMap.ClientEnumToID.Count > 0)
-                    cachedEffects = new Dictionary<uint, uint>(fxMap.ClientEnumToID);
-            }
-
-            if (master.ClientEnumToID.TryGetValue(SpellPowerBackgroundsMasterEnum, out var spBgId) && portal.AllFiles.ContainsKey(spBgId))
-            {
-                var spBgMap = portal.ReadFromDat<DidMapper>(spBgId);
-                if (spBgMap.ClientEnumToID.Count > 0)
-                    cachedSpellPowerBackgrounds = new Dictionary<uint, uint>(spBgMap.ClientEnumToID);
-            }
-
-            if (master.ClientEnumToID.TryGetValue(SpellOverlaysMasterEnum, out var spOvId) && portal.AllFiles.ContainsKey(spOvId))
-            {
-                var spOvMap = portal.ReadFromDat<DidMapper>(spOvId);
-                if (spOvMap.ClientEnumToID.Count > 0)
-                    cachedSpellOverlays = new Dictionary<uint, uint>(spOvMap.ClientEnumToID);
-            }
-
-            if (master.ClientEnumToID.TryGetValue(UiAssetMasterEnum, out var uiAssetId) && portal.AllFiles.ContainsKey(uiAssetId))
-            {
-                var uiAsset = portal.ReadFromDat<DidMapper>(uiAssetId);
-                if (uiAsset.ClientEnumToID.Count > 0)
-                    cachedUiAssets = new Dictionary<uint, uint>(uiAsset.ClientEnumToID);
-                if (uiAsset.ClientEnumToID.TryGetValue(PlayerIconAssetEnum, out var pIcon) && pIcon != 0)
+                cachedUiAssets = uiAssets;
+                if (uiAssets.TryGetValue(PlayerIconAssetEnum, out var pIcon) && pIcon != 0)
                     cachedPlayerIcon = pIcon;
             }
         }

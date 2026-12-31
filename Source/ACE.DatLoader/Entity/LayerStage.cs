@@ -35,9 +35,7 @@ namespace ACE.DatLoader.Entity
 
         public void Unpack(BinaryReader reader)
         {
-            // This string has a Compressed UInt32 for its length, unlike the strings ReadPString reads.
-            var samplerNameLength = reader.ReadCompressedUInt32();
-            SamplerName = System.Text.Encoding.Default.GetString(reader.ReadBytes((int)samplerNameLength));
+            SamplerName = reader.ReadPString(1);
 
             TextureDID      = reader.ReadUInt32();
             SpecialTexture  = reader.ReadUInt32();
@@ -62,9 +60,7 @@ namespace ACE.DatLoader.Entity
 
         public void Pack(BinaryWriter writer)
         {
-            byte[] samplerName = System.Text.Encoding.Default.GetBytes(SamplerName);
-            writer.WriteCompressedUInt32((uint)samplerName.Length);
-            writer.Write(samplerName);
+            writer.WritePString(SamplerName, 1);
 
             writer.Write(TextureDID);
             writer.Write(SpecialTexture);

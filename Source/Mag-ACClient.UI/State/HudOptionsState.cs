@@ -558,7 +558,7 @@ namespace Mag_ACClient.UI
                 var places = new List<int>();
                 if (shown.TryGetValue((e.MapId, e.ActionId), out var keys))
                     for (var i = 0; i < bindings.Count; i++)
-                        if (bindings[i].Unknown == e.ActionId && keys.Exists(k => k.Bind == HudKeyActions.BindName(source, bindings[i])))
+                        if (bindings[i].ActionId == e.ActionId && keys.Exists(k => k.Bind == HudKeyActions.BindName(source, bindings[i])))
                             places.Add(i);
 
                 var used = 0;
@@ -653,8 +653,8 @@ namespace Mag_ACClient.UI
             foreach (var mapId in entry.ConflictingMaps)
                 if (current.InputMaps.TryGetValue(mapId, out var bindings)
                     // action 1 is DoNothing
-                    && bindings.Exists(b => b.Unknown > 1 && string.Equals(HudKeyActions.BindName(current, b), bind, StringComparison.OrdinalIgnoreCase)
-                        && !Entries.Exists(e => e.MapId == mapId && e.ActionId == b.Unknown)))
+                    && bindings.Exists(b => b.ActionId > 1 && string.Equals(HudKeyActions.BindName(current, b), bind, StringComparison.OrdinalIgnoreCase)
+                        && !Entries.Exists(e => e.MapId == mapId && e.ActionId == b.ActionId)))
                     return true;
             return false;
         }

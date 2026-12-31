@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -161,7 +162,7 @@ namespace Mag_ACClient.UI.Tests
         {
             var taboo = new ACE.DatLoader.FileTypes.TabooTable();
             var entry = new ACE.DatLoader.Entity.TabooTableEntry();
-            entry.BannedPatterns.Add("drat*");
+            entry.BannedPatterns.Add(1, new List<string> { "drat*" });
             taboo.TabooTableEntries.Add(1, entry);
 
             Assert.AreEqual("You say, \"oh **** it, ****\"", HudController.CensorWords("You say, \"oh Drats it, Drats\"", taboo));

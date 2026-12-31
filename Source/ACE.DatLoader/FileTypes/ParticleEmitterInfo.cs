@@ -12,7 +12,7 @@ namespace ACE.DatLoader.FileTypes
     [DatFileType(DatFileType.ParticleEmitter)]
     public class ParticleEmitterInfo : FileType
     {
-        public uint Unknown { get; set; } // 0 in every retail file
+        public uint Reserved { get; set; } // the client writes 0 and skips it
         public EmitterType EmitterType { get; set; }
         public ParticleType ParticleType { get; set; }
         public uint GfxObjId { get; set; }
@@ -48,7 +48,7 @@ namespace ACE.DatLoader.FileTypes
         {
             Id = reader.ReadUInt32();
 
-            Unknown = reader.ReadUInt32();
+            Reserved = reader.ReadUInt32();
 
             EmitterType  =  (EmitterType)reader.ReadInt32();
             ParticleType = (ParticleType)reader.ReadInt32();
@@ -99,7 +99,7 @@ namespace ACE.DatLoader.FileTypes
         {
             writer.Write(Id);
 
-            writer.Write(Unknown);
+            writer.Write(Reserved);
 
             writer.Write((int)EmitterType);
             writer.Write((int)ParticleType);

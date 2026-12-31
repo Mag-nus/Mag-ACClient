@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Threading;
 
 using Microsoft.Extensions.Logging;
@@ -151,6 +152,10 @@ namespace ACE.DatLoader
             if (FileCache.TryGetValue(fileId, out FileType result))
                 return (T)result;
 
+            // 0 is no file: an empty object cached under it would go to the next reader of 0, whatever its type
+            if (fileId == 0)
+                return new T();
+
             var datReader = GetReaderForFile(fileId);
 
             var obj = new T();
@@ -195,21 +200,65 @@ namespace ACE.DatLoader
             return obj;
         }
 
-        public DatReader GetReaderForFile(uint fileId)
+        /// <summary>
+        /// A file's record as the dat holds it, which may be compressed: for copying it to another dat along with its BitFlags.
+        /// </summary>
+        public DatReader GetRawReaderForFile(uint fileId)
         {
             if (downloaded.TryGetValue(fileId, out var data))
                 return new DatReader(data);
 
-            if (AllFiles.TryGetValue(fileId, out var file))
+            if (!AllFiles.TryGetValue(fileId, out var file))
+                return null;
+
+            return handle != null
+                ? new DatReader(handle, file.FileOffset, file.FileSize, Header.BlockSize)
+                : new DatReader(FilePath, file.FileOffset, file.FileSize, Header.BlockSize);
+        }
+
+        /// <summary>
+        /// The data of a compressed record, which is its length and then its zlib stream. A stream that holds less leaves the rest zero.
+        /// Null when it holds more, or is not one.
+        /// retail: DiskController::Decompress
+        /// </summary>
+        private static byte[] Decompress(byte[] record)
+        {
+            if (record.Length <= 4)
+                return null;
+
+            var length = BitConverter.ToInt32(record, 0);
+            if (length < 0)
+                return null;
+
+            try
             {
-                DatReader dr;
+                using var zlib = new ZLibStream(new MemoryStream(record, 4, record.Length - 4), CompressionMode.Decompress);
+                var data = new byte[length];
+                zlib.ReadAtLeast(data, length, false);
 
-                if (handle != null)
-                    dr = new DatReader(handle, file.FileOffset, file.FileSize, Header.BlockSize);
-                else
-                    dr = new DatReader(FilePath, file.FileOffset, file.FileSize, Header.BlockSize);
+                // more than the record says it holds
+                return zlib.ReadByte() < 0 ? data : null;
+            }
+            catch (InvalidDataException)
+            {
+                return null;
+            }
+        }
 
-                return dr;                    
+        public DatReader GetReaderForFile(uint fileId)
+        {
+            var reader = GetRawReaderForFile(fileId);
+            if (reader != null)
+            {
+                if (downloaded.ContainsKey(fileId) || (AllFiles[fileId].BitFlags & 1) == 0)
+                    return reader;
+
+                var data = Decompress(reader.Buffer);
+                if (data != null)
+                    return new DatReader(data);
+
+                log.LogWarning("File {FileId:X8} in {Name} could not be decompressed", fileId, Enum.GetName(typeof(DatDatabaseType), Header.DataSet));
+                return null;
             }
 
             if ((fileId & 0xFFFF) == 0xFFFE) // These are LandBlockInfo objects. Not every landblock has extra info (buildings, etc..)
@@ -240,7 +289,7 @@ namespace ACE.DatLoader
                 string thisFile = Path.Combine(thisFolder, hex + ".bin");
 
                 // Use the DatReader to get the file data
-                DatReader dr = GetReaderForFile(entry.Value.ObjectId);
+                DatReader dr = GetReaderForFile(entry.Value.ObjectId) ?? GetRawReaderForFile(entry.Value.ObjectId);
 
                 File.WriteAllBytes(thisFile, dr.Buffer);
             }

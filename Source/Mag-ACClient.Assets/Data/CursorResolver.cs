@@ -30,12 +30,12 @@ namespace Mag_ACClient.Assets
     public readonly record struct CursorVisualState(uint EnumId, uint TextureId, int HotspotX, int HotspotY);
 
     /// <summary>
-    /// Resolves retail OS cursor DIDs from DidMapper 0x2500000F (UICURSOR, ClientUISystem::UpdateCursorState 0x00564630)
+    /// Resolves retail OS cursor DIDs from the dat's cursor enum group (UICURSOR, ClientUISystem::UpdateCursorState 0x00564630)
     /// and decodes cursor textures to RGBA for OS cursor upload.
     /// </summary>
     public static class CursorResolver
     {
-        public const uint CursorDidMapperId = 0x2500000Fu;
+        private const uint CursorEnumGroup = 6;
 
         public static CursorVisualState ResolveState(
             bool hasHoverObject,
@@ -87,22 +87,7 @@ namespace Mag_ACClient.Assets
             return new CursorVisualState(enumId, ResolveCursorTextureId(enumId), hotspotX, hotspotY);
         }
 
-        public static uint ResolveCursorTextureId(uint enumId)
-        {
-            var portal = DatManager.PortalDat;
-            if (portal == null || !portal.AllFiles.ContainsKey(CursorDidMapperId))
-                return 0u;
-
-            var mapper = portal.ReadFromDat<DidMapper>(CursorDidMapperId);
-            if (mapper == null)
-                return 0u;
-
-            if (mapper.ClientEnumToID.TryGetValue(enumId, out var clientDid))
-                return clientDid;
-            if (mapper.ServerEnumToID.TryGetValue(enumId, out var serverDid))
-                return serverDid;
-            return 0u;
-        }
+        public static uint ResolveCursorTextureId(uint enumId) => DatManager.PortalDat?.GetDidByEnum(enumId, CursorEnumGroup) ?? 0u;
 
         public static (byte[] Rgba, int Width, int Height) DecodeCursorRgba(uint textureId)
         {

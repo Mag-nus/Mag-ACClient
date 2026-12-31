@@ -46,7 +46,8 @@ namespace Mag_ACClient.UI
         public static int ArrowSize => (arrowSize ??= ElementWidth(0x10000045u)) ?? 0;
         public const int EdgeInset = 8;
 
-        private static int? ElementWidth(uint elementId) => UiElement.FromLayoutChild(0x2100000Fu, elementId)?.AuthoredWidth;
+        private static int? ElementWidth(uint elementId) =>
+            UiElement.FromLayoutChild(ACE.DatLoader.DatManager.PortalDat?.GetDidByEnum(0x10000010u, 5) ?? 0, elementId)?.AuthoredWidth;
 
         /// <summary>
         /// Projects a world-space selection sphere onto the viewport, producing either an onscreen bounding rectangle or an offscreen clockwise bearing from screen-up.

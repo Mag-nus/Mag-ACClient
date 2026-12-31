@@ -18,14 +18,14 @@ namespace ACE.DatLoader.FileTypes
             if (strLen > 0)
             {
                 byte[] thestring = reader.ReadBytes((int)strLen);
-                CharBuffer = System.Text.Encoding.Default.GetString(thestring);
+                CharBuffer = BinaryReaderExtensions.Windows1252.GetString(thestring);
             }
         }
 
         public override void Pack(BinaryWriter writer)
         {
             writer.Write(Id);
-            byte[] thestring = CharBuffer != null ? System.Text.Encoding.Default.GetBytes(CharBuffer) : new byte[0];
+            byte[] thestring = CharBuffer != null ? BinaryReaderExtensions.Windows1252.GetBytes(CharBuffer) : new byte[0];
 
             writer.WriteCompressedUInt32((uint)thestring.Length);
             writer.Write(thestring);

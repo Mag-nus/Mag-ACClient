@@ -1,11 +1,15 @@
 using System;
 using System.IO;
 using System.Numerics;
+using System.Text;
 
 namespace ACE.DatLoader
 {
     static class BinaryReaderExtensions
     {
+        // The dats' strings are in the client's ANSI code page.
+        internal static readonly Encoding Windows1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252);
+
         /// <summary>
         /// Aligns the stream to the next DWORD boundary.
         /// </summary>
@@ -58,25 +62,23 @@ namespace ACE.DatLoader
         }
 
         /// <summary>
-        /// Returns a string as defined by the first sizeOfLength-byte's length
+        /// Returns a string behind its length: with sizeOfLength 1 a Compressed UInt32 (one byte under 0x80), otherwise a UInt16,
+        /// where 0xFFFF means that a UInt32 with the length follows.
         /// </summary>
         public static string ReadPString(this BinaryReader reader, uint sizeOfLength = 2)
         {
-            int stringlength;
-            switch (sizeOfLength)
-            {
-                case 1:
-                    stringlength = reader.ReadByte();
-                    break;
-                case 2:
-                default:
-                    stringlength = reader.ReadUInt16();
-                    break;
-            }
+            var stringlength = sizeOfLength == 1 ? (int)reader.ReadCompressedUInt32() : reader.ReadStringLength();
 
             byte[] thestring = reader.ReadBytes(stringlength);
 
-            return System.Text.Encoding.Default.GetString(thestring);
+            return Windows1252.GetString(thestring);
+        }
+
+        private static int ReadStringLength(this BinaryReader reader)
+        {
+            var length = reader.ReadUInt16();
+
+            return length == ushort.MaxValue ? reader.ReadInt32() : length;
         }
 
         /// <summary>
@@ -84,7 +86,7 @@ namespace ACE.DatLoader
         /// </summary>
         public static string ReadObfuscatedString(this BinaryReader reader)
         {
-            int stringlength = reader.ReadUInt16();
+            var stringlength = reader.ReadStringLength();
 
             byte[] thestring = reader.ReadBytes(stringlength);
 
@@ -92,7 +94,7 @@ namespace ACE.DatLoader
                 // flip the bytes in the string to undo the obfuscation: i.e. 0xAB => 0xBA
                 thestring[i] = (byte)((thestring[i] >> 4) | (thestring[i] << 4));
 
-            return System.Text.Encoding.GetEncoding(1252).GetString(thestring);
+            return Windows1252.GetString(thestring);
         }
 
         public static string ReadUnicodeString(this BinaryReader reader)

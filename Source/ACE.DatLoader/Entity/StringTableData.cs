@@ -7,57 +7,60 @@ namespace ACE.DatLoader.Entity
     public class StringTableData : IUnpackable, IPackable
     {
         public uint Id { get; set; }
-        public List<string> VarNames { get; set; } = new List<string>();
-        public List<string> Vars { get; set; } = new List<string>();
+        public uint TableId { get; set; }
         public List<string> Strings { get; set; } = new List<string>();
-        public List<uint> Comments { get; set; } = new List<uint>();
+        public List<uint> Variables { get; set; } = new List<uint>();
 
-        public byte Unknown { get; set; }
+        // Whether the names of the variables follow
+        public bool HasVarNames { get; set; }
+        public List<string> VarNames { get; set; } = new List<string>();
 
         public void Unpack(BinaryReader reader)
         {
             Id = reader.ReadUInt32();
 
-            var num_varnames = reader.ReadUInt16();
-            for (uint i = 0; i < num_varnames; i++)
-                VarNames.Add(reader.ReadUnicodeString());
-
-            var num_vars = reader.ReadUInt16();
-            for (uint i = 0; i < num_vars; i++)
-                Vars.Add(reader.ReadUnicodeString());
+            TableId = reader.ReadUInt32();
 
             var num_strings = reader.ReadUInt32();
             for (uint i = 0; i < num_strings; i++)
                 Strings.Add(reader.ReadUnicodeString());
 
-            var num_comments = reader.ReadUInt32();
-            for (uint i = 0; i < num_comments; i++)
-                Comments.Add(reader.ReadUInt32());
+            var num_variables = reader.ReadUInt32();
+            for (uint i = 0; i < num_variables; i++)
+                Variables.Add(reader.ReadUInt32());
 
-            Unknown = reader.ReadByte();
+            HasVarNames = reader.ReadBoolean();
+
+            if (HasVarNames)
+            {
+                var num_varnames = reader.ReadUInt32();
+                for (uint i = 0; i < num_varnames; i++)
+                    VarNames.Add(reader.ReadUnicodeString());
+            }
         }
 
         public void Pack(BinaryWriter writer)
         {
             writer.Write(Id);
 
-            writer.Write((ushort)VarNames.Count);
-            foreach (var varName in VarNames)
-                writer.WriteUnicodeString(varName);
-
-            writer.Write((ushort)Vars.Count);
-            foreach (var var in Vars)
-                writer.WriteUnicodeString(var);
+            writer.Write(TableId);
 
             writer.Write((uint)Strings.Count);
             foreach (var str in Strings)
                 writer.WriteUnicodeString(str);
 
-            writer.Write((uint)Comments.Count);
-            foreach (var comment in Comments)
-                writer.Write(comment);
+            writer.Write((uint)Variables.Count);
+            foreach (var variable in Variables)
+                writer.Write(variable);
 
-            writer.Write(Unknown);
+            writer.Write(HasVarNames);
+
+            if (HasVarNames)
+            {
+                writer.Write((uint)VarNames.Count);
+                foreach (var varName in VarNames)
+                    writer.WriteUnicodeString(varName);
+            }
         }
     }
 }

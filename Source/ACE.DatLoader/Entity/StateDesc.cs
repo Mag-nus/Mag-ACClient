@@ -35,7 +35,7 @@ namespace ACE.DatLoader.Entity
                 Properties.Add(key, item);
             }
 
-            var totalMedia = reader.ReadByte();
+            var totalMedia = reader.ReadCompressedUInt32();
             for(var i  = 0; i < totalMedia; i++)
             {
                 var item = new MediaDesc();
@@ -53,7 +53,7 @@ namespace ACE.DatLoader.Entity
             writer.Write(PropertiesBucketSizeIndex);
             Properties.PackSmartArray(writer);
 
-            writer.Write((byte)Media.Count);
+            writer.WriteCompressedUInt32((uint)Media.Count);
             Media.PackItems(writer);
         }
 

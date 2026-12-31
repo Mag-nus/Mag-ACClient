@@ -469,25 +469,13 @@ namespace Mag_ACClient.UI
             if (cached == null || !ReferenceEquals(cached.Item1, portal))
             {
                 var map = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
-                if (portal.AllFiles.ContainsKey(0x25000000u))
+                var fontMapId = portal.GetDidByEnum(0x10000001u, 2);
+                if (portal.AllFiles.ContainsKey(fontMapId))
                 {
-                    var master = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(0x25000000u);
-                    if (master != null
-                        && master.ClientEnumToID.TryGetValue(2u, out var uniqueDbId)
-                        && portal.AllFiles.ContainsKey(uniqueDbId))
-                    {
-                        var uniqueDb = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(uniqueDbId);
-                        if (uniqueDb != null
-                            && uniqueDb.ClientEnumToID.TryGetValue(0x10000001u, out var fontMapId)
-                            && portal.AllFiles.ContainsKey(fontMapId))
-                        {
-                            var fontMap = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(fontMapId);
-                            if (fontMap != null)
-                                foreach (var kvp in fontMap.ClientEnumToName)
-                                    if (!string.IsNullOrEmpty(kvp.Value) && fontMap.ClientEnumToID.TryGetValue(kvp.Key, out var fontDid))
-                                        map[kvp.Value] = fontDid;
-                        }
-                    }
+                    var fontMap = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(fontMapId);
+                    foreach (var kvp in fontMap.ClientEnumToName)
+                        if (!string.IsNullOrEmpty(kvp.Value) && fontMap.TryGetDid(kvp.Key, out var fontDid))
+                            map[kvp.Value] = fontDid;
                 }
                 cached = Tuple.Create<object, Dictionary<string, uint>>(portal, map);
                 cachedChatFontMap = cached;

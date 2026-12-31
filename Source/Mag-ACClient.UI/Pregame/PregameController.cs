@@ -745,13 +745,7 @@ namespace Mag_ACClient.UI
 
         private static uint ResolveCreditsLayoutDid()
         {
-            if (DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(0x2500000Eu))
-            {
-                var mapper = DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(0x2500000Eu);
-                if (mapper != null && mapper.ClientEnumToID.TryGetValue(0x10000004u, out var did) && did != 0)
-                    return did;
-            }
-            return LayoutCredits;
+            return DatManager.PortalDat?.GetDidByEnum(0x10000004u, 5) is { } did and not 0 ? did : LayoutCredits;
         }
 
         private static bool TryFindDesc(LayoutDesc layout, uint elementId, out ElementDesc found)

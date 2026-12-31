@@ -27,9 +27,9 @@ namespace Mag_ACClient.Core.Creation
         public const int MinAttribute = 10;
         public const int MaxAttribute = 100;
 
-        // The dat file's map from a kind of player to its weenie class, and the kinds in it.
-        // retail: CharGenState::GetCharGenResult asks DBObj::GetDIDByEnum, group 12; that this file is that group is read from its names.
-        private const uint ClassMapper = 0x25000015;
+        // The group of the dat files' map from a kind of player to its weenie class, and the kinds in it.
+        // retail: CharGenState::GetCharGenResult asks DBObj::GetDIDByEnum.
+        private const uint ClassEnumGroup = 12;
         private const uint HumanClass = 0x10000003;
         private const uint OlthoiClass = 0x10000090;
         private const uint OlthoiAcidClass = 0x10000091;
@@ -658,7 +658,7 @@ namespace Mag_ACClient.Core.Creation
         private uint ClassId()
         {
             var kind = Heritage == HeritageGroup.Olthoi ? OlthoiClass : Heritage == HeritageGroup.OlthoiAcid ? OlthoiAcidClass : HumanClass;
-            return portal.ReadFromDat<DidMapper>(ClassMapper).ClientEnumToID[kind];
+            return portal.GetDidByEnum(kind, ClassEnumGroup);
         }
 
         // retail: CharGenState::ConstrainAllByGender keeps each choice within the new gender's lists.

@@ -109,7 +109,8 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// How many are in the stack now, or 0 for an object that doesn't stack.
         /// </summary>
-        private const uint MaterialNamesFile = 0x27000000;
+        private const uint MaterialNamesEnum = 1;
+        private const uint DualMapperEnumGroup = 0x10000001;
         private static Dictionary<uint, string> materialNames;
 
         public uint StackSize { get; private set; }
@@ -163,8 +164,8 @@ namespace Mag_ACClient.Core
         public static string MaterialName(MaterialType material)
         {
             // retail: MaterialTypeEnumMapper::MaterialTypeToString. The enum's own names serve a run without the dat files.
-            if (materialNames == null && DatManager.PortalDat?.AllFiles.ContainsKey(MaterialNamesFile) == true)
-                materialNames = DatManager.PortalDat.ReadFromDat<DualDidMapper>(MaterialNamesFile).ClientEnumToName;
+            if (materialNames == null && DatManager.PortalDat?.GetDidByEnum(MaterialNamesEnum, DualMapperEnumGroup) is { } file && DatManager.PortalDat.AllFiles.ContainsKey(file))
+                materialNames = DatManager.PortalDat.ReadFromDat<DualDidMapper>(file).ClientEnumToName;
             if (materialNames != null)
                 return materialNames.TryGetValue((uint)material, out var stored) ? stored.Replace('_', ' ') : null;
 

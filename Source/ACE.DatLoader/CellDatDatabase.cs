@@ -117,7 +117,7 @@ namespace ACE.DatLoader
                     Directory.CreateDirectory(thisFolder);
 
                 // Use the DatReader to get the file data - file blocks can extend over block size.
-                DatReader dr = GetReaderForFile(entry.Value.ObjectId);
+                DatReader dr = GetReaderForFile(entry.Value.ObjectId) ?? GetRawReaderForFile(entry.Value.ObjectId);
 
                 string hex = entry.Value.ObjectId.ToString("X8");
                 string thisFile = Path.Combine(thisFolder, hex + ".bin");
