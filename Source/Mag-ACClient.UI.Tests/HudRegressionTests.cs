@@ -1095,7 +1095,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0.25f, floatyPanel1.SurfaceOpacity, 1e-3f);
 
             // Live spacebar expansion expands /r, /mr, /pr inline into @tell <name>, .
-            hud.Chat.AddMessage("<Tell:IIDString:1342177281:Alice>Alice<\\Tell> tells you, \"hello\"", ChatMessageType.Tell);
+            hud.Chat.LastTellSender = "Alice";
             hud.Chat.LastMonarchSender = "Queen Elysa";
             hud.Chat.LastPatronSender = "Sir Boreas";
             hud.Chat.ClearInput();

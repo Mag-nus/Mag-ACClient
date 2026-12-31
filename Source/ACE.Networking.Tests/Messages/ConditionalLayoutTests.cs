@@ -131,17 +131,6 @@ namespace ACE.Networking.Tests.Messages
 
             Assert.IsTrue(Refused<AllegianceHierarchy>(allegiance));
 
-            // The version of the list of who may enter a house
-            var access = Pack(new HouseAccess(HARBitfield.OpenHouse, 0, null, null));
-
-            Assert.AreEqual(HouseAccess.Version, BitConverter.ToUInt32(access, 0));
-
-            Unpack<HouseAccess>(access);
-
-            access[0] = 0x01;
-
-            Assert.IsTrue(Refused<HouseAccess>(access));
-
             // The mark of a page of a book, after its author and the author's name and account
             var page = Pack(new PageData(0x50000001, "", "", false, "text"));
 
@@ -383,6 +372,27 @@ namespace ACE.Networking.Tests.Messages
             Assert.AreEqual("01008000", Convert.ToHexString(access.AsSpan(12, 4)));
 
             Assert.HasCount(1, Unpack<HouseAccess>(access).Guests);
+        }
+
+        /// <summary>
+        /// retail: HAR::UnPack also reads the list without roommates, and the one without a version
+        /// </summary>
+        [TestMethod]
+        public void AHousesAccessList_IsReadInItsOlderLayouts()
+        {
+            var access = Pack(new HouseAccess(HARBitfield.OpenHouse, 7, null, null));
+
+            Assert.AreEqual(HouseAccess.Version, BitConverter.ToUInt32(access, 0));
+
+            access[0] = 0x01;
+
+            Assert.AreEqual(7u, Unpack<HouseAccess>(access.AsSpan(0, access.Length - 4).ToArray()).MonarchId);
+
+            // Open to all, and a table of no guests
+            var unversioned = Unpack<HouseAccess>(new byte[] { 1, 0, 0, 0, 0, 0, 0, 0 });
+
+            Assert.AreEqual(HARBitfield.OpenHouse, unversioned.Flags);
+            Assert.IsEmpty(unversioned.Guests);
         }
 
         [TestMethod]

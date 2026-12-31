@@ -31,8 +31,15 @@ namespace Mag_ACClient
                 return;
             }
 
+            // retail: HearSpeech and HandleRangedTalkEvent drop speech from no one.
+            if (chat.Kind == ChatKind.Speech && chat.SenderId == 0)
+                return;
+
             var playerId = client.Objects.PlayerId;
-            var own = chat.SenderId != 0 && chat.SenderId == playerId;
+            var ranged = (GameMessageOpcode)arrived.Opcode == GameMessageOpcode.HearRangedSpeech;
+            // retail: HearDirectSpeech takes a tell as the character's own thought when it was said to its sender.
+            // HandleRangedTalkEvent has no such case: the character's own ranged speech reads as anyone's.
+            var own = chat.Kind == ChatKind.Tell ? chat.SenderId == chat.TargetId : !ranged && chat.SenderId != 0 && chat.SenderId == playerId;
 
             // retail: Handle_Communication__HearSoulEmote ignores the character's own, which was shown when it was made.
             if (own && (GameMessageOpcode)arrived.Opcode == GameMessageOpcode.SoulEmote)
@@ -42,12 +49,12 @@ namespace Mag_ACClient
             if (chat.Kind == ChatKind.Room && (!Mag_ACClient.Core.Chat.IsMessageSafe(chat.Text) || !client.Chat.TryMatchRoom(chat)))
                 return;
 
-            if (!own && chat.Kind is ChatKind.Speech or ChatKind.Emote && !IsWithinEarshot(chat))
+            if (!own && chat.Kind is ChatKind.Speech or ChatKind.Emote && !IsWithinEarshot(chat, ranged))
                 return;
 
             var senderName = chat.SenderName;
             // retail: ClientCommunicationSystem HearDirectSpeech and HearEmote treat names as HearSpeech does; a soul emote is left alone
-            var garbled = !own && chat.Kind is ChatKind.Speech or ChatKind.Tell or ChatKind.Emote
+            var garbled = !own && !ranged && chat.Kind is ChatKind.Speech or ChatKind.Tell or ChatKind.Emote
                 && (GameMessageOpcode)arrived.Opcode != GameMessageOpcode.SoulEmote && !string.IsNullOrEmpty(senderName)
                 ? OlthoiSpeech.Garble(ref senderName, hud?.IsPlayerOlthoi == true, client.Character.GetBool(PropertyBool.NoOlthoiTalk) == true)
                 : null;
@@ -56,6 +63,16 @@ namespace Mag_ACClient
             line = garbled ?? line;
             if (string.IsNullOrEmpty(line) || client.Squelches.Hides(chat))
                 return;
+
+            if (chat.Kind == ChatKind.Tell)
+            {
+                // retail: HearDirectSpeech shows nothing of a tell between two others, unless it is garbled.
+                if (!own && garbled == null && chat.TargetId != playerId)
+                    return;
+
+                if (hud != null)
+                    hud.Chat.LastTellSender = client.Chat.LastTellerName;
+            }
 
             // retail: Handle_Communication__TextboxString hides a player killer death notice from whoever doesn't hear them.
             if (chat.Kind == ChatKind.ServerText && line.Contains("[PKDe]", StringComparison.Ordinal))
@@ -76,18 +93,20 @@ namespace Mag_ACClient
             hud?.AddChatMessage(line, ChatManager.GetChannelColor(type), type);
         }
 
-        // retail: gmCCommunicationSystem::CanHear hears up to the radar's range, and speech that names a range up to that.
-        private bool IsWithinEarshot(ChatMessage chat)
+        // retail: gmCCommunicationSystem::CanHear hears up to the radar's range, and whom it doesn't know.
+        // Ranged speech is heard up to its range in three dimensions, from a known speaker only (ACCWeenieObject::ObjectsInRange).
+        private bool IsWithinEarshot(ChatMessage chat, bool ranged)
         {
-            if (!playerBodyInitialized || chat.SenderId == 0 || !client.Objects.TryGet(chat.SenderId, out var sender) || !sender.Position.IsInWorld)
+            if (!playerBodyInitialized || chat.SenderId == client.Objects.PlayerId)
                 return true;
 
-            var origin = ResolveObjectOrigin(sender);
-            if (chat.Range <= 0)
-                return SelectionController.IsWithinSelectionRange(playerBody.WorldOrigin, origin, DatWorldCollision.IsIndoor(playerBody.CellId));
+            if (!client.Objects.TryGet(chat.SenderId, out var sender) || !sender.Position.IsInWorld)
+                return !ranged;
 
-            var offset = origin - playerBody.WorldOrigin;
-            return offset.X * offset.X + offset.Y * offset.Y <= chat.Range * chat.Range;
+            var origin = ResolveObjectOrigin(sender);
+            return ranged
+                ? (origin - playerBody.WorldOrigin).Length() <= chat.Range
+                : SelectionController.IsWithinSelectionRange(playerBody.WorldOrigin, origin, DatWorldCollision.IsIndoor(playerBody.CellId));
         }
 
         // Shows what retail shows for a failure code from the server, which for many codes is nothing.

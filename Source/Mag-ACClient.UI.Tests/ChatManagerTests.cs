@@ -10,6 +10,32 @@ namespace Mag_ACClient.UI.Tests
     public class ChatManagerTests
     {
         [TestMethod]
+        public void Logging_WritesTheMarkUpAndCountsIt()
+        {
+            var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            var chat = new ChatManager();
+            Assert.IsTrue(chat.StartLogging(path));
+            try
+            {
+                var name = new string('n', 1100);
+                chat.AddMessage($@"<Tell:IIDString:1:{name}>{name}<\Tell> says, ""hi""", ChatMessageType.Speech);
+                chat.StopLogging();
+
+                // Short on screen, but too long with its mark-up: the log has the line, the screen only the notice, which is logged too.
+                Assert.AreEqual(1, chat.Tabs[0].Lines.Count);
+                StringAssert.StartsWith(chat.Tabs[0].Lines[0].Text, "Wrote long string (");
+                var logged = File.ReadAllLines(path);
+                Assert.AreEqual(2, logged.Length);
+                StringAssert.StartsWith(logged[0], "<Tell:IIDString:1:");
+                Assert.AreEqual(chat.Tabs[0].Lines[0].Text, logged[1]);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [TestMethod]
         public void GetChannelColor_MatchesRetailEor34EntryPalette()
         {
             Assert.AreEqual(new UiColor(0x80, 0xFF, 0x7F, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Broadcast));
@@ -48,9 +74,8 @@ namespace Mag_ACClient.UI.Tests
 
             // Main receives Allegiance + Tell, drops transient 26.
             Assert.AreEqual(2, chat.Tabs[0].Lines.Count);
-            // Floaty 1 (default Area Speech + Tells) received Tell and captured LastTellSender.
+            // Floaty 1 (default Area Speech + Tells) received Tell.
             Assert.AreEqual(1, chat.Tabs[1].Lines.Count);
-            Assert.AreEqual("Bryn", chat.LastTellSender);
             // Floaty 2 (default Allegiance) received Allegiance.
             Assert.AreEqual(1, chat.Tabs[2].Lines.Count);
         }
@@ -59,7 +84,7 @@ namespace Mag_ACClient.UI.Tests
         public void InputEditor_SupportsCaretMovementHistory255CapAndReplyExpansion()
         {
             var chat = new ChatManager();
-            chat.AddMessage(@"<Tell:IIDString:1342177282:Cassia>Cassia<\Tell> tells you, ""Hello""", ChatMessageType.Tell);
+            chat.LastTellSender = "Cassia";
 
             foreach (var c in "abde")
                 chat.InsertChar(c);
@@ -94,6 +119,16 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("@tell Cassia, on my way", chat.InputText);
             chat.HistoryDown();
             Assert.AreEqual(string.Empty, chat.InputText);
+
+            // a space typed anywhere expands the command at the start of the line, and the rest stays
+            foreach (var c in "hello")
+                chat.InsertChar(c);
+            chat.Input.MoveCaret(0);
+            foreach (var c in " /reply ")
+                chat.InsertChar(c);
+            Assert.AreEqual("@tell Cassia, hello", chat.InputText);
+            Assert.AreEqual("@tell Cassia, |hello", chat.FormatInputWithCaret(focused: true));
+            chat.ClearInput();
 
             // 255-char hard cap.
             for (var i = 0; i < 270; i++)

@@ -39,6 +39,11 @@ namespace Mag_ACClient.Core
         public uint SenderId { get; private set; }
 
         /// <summary>
+        /// Who a tell was said to.
+        /// </summary>
+        public uint TargetId { get; private set; }
+
+        /// <summary>
         /// The kind of text, which the retail client colors and filters by, or null if the message doesn't carry one.
         /// </summary>
         public ChatMessageType? Type { get; private set; }
@@ -182,7 +187,15 @@ namespace Mag_ACClient.Core
                     if (!message.TryReadEvent(out GameEventTell tell))
                         return null;
 
-                    return new ChatMessage { Kind = ChatKind.Tell, Text = tell.Text, SenderName = tell.SenderName, SenderId = tell.SenderId, Type = tell.Type };
+                    return new ChatMessage
+                    {
+                        Kind = ChatKind.Tell,
+                        Text = tell.Text,
+                        SenderName = tell.SenderName,
+                        SenderId = tell.SenderId,
+                        TargetId = tell.TargetId,
+                        Type = tell.Type,
+                    };
 
                 case GameEventType.ChannelBroadcast:
                     if (!message.TryReadEvent(out GameEventChannelBroadcast broadcast))

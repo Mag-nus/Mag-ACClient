@@ -185,7 +185,7 @@ namespace Mag_ACClient.UI
         // The window the line being run was typed in, which shows its notices whatever its filter.
         public int CommandSourceTab { get; set; } = -1;
         public bool ExpandReplyLocally { get; set; } = true;
-        public string LastTellSender { get; private set; }
+        public string LastTellSender { get; set; }
         public string LastMonarchSender { get; set; }
         public string LastPatronSender { get; set; }
         public TextEditor Input => Entry.Editor;
@@ -354,11 +354,6 @@ namespace Mag_ACClient.UI
 
             var color = colorOverride ?? GetChannelColor(type);
             var (clean, parsedSpans) = ParseMarkupWithSpans(rawText);
-            // Only a player's name is marked as a link, so a reply never goes to anyone else.
-            var tellTarget = parsedSpans != null && parsedSpans.Count > 0 ? parsedSpans[0].Target : null;
-
-            if (type is ChatMessageType.Tell or ChatMessageType.AdminTell && !string.IsNullOrWhiteSpace(tellTarget))
-                LastTellSender = tellTarget;
 
             // retail: ClientSystem::AddTextToScroll trims line ends off the whole text and neither stamps nor logs a top notice.
             var prefix = ShowTimestamps && (int)type != TransientNoticeChannel ? $"{(timestamp ?? DateTime.Now):H:mm:ss} " : string.Empty;
@@ -370,19 +365,24 @@ namespace Mag_ACClient.UI
             var text = clean.Trim('\n');
             if (logWriter != null && (int)type != TransientNoticeChannel)
             {
+                // retail: ClientSystem::AddTextToScroll logs the text with its mark-up, and counts that
+                var logged = prefix + rawText.Replace("\r", string.Empty).Trim('\n');
                 try
                 {
-                    logWriter.WriteLine(prefix + text);
+                    logWriter.WriteLine(logged);
                 }
                 catch (IOException)
                 {
                 }
 
-                // retail: ClientSystem::AddTextToScroll leaves a very long text to the log.
-                if (prefix.Length + text.Length + 1 > MaxLoggedScreenText)
+                // A very long text is left to the log, and the notice of that goes where its kind of text does.
+                if (logged.Length + 1 > MaxLoggedScreenText)
                 {
-                    text = $"Wrote long string ({prefix.Length + text.Length + 1} characters) to log file instead of to the screen.";
-                    parsedSpans = null;
+                    var source = CommandSourceTab;
+                    CommandSourceTab = -1;
+                    AddMessage($"Wrote long string ({logged.Length + 1} characters) to log file instead of to the screen.", type, colorOverride, timestamp);
+                    CommandSourceTab = source;
+                    return;
                 }
             }
 
@@ -515,20 +515,23 @@ namespace Mag_ACClient.UI
 
         public void InsertChar(char c)
         {
-            if (c != ' ' || Input.HasSelection || Input.CaretIndex != Input.Length || !TryExpandReplyPrefixOnSpace())
-                Input.InsertChar(c);
+            Input.InsertChar(c);
+            if (c == ' ')
+                TryExpandReplyPrefix();
         }
 
         /// <summary>
-        /// Retail ChatInterface live spacebar expansion: /r, /rp, /reply, /mr, /pr expand inline into @tell &lt;name&gt;, .
+        /// Turns /r, /rp, /reply, /mr or /pr at the start of the line into @tell and the name, and keeps the rest of the line.
+        /// retail: ChatInterface::HandleTextReplacements, after any space typed
         /// </summary>
-        public bool TryExpandReplyPrefixOnSpace()
+        public bool TryExpandReplyPrefix()
         {
-            var typed = InputText;
-            if (typed.Length < 2 || (typed[0] != '/' && typed[0] != '@'))
+            var typed = InputText.TrimStart();
+            var space = typed.IndexOf(' ');
+            if (space < 2 || (typed[0] != '/' && typed[0] != '@'))
                 return false;
 
-            var cmd = typed.Substring(1);
+            var cmd = typed.Substring(1, space - 1);
             string target = null;
             if (cmd.Equals("r", StringComparison.OrdinalIgnoreCase)
                 || cmd.Equals("rp", StringComparison.OrdinalIgnoreCase)
@@ -542,8 +545,9 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrWhiteSpace(target))
                 return false;
 
-            var expanded = $"@tell {target}, ";
-            Input.SetText(expanded);
+            var tell = $"@tell {target},";
+            Input.SetText(tell + typed.Substring(space));
+            Input.MoveCaret(tell.Length + 1);
             Entry.HistoryIndex = -1;
             return true;
         }

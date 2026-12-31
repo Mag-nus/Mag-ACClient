@@ -76,10 +76,14 @@ namespace Mag_ACClient.Core
             if (type != ChatMessageType.AllChannels)
                 return HasBit(info, (int)type);
 
-            // The retail client looks for all 128 bits. Its servers sent as many, and ACE sends the first 32.
-            foreach (var one in Types)
+            // The retail client looks for all 128 bits. Its servers sent as many, and ACE sends the first 32, so every bit sent has to be set.
+            var filters = info.Filters;
+            if (filters == null || filters.Count == 0)
+                return false;
+
+            foreach (var word in filters)
             {
-                if (!HasBit(info, (int)one))
+                if (word != uint.MaxValue)
                     return false;
             }
 
@@ -163,6 +167,10 @@ namespace Mag_ACClient.Core
         {
             switch (chat.Kind)
             {
+                // retail: Handle_Communication__HearSpeech shows the character's own words before it asks about squelches
+                case ChatKind.Speech when chat.Range <= 0 && chat.SenderId == session.CharacterId:
+                    return false;
+
                 case ChatKind.Speech:
                 case ChatKind.Emote:
                     return chat.SenderId != 0 && chat.Type is ChatMessageType type && IsHidden(chat.SenderId, type);
@@ -170,8 +178,10 @@ namespace Mag_ACClient.Core
                 case ChatKind.Room:
                     return IsHidden(chat.SenderId, ChatMessageType.AllChannels);
 
+                // The other channels' lines are of kinds that can't be squelched, as is another's fellowship broadcast.
                 case ChatKind.Channel:
-                    return chat.Channel is Channel.Fellow or Channel.FellowBroadcast && IsHidden(0, ChatMessageType.Fellowship);
+                    return (chat.Channel == Channel.Fellow || (chat.Channel == Channel.FellowBroadcast && string.IsNullOrEmpty(chat.SenderName)))
+                        && IsHidden(0, ChatMessageType.Fellowship);
 
                 case ChatKind.ServerText:
                     return chat.Type is ChatMessageType kind && IsHidden(0, kind);

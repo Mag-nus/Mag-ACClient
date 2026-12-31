@@ -408,6 +408,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Fix and ease:** easy: `ClientConnectionOptions.StepLocalPort`.
 
 
+## 61. The older layouts of a house's access list are refused
+
+- **Status:** Latent. Read in `HAR::UnPack` (11.4186 code). Fixed here.
+- **ACE:** `HouseAccess.Read` takes version `0x10000002` only.
+- **Retail:** also reads `0x10000001`, without roommates, and a list without a version, whose first number says whether the house is open.
+- **Impact:** none with the servers known, which send `0x10000002`.
+- **Fix and ease:** easy: `HouseAccess.Read`.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

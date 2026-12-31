@@ -28,6 +28,10 @@ namespace Mag_ACClient.Core
         // retail: ClientCommunicationSystem::DoAFK cuts a longer message to this.
         private const int MaxAfkMessageLength = 192;
 
+        // The refusals that a room's command and the chat box's talk focus share.
+        private const string NoRooms = "Turbine chat is not available.";
+        private const string TooSoon = "You must wait 0s before communicating again!";
+
         private static readonly char[] whitespace = { ' ', '\t', '\r', '\n' };
         private static readonly char[] wordSeparators = { ' ', '\t' };
 
@@ -49,6 +53,7 @@ namespace Mag_ACClient.Core
 
         // Who last sent the character a tell, and whom the character last sent one by name.
         private uint lastTeller;
+        private string lastTellerName;
         private string lastTelleeName;
 
         // retail: ClientCommunicationSystem::IsMessageSpam, which counts in whole seconds.
@@ -85,6 +90,18 @@ namespace Mag_ACClient.Core
             {
                 lock (gate)
                     return lastTeller;
+            }
+        }
+
+        /// <summary>
+        /// The name of <see cref="LastTeller"/>, or null.
+        /// </summary>
+        public string LastTellerName
+        {
+            get
+            {
+                lock (gate)
+                    return lastTellerName;
             }
         }
 
@@ -273,13 +290,21 @@ namespace Mag_ACClient.Core
 
                     break;
 
-                // retail: ClientCommunicationSystem::Handle_Communication__HearDirectSpeech keeps the sender if it is a player.
+                // retail: ClientCommunicationSystem::Handle_Communication__HearDirectSpeech keeps the sender of a tell to the character,
+                // if it is another player whose words the character understands.
                 case GameEventType.Tell:
-                    if (message.TryReadEvent(out GameEventTell tell) && tell.TargetId == session.CharacterId
+                    if (message.TryReadEvent(out GameEventTell tell) && tell.TargetId == session.CharacterId && tell.SenderId != tell.TargetId
                         && tell.SenderId >= FirstPlayerId && tell.SenderId <= LastPlayerId)
                     {
+                        var name = tell.SenderName;
+                        if (OlthoiSpeech.Garble(ref name, IsOlthoi(), character.GetBool(PropertyBool.NoOlthoiTalk) == true) != null)
+                            break;
+
                         lock (gate)
+                        {
                             lastTeller = tell.SenderId;
+                            lastTellerName = name;
+                        }
                     }
 
                     break;
@@ -296,6 +321,7 @@ namespace Mag_ACClient.Core
             {
                 rooms = default;
                 lastTeller = 0;
+                lastTellerName = null;
                 lastTelleeName = null;
             }
         }
@@ -433,6 +459,28 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Says a whole line in a chat room, as the chat box does when it is set to talk to one.
+        /// Unlike the room's command it sends the words as typed, and drops a line that isn't safe to send without a word.
+        /// retail: ClientCommunicationSystem::OnChatCommand, ClientCommunicationSystem::SendTurbineChat
+        /// </summary>
+        public ChatInputResult TalkInRoom(ChatType room, string text)
+        {
+            if (GetRoom(Rooms, room) == 0)
+                return ChatInputResult.RefusedInChat(NoRooms);
+
+            if (!IsListening(room))
+                return ChatInputResult.RefusedInChat(NotListening(room));
+
+            if (!IsMessageSafe(text))
+                return ChatInputResult.Nothing;
+
+            if (IsRoomSpam())
+                return ChatInputResult.RefusedInChat(TooSoon);
+
+            return SendToRoom(room, text) ? ChatInputResult.Sent : ChatInputResult.RefusedInChat(NoRooms);
+        }
+
+        /// <summary>
         /// Plain speech.
         /// The retail client first takes out anything between asterisks or angle brackets that names a pose, which this doesn't.
         /// retail: ClientCommunicationSystem::PublicChat
@@ -499,10 +547,10 @@ namespace Mag_ACClient.Core
             if (GetRoom(Rooms, room) == 0)
                 return (room == ChatType.Allegiance
                     ? ChatInputResult.Refused("You are not in an allegiance!")
-                    : ChatInputResult.RefusedInChat("Turbine chat is not available.")) with { AlsoNotValid = true };
+                    : ChatInputResult.RefusedInChat(NoRooms)) with { AlsoNotValid = true };
 
             if (!IsListening(room))
-                return ChatInputResult.RefusedInChat($"You are not listening to the {room} channel!");
+                return ChatInputResult.RefusedInChat(NotListening(room));
 
             // The retail client won't send a line break, the mark-up that makes a name in chat a link, or too long a line.
             var text = Join(arguments);
@@ -510,10 +558,12 @@ namespace Mag_ACClient.Core
                 return ChatInputResult.NotValid;
 
             if (IsRoomSpam())
-                return ChatInputResult.RefusedInChat("You must wait 0s before communicating again!") with { AlsoNotValid = true };
+                return ChatInputResult.RefusedInChat(TooSoon) with { AlsoNotValid = true };
 
-            return SendToRoom(room, text) ? ChatInputResult.Sent : ChatInputResult.RefusedInChat("Turbine chat is not available.") with { AlsoNotValid = true };
+            return SendToRoom(room, text) ? ChatInputResult.Sent : ChatInputResult.RefusedInChat(NoRooms) with { AlsoNotValid = true };
         }
+
+        private static string NotListening(ChatType room) => $"You are not listening to the {room} channel!";
 
         // Only an Olthoi character listens to the Olthoi room; the others are character options.
         private bool IsListening(ChatType room)

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
@@ -111,65 +110,29 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Resolves a single pose keyword via <see cref="ChatPoseTable"/> (with fallback to direct emote <see cref="MotionCommand"/> names).
+        /// Resolves a single pose keyword through <see cref="ChatPoseTable"/>. The keyword is taken as typed, spaces and all.
+        /// retail: ChatPoseTable::InqChatPoseCommand
         /// </summary>
-        public static bool TryResolvePose(ChatPoseTable table, string keyword, out ResolvedChatPose pose, bool motionNames = true)
+        public static bool TryResolvePose(ChatPoseTable table, string keyword, out ResolvedChatPose pose)
         {
             pose = default;
-            if (string.IsNullOrWhiteSpace(keyword))
+            if (table == null || string.IsNullOrEmpty(keyword))
                 return false;
 
-            var trimmed = keyword.Trim();
-            if (table != null)
-            {
-                string cmdName = null;
-                foreach (var kv in table.ChatPoseHash)
-                    if (string.Equals(kv.Key, trimmed, StringComparison.OrdinalIgnoreCase))
-                    {
-                        cmdName = kv.Value;
-                        break;
-                    }
-
-                if (!string.IsNullOrEmpty(cmdName))
+            string cmdName = null;
+            foreach (var kv in table.ChatPoseHash)
+                if (string.Equals(kv.Key, keyword, StringComparison.OrdinalIgnoreCase))
                 {
-                    var motion = ResolveMotionCommand(cmdName);
-                    string myEmote = null;
-                    string otherEmote = null;
-                    foreach (var kv in table.ChatEmoteHash)
-                        if (string.Equals(kv.Key, cmdName, StringComparison.OrdinalIgnoreCase))
-                        {
-                            myEmote = kv.Value?.MyEmote;
-                            otherEmote = kv.Value?.OtherEmote;
-                            break;
-                        }
-
-                    if (motion != MotionCommand.Invalid || !string.IsNullOrEmpty(myEmote) || !string.IsNullOrEmpty(otherEmote))
-                    {
-                        pose = new ResolvedChatPose(trimmed, cmdName, motion, myEmote ?? string.Empty, otherEmote ?? string.Empty);
-                        return true;
-                    }
+                    cmdName = kv.Value;
+                    break;
                 }
-            }
 
-            // Bound emote keys name a motion; speech takes its poses from the table alone.
-            var direct = motionNames ? ResolveMotionCommand(trimmed) : MotionCommand.Invalid;
-            if (direct != MotionCommand.Invalid && IsEmoteOrPostureCommand(direct))
-            {
-                pose = new ResolvedChatPose(trimmed, direct.ToString(), direct, string.Empty, string.Empty);
-                return true;
-            }
+            // The command finds its emote by exact spelling, and without one there is no pose.
+            if (string.IsNullOrEmpty(cmdName) || !table.ChatEmoteHash.TryGetValue(cmdName, out var emote))
+                return false;
 
-            return false;
-        }
-
-        public static bool IsEmoteOrPostureCommand(MotionCommand cmd)
-        {
-            var raw = (uint)cmd;
-            var hi = raw & 0xFF000000u;
-            if (hi == 0x13000000u || hi == 0x12000000u || hi == 0x43000000u || hi == 0x42000000u)
-                return true;
-
-            return cmd is MotionCommand.Ready or MotionCommand.Crouch or MotionCommand.Sitting or MotionCommand.Sleeping;
+            pose = new ResolvedChatPose(keyword, cmdName, ResolveMotionCommand(cmdName), emote.MyEmote ?? string.Empty, emote.OtherEmote ?? string.Empty);
+            return true;
         }
 
         /// <summary>
@@ -184,8 +147,8 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Implements retail <c>ClientCommunicationSystem::PublicChat</c> pose extraction: finds <c>*...*</c> and <c>&lt;...&gt;</c>
-        /// spans that match <see cref="ChatPoseTable"/>, collects their poses, and returns the remaining spoken text trimmed.
+        /// Takes the <c>*...*</c> and <c>&lt;...&gt;</c> poses out of a spoken line, and returns them with the trimmed rest.
+        /// retail: ClientCommunicationSystem::PublicChat
         /// </summary>
         public static (string RemainingSpeech, List<ResolvedChatPose> Poses) ExtractSpeechPoses(ChatPoseTable table, string input)
         {
@@ -193,31 +156,39 @@ namespace Mag_ACClient.Assets
             if (string.IsNullOrEmpty(input))
                 return (string.Empty, poses);
 
-            var sb = new StringBuilder(input.Length);
-            var i = 0;
-            while (i < input.Length)
+            var speech = input;
+            var from = 0;
+            do
             {
-                var c = input[i];
-                if (c == '*' || c == '<')
-                {
-                    var closeChar = c == '*' ? '*' : '>';
-                    var closeIdx = input.IndexOf(closeChar, i + 1);
-                    if (closeIdx > i + 1)
-                    {
-                        var token = input.Substring(i + 1, closeIdx - i - 1);
-                        if (TryResolvePose(table, token, out var pose, motionNames: false))
-                        {
-                            poses.Add(pose);
-                            i = closeIdx + 1;
-                            continue;
-                        }
-                    }
-                }
-                sb.Append(c);
-                i++;
+                // The asterisks don't move the search on, only the angle brackets do: without any, one *...* span is looked at.
+                TakePose(table, ref speech, from, '*', '*', poses);
+                from = TakePose(table, ref speech, Math.Min(from, speech.Length), '<', '>', poses);
             }
+            while (from < speech.Length);
 
-            return (sb.ToString().Trim(), poses);
+            return (speech.Trim(), poses);
+        }
+
+        // Looks at the first span from a place on, and returns where the search for the next one starts.
+        // retail: ClientCommunicationSystem::RemoveTextBetween
+        private static int TakePose(ChatPoseTable table, ref string speech, int from, char first, char second, List<ResolvedChatPose> poses)
+        {
+            var open = speech.IndexOf(first, from);
+            var close = open < 0 ? -1 : speech.IndexOf(second, open + 1);
+            if (close < 0)
+                return speech.Length;
+
+            if (!TryResolvePose(table, speech.Substring(open + 1, close - open - 1), out var pose))
+                return close;
+
+            poses.Add(pose);
+
+            // retail: ClientCommunicationSystem::Pose leaves the words in when it has no motion for them
+            if (pose.Motion == MotionCommand.Invalid)
+                return close;
+
+            speech = speech.Remove(open, close - open + 1);
+            return Math.Max(open - 1, 0);
         }
     }
 }

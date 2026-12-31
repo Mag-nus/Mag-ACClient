@@ -972,17 +972,15 @@ namespace Mag_ACClient
             return true;
         }
 
+        // retail: ClientCommunicationSystem::OnChatCommand sends the line as typed to whom the talk focus names.
         private bool TrySendViaTalkFocus(HudController controller, string text)
         {
             if (client == null || controller == null || string.IsNullOrWhiteSpace(text))
                 return false;
 
-            var focus = controller.ActiveTalkFocus;
-            if (focus == HudChatTalkFocus.Say)
-                return false;
-
-            string commandLine;
-            switch (focus)
+            var channel = Channel.Undef;
+            var room = ChatType.Undef;
+            switch (controller.ActiveTalkFocus)
             {
                 case HudChatTalkFocus.TellSelected:
                     // retail: with no one to reach the line is not sent at all, never spoken aloud
@@ -990,44 +988,46 @@ namespace Mag_ACClient
                         client.Chat.Tell(controller.SpeakTargetId, text);
                     return true;
                 case HudChatTalkFocus.Fellowship:
-                    commandLine = "@f " + text;
+                    channel = Channel.Fellow;
                     break;
                 case HudChatTalkFocus.Patron:
-                    commandLine = "@p " + text;
+                    channel = Channel.Patron;
                     break;
                 case HudChatTalkFocus.Monarch:
-                    commandLine = "@m " + text;
+                    channel = Channel.Monarch;
                     break;
                 case HudChatTalkFocus.Vassals:
-                    commandLine = "@v " + text;
+                    channel = Channel.Vassals;
                     break;
                 case HudChatTalkFocus.Allegiance:
-                    commandLine = "@a " + text;
+                    room = ChatType.Allegiance;
                     break;
                 case HudChatTalkFocus.General:
-                    commandLine = "@cg " + text;
+                    room = ChatType.General;
                     break;
                 case HudChatTalkFocus.Trade:
-                    commandLine = "@ct " + text;
+                    room = ChatType.Trade;
                     break;
                 case HudChatTalkFocus.Lfg:
-                    commandLine = "@lfg " + text;
+                    room = ChatType.LFG;
                     break;
                 case HudChatTalkFocus.Roleplay:
-                    commandLine = "@crp " + text;
+                    room = ChatType.Roleplay;
                     break;
                 case HudChatTalkFocus.Society:
-                    commandLine = "@soc " + text;
+                    room = ChatType.Society;
                     break;
                 case HudChatTalkFocus.Olthoi:
-                    commandLine = "@o " + text;
+                    room = ChatType.Olthoi;
                     break;
                 default:
                     return false;
             }
 
-            // No command was typed, so a refusal doesn't also call one invalid.
-            ShowChatResult(client.Chat.Submit(commandLine) with { AlsoNotValid = false });
+            if (channel != Channel.Undef)
+                client.Chat.SendToChannel(channel, text);
+            else
+                ShowChatResult(client.Chat.TalkInRoom(room, text));
             return true;
         }
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 using ACE.Entity.Enum;
@@ -15,7 +16,7 @@ namespace ACE.Networking.Common.Messages.Structures
         : IMessageStructure<HouseAccess>
     {
         /// <summary>
-        /// The one layout that retail servers sent at the end. The client also reads an older one, which this doesn't.
+        /// The one layout that retail servers sent at the end, and the one that is written. The client also reads the two older ones.
         /// </summary>
         public const uint Version = 0x10000002;
 
@@ -24,7 +25,7 @@ namespace ACE.Networking.Common.Messages.Structures
         // retail: HAR::HAR
         private const ushort GuestBuckets = 128;
 
-        public static int MinSize => 20;
+        public static int MinSize => 8;
 
         public void Write(ref MessageWriter writer)
         {
@@ -37,13 +38,16 @@ namespace ACE.Networking.Common.Messages.Structures
 
         public static HouseAccess Read(ref MessageReader reader)
         {
-            if (reader.ReadUInt32() != Version)
-                reader.Fail();
+            var version = reader.ReadUInt32();
+
+            // The oldest has no version: a number that says whether the house is open to all, then the guests.
+            if ((version & 0xFFFF0000) == 0)
+                return new HouseAccess(version != 0 ? HARBitfield.OpenHouse : 0, 0, reader.ReadTable<HouseAccessGuest>(), Array.Empty<uint>());
 
             var flags = (HARBitfield)reader.ReadUInt32();
             var monarchId = reader.ReadUInt32();
             var guests = reader.ReadTable<HouseAccessGuest>();
-            var roommates = reader.ReadUInt32List();
+            var roommates = version >= Version ? reader.ReadUInt32List() : Array.Empty<uint>();
 
             return new HouseAccess(flags, monarchId, guests, roommates);
         }

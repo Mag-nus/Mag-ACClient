@@ -66,6 +66,22 @@ namespace Mag_ACClient.Assets.Tests
             Assert.AreEqual(MotionCommand.Wave, poses[0].Motion);
             Assert.AreEqual(MotionCommand.BowDeepState, poses[1].Motion);
 
+            // only the first asterisk span of a line is looked at, and nothing is trimmed off a keyword
+            (remaining, poses) = ChatPoseResolver.ExtractSpeechPoses(table, "*wave* hello *bow*");
+            Assert.AreEqual("hello *bow*", remaining);
+            Assert.AreEqual(1, poses.Count);
+            (remaining, poses) = ChatPoseResolver.ExtractSpeechPoses(table, "*notapose* *wave*");
+            Assert.AreEqual("*notapose* *wave*", remaining);
+            Assert.AreEqual(0, poses.Count);
+            (remaining, poses) = ChatPoseResolver.ExtractSpeechPoses(table, "* wave *");
+            Assert.AreEqual("* wave *", remaining);
+            Assert.AreEqual(0, poses.Count);
+
+            // every angle bracket span is, and each brings the next asterisks into view
+            (remaining, poses) = ChatPoseResolver.ExtractSpeechPoses(table, "<wave> a *bow* <bow> *wave*");
+            Assert.AreEqual(4, poses.Count);
+            Assert.AreEqual("a", remaining);
+
             Assert.AreEqual("shakes his fist.", ChatPoseResolver.FormatOtherEmote("shakes %p fist.", gender: 1));
             Assert.AreEqual("shakes her fist.", ChatPoseResolver.FormatOtherEmote("shakes %p fist.", gender: 2));
             Assert.AreEqual(MotionCommand.Ready, ChatPoseResolver.ResolveMotionCommand("ready"));
