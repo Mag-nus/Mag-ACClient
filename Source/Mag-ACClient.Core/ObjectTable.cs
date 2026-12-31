@@ -128,6 +128,11 @@ namespace Mag_ACClient.Core
         internal Action<uint> Missing { get; set; }
 
         /// <summary>
+        /// Gives the item of the request that waits for the server's answer, or 0.
+        /// </summary>
+        internal Func<uint> RequestedItem { get; set; }
+
+        /// <summary>
         /// Messages about objects that haven't been created yet.
         /// </summary>
         internal int WaitingCount
@@ -1139,37 +1144,33 @@ namespace Mag_ACClient.Core
             if (!objects.TryGetValue(objectId, out var existing) || !IsNew(objectId, update.Kind, update.Property, update.Sequence) || update.IsRemoval)
                 return;
 
+            // retail: ACCWeenieObject::OnStatUpdated leaves where the item of the request in hand is, and who holds it, to the server's answer.
+            var isPlacedByMoves = existing.Id == RequestedItem?.Invoke() || IsHeldByPlayer(existing);
+
             if (update.Kind == PropertyUpdateKind.InstanceId && (PropertyInstanceId)update.Property is PropertyInstanceId.Container or PropertyInstanceId.Wielder)
-                OnHolderChanged(existing, update);
+            {
+                if (!isPlacedByMoves)
+                    OnHolderChanged(existing, update);
+            }
             else
-                Keep(existing.WithStat(update, IsHeldByPlayer(existing)));
+                Keep(existing.WithStat(update, isPlacedByMoves));
         }
 
         /// <summary>
         /// An update of an object's container or wielder, which is how the client learns who holds something that isn't the player's.
         /// For what the player's character holds, the retail client goes by the item moves alone.
+        /// An item that the update puts in the player's own pack is moved as by one.
         /// </summary>
         private void OnHolderChanged(KnownObject existing, PropertyUpdate update)
         {
             var holderId = (uint)update.Integer;
 
-            switch ((PropertyInstanceId)update.Property)
-            {
-                case PropertyInstanceId.Container:
-                    if (!IsHeldByPlayer(existing))
-                        Keep(existing.WithContainer(holderId));
-                    break;
-
-                case PropertyInstanceId.Wielder:
-                    if (!IsHeldByPlayer(existing))
-                        Keep(existing.WithWielder(holderId));
-                    break;
-
-                // Somebody has bought or given up the house that this is a part of.
-                case PropertyInstanceId.HouseOwner:
-                    Keep(existing.WithHouseOwner(holderId));
-                    break;
-            }
+            if ((PropertyInstanceId)update.Property == PropertyInstanceId.Wielder)
+                Keep(existing.WithWielder(holderId));
+            else if (holderId != 0 && holderId == playerId)
+                OnItemMoved(new ItemMove(existing.Id, holderId, 0, ContainerType.NonContainer, EquipMask.None));
+            else
+                Keep(existing.WithContainer(holderId));
         }
 
         /// <summary>

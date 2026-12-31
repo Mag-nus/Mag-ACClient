@@ -404,5 +404,29 @@ namespace Mag_ACClient.Core.Tests
         {
             return new InboundMessage(GameMessageGroup.SmartboxQueue, data);
         }
+
+        [TestMethod]
+        public void APublicUpdate_ThatPutsAnItemInThePlayersPack_MovesIt()
+        {
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: Chest));
+
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 1, Sword, (uint)PropertyInstanceId.Container, writer => writer.Write(Player)));
+
+            Assert.AreEqual(Player, Get(Sword).ContainerId);
+            Assert.AreEqual(Sword, table.GetContents(Player)[0].Id);
+        }
+
+        [TestMethod]
+        public void APublicUpdate_LeavesTheItemOfTheRequestInHandToTheServersAnswer()
+        {
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: Chest));
+            table.RequestedItem = () => Sword;
+
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 1, Sword, (uint)PropertyInstanceId.Container, writer => writer.Write(Player)));
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 1, Sword, (uint)PropertyInstanceId.Wielder, writer => writer.Write(Other)));
+
+            Assert.AreEqual(Chest, Get(Sword).ContainerId);
+            Assert.AreEqual(0u, Get(Sword).WielderId);
+        }
     }
 }

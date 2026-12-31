@@ -1091,14 +1091,9 @@ namespace Mag_ACClient.UI
             if (UiAssetDidCache.TryGetValue((category, enumId), out var cached))
                 return cached;
 
-            const uint masterDidMapperId = 0x25000000u;
-            var resolved = 0u;
             if (DatManager.PortalDat == null)
-                return resolved;
-            if (DatManager.PortalDat.AllFiles.ContainsKey(masterDidMapperId)
-                && DatManager.PortalDat.ReadFromDat<DidMapper>(masterDidMapperId).ClientEnumToID.TryGetValue(category, out var uiAssetId)
-                && DatManager.PortalDat.AllFiles.ContainsKey(uiAssetId))
-                DatManager.PortalDat.ReadFromDat<DidMapper>(uiAssetId).ClientEnumToID.TryGetValue(enumId, out resolved);
+                return 0;
+            var resolved = DatManager.PortalDat.GetDidByEnum(enumId, category);
             UiAssetDidCache[(category, enumId)] = resolved;
             return resolved;
         }

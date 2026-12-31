@@ -477,5 +477,25 @@ namespace ACE.Networking.Tests.Messages
 
             return structure;
         }
+
+        [TestMethod]
+        public void GameplayOptions_WithAPropertyThatOnlyTheDatsKnow_EndWhereItDoes()
+        {
+            // The version, a table of one entry, and in it a number under a name the retail client doesn't have
+            byte[] custom = [0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0xEF, 0xBE, 0x00, 0x10, 0xEF, 0xBE, 0x00, 0x10, 0x07, 0x00, 0x00, 0x00];
+            var written = Write(new PlayerOptions { SpellBars = OneTab, GameplayOptions = custom });
+            var before = PlayerOptions.GameplayPropertyType;
+
+            try
+            {
+                PlayerOptions.GameplayPropertyType = id => id == 0x1000BEEF ? BasePropertyType.Integer : before?.Invoke(id);
+
+                Assert.AreEqual(Convert.ToHexString(custom), Convert.ToHexString(Read<PlayerOptions>(written).GameplayOptions.Span));
+            }
+            finally
+            {
+                PlayerOptions.GameplayPropertyType = before;
+            }
+        }
     }
 }

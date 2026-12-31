@@ -37,5 +37,21 @@ namespace ACE.DatLoader
         public SpellTable SpellTable { get; }
         public TabooTable TabooTable { get; }
         public XpTable XpTable { get; }
+
+        private const uint MasterDidMapperId = 0x25000000;
+
+        /// <summary>
+        /// The id of the file that the dats list under an enum of a group, or 0.
+        /// retail: DBObj::GetDIDByEnum
+        /// </summary>
+        public uint GetDidByEnum(uint enumId, uint group)
+        {
+            if (!AllFiles.ContainsKey(MasterDidMapperId)
+                || !ReadFromDat<DidMapper>(MasterDidMapperId).ClientEnumToID.TryGetValue(group, out var mapperId)
+                || !AllFiles.ContainsKey(mapperId))
+                return 0;
+
+            return ReadFromDat<DidMapper>(mapperId).ClientEnumToID.TryGetValue(enumId, out var did) ? did : 0;
+        }
     }
 }

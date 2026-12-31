@@ -130,15 +130,9 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// The item of the request that is waiting for the server's answer, or 0.
+        /// Read without the gate: the object table asks while it holds its own lock, which is taken here under the gate.
         /// </summary>
-        public uint PendingItemId
-        {
-            get
-            {
-                lock (gate)
-                    return pendingItem;
-            }
-        }
+        public uint PendingItemId => pendingItem;
 
         /// <summary>
         /// Whether the character may still be busy with a request. One whose answer never came doesn't count for ever, though it still stands in the

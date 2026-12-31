@@ -23,7 +23,6 @@ namespace Mag_ACClient.Core
             var state = character.GetSkill(skill);
             var advancement = state?.Advancement ?? SkillAdvancementClass.Untrained;
             var isRaw = enchantments == null;
-            var onAttributes = enchantments ?? Array.Empty<Enchantment>();
 
             var value = 0;
 
@@ -34,8 +33,8 @@ namespace Mag_ACClient.Core
 
                 if (formula.Z != 0)
                 {
-                    var first = formula.X != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr1, onAttributes) : 0;
-                    var second = formula.Y != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr2, onAttributes) : 0;
+                    var first = formula.Attr1 != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr1, enchantments) : 0;
+                    var second = formula.Attr2 != 0 ? EnchantmentRules.GetAttribute(character, (PropertyAttribute)formula.Attr2, enchantments) : 0;
 
                     value = (int)Math.Floor((double)(formula.W + formula.X * first + formula.Y * second) / formula.Z + 0.5);
                 }
@@ -48,7 +47,7 @@ namespace Mag_ACClient.Core
                 value += 10;
 
             // The 2013 client is older than enlightenment. The retail server counts it in what it says a skill is, in the captures of 2017.
-            if (advancement >= SkillAdvancementClass.Trained)
+            if (advancement != SkillAdvancementClass.Untrained)
                 value += Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
 
             if (isRaw)

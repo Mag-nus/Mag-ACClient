@@ -34,6 +34,11 @@ namespace Mag_ACClient.Core
 
         private readonly TimeProvider timeProvider;
         private readonly Func<QualityFilter> enchantable;
+        private readonly XpTable experience;
+
+        // retail: PlayerModule's tables of shortcuts and wanted components exist once there has been something for them, and only then are sent.
+        private bool hasShortcuts;
+        private bool hasDesiredComponents;
         private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
         private readonly Dictionary<PropertyInt, int> ints = new Dictionary<PropertyInt, int>();
@@ -80,10 +85,12 @@ namespace Mag_ACClient.Core
 
         /// <param name="timeProvider">The clock the enchantments run by. By default, the system's.</param>
         /// <param name="enchantable">Gives <see cref="ClientPhysics.Enchantable"/>, or null for a client without the dat files.</param>
-        internal CharacterState(TimeProvider timeProvider = null, Func<QualityFilter> enchantable = null)
+        /// <param name="experience">What raising costs, or null for a client without the dat files.</param>
+        internal CharacterState(TimeProvider timeProvider = null, Func<QualityFilter> enchantable = null, XpTable experience = null)
         {
             this.timeProvider = timeProvider ?? TimeProvider.System;
             this.enchantable = enchantable;
+            this.experience = experience;
             startTimestamp = this.timeProvider.GetTimestamp();
         }
 
@@ -134,6 +141,11 @@ namespace Mag_ACClient.Core
         /// Which values enchantments may change, or null for none.
         /// </summary>
         internal QualityFilter Enchantable => enchantable?.Invoke();
+
+        /// <summary>
+        /// Set by the client, which makes it from this: what a vital that there is now is kept to.
+        /// </summary>
+        internal MaximumVitals MaximumVitals { get; set; }
 
         /// <summary>
         /// A property with the enchantments on it, if the dat files let enchantments change that one. Null if the character doesn't have it.
@@ -305,15 +317,15 @@ namespace Mag_ACClient.Core
                 foreach (var pair in desiredComponents)
                     compList.Add(new DesiredComponent(pair.Key, (int)pair.Value));
 
+                // retail: PlayerModule::SetPackHeader never sends the old timestamp format, whose successor is in Generic.
                 return new PlayerOptions
                 {
                     Options1 = description?.Options.Options1 ?? DefaultOptions1,
                     Options2 = description?.Options.Options2 ?? DefaultOptions2,
-                    Shortcuts = scList,
+                    Shortcuts = hasShortcuts ? scList : null,
                     SpellBars = bars,
-                    DesiredComponents = compList,
+                    DesiredComponents = hasDesiredComponents ? compList : null,
                     SpellbookFilters = (uint)spellbookFilters,
-                    TimestampFormat = description?.Options.TimestampFormat,
                     Generic = description?.Options.Generic,
                     GameplayOptions = gameplayOptions?.ToBytes() ?? ReadOnlyMemory<byte>.Empty
                 };
@@ -451,7 +463,11 @@ namespace Mag_ACClient.Core
         internal void SetShortcut(Shortcut shortcut)
         {
             lock (gate)
+            {
                 shortcuts[shortcut.Index] = shortcut;
+                hasShortcuts = true;
+            }
+
             Interlocked.Increment(ref version);
         }
 
@@ -514,7 +530,13 @@ namespace Mag_ACClient.Core
         internal void ClearDesiredComponents()
         {
             lock (gate)
+            {
                 desiredComponents.Clear();
+
+                // retail: PlayerModule::ClearDesiredCompList drops the table.
+                hasDesiredComponents = false;
+            }
+
             Interlocked.Increment(ref version);
         }
 
@@ -584,6 +606,8 @@ namespace Mag_ACClient.Core
                     desiredComponents.Remove(componentClassId);
                 else
                     desiredComponents[componentClassId] = clamped;
+
+                hasDesiredComponents = true;
             }
 
             Interlocked.Increment(ref version);
@@ -997,6 +1021,9 @@ namespace Mag_ACClient.Core
                 foreach (var page in described.Spells ?? [])
                     spells.Add(page.SpellId);
 
+                hasShortcuts = described.Options.Shortcuts != null;
+                hasDesiredComponents = described.Options.DesiredComponents != null;
+
                 foreach (var shortcut in described.Options.Shortcuts ?? [])
                     shortcuts[shortcut.Index] = shortcut;
 
@@ -1322,11 +1349,15 @@ namespace Mag_ACClient.Core
                     skills[(Skill)update.Property] = skills.GetValueOrDefault((Skill)update.Property) with { Initial = (uint)update.Integer };
                     break;
 
+                // retail: Skill::SetSkillAdvancementClass works the ranks out again from the experience spent.
                 case PropertyUpdateKind.SkillAdvancementClass:
-                    NoteTraining((Skill)update.Property, skills.GetValueOrDefault((Skill)update.Property).Advancement, (SkillAdvancementClass)update.Integer);
-                    skills[(Skill)update.Property] = skills.GetValueOrDefault((Skill)update.Property) with
+                    var skill = skills.GetValueOrDefault((Skill)update.Property);
+                    var advancement = (SkillAdvancementClass)update.Integer;
+                    NoteTraining((Skill)update.Property, skill.Advancement, advancement);
+                    skills[(Skill)update.Property] = skill with
                     {
-                        Advancement = (SkillAdvancementClass)update.Integer,
+                        Advancement = advancement,
+                        Ranks = RanksFor(advancement, skill.ExperienceSpent) ?? skill.Ranks,
                     };
                     break;
 
@@ -1342,18 +1373,67 @@ namespace Mag_ACClient.Core
                     attributes[attribute] = attributes.GetValueOrDefault(attribute) with { Initial = (uint)update.Integer };
                     break;
 
+                // retail: CACQualities::SetAttribute2nd keeps what there is now to the most there can be.
                 case PropertyUpdateKind.Vital:
                     if (TryGetVitalIndex(update.Property, out var index))
-                        SetVital(index, update.Vital);
+                    {
+                        var vital = update.Vital;
+
+                        if (IsAmountLeft(update.Property))
+                            vital = vital with { Current = Math.Min(vital.Current, (uint)Most(index)) };
+
+                        SetVital(index, vital);
+                    }
 
                     break;
 
+                // retail: CACQualities::SetAttribute2nd and BoundsCheck, AttributeCache::SetAttribute2nd
                 case PropertyUpdateKind.VitalLevel:
                     if (TryGetVitalIndex(update.Property, out index))
-                        SetVital(index, vitals[index].GetValueOrDefault() with { Current = (uint)update.Integer });
+                    {
+                        var held = vitals[index].GetValueOrDefault();
+
+                        SetVital(index, IsAmountLeft(update.Property)
+                            ? held with { Current = (uint)Math.Clamp((int)update.Integer, 0, Most(index)) }
+                            : held with { Initial = (uint)update.Integer });
+                    }
 
                     break;
             }
+        }
+
+        /// <summary>
+        /// The most of a vital there can be now, or no limit when that isn't known.
+        /// </summary>
+        private int Most(int index)
+        {
+            var most = index switch
+            {
+                0 => MaximumVitals?.Health,
+                1 => MaximumVitals?.Stamina,
+                _ => MaximumVitals?.Mana
+            };
+
+            return (int?)most ?? int.MaxValue;
+        }
+
+        /// <summary>
+        /// The ranks that the experience spent on a skill comes to, or null without the dat files.
+        /// retail: ExperienceSystem::SkillLevelFromExperience
+        /// </summary>
+        private ushort? RanksFor(SkillAdvancementClass advancement, uint spent)
+        {
+            if (experience == null)
+                return null;
+
+            var costs = advancement switch
+            {
+                SkillAdvancementClass.Trained => experience.TrainedSkillXpList,
+                SkillAdvancementClass.Specialized => experience.SpecializedSkillXpList,
+                _ => null
+            };
+
+            return (ushort)(costs?.FindLastIndex(cost => cost <= spent) ?? 0);
         }
 
         private void SetVital(int index, VitalState now)
@@ -1439,6 +1519,8 @@ namespace Mag_ACClient.Core
             return property >= (uint)PropertyAttribute2nd.MaxHealth && property <= (uint)PropertyAttribute2nd.Mana;
         }
 
+        private static bool IsAmountLeft(uint vital) => vital % 2 == 0;
+
         private VitalState? GetVital(int index)
         {
             lock (gate)
@@ -1481,6 +1563,8 @@ namespace Mag_ACClient.Core
             Array.Clear(vitals);
             spells.Clear();
             shortcuts.Clear();
+            hasShortcuts = false;
+            hasDesiredComponents = false;
             for (var i = 0; i < SpellBarCount; i++)
                 spellBars[i].Clear();
             desiredComponents.Clear();

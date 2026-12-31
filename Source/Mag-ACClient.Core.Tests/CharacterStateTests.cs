@@ -3,6 +3,8 @@ using System.Linq;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
@@ -268,6 +270,67 @@ namespace Mag_ACClient.Core.Tests
         private static InboundMessage Event(byte[] data)
         {
             return new InboundMessage(GameMessageGroup.UIQueue, data);
+        }
+
+        [TestMethod]
+        public void ASkillsRanks_FollowANewAdvancementClass()
+        {
+            var experience = new XpTable { TrainedSkillXpList = [0, 100, 300], SpecializedSkillXpList = [0, 50, 9000, 9001] };
+            var raised = new CharacterState(experience: experience);
+            raised.Reset(Player);
+            raised.Process(Event(TestMessages.PlayerDescriptionWithValues(Player, level: 126, strength: 290, health: 85, maxHealthRanks: 12)));
+
+            // 9000 experience is 2 ranks specialized.
+            raised.Process(Event(TestMessages.PrivateUpdate(PrivateSkillAdvancementClass, 1, (uint)Skill.Run, writer => writer.Write(3u))));
+            Assert.AreEqual((ushort)2, raised.GetSkill(Skill.Run)?.Ranks);
+
+            raised.Process(Event(TestMessages.PrivateUpdate(PrivateSkillAdvancementClass, 2, (uint)Skill.Run, writer => writer.Write(1u))));
+            Assert.AreEqual((ushort)0, raised.GetSkill(Skill.Run)?.Ranks);
+        }
+
+        [TestMethod]
+        public void AVitalsOddNumber_IsItsStart_AndTheEvenOneNeverFallsBelowNothing()
+        {
+            Describe();
+
+            Send(TestMessages.PrivateUpdate(PrivateVitalLevel, 1, (uint)PropertyAttribute2nd.MaxHealth, writer => writer.Write(10)));
+            Assert.AreEqual(new VitalState(12, 10, 700, 85), character.Health);
+
+            Send(TestMessages.PrivateUpdate(PrivateVitalLevel, 1, (uint)PropertyAttribute2nd.Health, writer => writer.Write(-5)));
+            Assert.AreEqual(0u, character.Health?.Current);
+        }
+
+        [TestMethod]
+        public void AnEnlightenment_CountsOnAnInactiveSkill_AndAFormulaWithoutAnAttributeGivesNothingForIt()
+        {
+            Describe();
+            var skills = new SkillTable();
+            skills.SkillBaseHash[(uint)Skill.Run] = new SkillBase { Formula = new SkillFormula { X = 1, Z = 1 } };
+            Send(TestMessages.PrivateUpdate(PrivateSkillAdvancementClass, 1, (uint)Skill.Run, writer => writer.Write(0u)));
+            Send(TestMessages.PrivateUpdate(PrivateInt, 1, (uint)PropertyInt.Enlightenment, writer => writer.Write(3)));
+
+            // 5 it starts from, 20 raised and 3 for the enlightenments.
+            Assert.AreEqual(28, SkillRules.GetSkill(character, skills, Skill.Run, null));
+        }
+
+        [TestMethod]
+        public void TheOptionsSentBack_HoldATableOnlyOnceThereHasBeenSomethingForIt()
+        {
+            Describe();
+
+            var options = character.BuildPlayerOptions();
+            Assert.IsNull(options.Shortcuts);
+            Assert.IsNull(options.DesiredComponents);
+            Assert.IsNull(options.TimestampFormat);
+
+            character.SetShortcut(new Shortcut(0, Other, 0));
+            character.SetDesiredComponentLevel(691, 20);
+            options = character.BuildPlayerOptions();
+            Assert.AreEqual(1, options.Shortcuts.Count);
+            Assert.AreEqual(1, options.DesiredComponents.Count);
+
+            character.ClearDesiredComponents();
+            Assert.IsNull(character.BuildPlayerOptions().DesiredComponents);
         }
     }
 }

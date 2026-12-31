@@ -197,5 +197,26 @@ namespace Mag_ACClient.Core.Tests
             Assert.IsFalse(options.CanChange);
             CollectionAssert.AreEqual(block, options.ToBytes().ToArray());
         }
+
+        [TestMethod]
+        public void ATableOfMoreBuckets_IsWrittenAsTheSmallest()
+        {
+            // A table of 23 buckets (size 1) that holds the two opacities
+            var options = GameplayOptions.Read(Convert.FromHexString(
+                "0200000001028100001081000010" + "0000803F" + "8000001080000010" + "0000003F"));
+
+            options.ActiveOpacity = 0.75f;
+            var written = options.ToBytes().ToArray();
+
+            Assert.AreEqual(0, written[4]);
+            Assert.AreEqual(0.75f, GameplayOptions.Read(written).ActiveOpacity);
+        }
+
+        [TestMethod]
+        public void TheOpacitiesUntilThePlayerSetsThem_ComeFromTheDats()
+        {
+            Assert.AreEqual(0.5f, GameplayOptions.DefaultInactiveOpacity);
+            Assert.AreEqual(1f, GameplayOptions.DefaultActiveOpacity);
+        }
     }
 }

@@ -6,6 +6,7 @@ using System.Linq;
 
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 
 namespace Mag_ACClient.Core
@@ -42,6 +43,10 @@ namespace Mag_ACClient.Core
         // The buckets of the smallest of the retail client's hash tables, which is what is written for every table here
         private const uint BucketCount = 11;
 
+        // The dat ids of the property file that holds what the gameplay options are until the player sets them
+        private const uint OptionDefaultsEnum = 22;
+        private const uint OptionDefaultsGroup = 2;
+
         // The windows of the retail layout. The client looks each one up, which adds those that the block doesn't have.
         private const int WindowCount = 17;
 
@@ -69,6 +74,35 @@ namespace Mag_ACClient.Core
         {
             get => Find(root.ValueStruct, ActiveOpacityProperty)?.ValueFloat;
             set => SetOpacity(ActiveOpacityProperty, value);
+        }
+
+        /// <summary>
+        /// The opacity of an idle chat window until the player sets one, or null without the dat files.
+        /// </summary>
+        public static float? DefaultInactiveOpacity => Default(InactiveOpacityProperty)?.ValueFloat;
+
+        /// <summary>
+        /// The opacity of a chat window in use until the player sets one, or null without the dat files.
+        /// </summary>
+        public static float? DefaultActiveOpacity => Default(ActiveOpacityProperty)?.ValueFloat;
+
+        /// <summary>
+        /// The type of a property as the dat files have it, or null when they don't list it or there are none.
+        /// </summary>
+        internal static BasePropertyType? PropertyType(uint id)
+        {
+            return DatManager.PortalDat?.MasterProperty?.m_properties.TryGetValue(id, out var property) == true ? property.m_propertyType : null;
+        }
+
+        // retail: UIOption::InqDefaultGameplayOptionProperty
+        private static BaseProperty Default(uint id)
+        {
+            var portal = DatManager.PortalDat;
+
+            if (portal?.GetDidByEnum(OptionDefaultsEnum, OptionDefaultsGroup) is not { } file || file == 0)
+                return null;
+
+            return Find(portal.ReadFromDat<DbProperty>(file).PropertyCollection, id);
         }
 
         /// <param name="block">The block as the server sent it, which is empty for a character that has none.</param>
@@ -198,7 +232,10 @@ namespace Mag_ACClient.Core
         private static void SortByBucket(BaseProperty property)
         {
             if (property.ValueStruct != null)
+            {
+                property.ValueStructBucketSizeIndex = 0;
                 property.ValueStruct = property.ValueStruct.OrderBy(entry => entry.Key % BucketCount).ToDictionary(entry => entry.Key, entry => entry.Value);
+            }
 
             foreach (var child in property.ValueStruct?.Values ?? property.ValueArray?.AsEnumerable() ?? [])
                 SortByBucket(child);
@@ -229,7 +266,7 @@ namespace Mag_ACClient.Core
 
         private static BaseProperty Create(uint id)
         {
-            var type = DatManager.PortalDat.MasterProperty.m_properties[id].m_propertyType;
+            var type = PropertyType(id).Value;
 
             return new BaseProperty
             {

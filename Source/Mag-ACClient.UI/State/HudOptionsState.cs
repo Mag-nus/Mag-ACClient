@@ -348,8 +348,9 @@ namespace Mag_ACClient.UI
 
         public void RestoreChatDefaults()
         {
-            PendingChatInactiveOpacity = 0.5f;
-            PendingChatActiveOpacity = 1f;
+            // The retail client's own for a run without the dat files.
+            PendingChatInactiveOpacity = GameplayOptions.DefaultInactiveOpacity ?? 0.5f;
+            PendingChatActiveOpacity = GameplayOptions.DefaultActiveOpacity ?? 1f;
             for (var i = 0; i < 5; i++)
                 PendingChatFilters[i] = DefaultChatFilterMasks[i];
         }

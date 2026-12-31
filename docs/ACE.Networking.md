@@ -185,7 +185,7 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - `0x24` takes an item out of the character's packs for good. The client destroys the object some seconds later.
 - A pickup (`0xF74A`) takes an object out of the world without destroying it. It waits for its object as a position update does, and applies if its position sequence is newer.
 - A stack's size (`0x197`) has a sequence like a property update's. A size over what the stack can hold is noted and not applied; one of 46,625 was.
-- A public update of an object's container or wielder is applied only to what the player's character doesn't hold. For its own things the client goes by the three events.
+- A public update of an object's container or wielder is applied only to what the player's character doesn't hold, and not to the item of the request that waits for its answer. For its own things the client goes by the three events. A container update that names the player moves the item as one of them does.
 - Servers also describe an object again to say who holds it now. Followed by these rules through 165 captures, the holder matched in 87,019 of 87,336 re-descriptions; of the rest, 2 involved the player's character, both an item handed over by someone else.
 
 **Moving items** (`ACCWeenieObject::UIAttemptPutInContainer`, `UIAttemptWield`, `UIAttemptPutIn3D`, `IsPlayerReadyToMakeInventoryRequest`, `RecordRequest`, `ServerSaysAttemptFailed`)
@@ -408,7 +408,7 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - Leaving the world: the retail client's saving of its options with the request. Restoring a deleted character (`0xF7D9`), which no capture has.
 - The character's state: the most health, stamina or mana it can have, which takes a formula from the dat files. Enchantments are kept and not applied: the values are the character's own. Settings stay as the description gave them. Property updates for other objects are read and not kept, except who holds them.
 - Item requests: using and giving an item, and splitting and merging stacks. The retail client's refusal to ask while attacking isn't here, since nothing here attacks. `AppraiseAsync` asks once when called: when the retail client asks by itself isn't traced.
-- Parts of the world-entry messages that are read past but not decoded: a character's gameplay options (kept as bytes; an option with a property other than the eleven the retail client stores is refused), and the extra settings other than the timestamp format.
+- Parts of the world-entry messages that are read past but not decoded: a character's gameplay options (kept as bytes; without the dat files an option with a property other than the eleven the retail client stores is refused), and the extra settings other than the timestamp format.
 - Layouts the retail client still reads and these readers refuse: house restrictions older than version `0x10000002`, and the parts of a creature's description a player doesn't have. No capture has either.
 - A run on Windows.
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`), and its frames. Retail sends once a frame, so everything queued in a frame shares packets. The client sends each message as it is given, except for what one arriving message sets off in the session.

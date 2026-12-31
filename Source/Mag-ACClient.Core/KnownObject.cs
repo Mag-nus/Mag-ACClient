@@ -337,7 +337,7 @@ namespace Mag_ACClient.Core
         /// The container and the wielder are not among them.
         /// retail: ACCWeenieObject::OnStatUpdated, one overload for each kind of value
         /// </summary>
-        internal KnownObject WithStat(PropertyUpdate update, bool isHeldByPlayer)
+        internal KnownObject WithStat(PropertyUpdate update, bool isPlacedByMoves)
         {
             var changed = (KnownObject)MemberwiseClone();
             var weenie = Weenie;
@@ -364,8 +364,8 @@ namespace Mag_ACClient.Core
                         case PropertyInt.ValidLocations:
                             weenie = weenie with { ValidLocations = (EquipMask)value };
                             break;
-                        // For what the player holds the client goes by the item moves alone.
-                        case PropertyInt.CurrentWieldedLocation when !isHeldByPlayer:
+                        // For what the player holds, or has a request about, the client goes by the item moves alone.
+                        case PropertyInt.CurrentWieldedLocation when !isPlacedByMoves:
                             changed.WieldLocation = (EquipMask)value;
                             break;
                         case PropertyInt.MaxStackSize:
@@ -636,13 +636,6 @@ namespace Mag_ACClient.Core
             var held = (KnownObject)MemberwiseClone();
             held.ContainerId = containerId;
             return held;
-        }
-
-        internal KnownObject WithHouseOwner(uint ownerId)
-        {
-            var owned = (KnownObject)MemberwiseClone();
-            owned.Weenie = Weenie with { HouseOwnerId = ownerId };
-            return owned;
         }
 
         internal KnownObject WithWielder(uint wielderId)

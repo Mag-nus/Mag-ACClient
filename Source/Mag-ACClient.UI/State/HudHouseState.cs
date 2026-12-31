@@ -209,13 +209,13 @@ namespace Mag_ACClient.UI
 
         // retail: WClassIDHelper::IsCoinstack
         public static uint CoinstackWcid =>
-            GetDidByEnum(CoinstackEnum, WeenieClassEnumGroup) is var wcid and not 0 ? wcid : EorCoinstackWcid;
+            DatManager.PortalDat?.GetDidByEnum(CoinstackEnum, WeenieClassEnumGroup) is { } wcid and not 0 ? wcid : EorCoinstackWcid;
 
         // retail: HouseSystem::IsTradeNote, the dat's table of which class is the note of which value
         public static bool TryGetTradeNoteValue(uint wcid, out int pyrealValue)
         {
             pyrealValue = 0;
-            var tableId = GetDidByEnum(TradeNoteEnum, TradeNoteEnumGroup);
+            var tableId = DatManager.PortalDat?.GetDidByEnum(TradeNoteEnum, TradeNoteEnumGroup) ?? 0;
             if (wcid == 0 || tableId == 0 || !DatManager.PortalDat.AllFiles.ContainsKey(tableId))
                 return false;
 
@@ -224,19 +224,6 @@ namespace Mag_ACClient.UI
                     pyrealValue = (int)value;
             return pyrealValue > 0;
         }
-
-        // retail: DBObj::GetDIDByEnum
-        private static uint GetDidByEnum(uint enumId, uint group)
-        {
-            var portal = DatManager.PortalDat;
-            if (portal == null || !portal.AllFiles.ContainsKey(MasterDidMapperId)
-                || !portal.ReadFromDat<DidMapper>(MasterDidMapperId).ClientEnumToID.TryGetValue(group, out var mapperId)
-                || !portal.AllFiles.ContainsKey(mapperId))
-                return 0;
-            return portal.ReadFromDat<DidMapper>(mapperId).ClientEnumToID.TryGetValue(enumId, out var did) ? did : 0;
-        }
-
-        private const uint MasterDidMapperId = 0x25000000u;
 
         // retail: gmSlumlordUI::IsPaymentAllowed and HousePaymentList::NeedsMore; a trade note pays for pyreals
         public bool NeedsMore(uint classId)

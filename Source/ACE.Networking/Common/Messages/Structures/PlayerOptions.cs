@@ -30,6 +30,11 @@ namespace ACE.Networking.Common.Messages.Structures
 
         public static int MinSize => 12;
 
+        /// <summary>
+        /// Gives the type that the dat files have for a gameplay option's property, which says where the options end. Set by who has the dats.
+        /// </summary>
+        public static Func<uint, BasePropertyType?> GameplayPropertyType { get; set; }
+
         public CharacterOptions1 Options1 { get; init; }
 
         public IReadOnlyList<Shortcut> Shortcuts { get; init; }

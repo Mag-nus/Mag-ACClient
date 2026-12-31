@@ -72,6 +72,18 @@ namespace ACE.Networking.Tests.Client
         }
 
         /// <summary>
+        /// A packet without a sequence, as a server sends before there is a connection.
+        /// </summary>
+        public byte[] SendUnsequenced(BuildPacket build)
+        {
+            var writer = new PacketWriter(buffer);
+
+            build(ref writer);
+
+            return buffer.AsSpan(0, writer.Finish(sequence: 0, ServerId, Interval, Iteration)).ToArray();
+        }
+
+        /// <summary>
         /// A packet with a plain checksum, which repeats the last sequence used.
         /// </summary>
         public byte[] SendPlain(BuildPacket build)

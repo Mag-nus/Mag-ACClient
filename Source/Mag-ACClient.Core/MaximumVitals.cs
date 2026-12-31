@@ -77,8 +77,8 @@ namespace Mag_ACClient.Core
             // retail: SkillFormula::Calculate
             if (formula.Z != 0)
             {
-                var first = formula.X != 0 ? attributeValue((PropertyAttribute)formula.Attr1) : 0;
-                var second = formula.Y != 0 ? attributeValue((PropertyAttribute)formula.Attr2) : 0;
+                var first = formula.Attr1 != 0 ? attributeValue((PropertyAttribute)formula.Attr1) : 0;
+                var second = formula.Attr2 != 0 ? attributeValue((PropertyAttribute)formula.Attr2) : 0;
 
                 value += (int)Math.Floor((double)(formula.W + formula.X * first + formula.Y * second) / formula.Z + 0.5);
             }

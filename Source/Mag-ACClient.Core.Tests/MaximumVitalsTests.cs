@@ -102,5 +102,17 @@ namespace Mag_ACClient.Core.Tests
         {
             return new InboundMessage(GameMessageGroup.UIQueue, data);
         }
+
+        [TestMethod]
+        public void WhatThereIsOfAVital_IsKeptToTheMost()
+        {
+            character.MaximumVitals = vitals;
+            Describe();
+
+            character.Process(Message(TestMessages.PrivateUpdate((uint)GameMessageOpcode.PrivateUpdateAttribute2ndLevel, 1, (uint)PropertyAttribute2nd.Health,
+                writer => writer.Write(450))));
+
+            Assert.AreEqual(80u, character.Health?.Current);
+        }
     }
 }

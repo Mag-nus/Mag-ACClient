@@ -70,8 +70,9 @@ namespace Mag_ACClient.Core
             this.handler = handler;
 
             Objects = new ObjectTable(options.ObjectTracking);
-            Character = new CharacterState(this.timeProvider, () => options.Physics?.Enchantable);
+            Character = new CharacterState(this.timeProvider, () => options.Physics?.Enchantable, options.Physics?.Experience);
             MaximumVitals = new MaximumVitals(Character, options.Physics?.Data.PortalDat.SecondaryAttributeTable);
+            Character.MaximumVitals = MaximumVitals;
 
             CharacterWorld world = null;
             Session = new ClientSession(options.Session, OnMessage, this.timeProvider, logger, session =>
@@ -90,6 +91,8 @@ namespace Mag_ACClient.Core
             Titles = new Titles(Session, options.Physics?.Titles);
             Combat = new Combat(Session, Objects, Character, world, this.timeProvider);
             Inventory = new Inventory(Session, Objects, Character, Combat, Trade, world, this.timeProvider);
+            Objects.RequestedItem = () => Inventory.PendingItemId;
+            PlayerOptions.GameplayPropertyType = GameplayOptions.PropertyType;
             Salvaging = new Salvaging(Session, Objects, Character, Trade, this.timeProvider);
             Advancement = new Advancement(Session, Character, options.Physics?.Experience, options.Physics?.Skills);
             Motion = new Motion(world);

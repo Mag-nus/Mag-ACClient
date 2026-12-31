@@ -440,6 +440,18 @@ namespace ACE.Networking.Client.Protocol
             if (packet.Has(PacketHeaderFlags.ConnectRequest))
                 return HandleConnectRequest(packet, now);
 
+            // A server refuses a login with a NetError before there is a connection.
+            // retail: ClientNet::VerifyHeader takes a packet without a sequence then, and ClientNet::ProcessOptionalHeader ends on its error
+            if (State == ClientConnectionState.LoggingIn && packet.Sequence == 0 && packet.Has(PacketHeaderFlags.NetError))
+            {
+                if (packet.Has(PacketHeaderFlags.EncryptedChecksum) || !packet.IsPlainChecksumValid)
+                    return DropReason.BadChecksum;
+
+                ProcessOptionalHeaders(packet, now);
+
+                return DropReason.None;
+            }
+
             if (!HasConnection)
                 return DropReason.NotConnected;
 

@@ -13,7 +13,6 @@ namespace Mag_ACClient.Audio
     /// </summary>
     public sealed class AudioTriggerController
     {
-        public const uint MasterDidMapperId = 0x25000000u;
         public const uint UiAssetMasterEnum = 7u;
         public const uint UiSoundTableEnum = 0x10000003u;
         public const uint EorUiSoundTableId = 0x2000004Bu;
@@ -33,17 +32,7 @@ namespace Mag_ACClient.Audio
         /// </summary>
         public static uint ResolveUiSoundTable()
         {
-            if (DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(MasterDidMapperId))
-            {
-                var master = DatManager.PortalDat.ReadFromDat<DidMapper>(MasterDidMapperId);
-                if (master.ClientEnumToID.TryGetValue(UiAssetMasterEnum, out var uiAssetId) && DatManager.PortalDat.AllFiles.ContainsKey(uiAssetId))
-                {
-                    var uiAsset = DatManager.PortalDat.ReadFromDat<DidMapper>(uiAssetId);
-                    if (uiAsset.ClientEnumToID.TryGetValue(UiSoundTableEnum, out var tableId) && tableId != 0)
-                        return tableId;
-                }
-            }
-            return EorUiSoundTableId;
+            return DatManager.PortalDat?.GetDidByEnum(UiSoundTableEnum, UiAssetMasterEnum) is { } tableId and not 0 ? tableId : EorUiSoundTableId;
         }
 
         /// <summary>

@@ -31,6 +31,7 @@ The client gives retail's result for any input. A difference that only other dat
 | 18 | **Help window title banners** | Ours leaves out the `helptext.png` and `helptopicstext.png` banners that `ac-help.ksml` and `ac-help-content.ksml` put on the title bars. | Seen in retail: both title bars are blank, the bar is drawn over the pictures. | 3e5340b | A help layout file puts a button below its title bar. |
 | 19 | **Squelching allegiance channel broadcasts** | `@filter -allegiance` should hide the channel broadcasts of the allegiance (co-vassals, patron, monarch, vassals, allegiance broadcast). | Retail gives those lines text type 10, which is no kind that can be squelched (`LogTextTypeEnumMapper::IsLegalChannel`), so `Handle_Communication__ChannelBroadcast` always shows them. | `8226d74` | |
 | 20 | **Order of the house guest list** | `@house guest list` should print the guests by bucket, as `HAR::Dump` walks its table. | The table takes the size that is sent (`PackableHashTable::UnPack`), and ACE sends the guests in the order of its buckets, so both print the order sent. | `8226d74` | A server sends a guest table out of bucket order. |
+| 21 | **Legacy timestamp format** | After a description with the old timestamp text (`0x80`), the options sent back should carry it in the generic table (`0x100`). | `PlayerModule::UnPack` moves the text into the table, then deletes the table because `0x100` is not set, in 11.4186 and 11.6096 alike, so retail sends neither. Ours sends neither. | | A retail build keeps the table. |
 
 ## Real, but left alone
 

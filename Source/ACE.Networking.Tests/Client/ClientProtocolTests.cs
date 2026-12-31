@@ -906,6 +906,18 @@ namespace ACE.Networking.Tests.Client
         }
 
         [TestMethod]
+        public void ARefusedLogin_Closes_WithTheServersError()
+        {
+            var harness = new ClientHarness();
+
+            harness.Start();
+            harness.Deliver(harness.Server.SendUnsequenced((ref PacketWriter writer) => writer.WriteNetError(123, 4)));
+
+            Assert.AreEqual(ClientConnectionState.Closed, harness.Protocol.State);
+            Assert.AreEqual(new ConnectionClosed(DisconnectReason.ServerError, 123, 4), harness.Host.Closed);
+        }
+
+        [TestMethod]
         public void DamagedPacket_IsDropped_WithoutLosingItsKey()
         {
             var harness = new ClientHarness();

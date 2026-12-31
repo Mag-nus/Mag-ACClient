@@ -1,10 +1,12 @@
+using ACE.Entity.Enum;
+
 namespace ACE.Networking.Common.Messages.Structures
 {
     /// <summary>
     /// Finds where the gameplay options of a player end. They hold where the retail client's windows are and how they look,
     /// in the format of the client's own archives, and nothing says how long they are.<para />
-    /// The retail client learns the type of each property from its dat files. Here the types of the properties that it keeps
-    /// in these options are written out, and options with any other property are refused.<para />
+    /// The retail client learns the type of each property from its dat files, as <see cref="PlayerOptions.GameplayPropertyType"/> can here.
+    /// Without it only the types of the properties that the retail client keeps in these options are known, and others are refused.<para />
     /// retail: PropertyCollection::Serialize, BaseProperty::Serialize
     /// </summary>
     internal static class GameplayOptionsFormat
@@ -59,34 +61,41 @@ namespace ACE.Networking.Common.Messages.Structures
             if (reader.Failed)
                 return;
 
-            switch (reader.ReadUInt32())
+            var id = reader.ReadUInt32();
+
+            switch (PlayerOptions.GameplayPropertyType?.Invoke(id) ?? KnownType(id))
             {
-                case TextType:
-                    reader.Skip(8);
-                    break;
-
-                case DefaultOpacity:
-                case ActiveOpacity:
-                case PlacementX:
-                case PlacementY:
-                case PlacementWidth:
-                case PlacementHeight:
-                    reader.Skip(4);
-                    break;
-
-                case PlacementVisibility:
+                case BasePropertyType.Bool:
                     reader.Skip(1);
                     break;
 
-                case PlacementTitle:
+                case BasePropertyType.Integer:
+                case BasePropertyType.Float:
+                case BasePropertyType.Color:
+                case BasePropertyType.Enum:
+                case BasePropertyType.DataFile:
+                case BasePropertyType.Bitfield32:
+                case BasePropertyType.InstanceID:
+                    reader.Skip(4);
+                    break;
+
+                case BasePropertyType.Bitfield64:
+                    reader.Skip(8);
+                    break;
+
+                case BasePropertyType.Vector:
+                    reader.Skip(12);
+                    break;
+
+                case BasePropertyType.StringInfo:
                     SkipStringInfo(ref reader);
                     break;
 
-                case Placement:
+                case BasePropertyType.Struct:
                     SkipTable(ref reader, depth + 1);
                     break;
 
-                case PlacementArray:
+                case BasePropertyType.Array:
                     var count = reader.ReadCount(5);
 
                     for (var i = 0; i < count; i++)
@@ -98,6 +107,24 @@ namespace ACE.Networking.Common.Messages.Structures
                     reader.Fail();
                     break;
             }
+        }
+
+        /// <summary>
+        /// The type of a property that the retail client keeps in these options, or null for any other.
+        /// </summary>
+        private static BasePropertyType? KnownType(uint id)
+        {
+            return id switch
+            {
+                TextType => BasePropertyType.Bitfield64,
+                DefaultOpacity or ActiveOpacity => BasePropertyType.Float,
+                PlacementX or PlacementY or PlacementWidth or PlacementHeight => BasePropertyType.Integer,
+                PlacementVisibility => BasePropertyType.Bool,
+                PlacementTitle => BasePropertyType.StringInfo,
+                Placement => BasePropertyType.Struct,
+                PlacementArray => BasePropertyType.Array,
+                _ => null
+            };
         }
 
         /// <summary>

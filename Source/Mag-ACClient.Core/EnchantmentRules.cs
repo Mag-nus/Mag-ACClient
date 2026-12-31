@@ -19,12 +19,17 @@ namespace Mag_ACClient.Core
         private const int DefaultAttribute = 10;
 
         /// <summary>
-        /// An attribute with the enchantments on it.
+        /// An attribute with the enchantments on it, or without them.
         /// retail: CACQualities::InqAttribute, CEnchantmentRegistry::EnchantAttribute
         /// </summary>
+        /// <param name="enchantments">The enchantments on the character, or null for the attribute as trained, which retail calls raw and doesn't clamp.</param>
         public static int GetAttribute(CharacterState character, PropertyAttribute attribute, Enchantment[] enchantments)
         {
             var value = character.GetAttribute(attribute) is AttributeState state ? (int)(state.Initial + state.Ranks) : DefaultAttribute;
+
+            if (enchantments == null)
+                return value;
+
             var least = value < 10 ? 1 : 10;
 
             return Math.Max(least, Enchant(value, enchantments, EnchantmentTypeFlags.Attribute, (uint)attribute));
