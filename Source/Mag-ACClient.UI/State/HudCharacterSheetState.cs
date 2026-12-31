@@ -7,6 +7,7 @@ using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using System.Text;
 using System.Text.RegularExpressions;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -65,7 +66,7 @@ namespace Mag_ACClient.UI
     {
         private const uint AttributeIconEnumGroup = 0x10000002u;
         private const uint VitalIconEnumGroup = 0x10000003u;
-        private const uint CharacterStringTableId = 0x23000001u;
+        private static uint CharacterStringTableId => DatIds.UiStrings;
 
         // The row tooltips of the attributes and vitals. retail: SkillSystem::InqAttributeDescription and InqAttribute2ndDescription
         public static readonly IReadOnlyDictionary<string, string> AttributeDescriptions = new Dictionary<string, string>
@@ -80,7 +81,7 @@ namespace Mag_ACClient.UI
             ["Stamina"] = "(Endurance)\nAffects your actions and movement.",
             ["Mana"] = "(Self)\nAffects how much magic you can cast."
         };
-        private const uint DurationStringTableId = 0x23000006u;
+        private static uint DurationStringTableId => DatIds.CalendarStrings;
 
         private static Dictionary<uint, uint> cachedAttrIcons;
         private static Dictionary<uint, uint> cachedVitalIcons;

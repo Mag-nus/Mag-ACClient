@@ -31,7 +31,7 @@ namespace Mag_ACClient.UI
         private const uint EffectRowIconId = 0x10000129u;
         private const uint EffectRowNameId = 0x1000012Au;
         private const uint EffectRowDurationId = 0x1000012Bu;
-        private const uint EffectsStringTableId = 0x23000001u;
+        private static uint EffectsStringTableId => DatIds.UiStrings;
         private const uint PanelsVitaeSlotId = 0x1000018Au;
         private const uint VitaeMainTextId = 0x100001C3u;
         private const uint PanelsLinkStatusSlotId = 0x10000187u;

@@ -1123,7 +1123,7 @@ namespace Mag_ACClient
         }
 
         private static string FormatConfirmationString(string key, string name, string fallback) =>
-            UiElement.FormatStringTableText(0x23000001u, CharGenController.ComputeRetailStringHash(key), name, fallback);
+            UiElement.FormatStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash(key), name, fallback);
 
         // retail: gmMapUI places the house by Position::get_outside_cell_id, so that one indoors has its place too
         private static bool TryOutsideCoords(WorldPosition position, out double coordX, out double coordY)

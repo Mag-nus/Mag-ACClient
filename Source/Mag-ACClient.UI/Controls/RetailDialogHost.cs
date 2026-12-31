@@ -1,4 +1,5 @@
 using System;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -18,7 +19,7 @@ namespace Mag_ACClient.UI
     /// </summary>
     public sealed class RetailDialogHost
     {
-        public const uint LayoutDialogs = 0x2100003Cu;
+        public static uint LayoutDialogs => DatIds.Layout(2);
         public const uint ConfirmRootId = 0x00000015u;
         public const uint ConfirmYesBtnId = 0x00000017u;
         public const uint ConfirmNoBtnId = 0x00000019u;

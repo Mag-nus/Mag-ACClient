@@ -9,12 +9,13 @@ using ACE.Entity.Enum;
 using TabooTable = ACE.DatLoader.FileTypes.TabooTable;
 using Mag_ACClient.Core;
 using Mag_ACClient.Mods;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        private const uint ChatStringTableId = 0x23000001u;
+        private static uint ChatStringTableId => DatIds.UiStrings;
         private const int SquelchSpeakTargetTag = 100;
         // The talk focus rows' highlighted state (talkfocus_highlight).
         private const uint TalkFocusHighlightState = 0x10000001u;

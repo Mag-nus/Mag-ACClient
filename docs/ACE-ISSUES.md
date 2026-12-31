@@ -479,6 +479,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** none with the EoR files, which hold none. A table with one is read out of step from there.
 - **Fix and ease:** trivial: `SoundData`.
 
+## 70. The portal dat's tables are read by fixed ids
+
+- **Status:** Latent. Read in the `DBObj::GetByEnum` calls (11.4186 code). Fixed here.
+- **ACE:** `PortalDatDatabase` reads each table by its `FILE_ID`.
+- **Retail:** asks the master map, which the dat's header names, for the id behind the table's enum (group 2, and 11 for the region).
+- **Impact:** none with the EoR dats. Dats that list a table under another id are read wrong, and dats without a master map now give empty tables.
+- **Fix and ease:** trivial: `PortalDatDatabase`.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

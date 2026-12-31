@@ -47,12 +47,12 @@ namespace Mag_ACClient.UI
     /// </summary>
     public sealed class PregameController : IUiScreen, IMoviePlaybackScreen
     {
-        public const uint LayoutLogin = 0x21000000u;
-        public const uint LayoutIntro = 0x21000001u;
-        public const uint LayoutDisconnected = 0x21000002u;
-        public const uint LayoutCredits = 0x21000003u;
-        public const uint LayoutCharSelect = 0x21000004u;
-        public const uint PregameStringTableId = 0x23000002u;
+        public static uint LayoutLogin => DatIds.Layout(0x10000001);
+        public static uint LayoutIntro => DatIds.Layout(0x10000002);
+        public static uint LayoutDisconnected => DatIds.Layout(0x10000003);
+        public static uint LayoutCredits => DatIds.Layout(0x10000004);
+        public static uint LayoutCharSelect => DatIds.Layout(0x10000005);
+        public static uint PregameStringTableId => DatIds.PregameStrings;
         public const uint DefaultFontId = 0x40000000u;
 
         // Retail gmDataPatchUI connect text states on 0x10000420 (StringTable 0x23000002).
@@ -87,7 +87,7 @@ namespace Mag_ACClient.UI
         private const uint IntroRootId = 0x10000419u;
         private const uint IntroStatesPropId = 0x10000047u;
 
-        private const uint LayoutEpilogue = 0x21000036u;
+        private static uint LayoutEpilogue => DatIds.Layout(0x10000037);
         private const uint EpilogueRootId = 0x10000399u;
         private const uint EpilogueEndMessage = 0x10000002u;
 
@@ -650,7 +650,7 @@ namespace Mag_ACClient.UI
             // Retail gmCreditsUI::gmCreditsUI / Initialize (0x004E70A0 / 0x004E7310): resolve layout enum 0x10000004 via DidMapper 0x2500000E (fallback 0x21000003), then read text/picture fields & ID_Credits1..N.
             var textFieldId = alternate ? CreditsAltTextFieldId : CreditsTextFieldId;
             var picFieldId = alternate ? CreditsAltPictureFieldId : CreditsPictureFieldId;
-            var creditsLayoutId = ResolveCreditsLayoutDid();
+            var creditsLayoutId = LayoutCredits;
             if (DatManager.LanguageDat != null && creditsLayoutId != 0 && DatManager.LanguageDat.AllFiles.ContainsKey(creditsLayoutId))
             {
                 var layout = DatManager.LanguageDat.ReadFromDat<LayoutDesc>(creditsLayoutId);
@@ -741,11 +741,6 @@ namespace Mag_ACClient.UI
                     lines.Add(rawLine);
             }
             return chunks;
-        }
-
-        private static uint ResolveCreditsLayoutDid()
-        {
-            return DatManager.PortalDat?.GetDidByEnum(0x10000004u, 5) is { } did and not 0 ? did : LayoutCredits;
         }
 
         private static bool TryFindDesc(LayoutDesc layout, uint elementId, out ElementDesc found)

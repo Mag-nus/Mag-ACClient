@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 
 using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -12,7 +13,7 @@ namespace Mag_ACClient.UI
     public static class CombatMessageFormatter
     {
         private const int NotificationDamageTypeBuffer = 0x40;
-        private const uint StringTableId = 0x23000001;
+        private static uint StringTableId => DatIds.UiStrings;
 
         private static readonly (DamageType Mask, string Name)[] DamageTypeNames =
         {

@@ -74,9 +74,7 @@ namespace Mag_ACClient
             var ch = client.Character;
             var sheet = hud.CharacterSheet;
             var portal = DatManager.PortalDat;
-            var xpTable = portal != null && portal.AllFiles.ContainsKey(ACE.DatLoader.FileTypes.XpTable.FILE_ID)
-                ? portal.ReadFromDat<ACE.DatLoader.FileTypes.XpTable>(ACE.DatLoader.FileTypes.XpTable.FILE_ID)
-                : null;
+            var xpTable = portal?.XpTable;
             var skillTable = portal?.SkillTable;
 
             var baseName = ch.GetString(PropertyString.Name) ?? hud.CharacterName;
@@ -323,9 +321,7 @@ namespace Mag_ACClient
             s.Fellows.Clear();
             if (fellows.Length > 0)
             {
-                var xpList = DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(ACE.DatLoader.FileTypes.XpTable.FILE_ID)
-                    ? DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.XpTable>(ACE.DatLoader.FileTypes.XpTable.FILE_ID)?.CharacterLevelXPList
-                    : null;
+                var xpList = DatManager.PortalDat?.XpTable.CharacterLevelXPList;
                 var evenPct = HudSocialState.ComputeEvenSplitXpPercent(fellows.Length);
                 var shares = fellowSnap.ShareExperience && !fellowSnap.EvenShare && xpList != null && xpList.Count > 1
                     ? HudSocialState.ComputeProportionalSplitXpPercents(xpList, fellows.Select(f => (int)f.Level).ToArray())

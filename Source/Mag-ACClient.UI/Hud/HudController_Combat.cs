@@ -3,6 +3,7 @@ using System.Globalization;
 
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -102,7 +103,7 @@ namespace Mag_ACClient.UI
 
             if (powerBarTextEl != null)
                 powerBarTextEl.Text = total > 0
-                    ? UiElement.FormatStringTableText(0x23000001u, SpellTable.ComputeHash("ID_Powerbar_DDDModeText"),
+                    ? UiElement.FormatStringTableText(DatIds.UiStrings, SpellTable.ComputeHash("ID_Powerbar_DDDModeText"),
                         new[] { current.ToString(CultureInfo.InvariantCulture), total.ToString(CultureInfo.InvariantCulture) }, string.Empty)
                     : string.Empty;
         }

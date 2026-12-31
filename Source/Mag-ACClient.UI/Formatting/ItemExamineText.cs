@@ -12,6 +12,7 @@ using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -23,7 +24,7 @@ namespace Mag_ACClient.UI
         private const EquipMask HeldOrAmmo = EquipMask.MeleeWeapon | EquipMask.Shield | EquipMask.MissileWeapon | EquipMask.MissileAmmo | EquipMask.Held | EquipMask.TwoHanded;
         private const EquipMask Wearable = (EquipMask)0x8007FFFu;
         private const string AugmentationCostToken = "ID_Examine_Item_AugmentationCost";
-        private const uint ExamineStringTableId = 0x23000001u;
+        private static uint ExamineStringTableId => DatIds.UiStrings;
 
         private readonly AppraisalData data;
         private readonly GameEventIdentifyObjectResponse appraisal;

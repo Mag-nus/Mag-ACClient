@@ -20,7 +20,7 @@ namespace Mag_ACClient.UI
         private const int BarPadding = 5;
 
         // the Credits button of character select
-        private static readonly (uint Layout, uint Element) ModsButtonElement = (0x21000004u, 0x100003A3u);
+        private static (uint Layout, uint Element) ModsButtonElement => (PregameController.LayoutCharSelect, 0x100003A3u);
 
         private readonly List<ManagedBarEntry> shownBarEntries = new List<ManagedBarEntry>();
         // weak: a slot's handler holds its entry, which must stay collectible once its mod is unloaded

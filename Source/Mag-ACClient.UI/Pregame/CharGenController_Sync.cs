@@ -11,7 +11,7 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class CharGenController
     {
-        public const uint LayoutCharGenMaster = 0x21000038u;
+        public static uint LayoutCharGenMaster => DatIds.Layout(0x10000039);
 
         private void BindRetailElements()
         {

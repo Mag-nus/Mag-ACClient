@@ -7,20 +7,20 @@ namespace ACE.DatLoader
     {
         public PortalDatDatabase(string filename, bool keepOpen = false) : base(filename, keepOpen)
         {
-            BadData = ReadFromDat<BadData>(BadData.FILE_ID);
-            ChatPoseTable = ReadFromDat<ChatPoseTable>(ChatPoseTable.FILE_ID);
-            CharGen = ReadFromDat<CharGen>(CharGen.FILE_ID);
-            ContractTable = ReadFromDat<ContractTable>(ContractTable.FILE_ID);
-            GeneratorTable = ReadFromDat<GeneratorTable>(GeneratorTable.FILE_ID);
-            MasterProperty = ReadFromDat<MasterProperty>(MasterProperty.FILE_ID);
-            NameFilterTable = ReadFromDat<NameFilterTable>(NameFilterTable.FILE_ID);
-            RegionDesc = ReadFromDat<RegionDesc>(RegionDesc.FILE_ID);
-            SecondaryAttributeTable = ReadFromDat<SecondaryAttributeTable>(SecondaryAttributeTable.FILE_ID);
-            SkillTable = ReadFromDat<SkillTable>(SkillTable.FILE_ID);
-            SpellComponentsTable = ReadFromDat<SpellComponentsTable>(SpellComponentsTable.FILE_ID);
-            SpellTable = ReadFromDat<SpellTable>(SpellTable.FILE_ID);
-            TabooTable = ReadFromDat<TabooTable>(TabooTable.FILE_ID);
-            XpTable = ReadFromDat<XpTable>(XpTable.FILE_ID);
+            BadData = ReadByEnum<BadData>(2, TableGroup);
+            ChatPoseTable = ReadByEnum<ChatPoseTable>(7, TableGroup);
+            CharGen = ReadByEnum<CharGen>(0xE, TableGroup);
+            ContractTable = ReadByEnum<ContractTable>(0x17, TableGroup);
+            GeneratorTable = ReadByEnum<GeneratorTable>(9, TableGroup);
+            MasterProperty = ReadByEnum<MasterProperty>(0xF, TableGroup);
+            NameFilterTable = ReadByEnum<NameFilterTable>(0x10, TableGroup);
+            RegionDesc = ReadByEnum<RegionDesc>(1, RegionGroup);
+            SecondaryAttributeTable = ReadByEnum<SecondaryAttributeTable>(1, TableGroup);
+            SkillTable = ReadByEnum<SkillTable>(4, TableGroup);
+            SpellComponentsTable = ReadByEnum<SpellComponentsTable>(5, TableGroup);
+            SpellTable = ReadByEnum<SpellTable>(6, TableGroup);
+            TabooTable = ReadByEnum<TabooTable>(0x11, TableGroup);
+            XpTable = ReadByEnum<XpTable>(3, TableGroup);
         }
 
         public BadData BadData { get; }
@@ -37,6 +37,12 @@ namespace ACE.DatLoader
         public SpellTable SpellTable { get; }
         public TabooTable TabooTable { get; }
         public XpTable XpTable { get; }
+
+        // retail: DBObj::GetByEnum, which the client loads these tables with
+        private const uint TableGroup = 2;
+        private const uint RegionGroup = 11;
+
+        private T ReadByEnum<T>(uint enumId, uint group) where T : FileType, new() => ReadFromDat<T>(GetDidByEnum(enumId, group));
 
         /// <summary>
         /// The mapper that the master map, which the header names, lists for a group, or null.

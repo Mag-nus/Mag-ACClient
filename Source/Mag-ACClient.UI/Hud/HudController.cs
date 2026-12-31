@@ -20,16 +20,9 @@ namespace Mag_ACClient.UI
     /// </summary>
     public sealed partial class HudController : IUiScreen
     {
-        public const uint LayoutMainHud = 0x21000005u;
-        public const uint LayoutEnvironment = 0x2100006Du;
-        public const uint LayoutFloatyChat = 0x2100005Bu;
-        public const uint LayoutVendor = 0x21000012u;
-        public const uint LayoutInventory = 0x21000022u;
-        public const uint LayoutPaperdoll = 0x21000024u;
-        public const uint LayoutSpellbook = 0x21000032u;
-        public const uint LayoutKeyboard = 0x21000009u;
-        public const uint LayoutHouse = 0x21000025u;
-        public const uint LayoutMiniGame = 0x2100001Fu;
+        public static uint LayoutMainHud => DatIds.Layout(0x10000006);
+        public static uint LayoutEnvironment => DatIds.Layout(0x1000009C);
+        public static uint LayoutKeyboard => DatIds.Layout(0x1000000A);
         public const uint DefaultFontId = 0x40000001u;
 
         internal const uint WorldViewId = 0x1000049Au;
@@ -696,7 +689,7 @@ namespace Mag_ACClient.UI
 
             framerateEl.Visible = ShowFramerateDisplay;
             if (ShowFramerateDisplay)
-                framerateEl.Text = UiElement.FormatStringTableText(0x23000001u, 0x0DCFFF73u, new[] { CurrentFps.ToString("F2", CultureInfo.InvariantCulture), DegradeBias.ToString("F2", CultureInfo.InvariantCulture) }, string.Empty);
+                framerateEl.Text = UiElement.FormatStringTableText(DatIds.UiStrings, 0x0DCFFF73u, new[] { CurrentFps.ToString("F2", CultureInfo.InvariantCulture), DegradeBias.ToString("F2", CultureInfo.InvariantCulture) }, string.Empty);
         }
 
         private void MountFramerateDisplay()

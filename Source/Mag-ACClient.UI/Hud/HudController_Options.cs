@@ -4,12 +4,13 @@ using System.Globalization;
 using System.IO;
 
 using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        private const uint OptionDialogTableId = 0x23000004u;
+        private static uint OptionDialogTableId => DatIds.OptionsUiStrings;
 
         private UiElement shownOptionsPage;
         private Action<uint> optionsSubTabSelector;
@@ -170,7 +171,7 @@ namespace Mag_ACClient.UI
             if (token == null)
                 return fallback;
 
-            var tableId = token.StartsWith("ID_ChatOption_TextFilter_", StringComparison.Ordinal) ? 0x2300000Du : 0x23000003u;
+            var tableId = token.StartsWith("ID_ChatOption_TextFilter_", StringComparison.Ordinal) ? DatIds.OptionsStrings : DatIds.PreferenceStrings;
             return UiElement.ResolveStringTableText(tableId, CharGenController.ComputeRetailStringHash(token), fallback);
         }
 
@@ -974,14 +975,14 @@ namespace Mag_ACClient.UI
             if (AddOptionRow(listEl, inactive ? SliderTemplate : LabelledSliderTemplate) is not { } row)
                 return;
 
-            SetChildText(row, OptionSliderLabelId, UiElement.ResolveStringTableText(0x2300000D, inactive ? 0x0BB249E9u : 0x0CE74559u, option.Label));
+            SetChildText(row, OptionSliderLabelId, UiElement.ResolveStringTableText(DatIds.OptionsStrings, inactive ? 0x0BB249E9u : 0x0CE74559u, option.Label));
             if (!inactive)
             {
                 SetChildText(row, OptionMinLabelId, OptionText("ID_UI_Value_Transparent", "Transparent"));
                 SetChildText(row, OptionMaxLabelId, OptionText("ID_UI_Value_Opaque", "Opaque"));
             }
             if (row.FindById(OptionSliderId) is { } slider)
-                BindOptionSlider(slider, UiElement.ResolveStringTableText(0x2300000D, inactive ? 0x0E688803u : 0x053DD8C3u),
+                BindOptionSlider(slider, UiElement.ResolveStringTableText(DatIds.OptionsStrings, inactive ? 0x0E688803u : 0x053DD8C3u),
                     () => inactive ? Options.PendingChatInactiveOpacity : Options.PendingChatActiveOpacity,
                     value => ChangeChatOptions(() =>
                     {

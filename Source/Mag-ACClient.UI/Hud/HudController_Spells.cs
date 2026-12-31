@@ -501,7 +501,7 @@ namespace Mag_ACClient.UI
                     && (lastLinkPingRequestSeconds < 0.0 || hudElapsedSeconds - lastLinkPingRequestSeconds >= (linkPingAnswered ? 5.0 : 120.0)))
                     RequestLinkPingNow();
 
-                const uint StrTable = 0x23000001u;
+                var StrTable = DatIds.UiStrings;
                 var info = UiElement.ResolveStringTableText(StrTable, 0x0D632F7Fu, "The Link Indicator shows the current status of your connection to the game servers.");
                 var colors = UiElement.ResolveStringTableText(StrTable, 0x038FABF3u, "\n\nGREEN = your link is good.\nYELLOW = no packets for at least 5 sec.\nRED = no packets for at least 20 sec.");
                 var disc = UiElement.ResolveStringTableText(StrTable, 0x05481084u, "\n\nIf approximately forty seconds pass without receiving a packet, you will be disconnected from the server.");
@@ -790,7 +790,7 @@ namespace Mag_ACClient.UI
         private const uint ComponentNameId = 0x10000469u;
         private const uint ComponentCountId = 0x1000046Au;
         private const uint ComponentKeepId = 0x1000046Bu;
-        private const uint ComponentStringTableId = 0x23000001u;
+        private static uint ComponentStringTableId => DatIds.UiStrings;
 
         // the school boxes, then the level boxes
         private static readonly (uint ElementId, SpellBookFilterOptions Bit)[] SpellbookFilterBoxes =

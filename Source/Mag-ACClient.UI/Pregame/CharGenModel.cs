@@ -189,12 +189,10 @@ namespace Mag_ACClient.UI
         public static CharGenModel FromDats()
         {
             var portal = DatManager.PortalDat;
-            if (portal == null || !portal.AllFiles.ContainsKey(CharGen.FILE_ID) || !portal.AllFiles.ContainsKey(SkillTable.FILE_ID))
+            if (portal == null || portal.CharGen.Id == 0 || portal.SkillTable.Id == 0)
                 return null;
 
-            var cg = portal.ReadFromDat<CharGen>(CharGen.FILE_ID);
-            var skills = portal.ReadFromDat<SkillTable>(SkillTable.FILE_ID);
-            return new CharGenModel(cg, skills, DefaultLoadClothing, DefaultLoadPaletteSet);
+            return new CharGenModel(portal.CharGen, portal.SkillTable, DefaultLoadClothing, DefaultLoadPaletteSet);
         }
 
         private static ClothingTable DefaultLoadClothing(uint id)

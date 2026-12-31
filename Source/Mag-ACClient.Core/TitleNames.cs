@@ -14,6 +14,8 @@ namespace Mag_ACClient.Core
     internal sealed class TitleNames
     {
         // The titles by their numbers, with the key of each in the language file's table.
+        private const uint TitleTextEnum = 0x10000007;
+        private const uint StringTableGroup = 4;
         private const uint TitleEnum = 0x10000006;
         private const uint EnumMapperGroup = 1;
 
@@ -66,7 +68,9 @@ namespace Mag_ACClient.Core
 
             var texts = new Dictionary<uint, string>();
 
-            foreach (var entry in new LanguageDatDatabase(languagePath).CharacterTitles.StringTableData)
+            var titleTable = portal.GetDidByEnum(TitleTextEnum, StringTableGroup);
+
+            foreach (var entry in new LanguageDatDatabase(languagePath).ReadFromDat<StringTable>(titleTable).StringTableData)
             {
                 if (entry.Strings.Count > 0)
                     texts.TryAdd(entry.Id, entry.Strings[0]);

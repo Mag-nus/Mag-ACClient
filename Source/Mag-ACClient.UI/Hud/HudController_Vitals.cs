@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -190,7 +191,7 @@ namespace Mag_ACClient.UI
         {
             var cur = current.ToString("N0", CultureInfo.InvariantCulture);
             var max = maximum.ToString("N0", CultureInfo.InvariantCulture);
-            return UiElement.FormatStringTableText(0x23000001, CharGenController.ComputeRetailStringHash("ID_Vitals_VitalBarLabel"), new[] { cur, max }, $"{cur}/{max}");
+            return UiElement.FormatStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash("ID_Vitals_VitalBarLabel"), new[] { cur, max }, $"{cur}/{max}");
         }
     }
 }

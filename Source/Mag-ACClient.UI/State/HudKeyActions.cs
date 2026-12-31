@@ -6,6 +6,7 @@ using System.Numerics;
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -162,7 +163,7 @@ namespace Mag_ACClient.UI
         private static readonly Dictionary<uint, string> ScanCodeNames = BuildScanCodeNames();
         private static readonly Dictionary<string, uint> ScanCodes = BuildScanCodes();
 
-        private const uint KeyNameTableId = 0x2300000A;
+        private static uint KeyNameTableId => DatIds.KeyNameStrings;
 
         // DirectInput's offsets of the mouse's wheel and of its first button.
         private const uint MouseWheelCode = 0x08;

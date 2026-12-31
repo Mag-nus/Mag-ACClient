@@ -7,13 +7,14 @@ using System.Runtime.CompilerServices;
 
 using Mag_ACClient.Mods;
 using Mag_ACClient.Mods.UI;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
     public sealed partial class ModUiHost
     {
         // Mod controls are built from the game's own dat elements.
-        private const uint ChatWindowsLayoutId = 0x21000005u;
+        private static uint ChatWindowsLayoutId => HudController.LayoutMainHud;
         private const uint ChatWindowId = 0x10000505u;
         private const uint ChatWindowTitleId = 0x100004D9u;
         private const uint ChatWindowCloseId = 0x1000052Au;
@@ -24,17 +25,21 @@ namespace Mag_ACClient.UI
         private const uint LampId = 0x10000328u;
         private const uint LabelId = 0x10000377u;
 
+        private static uint OptionsLayoutId => DatIds.Layout(0x1000002C);
+        private static uint FriendsLayoutId => DatIds.Layout(0x10000094);
+
+        // the layouts written as numbers are not in the master map
         private static readonly (uint Layout, uint Element) LabelElement = (0x2100003Fu, LabelId);
         private static readonly (uint Layout, uint Element) HeaderElement = (0x21000045u, 0x10000249u);
-        private static readonly (uint Layout, uint Element) DividerElement = (0x2100002Bu, 0x10000217u);
+        private static (uint Layout, uint Element) DividerElement => (OptionsLayoutId, 0x10000217u);
         private static readonly (uint Layout, uint Element) ButtonElement = (0x21000040u, 0x100002CDu);
-        private static readonly (uint Layout, uint Element) CheckboxElement = (0x2100002Bu, 0x10000219u);
-        private static readonly (uint Layout, uint Element) TextFieldElement = (0x2100005Du, 0x1000051Bu);
+        private static (uint Layout, uint Element) CheckboxElement => (OptionsLayoutId, 0x10000219u);
+        private static (uint Layout, uint Element) TextFieldElement => (FriendsLayoutId, 0x1000051Bu);
         private static readonly (uint Layout, uint Element) ComboElement = (0x21000043u, 0x10000353u);
         private static readonly (uint Layout, uint Element) SliderElement = (0x2100003Eu, 0x1000036Eu);
-        private static readonly (uint Layout, uint Element) TabElement = (0x2100002Bu, 0x1000020Du);
-        private static readonly (uint Layout, uint Element) ListElement = (0x2100005Du, 0x10000517u);
-        private static readonly (uint Layout, uint Element) ScrollbarElement = (0x21000009u, 0x10000026u);
+        private static (uint Layout, uint Element) TabElement => (OptionsLayoutId, 0x1000020Du);
+        private static (uint Layout, uint Element) ListElement => (FriendsLayoutId, 0x10000517u);
+        private static (uint Layout, uint Element) ScrollbarElement => (HudController.LayoutKeyboard, 0x10000026u);
 
         private const int ScrollStep = 24;
         private const int TabEndsWidth = 34;

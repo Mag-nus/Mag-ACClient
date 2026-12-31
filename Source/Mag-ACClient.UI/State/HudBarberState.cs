@@ -94,7 +94,7 @@ namespace Mag_ACClient.UI
         public bool ShowEyesArrows => !IsGearKnight && !IsOlthoi;
 
         private static string Label(string id, string fallback) =>
-            UiElement.ResolveStringTableText(0x23000001, CharGenController.ComputeRetailStringHash(id), fallback).TrimEnd('\r', '\n');
+            UiElement.ResolveStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash(id), fallback).TrimEnd('\r', '\n');
 
         public bool SupportsOption1 => HeritageGroup == 9u || HeritageGroup == 11u || HeritageGroup == 5u || HeritageGroup == 10u;
 

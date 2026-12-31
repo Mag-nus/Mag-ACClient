@@ -3,6 +3,7 @@ using System.Collections.Generic;
 
 using ACE.DatLoader.Entity;
 using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {
@@ -35,7 +36,7 @@ namespace Mag_ACClient.UI
         public const uint TextElementType = 12u;
         public const uint ItemListElementType = 0x10000031u;
         public const uint KeyboardElementType = 0x1000000Eu;
-        public const uint LayoutItemSlot = 0x21000037u;
+        public static uint LayoutItemSlot => DatIds.Layout(0x10000038);
         public const uint ItemSlotEmptyState = 0x1000001Cu;
         public const uint ItemSlotOccupiedState = 0x1000001Du;
         public const uint ItemSlotIconChildId = 0x1000033Bu;
