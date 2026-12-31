@@ -137,6 +137,29 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void ParticleEmitter_LifespanTypeBitsAndOffsetDirAreRetails()
+        {
+            var info = MakeCustomEmitterInfo(ParticleType.Still, birthrate: 0.1, initial: 1, max: 5, total: 0, totalSeconds: 0.0, lifespan: 0.0, lifespanRand: 0.0, a: Vector3.Zero, c: Vector3.Zero);
+            info.EmitterType = EmitterType.BirthratePerSec | EmitterType.BirthratePerMeter;
+            info.FinalTrans = 1f;
+            info.OffsetDir = new Vector3(2f, 0f, 0f);
+            info.MinOffset = info.MaxOffset = 1f;
+            var emitter = new ParticleEmitter(info, nextRandom: () => 0.75);
+
+            emitter.Update(0.01, Vector3.Zero, Quaternion.Identity);
+            var particle = emitter.Particles[0];
+            Assert.AreEqual(0.0, particle.Lifespan);
+            Assert.AreEqual(1f, particle.CurrentTrans, "A particle without a lifespan is born at its end.");
+            var offset = Vector3.Normalize(new Vector3(-1.5f, 0.5f, 0.5f));
+            Assert.AreEqual(0f, Vector3.Distance(offset, particle.WorldOrigin), 1e-4f, $"{particle.WorldOrigin}");
+
+            // a type with both bits emits by time
+            emitter.Update(0.2, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(1, emitter.Particles.Count);
+            Assert.IsTrue(emitter.Particles[0].BirthTime > 0.0);
+        }
+
+        [TestMethod]
         public void ParticleEmitter_HookOffsetBelongsToTheParticle()
         {
             // The offset is turned by the parent once, at the birth, and an Implode particle's swing starts from it.

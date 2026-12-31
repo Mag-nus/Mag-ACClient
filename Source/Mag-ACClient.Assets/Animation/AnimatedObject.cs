@@ -81,6 +81,8 @@ namespace Mag_ACClient.Assets
         public bool NoDraw { get; set; }
         public bool LightsEnabled { get; set; } = true;
         public bool IsLocalPlayer { get; set; }
+        /// <summary>A landblock's building, which animates like any object and is drawn like a building.</summary>
+        public bool IsBuilding { get; init; }
         /// <summary>The world object this shows, or 0.</summary>
         public uint ObjectId { get; set; }
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();

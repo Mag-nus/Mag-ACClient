@@ -283,6 +283,11 @@ namespace Mag_ACClient.Assets.Tests
                 FogColor = Vector3.One,
                 FogEnabled = false
             };
+            // retail: no override fog where the time of day has no fog of its own
+            sky.ApplyFogOverride(in state);
+            Assert.AreEqual(100f, sky.FogStart);
+            Assert.IsFalse(sky.FogEnabled);
+            sky.HasWorldFog = true;
             sky.ApplyFogOverride(in state);
             Assert.IsTrue(sky.FogEnabled);
             Assert.AreEqual(1f, sky.AmbientLevel, 1e-4f);
@@ -549,6 +554,48 @@ namespace Mag_ACClient.Assets.Tests
             Assert.AreEqual(12f * expectedS * 0.05f, draw.BakedLights[0], 1e-4f);
             Assert.AreEqual(12f * expectedS * 0.04f, draw.BakedLights[1], 1e-4f);
             Assert.AreEqual(12f * expectedS * 0.02f, draw.BakedLights[2], 1e-4f);
+        }
+
+        [TestMethod]
+        public void BakeStaticPointLights_ADarkLightTakesLightAway()
+        {
+            var draw = new ObjectDraw
+            {
+                Vertices = new float[] { 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f },
+                Indoor = true
+            };
+            var light = new PointLight { Position = new Vector3(0f, 0f, 2f), Color = Vector3.One, Intensity = 2f, Falloff = 10f };
+            var dark = light with { Intensity = -0.5f };
+            var s = (1f - 2f / 13f) * (2f / 8f);
+
+            ObjectBuilder.BakeStaticPointLights(draw, new[] { light, dark }, Vector3.Zero, localToBlock: false);
+            Assert.AreEqual(1.5f * s, draw.BakedLights[0], 1e-4f);
+
+            // the sum is kept in 0..1
+            ObjectBuilder.BakeStaticPointLights(draw, new[] { dark }, Vector3.Zero, localToBlock: false);
+            Assert.AreEqual(0f, draw.BakedLights[0]);
+        }
+
+        [TestMethod]
+        public void SkyBuilder_ASkyObjectKeepsWhatItWasLastSetTo()
+        {
+            var group = new DayGroup();
+            group.SkyObjects.Add(new SkyObject { DefaultGFXObjectId = 0x01000001u });
+            foreach (var (begin, luminosity, model) in new[] { (0f, 50f, 0u), (0.25f, 50f, 0u), (0.5f, 0f, 0u), (0.75f, 0f, 0x01000002u) })
+            {
+                var time = new SkyTimeOfDay { Begin = begin };
+                time.SkyObjReplace.Add(new SkyObjectReplace { GFXObjId = model, Luminosity = luminosity, Transparent = -1f });
+                group.SkyTime.Add(time);
+            }
+            var region = new RegionDesc();
+            region.SkyInfo.DayGroups.Add(group);
+
+            var looks = new List<SkyObjectLook>();
+            Assert.AreEqual(50f, SkyBuilder.Get(region, 0, 0.1f, looks)[0].Luminosity);
+            Assert.AreEqual(50f, SkyBuilder.Get(region, 0, 0.6f, looks)[0].Luminosity);
+            Assert.AreEqual(-1f, SkyBuilder.Get(region, 0, 0.6f)[0].Luminosity);
+            // another model is another object
+            Assert.AreEqual(-1f, SkyBuilder.Get(region, 0, 0.8f, looks)[0].Luminosity);
         }
 
         [TestMethod]

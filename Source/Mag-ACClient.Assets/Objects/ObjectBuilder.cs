@@ -282,15 +282,13 @@ namespace Mag_ACClient.Assets
             if (modelId >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(modelId))
             {
                 var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
-                if (animatedTarget != null && (setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation) || ScriptScales(setup.DefaultScript)))
+                if (animatedTarget != null && (setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation) || ScriptNeedsOwnObject(setup.DefaultScript)))
                 {
-                    if (shouldCollectLights)
-                        CollectSetupLights(setup, frame, worldOriginBase, lightsTarget);
-
                     var anim = new AnimatedObject(modelId, placementId: (int)DefaultPlacement)
                     {
                         Scale = objectScale,
-                        ShadowCellIds = ShadowCells()
+                        ShadowCellIds = ShadowCells(),
+                        IsBuilding = isBuilding
                     };
                     if (cellId != 0)
                         anim.SetCellPose(cellId, frame.Origin, frame.Orientation);
@@ -300,6 +298,8 @@ namespace Mag_ACClient.Assets
                         anim.WorldOrientation = frame.Orientation;
                         anim.Indoor = indoor;
                     }
+                    if (shouldCollectLights)
+                        CollectSetupLights(setup, frame, worldOriginBase, lightsTarget, anim);
                     animatedTarget.Add(anim);
                     return;
                 }
@@ -378,9 +378,20 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        // retail: ScaleHook::Execute. Only an object of its own can change size.
-        private static bool ScriptScales(uint scriptId) => DatManager.PortalDat.AllFiles.ContainsKey(scriptId)
-            && DatManager.PortalDat.ReadFromDat<PhysicsScript>(scriptId).ScriptData.Any(d => d.Hook is ScaleHook);
+        // retail: CPhysicsObj::InitDefaults runs the default script of every static object.
+        // Only an object of its own shows what these hooks change.
+        private static bool ScriptNeedsOwnObject(uint scriptId, HashSet<uint> seen = null)
+        {
+            if (!DatManager.PortalDat.AllFiles.ContainsKey(scriptId) || !(seen ??= new HashSet<uint>()).Add(scriptId))
+                return false;
+
+            return DatManager.PortalDat.ReadFromDat<PhysicsScript>(scriptId).ScriptData.Any(d => d.Hook switch
+            {
+                ScaleHook or NoDrawHook or SetLightHook or TransparentHook or TransparentPartHook or LuminousHook or LuminousPartHook or DiffuseHook or DiffusePartHook => true,
+                CallPESHook call => ScriptNeedsOwnObject(call.PES, seen),
+                _ => false
+            });
+        }
 
         /// <summary>
         /// Whether a part has surfaces the renderer sorts by distance. One with helper surfaces to skip can't be drawn on its own.
@@ -398,11 +409,12 @@ namespace Mag_ACClient.Assets
             return sorted;
         }
 
-        private bool IsUntexturedHelperSurface(uint surfaceId)
-        {
-            var flags = GetSurface(surfaceId).Flags;
-            return !flags.HasFlag(SurfaceType.Base1Image) && !flags.HasFlag(SurfaceType.Base1ClipMap);
-        }
+        private bool IsUntexturedHelperSurface(uint surfaceId) => IsUntexturedHelperSurface(GetSurface(surfaceId).Flags);
+
+        /// <summary>
+        /// The surfaces of a building shell that aren't drawn.
+        /// </summary>
+        public static bool IsUntexturedHelperSurface(SurfaceType flags) => (flags & (SurfaceType.Base1Image | SurfaceType.Base1ClipMap)) == 0;
 
         private static void EmitTransformed(Dictionary<(uint SurfaceId, bool Tiled), List<float>> groups, (uint SurfaceId, bool Tiled) key, List<float> local, Vector3 scale, Vector3 partOrigin, Quaternion partOrientation, float objectScale, Frame frame, Vector3 blockOrigin)
         {
@@ -481,11 +493,11 @@ namespace Mag_ACClient.Assets
             return parts;
         }
 
-        private static void CollectSetupLights(SetupModel setup, Frame frame, Vector3 blockOrigin, List<PointLight> target)
+        private static void CollectSetupLights(SetupModel setup, Frame frame, Vector3 blockOrigin, List<PointLight> target, AnimatedObject owner = null)
         {
             foreach (var light in setup.Lights.Values)
             {
-                if (light.Falloff <= 0f || light.Intensity <= 0f)
+                if (light.Falloff <= 0f)
                     continue;
 
                 var c = light.Color;
@@ -496,7 +508,8 @@ namespace Mag_ACClient.Assets
                     Position = pos,
                     Color = new Vector3((c >> 16 & 0xFF) / 255f, (c >> 8 & 0xFF) / 255f, (c & 0xFF) / 255f),
                     Intensity = light.Intensity,
-                    Falloff = light.Falloff
+                    Falloff = light.Falloff,
+                    Owner = owner
                 });
             }
         }

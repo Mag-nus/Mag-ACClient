@@ -91,7 +91,7 @@ namespace Mag_ACClient.Render
             if (!obj.EffectiveNoDraw && obj.EffectiveLightsEnabled && obj.SetupLights != null)
                 foreach (var info in obj.SetupLights)
                 {
-                    if (info.Falloff <= 0f || info.Intensity <= 0f)
+                    if (info.Falloff <= 0f)
                         continue;
 
                     var c = info.Color;

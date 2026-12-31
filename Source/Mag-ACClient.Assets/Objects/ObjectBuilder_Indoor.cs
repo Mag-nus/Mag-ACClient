@@ -193,7 +193,7 @@ namespace Mag_ACClient.Assets
                     {
                         var light = lights[li];
                         var range = light.Falloff * 1.3f;
-                        if (range <= 0f || light.Intensity <= 0f)
+                        if (range <= 0f)
                             continue;
 
                         var dx = (light.Position.X - lightOriginOffset.X) - px;
@@ -219,9 +219,9 @@ namespace Mag_ACClient.Assets
                     }
 
                     var bi = v * 3;
-                    baked[bi] = MathF.Min(r, 1f);
-                    baked[bi + 1] = MathF.Min(g, 1f);
-                    baked[bi + 2] = MathF.Min(b, 1f);
+                    baked[bi] = Math.Clamp(r, 0f, 1f);
+                    baked[bi + 1] = Math.Clamp(g, 0f, 1f);
+                    baked[bi + 2] = Math.Clamp(b, 0f, 1f);
                 }
             }
             draw.BakedLights = baked;

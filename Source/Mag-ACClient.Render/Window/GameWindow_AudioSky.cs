@@ -47,7 +47,7 @@ namespace Mag_ACClient.Render
                 sky.CopyLighting(options.Sky);
 
             sky.ApplyFogOverride(in skyOverride);
-            if (!userFogDisabled)
+            if (!userFogDisabled && sky.HasWorldFog)
                 skyOverride.Advance();
 
             options.Sky = sky;
@@ -79,10 +79,15 @@ namespace Mag_ACClient.Render
                 return;
 
             options.Weather = enabled;
+            // retail: GameSky::CreateDeletePhysicsObjects remakes the weather's objects
+            for (var i = 0; i < skyLooks.Count; i++)
+                if ((skyLooks[i].Properties & 4) != 0)
+                    skyLooks[i] = default;
             if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects && options.SkyGroup.HasValue)
                 RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
         }
 
+        private readonly List<SkyObjectLook> skyLooks = new List<SkyObjectLook>();
         private readonly List<SkyPiece> activeSkyPiecesScratch = new List<SkyPiece>();
         private readonly List<(PhysicsScriptRunner Runner, SkyPiece Piece)> nextWeatherScriptsScratch = new List<(PhysicsScriptRunner, SkyPiece)>();
 
@@ -98,7 +103,7 @@ namespace Mag_ACClient.Render
             var activePieces = activeSkyPiecesScratch;
             activePieces.Clear();
             var pieceIndex = -1;
-            foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay))
+            foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay, skyLooks))
             {
                 // retail: GameSky::Draw leaves out everything drawn after the landscape while weather is off
                 if (!options.Weather && (piece.IsWeather || piece.After))

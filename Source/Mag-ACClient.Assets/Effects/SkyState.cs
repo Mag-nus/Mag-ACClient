@@ -71,6 +71,8 @@ namespace Mag_ACClient.Assets
         public float FogEnd;
         public Vector3 FogColor;
         public bool FogEnabled = true;
+        /// <summary>Whether the times of day around this one have fog of their own.</summary>
+        public bool HasWorldFog;
 
         /// <summary>
         /// The client's own lighting before any sky has been set (landscape lighting constructed with ambient 0.4 and sun (1.2, 0, 0.5)).
@@ -178,7 +180,8 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public void ApplyFogOverride(in SkyOverrideState ov)
         {
-            if (!ov.Enabled)
+            // retail leaves the fog alone, the override's included, where the time of day has none
+            if (!ov.Enabled || !HasWorldFog)
                 return;
 
             FogStart -= (FogStart - ov.FogMin) * ov.Transition;
@@ -256,6 +259,7 @@ namespace Mag_ACClient.Assets
                 state.FogEnd = Lerp(fa.MaxWorldFog, fb.MaxWorldFog, fogF);
                 state.FogColor = LerpColor(fa.WorldFogColor, fb.WorldFogColor, fogF);
                 state.FogEnabled = true;
+                state.HasWorldFog = true;
             }
             else if (previousFog != null && previousFog.FogEnabled && previousFog.FogEnd > 0f)
             {

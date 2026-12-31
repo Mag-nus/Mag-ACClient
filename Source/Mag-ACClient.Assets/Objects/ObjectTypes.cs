@@ -52,6 +52,8 @@ namespace Mag_ACClient.Assets
         public Vector3 Color { get; init; }
         public float Intensity { get; init; }
         public float Falloff { get; init; }
+        /// <summary>The object whose scripts turn the light on and off, or null.</summary>
+        public AnimatedObject Owner { get; init; }
     }
 
     /// <summary>

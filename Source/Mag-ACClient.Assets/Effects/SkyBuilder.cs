@@ -57,9 +57,15 @@ namespace Mag_ACClient.Assets
         public (Vector3 Origin, Quaternion Orientation)[] LocalPartPoses;
     }
 
+    /// <summary>
+    /// What the sky object at an index was last set to, which retail keeps on the object itself.
+    /// </summary>
+    public record struct SkyObjectLook(uint ModelId, uint Properties, float Transparent, float Luminosity, float MaxBright);
+
     public static class SkyBuilder
     {
-        public static List<SkyPiece> Get(RegionDesc region, int dayGroup, float t)
+        /// <param name="looks">The sky objects' last values, kept by the caller from one call to the next.</param>
+        public static List<SkyPiece> Get(RegionDesc region, int dayGroup, float t, List<SkyObjectLook> looks = null)
         {
             var group = region.SkyInfo.DayGroups[dayGroup];
             var pieces = new List<SkyPiece>();
@@ -102,6 +108,31 @@ namespace Mag_ACClient.Assets
                         luminosity[index] = (rb.Luminosity - r.Luminosity) * f + r.Luminosity;
                     if (r.MaxBright > 0 && rb.MaxBright > 0)
                         maxBright[index] = (rb.MaxBright - r.MaxBright) * f + r.MaxBright;
+                }
+            }
+
+            if (looks != null)
+            {
+                if (looks.Count > models.Length)
+                    looks.RemoveRange(models.Length, looks.Count - models.Length);
+                while (looks.Count < models.Length)
+                    looks.Add(default);
+
+                // retail: GameSky::UseTime sets only what the time of day gives, on an object that lasts while its model and properties do
+                for (var i = 0; i < models.Length; i++)
+                {
+                    var last = looks[i];
+                    var properties = group.SkyObjects[i].Properties;
+                    if (last.ModelId == models[i] && last.Properties == properties && models[i] != 0)
+                    {
+                        if (transparent[i] < 0f)
+                            transparent[i] = last.Transparent;
+                        if (luminosity[i] <= 0f)
+                            luminosity[i] = last.Luminosity;
+                        if (maxBright[i] <= 0f)
+                            maxBright[i] = last.MaxBright;
+                    }
+                    looks[i] = new SkyObjectLook(models[i], properties, transparent[i], luminosity[i], maxBright[i]);
                 }
             }
 

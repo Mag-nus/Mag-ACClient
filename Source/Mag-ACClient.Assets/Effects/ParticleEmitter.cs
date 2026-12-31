@@ -176,12 +176,11 @@ namespace Mag_ACClient.Assets
             if (info.TotalParticles > 0 && totalEmitted >= info.TotalParticles || particles.Count >= info.MaxParticles)
                 return false;
 
-            return info.EmitterType switch
-            {
-                EmitterType.BirthratePerSec => stepTime - lastEmitTime > info.Birthrate,
-                EmitterType.BirthratePerMeter => Vector3.Distance(emitterOrigin, lastEmitOrigin) > info.Birthrate,
-                _ => false
-            };
+            // retail tests the type bit by bit
+            if (info.EmitterType.HasFlag(EmitterType.BirthratePerSec))
+                return stepTime - lastEmitTime > info.Birthrate;
+
+            return info.EmitterType.HasFlag(EmitterType.BirthratePerMeter) && Vector3.Distance(emitterOrigin, lastEmitOrigin) > info.Birthrate;
         }
 
         private void EmitOne(Vector3 parentOrigin, Quaternion parentOrientation)
@@ -190,7 +189,7 @@ namespace Mag_ACClient.Assets
                 return;
 
             // Retail birth draws: lifespan, finalTrans, startTrans, finalScale, startScale, c, b, a, offset.
-            var lifespan = Math.Max(0.01, info.Lifespan + (nextRandom() * 2.0 - 1.0) * info.LifespanRand);
+            var lifespan = Math.Max(0.0, info.Lifespan + (nextRandom() * 2.0 - 1.0) * info.LifespanRand);
             var finalTrans = Math.Clamp(info.FinalTrans + (float)(nextRandom() * 2.0 - 1.0) * info.TransRand, 0f, 1f);
             var startTrans = Math.Clamp(info.StartTrans + (float)(nextRandom() * 2.0 - 1.0) * info.TransRand, 0f, 1f);
             var finalScale = Math.Clamp(info.FinalScale + (float)(nextRandom() * 2.0 - 1.0) * info.ScaleRand, 0.1f, 10f);
@@ -213,9 +212,7 @@ namespace Mag_ACClient.Assets
             {
                 var theta = (float)((nextRandom() * 2.0 - 1.0) * Math.PI);
                 var phi = (float)((nextRandom() * 2.0 - 1.0) * Math.PI);
-                var dir = new Vector3(c.X * MathF.Cos(theta) * MathF.Cos(phi), c.Y * MathF.Sin(theta) * MathF.Cos(phi), c.Z * MathF.Sin(phi));
-                var lenSq = dir.LengthSquared();
-                c = lenSq > 1e-6f ? dir / MathF.Sqrt(lenSq) : Vector3.Zero;
+                c = NormalizeOrZero(new Vector3(c.X * MathF.Cos(theta) * MathF.Cos(phi), c.Y * MathF.Sin(theta) * MathF.Cos(phi), c.Z * MathF.Sin(phi)));
             }
             else if (info.ParticleType == ParticleType.Implode)
             {
@@ -290,16 +287,16 @@ namespace Mag_ACClient.Assets
             var y = (float)(nextRandom() * 2.0 - 1.0);
             var x = (float)(nextRandom() * 2.0 - 1.0);
             var dir = new Vector3(x, y, z);
-            if (info.OffsetDir.LengthSquared() > 1e-6f)
-            {
-                var n = Vector3.Normalize(info.OffsetDir);
-                dir -= n * Vector3.Dot(dir, n);
-            }
-            var lenSq = dir.LengthSquared();
-            if (lenSq < 1e-6f)
-                return Vector3.Zero;
+            // retail: ParticleEmitterInfo::GetRandomOffset takes OffsetDir as the dat has it, unit length or not
+            dir = NormalizeOrZero(dir - info.OffsetDir * Vector3.Dot(dir, info.OffsetDir));
+            return dir == Vector3.Zero ? dir : dir * Lerp(info.MinOffset, info.MaxOffset);
+        }
 
-            return dir / MathF.Sqrt(lenSq) * Lerp(info.MinOffset, info.MaxOffset);
+        // retail: Vector3::normalize_check_small
+        private static Vector3 NormalizeOrZero(Vector3 v)
+        {
+            var length = v.Length();
+            return length < 0.0002f ? Vector3.Zero : v / length;
         }
 
         private float Lerp(float min, float max) => min + (max - min) * (float)nextRandom();

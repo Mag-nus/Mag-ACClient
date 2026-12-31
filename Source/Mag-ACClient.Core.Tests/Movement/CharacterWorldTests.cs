@@ -407,6 +407,20 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void AnObjectHungWhereTheModelHasNoPlace_StaysWhereItWas()
+        {
+            // A portal has no hands.
+            CreatePortal(Item, At(84, 14));
+            Create(Other, At(84, 20));
+            Send(new GameMessageParentEvent(Item, Other, ParentLocation.RightHand, Placement.RightHandCombat, ParentInstanceSequence: 1, ChildPositionSequence: 2));
+            clock.Advance(1);
+
+            var bodies = new List<SceneBody>();
+            world.ReadBodies(bodies);
+            Assert.AreEqual(1, bodies.Count(body => body.Id == Other));
+        }
+
+        [TestMethod]
         [DataRow(true)]
         [DataRow(false)]
         public void AnItemThatItsHolderNoLongerLists_KeepsItsPlace(bool isMadeAnew)

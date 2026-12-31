@@ -1433,6 +1433,7 @@ void main()
             userFogDisabled = false;
             options.SkyGroup = null;
             options.Sky = SkyState.Default;
+            skyLooks.Clear();
             options.Hud = null;
             options.AnimatedObjects.Clear();
             options.ScriptRunners.Clear();

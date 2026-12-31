@@ -1857,11 +1857,14 @@ namespace Mag_ACClient.Core.Movement
                     return;
             }
 
-            child.HolderId = parentId;
-
-            // The other's model may have no such place.
-            if (ReferenceEquals(child.Body, player) || parent == null || !child.Body.SetParent(parent.Body, (int)location))
+            if (ReferenceEquals(child.Body, player) || parent == null)
+            {
+                child.HolderId = parentId;
                 TakeOutOfWorld(child);
+            }
+            // The other's model may have no such place, which leaves the object where it was.
+            else if (child.Body.SetParent(parent.Body, (int)location))
+                child.HolderId = parentId;
         }
 
         /// <summary>

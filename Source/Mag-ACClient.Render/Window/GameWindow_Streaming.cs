@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using Silk.NET.OpenGL;
@@ -166,7 +167,8 @@ namespace Mag_ACClient.Render
         {
             foreach (var (cellId, cell) in cells)
                 if (visibleCells.Add(cellId))
-                    visibleLights.AddRange(cell.Lights);
+                    // retail: a light turned off by its object's script is gone the next time the lights are collected
+                    visibleLights.AddRange(cell.Lights.Where(light => light.Owner?.EffectiveLightsEnabled != false));
         }
 
         private bool IsCellInResidentBlockBuildings(uint cellId)
@@ -528,7 +530,10 @@ namespace Mag_ACClient.Render
                 var indoorListsDirty = false;
                 foreach (var (cId, cell) in payload.Buildings.Cells)
                 {
-                    cachedIndoorCells.TryAdd(cId, cell);
+                    // the newest build of a cell is the one in use, so that its lights follow the objects that are updated
+                    cachedIndoorCells[cId] = cell;
+                    if (viewerIndoorScene != null && viewerIndoorScene.Cells.ContainsKey(cId))
+                        viewerIndoorScene.Cells[cId] = cell;
                     if (indoorCellAnimated.Remove(cId))
                         indoorListsDirty = true;
                     if (cell.AnimatedObjects.Count > 0)

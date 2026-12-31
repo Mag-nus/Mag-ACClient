@@ -8,4 +8,5 @@ Known or suspected differences from the retail client that are not settled: they
 
 | # | Area | Retail behaviour | Mag-ACClient behaviour | What is left |
 |---|------|------------------|------------------------|--------------|
+| 2 | **SetOmega hooks** | An animation or script hook sets an object's turning speed (`SetOmegaHook::Execute`), and a static object with a default animation turns by it (`CPhysicsObj::animate_static_object`). | The hook is read and then ignored. | **Study:** how the turning speed combines with the motion table's, and for objects that move, then fix. |
 | 1 | **Language told to the server** | The answer to the server's dat check carries the language the client is set to (`Client::GetLanguage`), whose dat it has opened. | Always English, the only language dat we open. | **Study:** how a player sets the language in 11.6096, and whether opening another language's dat is wanted. |

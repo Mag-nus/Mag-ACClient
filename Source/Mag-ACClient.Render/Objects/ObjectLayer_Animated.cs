@@ -362,7 +362,8 @@ namespace Mag_ACClient.Render
                         var part = obj.Parts[i];
                         var (partPos, partRot) = obj.GetPartWorldPose(i, rootOrigin, rootOrientation, obj.Scale);
                         var sortCenter = partPos + Vector3.Transform(partEntry.Bounds.SortCenter * part.DefaultScale * effectiveScale, partRot);
-                        var (band, target) = SelectDegradeBand(partEntry.Bands, rootOrigin, sortCenter, eye, part.DefaultScale.Z * effectiveScale, !obj.Indoor, cameraRelative ? renderOrigin.Local : Vector3.Zero);
+                        // retail: DrawBuilding always goes by the shell's own distance
+                        var (band, target) = SelectDegradeBand(partEntry.Bands, obj.IsBuilding ? sortCenter : rootOrigin, sortCenter, eye, part.DefaultScale.Z * effectiveScale, !obj.Indoor && !obj.IsBuilding, cameraRelative ? renderOrigin.Local : Vector3.Zero);
                         if (band.GfxId == 0)
                             continue;
 
@@ -388,13 +389,14 @@ namespace Mag_ACClient.Render
                     if (obj.Indoor)
                         BindObjectLights(Vector3.Transform(partEntry.Bounds.SphereCenter, model), partEntry.Bounds.SphereRadius * Vector3.TransformNormal(Vector3.UnitX, model).Length());
                     SetModel(model);
-                    currentDistSq = Vector3.DistanceSquared(Vector3.Transform(partEntry.Bounds.SortCenter, model), eye);
+                    // retail: CSortCell draws its building before its objects
+                    currentDistSq = obj.IsBuilding ? float.MaxValue : Vector3.DistanceSquared(Vector3.Transform(partEntry.Bounds.SortCenter, model), eye);
                     var forceWrap = UploadTexScroll(drawnGfxId);
 
                     foreach (var draw in partDraws)
                     {
                         draw.Indoor = obj.Indoor;
-                        DrawOne(draw, null, partTrans > 0f ? 1f - partTrans : null, emissiveOverride, diffuseOverride, forceWrap: forceWrap);
+                        DrawOne(draw, null, partTrans > 0f ? 1f - partTrans : null, emissiveOverride, diffuseOverride, useDetailOverride: obj.IsBuilding, forceWrap: forceWrap);
                     }
                 }
             }
@@ -412,14 +414,23 @@ namespace Mag_ACClient.Render
             if (partEntry.BandDraws.TryGetValue(bandGfxId, out var cached))
                 return cached;
 
+            var list = CreatePartDraws(obj, part, bandGfxId);
+            partEntry.BandDraws[bandGfxId] = list;
+            return list;
+        }
+
+        private List<Draw> CreatePartDraws(AnimatedObject obj, ResolvedPart part, uint gfxId)
+        {
             var list = new List<Draw>();
-            foreach (var d in animatedBuilder.BuildGfxDraws(bandGfxId, part.TextureMap, obj.Appearance.PaletteId, obj.CompositePalette))
+            foreach (var d in animatedBuilder.BuildGfxDraws(gfxId, part.TextureMap, obj.Appearance.PaletteId, obj.CompositePalette))
             {
+                if (obj.IsBuilding && ObjectBuilder.IsUntexturedHelperSurface(d.Surface.Flags))
+                    continue;
+
                 var created = CreateDraw(d, null);
                 if (created != null)
                     list.Add(created);
             }
-            partEntry.BandDraws[bandGfxId] = list;
             return list;
         }
 
@@ -465,14 +476,7 @@ namespace Mag_ACClient.Render
                 return partEntry;
             }
 
-            var list = new List<Draw>();
-            foreach (var d in animatedBuilder.BuildGfxDraws(part.GfxId, part.TextureMap, obj.Appearance.PaletteId, obj.CompositePalette))
-            {
-                var created = CreateDraw(d, null);
-                if (created != null)
-                    list.Add(created);
-            }
-            var defaultEntry = new AnimatedPartEntry { DefaultDraws = list, Bounds = ReadGfxBounds(part.GfxId) };
+            var defaultEntry = new AnimatedPartEntry { DefaultDraws = CreatePartDraws(obj, part, part.GfxId), Bounds = ReadGfxBounds(part.GfxId) };
             entry.Parts[partIndex] = defaultEntry;
             return defaultEntry;
         }

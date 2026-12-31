@@ -357,6 +357,9 @@ namespace Mag_ACClient.Render
                 for (var j = 0; j < meshDraws.Count; j++)
                 {
                     var draw = meshDraws[j];
+                    // retail: D3DPolyRender::DrawMesh leaves out a building's surfaces without a texture
+                    if (obj.IsBuilding && ObjectBuilder.IsUntexturedHelperSurface(draw.Surface.Flags))
+                        continue;
                     draw.Indoor = obj.Indoor;
                     DrawOne(draw, useDetailOverride: obj.IsBuilding, forceWrap: scrolls);
                 }
