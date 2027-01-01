@@ -91,6 +91,24 @@ namespace Mag_ACClient.Mods.Tests
             Assert.AreEqual(2, made);
         }
 
+        [TestMethod]
+        public void AnObjectMadeStatic_IsHeldStillUntilItStopsBeingStatic()
+        {
+            var bridge = new KnownObjectBridge();
+            var made = Create(Holder, PhysicsState.Static);
+
+            bridge.Sync(new[] { made });
+            Assert.IsTrue(bridge.TryGetVisual(Holder, out var visual));
+            Assert.IsTrue(visual.IsHeldStill);
+
+            bridge.Sync(new[] { made.WithState(default, 1) });
+            Assert.IsFalse(visual.IsHeldStill);
+
+            // It was active by then, and goes on.
+            bridge.Sync(new[] { made.WithState(PhysicsState.Static, 2) });
+            Assert.IsFalse(visual.IsHeldStill);
+        }
+
         private static bool IsHidden(KnownObjectBridge bridge, uint id)
         {
             Assert.IsTrue(bridge.TryGetVisual(id, out var visual));

@@ -85,6 +85,9 @@ namespace Mag_ACClient.Assets
         public bool IsBuilding { get; init; }
         /// <summary>An object the dat places, which retail steps apart from the others (CPhysicsObj::animate_static_object).</summary>
         public bool IsDatStatic { get; init; }
+        /// <summary>A world object that was made static: nothing of it moves, sounds or plays out.</summary>
+        // retail: CPhysicsObj::set_active refuses a static object, so one made static is never updated
+        public bool IsHeldStill { get; set; }
         /// <summary>The world object this shows, or 0.</summary>
         public uint ObjectId { get; set; }
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
@@ -266,12 +269,13 @@ namespace Mag_ACClient.Assets
             if (ClickFlashRemaining > 0.0)
                 ClickFlashRemaining = Math.Max(0.0, ClickFlashRemaining - dt);
             // retail: CPhysicsObj::UpdateChild moves a held object and runs its particles and scripts, not its animation or hooks
-            if (!attached)
+            if (!attached && !IsHeldStill)
             {
                 Sequencer.Update(dt);
                 Turn(dt);
             }
-            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles, attached, landInView);
+            if (!IsHeldStill)
+                scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles, attached, landInView);
             foreach (var child in Children)
             {
                 var (childOrigin, childRot) = GetChildWorldTransform(child.Location, WorldOrigin, WorldOrientation, Scale);
@@ -279,7 +283,8 @@ namespace Mag_ACClient.Assets
                 child.Child.WorldOrientation = childRot;
                 child.Child.Indoor = Indoor;
                 child.Child.CellId = CellId;
-                child.Child.Update(dt, viewerOrigin, drawParticles, attached: true, landInView);
+                if (!IsHeldStill)
+                    child.Child.Update(dt, viewerOrigin, drawParticles, attached: true, landInView);
             }
         }
 

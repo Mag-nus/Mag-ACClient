@@ -253,6 +253,7 @@ namespace Mag_ACClient
                     placementId)
                 {
                     ObjectId = obj.Id,
+                    IsHeldStill = obj.State.HasFlag(PhysicsState.Static),
                     Scale = obj.Physics.Scale is float scale && scale > 0f ? scale : 1f,
                     // retail: CPhysicsObj::set_description, which leaves nothing of the setup's own tables
                     SoundTableId = obj.Physics.SoundTableId ?? 0,
@@ -397,6 +398,9 @@ namespace Mag_ACClient
             var changed = entry.LastPhysicsState ^ state;
             entry.LastPhysicsState = state;
             visual.Sequencer.Hooks.IsCloaked = state.HasFlag(PhysicsState.Cloaked);
+            // retail: CPhysicsObj::update_object. One that turns static later was already active and goes on.
+            if (!state.HasFlag(PhysicsState.Static))
+                visual.IsHeldStill = false;
 
             if (changed.HasFlag(PhysicsState.LightingOn))
             {
