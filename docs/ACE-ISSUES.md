@@ -647,6 +647,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** none for a turn about Z of an object that stands upright, which is every creature's. Anything tilted, or with a spin about another axis, turns another way.
 - **Fix and ease:** trivial.
 
+## 91. A weenie's Static flag is never sent
+
+- **Status:** Candidate: the drop is read in ACE's code and seen live on ACE-EoR; whether retail servers sent the flag needs a capture.
+- **ACE:** `WorldObject.CalculatedPhysicsState` sets `Static` from the weenie's `PropertyInt.PhysicsState` only when the property has no value. The property reads the physics object and always has one (false before that object exists), so the flag is then cleared and no client gets it.
+- **Retail:** the client holds an object made static still: no animation, turning or scripts (`CPhysicsObj::set_active`). Whether retail servers sent it for an object's description isn't known.
+- **Impact:** none with the stock world database, where no weenie has the flag. Custom objects meant to stand still animate.
+- **Fix and ease:** trivial, once a capture shows that retail servers sent it.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
