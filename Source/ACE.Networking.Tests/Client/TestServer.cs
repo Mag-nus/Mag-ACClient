@@ -23,6 +23,11 @@ namespace ACE.Networking.Tests.Client
         private readonly KeyStream keys = new KeyStream(ServerSeed);
         private readonly Dictionary<uint, byte[]> sent = new Dictionary<uint, byte[]>();
 
+        /// <summary>
+        /// The server's id, for the tests with more servers than one
+        /// </summary>
+        public ushort Id = ServerId;
+
         public ushort Iteration = 2;
 
         /// <summary>
@@ -51,7 +56,7 @@ namespace ACE.Networking.Tests.Client
 
             writer.WriteConnectRequest(bytes);
 
-            return buffer.AsSpan(0, writer.Finish(sequence: 0, ServerId, Interval, Iteration)).ToArray();
+            return buffer.AsSpan(0, writer.Finish(sequence: 0, Id, Interval, Iteration)).ToArray();
         }
 
         /// <summary>
@@ -64,7 +69,7 @@ namespace ACE.Networking.Tests.Client
             build(ref writer);
 
             var sequence = ++HighestSequenceSent;
-            var datagram = buffer.AsSpan(0, writer.Finish(sequence, ServerId, Interval, Iteration, keys[sequence])).ToArray();
+            var datagram = buffer.AsSpan(0, writer.Finish(sequence, Id, Interval, Iteration, keys[sequence])).ToArray();
 
             sent.Add(sequence, datagram);
 
@@ -80,7 +85,7 @@ namespace ACE.Networking.Tests.Client
 
             build(ref writer);
 
-            return buffer.AsSpan(0, writer.Finish(sequence: 0, ServerId, Interval, Iteration)).ToArray();
+            return buffer.AsSpan(0, writer.Finish(sequence: 0, Id, Interval, Iteration)).ToArray();
         }
 
         /// <summary>
@@ -92,7 +97,7 @@ namespace ACE.Networking.Tests.Client
 
             build(ref writer);
 
-            return buffer.AsSpan(0, writer.Finish(HighestSequenceSent, ServerId, Interval, Iteration)).ToArray();
+            return buffer.AsSpan(0, writer.Finish(HighestSequenceSent, Id, Interval, Iteration)).ToArray();
         }
 
         /// <summary>

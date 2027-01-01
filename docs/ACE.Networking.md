@@ -278,7 +278,7 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 **Timeouts and disconnect**
 
 - No data for 140 s means the connection is dead (`ClientNet::ProcessConnection`).
-- A dropped world connection reconnects through the referral path. Referrals retry every 0.333 s, about 840 times.
+- A dropped world connection reconnects through the referral path. Referrals retry every 0.333 s, 841 times.
 - Logging off sends an empty `0x8000` to every connection: plain checksum, seqID 0 (`ClientNet::LogOffServer`).
 - `0x200000` (an 8-byte NetError) goes out only in reply to the server's own, or after the 140 s timeout (`FlowQueue::Empty`).
 
@@ -418,4 +418,11 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - Without the dat files, the position report goes out a set time after the movement state, where retail's waits for its physics to find the ground, and the character stands where the server put it. With them the character moves: see [ACE.Physics.md](ACE.Physics.md).
 - Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
 
-**Out of scope:** moving between servers (Referral, ServerSwitch, LogonServerAddr). ACE runs as one server and never sends them. They are parsed and ignored.
+**Moving between servers** (`ClientServers`, retail `ClientNet`). ACE runs as one server and sends none of this.
+
+- Every server has its own connection, found by the id in a packet's header. Queues 4, 5 and 8 go to the logon server, all others to the current one. Message numbers and the server clock are shared.
+- A `Referral` queues a `WorldLoginRequest` to the server it names, every 0.333 s until its ConnectRequest arrives, 841 times at most. One for a server that already has a connection only leaves its cookie there: the next packet from that server clears it, and 140 s of silence refers to it again.
+- A `ServerSwitch` of type 0 makes the sender current, of type 1 the logon server (and current, out of the world), each only if its number is newer than the last of its type.
+- The end of the logon or current server, or a NetError from any server, ends the session. Any other server comes and goes silently.
+- Leaving the world (before the enter world request, on the server's go-ahead and on its log-off answer) drops every server but the logon one and forgets the world switches.
+- `LogonServerAddr` changes where login requests go: before the ConnectRequest, it moves the retries to another server. See [the library's README](../Source/ACE.Networking/README.md) for the two checks retail doesn't make.

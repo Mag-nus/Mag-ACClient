@@ -17,11 +17,11 @@ namespace ACE.Networking.Client
 {
     /// <summary>
     /// A client's connection to a server: one UDP socket that logs in, and then sends and receives whole messages.
-    /// On the wire it behaves as the retail client does (<see cref="ClientProtocol"/>).<para />
+    /// On the wire it behaves as the retail client does (<see cref="ClientServers"/>), and follows the server to the others that it refers to.<para />
     /// Thread-safe. Each connection has one socket, one pending receive and one timer, and no thread of its own:
     /// it wakes only when a packet arrives or something is due, so one process can hold a thousand of them.
     /// </summary>
-    public sealed class ClientConnection : IClientProtocolHost, IMessageSender, IAsyncDisposable
+    public sealed class ClientConnection : IClientServersHost, IMessageSender, IAsyncDisposable
     {
         /// <summary>
         /// A server's packets are at most 484 bytes. This leaves room to see that a longer one is longer, and to drop it.
@@ -31,7 +31,7 @@ namespace ACE.Networking.Client
         private readonly ClientConnectionOptions options;
         private readonly TimeProvider timeProvider;
         private readonly ILogger logger;
-        private readonly ClientProtocol protocol;
+        private readonly ClientServers servers;
 
         // One generator for each direction, because the two are used on different threads
         private readonly Random sendLoss = new Random();
@@ -39,7 +39,7 @@ namespace ACE.Networking.Client
         private long simulatedLosses;
 
         /// <summary>
-        /// Guards <see cref="protocol"/> and the timer
+        /// Guards <see cref="servers"/> and the timer
         /// </summary>
         private readonly Lock gate = new Lock();
 
@@ -54,8 +54,6 @@ namespace ACE.Networking.Client
         private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
 
         private Socket socket;
-        private SocketAddress primaryAddress;
-        private SocketAddress secondaryAddress;
         private ITimer timer;
         private Task receiveLoop = Task.CompletedTask;
         private long startTimestamp;
@@ -64,7 +62,7 @@ namespace ACE.Networking.Client
         private int shutDown;
 
         /// <summary>
-        /// Set, under the lock, when the protocol closes.
+        /// Set, under the lock, when the session ends.
         /// The socket and the timer are released after the lock is, by whoever made the call that closed it.
         /// </summary>
         private bool closePending;
@@ -88,7 +86,7 @@ namespace ACE.Networking.Client
             this.timeProvider = timeProvider ?? TimeProvider.System;
             this.logger = logger ?? LogManager.GetLogger(typeof(ClientConnection));
 
-            protocol = new ClientProtocol(this, options.Account, options.Password, options.ClientVersion);
+            servers = new ClientServers(this, options.Account, options.Password, options.ClientVersion);
         }
 
         public ClientConnectionState State { get; private set; }
@@ -114,26 +112,14 @@ namespace ACE.Networking.Client
             get
             {
                 lock (gate)
-                    return protocol.GetServerTime(Now);
+                    return servers.GetServerTime(Now);
             }
         }
 
         public ClientConnectionStatistics GetStatistics()
         {
             lock (gate)
-            {
-                return new ClientConnectionStatistics(
-                    protocol.DatagramsSent,
-                    protocol.DatagramsReceived,
-                    protocol.DatagramsDropped,
-                    protocol.ChecksumFailures,
-                    Interlocked.Read(ref simulatedLosses),
-                    protocol.PacketsResent,
-                    protocol.PacketsRequested,
-                    protocol.UnacknowledgedPackets,
-                    protocol.PartialMessages,
-                    protocol.RoundTripTime);
-            }
+                return servers.GetStatistics(Now) with { SimulatedLosses = Interlocked.Read(ref simulatedLosses) };
         }
 
         /// <summary>
@@ -159,15 +145,12 @@ namespace ACE.Networking.Client
             if (OperatingSystem.IsWindows())
                 socket.IOControl(unchecked((int)0x9800000C), new byte[] { 0 }, null);
 
-            primaryAddress = new IPEndPoint(address, options.Port).Serialize();
-            secondaryAddress = new IPEndPoint(address, options.Port + 1).Serialize();
-
             startTimestamp = timeProvider.GetTimestamp();
             timer = timeProvider.CreateTimer(OnTimer, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
 
             lock (gate)
             {
-                protocol.Start(Now, (uint)timeProvider.GetUtcNow().ToUnixTimeSeconds());
+                servers.Start(Now, (uint)timeProvider.GetUtcNow().ToUnixTimeSeconds(), new IPEndPoint(address, options.Port).Serialize());
 
                 ScheduleTimer();
             }
@@ -211,10 +194,10 @@ namespace ACE.Networking.Client
         {
             lock (gate)
             {
-                if (protocol.State != ClientConnectionState.Connected)
+                if (servers.State != ClientConnectionState.Connected)
                     throw new InvalidOperationException("The connection isn't established.");
 
-                protocol.Send(queue, message);
+                servers.Send(queue, message);
             }
         }
 
@@ -227,10 +210,10 @@ namespace ACE.Networking.Client
 
             lock (gate)
             {
-                if (protocol.State != ClientConnectionState.Connected)
+                if (servers.State != ClientConnectionState.Connected)
                     return;
 
-                protocol.Update(Now);
+                servers.Update(Now);
 
                 close = AfterProtocolCall();
             }
@@ -240,12 +223,32 @@ namespace ACE.Networking.Client
         }
 
         /// <summary>
-        /// Tells the server that this client is leaving, and closes the connection.
+        /// Says that the character is in the world from now on: a switch of the logon server then leaves the current one as it is.<para />
+        /// retail: ClientNet::EnterWorld, after the enter world message is sent
+        /// </summary>
+        public void EnterWorld()
+        {
+            lock (gate)
+                servers.EnterWorld();
+        }
+
+        /// <summary>
+        /// Goes back to the server that was logged in to, and drops the others.<para />
+        /// retail: ClientNet::ExitWorldDisconnect, before the enter world request, on the server's go-ahead and on its answer to the log off
+        /// </summary>
+        public void LeaveWorld()
+        {
+            lock (gate)
+                servers.LeaveWorld();
+        }
+
+        /// <summary>
+        /// Tells the servers that this client is leaving, and closes the connection.
         /// </summary>
         public void LogOff()
         {
             lock (gate)
-                protocol.LogOff();
+                servers.LogOff();
 
             ShutDown();
         }
@@ -259,15 +262,22 @@ namespace ACE.Networking.Client
             shutdown.Dispose();
         }
 
-        void IClientProtocolHost.SendDatagram(ReadOnlySpan<byte> datagram, ServerPort port)
+        void IClientServersHost.SendDatagram(ReadOnlySpan<byte> datagram, SocketAddress address)
         {
             if (IsLostForTesting(sendLoss))
                 return;
 
+            // A referral gives an IPv4 address, which an IPv6 socket can't reach. The referral runs out.
+            if (address.Family != socket.AddressFamily)
+            {
+                if (logger.IsEnabled(LogLevel.Debug))
+                    logger.LogDebug("A {Family} address can't be reached from this socket", address.Family);
+
+                return;
+            }
+
             try
             {
-                var address = port == ServerPort.Primary ? primaryAddress : secondaryAddress;
-
                 if (PacketLog.IsEnabled)
                     PacketLog.Sent(datagram, socket.LocalEndPoint, address);
 
@@ -284,7 +294,7 @@ namespace ACE.Networking.Client
             }
         }
 
-        void IClientProtocolHost.OnMessage(GameMessageGroup queue, ReadOnlySpan<byte> message)
+        void IClientServersHost.OnMessage(GameMessageGroup queue, ReadOnlySpan<byte> message)
         {
             var handler = options.MessageHandler;
 
@@ -309,7 +319,7 @@ namespace ACE.Networking.Client
             }
         }
 
-        void IClientProtocolHost.OnStateChanged(ClientConnectionState state, ConnectionClosed closedWith)
+        void IClientServersHost.OnStateChanged(ClientConnectionState state, ConnectionClosed closedWith)
         {
             State = state;
 
@@ -408,9 +418,6 @@ namespace ACE.Networking.Client
                     break;
                 }
 
-                if (!IsSameEndPoint(from, primaryAddress) && !IsSameEndPoint(from, secondaryAddress))
-                    continue;
-
                 if (IsLostForTesting(receiveLoss))
                     continue;
 
@@ -421,7 +428,7 @@ namespace ACE.Networking.Client
 
                 lock (gate)
                 {
-                    protocol.OnDatagram(buffer.AsSpan(0, length), Now);
+                    servers.OnDatagram(buffer.AsSpan(0, length), from, Now);
 
                     close = AfterProtocolCall();
                 }
@@ -432,27 +439,9 @@ namespace ACE.Networking.Client
 
             // The loop ends with the connection still open only when the socket failed
             lock (gate)
-                protocol.Abort(DisconnectReason.SocketError);
+                servers.Abort(DisconnectReason.SocketError);
 
             ShutDown();
-        }
-
-        /// <summary>
-        /// Compares port and IP address.
-        /// Their offsets in a socket address are the same on every system, which the layout of the family before them is not.
-        /// </summary>
-        private static bool IsSameEndPoint(SocketAddress a, SocketAddress b)
-        {
-            if (a.Family != b.Family || a.Size != b.Size)
-                return false;
-
-            var first = a.Buffer.Span;
-            var second = b.Buffer.Span;
-
-            if (a.Family == AddressFamily.InterNetworkV6)
-                return first.Slice(2, 2).SequenceEqual(second.Slice(2, 2)) && first.Slice(8, 16).SequenceEqual(second.Slice(8, 16));
-
-            return first.Slice(2, 6).SequenceEqual(second.Slice(2, 6));
         }
 
         private bool IsLostForTesting(Random random)
@@ -471,7 +460,7 @@ namespace ACE.Networking.Client
 
             lock (gate)
             {
-                protocol.Update(Now);
+                servers.Update(Now);
 
                 close = AfterProtocolCall();
             }
@@ -496,7 +485,7 @@ namespace ACE.Networking.Client
 
         private void ScheduleTimer()
         {
-            var next = protocol.GetNextUpdateTime();
+            var next = servers.GetNextUpdateTime();
 
             if (double.IsPositiveInfinity(next))
             {

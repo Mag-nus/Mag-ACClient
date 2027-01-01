@@ -511,7 +511,7 @@ namespace ACE.Networking.Server
             }
         }
 
-        private static SocketAddress Copy(SocketAddress address)
+        internal static SocketAddress Copy(SocketAddress address)
         {
             var copy = new SocketAddress(address.Family, address.Size);
 

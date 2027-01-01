@@ -480,6 +480,7 @@ namespace Mag_ACClient.UI
             if (linkLampEl != null)
             {
                 // Retail gmUIElement_LinkStatusIndicator::UseTime: every 4 s; <=5s Green, <=20s Yellow, <=40s Flashing, >40s Dead.
+                // Retail's time never grows while connected. Ours counts from the last data (INTENDED-DEVIATIONS 31).
                 if (hudElapsedSeconds - lastLinkStateSeconds > 4.0)
                 {
                     lastLinkStateSeconds = hudElapsedSeconds;

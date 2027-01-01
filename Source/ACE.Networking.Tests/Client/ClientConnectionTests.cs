@@ -2,6 +2,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,6 +12,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Client;
 using ACE.Networking.Common;
+using ACE.Networking.Common.Packets;
 using ACE.Networking.Server;
 using ACE.Networking.Tests.Server;
 
@@ -245,6 +248,47 @@ namespace ACE.Networking.Tests.Client
         }
 
         [TestMethod]
+        public async Task AReferral_LeadsToASecondServer_WhichTakesOverAfterItsSwitch()
+        {
+            using var login = new PlayedSockets(0x0B);
+            using var world = new PlayedSockets(0x17);
+
+            await using var connection = new ClientConnection(Options(login.Port));
+
+            var connecting = connection.ConnectAsync();
+            var client = await login.ReceiveFrom(PacketHeaderFlags.LoginRequest);
+
+            await login.Send(login.Server.ConnectRequest(), client);
+            await login.ReceiveOnSecond(PacketHeaderFlags.ConnectResponse);
+            await login.Send(login.Server.Send((ref PacketWriter writer) => writer.WriteTimeSync(TestServer.StartTime)), client);
+            await connecting.WaitAsync(Patience);
+
+            var referral = world.Played.Referral(TestServer.Cookie);
+
+            await login.Send(login.Server.Send((ref PacketWriter writer) => writer.WriteReferral(referral)), client);
+
+            client = await world.ReceiveFrom(PacketHeaderFlags.WorldLoginRequest);
+
+            await world.Send(world.Server.ConnectRequest(), client);
+            await world.ReceiveOnSecond(PacketHeaderFlags.ConnectResponse);
+            await world.Send(world.Server.Send((ref PacketWriter writer) => writer.WriteServerSwitch(1, 0)), client);
+
+            // The switch may still be on its way, so the message goes until the world server gets one
+            var received = world.ReceiveFrom(PacketHeaderFlags.BlobFragments);
+
+            while (!received.IsCompleted)
+            {
+                connection.Send(GameMessageGroup.WeenieQueue, new byte[] { 0xC8, 0xF7, 0, 0 });
+
+                await Task.Delay(20);
+            }
+
+            await received;
+
+            Assert.AreEqual(ClientConnectionState.Connected, connection.State);
+        }
+
+        [TestMethod]
         public async Task Connect_CanBeCancelled()
         {
             // Nobody listens there
@@ -335,6 +379,88 @@ namespace ACE.Networking.Tests.Client
         private static ClientConnectionOptions Options(int port, double loss = 0, ClientMessageHandler handler = null)
         {
             return new ClientConnectionOptions { Host = "127.0.0.1", Port = port, Account = "testaccount", Password = "testpassword", SimulatedPacketLoss = loss, MessageHandler = handler };
+        }
+
+        /// <summary>
+        /// A server played over loopback: its login port and the port after it
+        /// </summary>
+        private sealed class PlayedSockets : IDisposable
+        {
+            private readonly Socket first;
+            private readonly Socket second;
+
+            public readonly ServersHarness.Played Played;
+            public readonly int Port;
+
+            public PlayedSockets(ushort id)
+            {
+                // Two free ports side by side
+                while (second == null)
+                {
+                    first = Bind(0);
+                    Port = ((IPEndPoint)first.LocalEndPoint).Port;
+
+                    try
+                    {
+                        second = Bind(Port + 1);
+                    }
+                    catch (SocketException)
+                    {
+                        first.Dispose();
+                    }
+                }
+
+                Played = new ServersHarness.Played(id, "127.0.0.1", Port);
+            }
+
+            public TestServer Server => Played.Server;
+
+            public Task Send(byte[] datagram, EndPoint to) => first.SendToAsync(datagram, SocketFlags.None, to);
+
+            /// <returns>Where the first datagram with the flag came from</returns>
+            public Task<EndPoint> ReceiveFrom(PacketHeaderFlags flag) => Receive(first, flag);
+
+            public Task<EndPoint> ReceiveOnSecond(PacketHeaderFlags flag) => Receive(second, flag);
+
+            public void Dispose()
+            {
+                first.Dispose();
+                second.Dispose();
+            }
+
+            private static Socket Bind(int port)
+            {
+                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+
+                try
+                {
+                    socket.Bind(new IPEndPoint(IPAddress.Loopback, port));
+
+                    return socket;
+                }
+                catch
+                {
+                    socket.Dispose();
+
+                    throw;
+                }
+            }
+
+            private static async Task<EndPoint> Receive(Socket socket, PacketHeaderFlags flag)
+            {
+                var buffer = new byte[WireFormat.MaxDatagramSize];
+
+                // One limit for the whole wait: the client's acknowledgements keep coming
+                using var deadline = new CancellationTokenSource(Patience);
+
+                while (true)
+                {
+                    var result = await socket.ReceiveFromAsync(buffer, SocketFlags.None, new IPEndPoint(IPAddress.Any, 0), deadline.Token);
+
+                    if (InboundPacket.TryParse(buffer.AsSpan(0, result.ReceivedBytes), out var packet) && packet.Has(flag))
+                        return result.RemoteEndPoint;
+                }
+            }
         }
 
         private sealed class ErrorLog : ILogger

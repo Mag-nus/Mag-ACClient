@@ -13,5 +13,6 @@ namespace ACE.Networking.Client
         long PacketsRequested,
         int UnacknowledgedPackets,
         int PartialMessages,
-        float? RoundTripTime);
+        float? RoundTripTime,
+        double? SecondsSinceData);
 }

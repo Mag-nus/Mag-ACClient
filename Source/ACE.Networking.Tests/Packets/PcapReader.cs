@@ -73,6 +73,8 @@ namespace ACE.Networking.Tests.Packets
                 yield return new CapturedDatagram
                 {
                     Time = seconds + fraction / ticksPerSecond,
+                    SourceAddress = data.AsSpan(ip + 12, 4).ToArray(),
+                    DestinationAddress = data.AsSpan(ip + 16, 4).ToArray(),
                     SourcePort = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(udp)),
                     DestinationPort = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(udp + 2)),
                     Payload = data.AsSpan(udp + 8, payloadLength).ToArray(),

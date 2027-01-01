@@ -36,7 +36,7 @@ A blank cell means that the client has nothing of the kind.
 | Dat files | Portal and cell, or none | Portal and cell, or none | Portal, cell, language and high-resolution |
 | Dat versions it reports | Always the end of retail's | The same | Those of its files |
 | A dat patch from the server | Logged, not applied | The same | Applied; the login waits for it. The cell file's new records are downloaded in the world, as they are needed |
-| Server silent | Closed after 140 s | The same | Given up after 40 s |
+| Server silent | Closed after 140 s | The same | The same |
 | Player idle | | | Logged off after 20 minutes, unless it is an administrator |
 | On quitting | Leaves the world first | Leaves the world first | Log off leaves the world; closing the window closes the connection at once |
 | Lua scripts | `--script` and a console command, also at the character list; scripts of a team talk to each other | `--script` and `/script`, also at the character list | The same engine as of the branch's last merge. One at a time, in the world only, started through the live bridge |

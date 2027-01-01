@@ -279,12 +279,15 @@ namespace ACE.Networking.Tests.Packets
             Assert.IsLessThanOrEqualTo(WireFormat.MaxPayloadSize, largestPayload);
         }
 
-        private static bool IsServerPort(ushort port)
+        internal static bool IsServerPort(ushort port)
         {
             return port >= 9000 && port <= 9100;
         }
 
-        private static string FindCapture(string relativePath)
+        /// <summary>
+        /// The capture's file, which may be named by its folder alone. Null when it isn't there.
+        /// </summary>
+        internal static string FindCapture(string relativePath)
         {
             for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
             {
@@ -292,6 +295,9 @@ namespace ACE.Networking.Tests.Packets
 
                 if (File.Exists(path))
                     return path;
+
+                if (Directory.Exists(path))
+                    return Directory.EnumerateFiles(path, "*.pcap", SearchOption.AllDirectories).OrderBy(file => file, StringComparer.Ordinal).FirstOrDefault();
             }
 
             return null;

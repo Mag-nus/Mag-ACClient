@@ -251,11 +251,9 @@ namespace Mag_ACClient.Core.Networking
             {
                 try
                 {
+                    ReturnToLogonServer();
                     Send(new GameMessageCharacterEnterWorldRequest());
                     await ready.Task.WaitAsync(linked.Token).ConfigureAwait(false);
-
-                    // retail: actions are numbered from 1 again in each world session (Proto_UI::SetEventCounter)
-                    outbox.RestartActions();
 
                     CharacterId = characterId;
 
@@ -271,6 +269,8 @@ namespace Mag_ACClient.Core.Networking
                     Interlocked.Increment(ref worldSession);
 
                     Send(new GameMessageCharacterEnterWorld(characterId, AccountName));
+                    // retail: ClientNet::EnterWorld
+                    Connection.EnterWorld();
 
                     // retail: the allegiance panel asks as soon as the game's interface is up, 0.4 to 2.4 s after enter world in captures.
                     // It is the first action of the world session (gmAllegianceUI::PostInit).
@@ -645,6 +645,7 @@ namespace Mag_ACClient.Core.Networking
 
                 // retail: CPlayerSystem::ExecuteLogOff
                 case GameMessageOpcode.CharacterLogOff:
+                    ReturnToLogonServer();
                     LeaveWorld();
                     loggedOff?.TrySetResult(true);
                     break;
@@ -708,6 +709,10 @@ namespace Mag_ACClient.Core.Networking
                     break;
 
                 case GameMessageOpcode.CharacterEnterWorldServerReady:
+                    // retail: CPlayerSystem::Handle_Character__EnterGame_ServerReady, while it waits to log on
+                    if (State == ClientSessionState.EnteringWorld)
+                        ReturnToLogonServer();
+
                     serverReady.TrySetResult(true);
                     break;
 
@@ -865,6 +870,17 @@ namespace Mag_ACClient.Core.Networking
                     throw new TimeoutException($"The server didn't answer within {options.CharacterRequestTimeout.TotalSeconds:F0} seconds.");
                 }
             }
+        }
+
+        /// <summary>
+        /// Drops the world's servers and numbers the actions from 1 again. Retail does both before it asks to enter the world, on the server's
+        /// go-ahead and on its answer to the log off.<para />
+        /// retail: ClientNet::ExitWorldDisconnect, which calls Proto_UI::SetEventCounter
+        /// </summary>
+        private void ReturnToLogonServer()
+        {
+            Connection.LeaveWorld();
+            outbox.RestartActions();
         }
 
         /// <summary>

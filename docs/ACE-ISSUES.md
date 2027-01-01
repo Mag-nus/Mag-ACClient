@@ -631,6 +631,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** none with the EoR dats. An invisible barrier in a custom dat throws.
 - **Fix and ease:** trivial.
 
+## 89. The client library doesn't follow a server to another
+
+- **Status:** Confirmed by reading both. Fixed here (`ClientServers`), not in ACE.
+- **ACE:** `ACE.Networking`'s client reads `Referral`, `ServerSwitch` and `LogonServerAddr` and ignores them.
+- **Retail:** keeps a connection per server, logs in to a referred server and moves to it on its switch (`ClientNet::HandleReferral`, `ClientNet::HandleServerSwitch`). Retail captures show 27,587 referrals.
+- **Impact:** none against ACE, which runs as one server. A client of a server that splits the world over several can't play there.
+- **Fix and ease:** moderate: a class holding a `ClientProtocol` for each server, and small additions to it.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

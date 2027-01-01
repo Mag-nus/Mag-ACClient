@@ -40,7 +40,6 @@ namespace Mag_ACClient
     /// </summary>
     public sealed partial class LiveSessionController
     {
-        private const double ServerSilenceLimitSeconds = 40.0;
         private const double IdleLogoffSeconds = 1200.0;
 
         private static readonly ILogger log = LogManager.GetLogger(typeof(LiveSessionController));
@@ -153,8 +152,6 @@ namespace Mag_ACClient
         private MotionStance lastPushedStance = MotionStance.NonCombat;
         private int lastPushedStamina = -1;
         private double lastEnchantSyncTime = -10.0;
-        private double lastServerPacketTime;
-        private long lastTransportDatagramsReceived;
         private readonly Queue<(long Total, long Lost)> linkSamples = new Queue<(long Total, long Lost)>();
         private double nextLinkSampleTime;
         private int lastSkyDayGroup = -1;
@@ -294,9 +291,6 @@ namespace Mag_ACClient
             }
 
             lastFrameDt = Math.Clamp(dt, 0.0, 0.1);
-            if (phase is Phase.CharacterSelect or Phase.CharacterCreate or Phase.EnteringWorld or Phase.InWorld or Phase.LoggingOff && IsServerSilent(ctx))
-                ShowConnectionLost(ctx);
-
             // retail: CPlayerSystem::UseTime
             if (subscriptionEndSeconds is double end && ctx.ElapsedSeconds >= end)
                 ShowDisconnected(ctx, FormatCharacterError(CharacterError.SubscriptionExpired));
@@ -360,21 +354,6 @@ namespace Mag_ACClient
 
             options.Automation?.Update(ctx);
             options.LiveBridge?.Update(ctx);
-        }
-
-        // retail: CPlayerSystem::UseTime takes a server that has been silent this long for gone
-        private bool IsServerSilent(GameWindowContext ctx)
-        {
-            if (client == null)
-                return false;
-
-            var received = client.Session.Connection.GetStatistics().DatagramsReceived;
-            if (received != lastTransportDatagramsReceived)
-            {
-                lastTransportDatagramsReceived = received;
-                lastServerPacketTime = ctx.ElapsedSeconds;
-            }
-            return ctx.ElapsedSeconds - lastServerPacketTime > ServerSilenceLimitSeconds;
         }
 
         // retail: PlayerDesc::PlayerIsPSR

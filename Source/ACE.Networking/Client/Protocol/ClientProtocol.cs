@@ -103,6 +103,7 @@ namespace ACE.Networking.Client.Protocol
         }
 
         private readonly IClientProtocolHost host;
+        private readonly ClientSharedState shared;
         private readonly byte[] account;
         private readonly byte[] password;
         private readonly byte[] clientVersion;
@@ -134,13 +135,6 @@ namespace ACE.Networking.Client.Protocol
         private uint highestSequenceSent = 1;
 
         /// <summary>
-        /// Added to the local time, it gives the server's clock. Zero until the first TimeSync arrives.
-        /// </summary>
-        private double serverTimeOffset;
-
-        private bool serverTimeKnown;
-
-        /// <summary>
         /// When the last acknowledgement or request for retransmission was queued, on the server's clock.<para />
         /// retail: ReceiverData::timeStamp_
         /// </summary>
@@ -167,10 +161,6 @@ namespace ACE.Networking.Client.Protocol
         private byte[] outboundBytes = Array.Empty<byte>();
         private int outboundUsed;
 
-        // retail: Proto_UI::SendBlob numbers every message from one counter and stamps it from another. Both start at 1.
-        private uint nextMessageSequence = 1;
-        private ushort nextMessageStamp = 1;
-
         private readonly List<PacketPlan> plans = new List<PacketPlan>();
         private int planCount;
 
@@ -179,6 +169,12 @@ namespace ACE.Networking.Client.Protocol
 
         /// <exception cref="ArgumentException">The version, the account and the password don't fit in a login request.</exception>
         public ClientProtocol(IClientProtocolHost host, string account, string password, string clientVersion = RetailClientVersion)
+            : this(host, account, password, clientVersion, new ClientSharedState())
+        {
+        }
+
+        /// <param name="shared">The clock and the message counters, which the connections to several servers have in common</param>
+        internal ClientProtocol(IClientProtocolHost host, string account, string password, string clientVersion, ClientSharedState shared)
         {
             ArgumentNullException.ThrowIfNull(host);
             ArgumentNullException.ThrowIfNull(account);
@@ -186,6 +182,7 @@ namespace ACE.Networking.Client.Protocol
             ArgumentNullException.ThrowIfNull(clientVersion);
 
             this.host = host;
+            this.shared = shared;
             this.account = encoding.GetBytes(account);
             this.password = encoding.GetBytes(password);
             this.clientVersion = encoding.GetBytes(clientVersion);
@@ -246,10 +243,60 @@ namespace ACE.Networking.Client.Protocol
         /// </summary>
         public double? GetServerTime(double now)
         {
-            return serverTimeKnown ? now + serverTimeOffset : null;
+            return shared.ServerTimeKnown ? now + shared.ServerTimeOffset : null;
         }
 
-        private bool HasConnection => State == ClientConnectionState.Connecting || State == ClientConnectionState.Connected;
+        internal bool HasConnection => State == ClientConnectionState.Connecting || State == ClientConnectionState.Connected;
+
+        /// <summary>
+        /// The server's id and the connection's iteration, from the connect request
+        /// </summary>
+        internal ushort ServerId => serverId;
+
+        internal ushort Iteration => iteration;
+
+        /// <summary>
+        /// The server has ended the connection, or it timed out, and the last packet has not gone out yet
+        /// </summary>
+        internal bool IsDisconnecting => disconnecting;
+
+        /// <summary>
+        /// When the server's last packet that was taken arrived, or its connect request
+        /// </summary>
+        internal double LastReceiveTime => lastReceiveTime;
+
+        /// <summary>
+        /// The cookie of a referral to this server that arrived while there was a connection. Zero for none.
+        /// The next packet from the server clears it, and it makes a new referral if the server falls silent first.<para />
+        /// retail: ReceiverData::m_qwReferralCookie
+        /// </summary>
+        internal ulong ReferralCookie { get; set; }
+
+        /// <summary>
+        /// retail: Proto_UI::SendBlob sends the messages of these queues to the logon server
+        /// </summary>
+        internal static bool IsLogonQueue(GameMessageGroup queue)
+        {
+            return queue == GameMessageGroup.LoginQueue || queue == GameMessageGroup.DatabaseQueue || queue == GameMessageGroup.SecureLoginQueue;
+        }
+
+        /// <summary>
+        /// Begins with the connect request of a server that the client was referred to, without a login.
+        /// </summary>
+        internal DropReason Connect(ReadOnlySpan<byte> datagram, double now)
+        {
+            if (State != ClientConnectionState.NotStarted)
+                throw new InvalidOperationException("The connection has already been started.");
+
+            DatagramsReceived++;
+
+            var reason = InboundPacket.TryParse(datagram, out var packet) ? HandleConnectRequest(packet, now) : DropReason.Malformed;
+
+            if (reason != DropReason.None)
+                DatagramsDropped++;
+
+            return reason;
+        }
 
         /// <summary>
         /// Sends the first login request.
@@ -282,7 +329,7 @@ namespace ACE.Networking.Client.Protocol
 
                 case ClientConnectionState.Connected:
                     var ackDelay = inbound.MissingCount > 0 ? RetailTiming.RetransmitRequestInterval : RetailTiming.AckInterval;
-                    var next = Math.Min(ackTimestamp - serverTimeOffset + ackDelay, lastReceiveTime + RetailTiming.ReceiveTimeout);
+                    var next = Math.Min(ackTimestamp - shared.ServerTimeOffset + ackDelay, lastReceiveTime + RetailTiming.ReceiveTimeout);
 
                     // retail: PacketController::CheckFlowControlTimers runs the send queue every half second, so the interval counter moves one step at a time.
                     // Counting several steps at once can skip a TimeSync or a keep-alive, because of how retail tests for one being due.
@@ -311,8 +358,7 @@ namespace ACE.Networking.Client.Protocol
             if (message.Length > OutboundMessageQueue.MaxMessageLength)
                 throw new ArgumentException("The message is too long to be sent in fragments.", nameof(message));
 
-            // retail: Proto_UI::SendBlob marks the messages of these queues for the logon connection
-            var logon = queue == GameMessageGroup.LoginQueue || queue == GameMessageGroup.DatabaseQueue || queue == GameMessageGroup.SecureLoginQueue;
+            var logon = IsLogonQueue(queue);
 
             if (message.Length > outboundBytes.Length - outboundUsed)
                 GrowOutboundBytes(message.Length);
@@ -324,8 +370,8 @@ namespace ACE.Networking.Client.Protocol
                 Offset = outboundUsed,
                 Length = message.Length,
                 Queue = (ushort)queue,
-                Sequence = nextMessageSequence++,
-                Id = (logon ? 0x23000000u : 0x03000000u) | nextMessageStamp++
+                Sequence = shared.NextMessageSequence++,
+                Id = (logon ? 0x23000000u : 0x03000000u) | shared.NextMessageStamp++
             });
 
             outboundUsed += message.Length;
@@ -395,6 +441,9 @@ namespace ACE.Networking.Client.Protocol
 
                     if (now - lastReceiveTime > RetailTiming.ReceiveTimeout)
                     {
+                        // Only a server that had connected is referred to again
+                        ReferralCookie = 0;
+
                         SendNetErrorDisconnect();
                         Close(new ConnectionClosed(DisconnectReason.TimedOut));
                     }
@@ -440,9 +489,9 @@ namespace ACE.Networking.Client.Protocol
             if (packet.Has(PacketHeaderFlags.ConnectRequest))
                 return HandleConnectRequest(packet, now);
 
-            // A server refuses a login with a NetError before there is a connection.
-            // retail: ClientNet::VerifyHeader takes a packet without a sequence then, and ClientNet::ProcessOptionalHeader ends on its error
-            if (State == ClientConnectionState.LoggingIn && packet.Sequence == 0 && packet.Has(PacketHeaderFlags.NetError))
+            // Before there is a connection, a server can refuse a login with a NetError, or send it elsewhere with a LogonServerAddr.
+            // retail: ClientNet::VerifyHeader takes a packet without a sequence then, and ClientNet::ProcessOptionalHeader acts on its headers
+            if (State == ClientConnectionState.LoggingIn && packet.Sequence == 0 && packet.Has(PacketHeaderFlags.NetError | PacketHeaderFlags.LogonServerAddr))
             {
                 if (packet.Has(PacketHeaderFlags.EncryptedChecksum) || !packet.IsPlainChecksumValid)
                     return DropReason.BadChecksum;
@@ -503,6 +552,9 @@ namespace ACE.Networking.Client.Protocol
             lastReceiveTime = now;
 
             ProcessOptionalHeaders(packet, now);
+
+            // retail: ClientNet::ProcessPacket
+            ReferralCookie = 0;
 
             if (State == ClientConnectionState.Closed)
                 return DropReason.None;
@@ -565,7 +617,7 @@ namespace ACE.Networking.Client.Protocol
             highestSequenceSent = 1;
             localInterval = 1;
             nextIntervalTime = now;
-            ackTimestamp = now + serverTimeOffset;
+            ackTimestamp = now + shared.ServerTimeOffset;
             lastReceiveTime = now;
 
             pendingAck = false;
@@ -589,8 +641,20 @@ namespace ACE.Networking.Client.Protocol
         /// </summary>
         private void ProcessOptionalHeaders(in InboundPacket packet, double now)
         {
-            // Referral, ServerSwitch and LogonServerAddr move a client between servers.
-            // That is not supported and not planned: ACE runs as one server and never sends them, so they are read and ignored.
+            // These move the client between servers.
+            // ACE runs as one server and never sends them.
+            // A switch and a referral are taken only with an encrypted checksum, which retail doesn't ask for: without one, anyone who can reach the
+            // client's port could move it to a server of their own.
+            var encrypted = packet.Has(PacketHeaderFlags.EncryptedChecksum);
+
+            if (encrypted && packet.Has(PacketHeaderFlags.ServerSwitch))
+                host.OnServerSwitch(packet.ServerSwitchSequence, packet.ServerSwitchType);
+
+            if (packet.Has(PacketHeaderFlags.LogonServerAddr))
+                host.OnLogonServerAddr(packet.LogonServerAddr);
+
+            if (encrypted && packet.Has(PacketHeaderFlags.Referral))
+                host.OnReferral(packet.Referral);
 
             if (packet.Has(PacketHeaderFlags.RequestRetransmit))
             {
@@ -635,8 +699,8 @@ namespace ACE.Networking.Client.Protocol
             // retail: ClientNet::HandleTimeSynch sets the client's clock to the server's
             if (packet.Has(PacketHeaderFlags.TimeSync) && double.IsFinite(packet.TimeSync))
             {
-                serverTimeOffset = packet.TimeSync - now;
-                serverTimeKnown = true;
+                shared.ServerTimeOffset = packet.TimeSync - now;
+                shared.ServerTimeKnown = true;
             }
 
             // The answer waits for a packet to ride on, and says how long it waited.
@@ -685,7 +749,7 @@ namespace ACE.Networking.Client.Protocol
         {
             if (!disconnecting)
             {
-                var serverTime = now + serverTimeOffset;
+                var serverTime = now + shared.ServerTimeOffset;
 
                 if (inbound.MissingCount > 0)
                 {
@@ -714,6 +778,14 @@ namespace ACE.Networking.Client.Protocol
 
                 if (now - lastReceiveTime > RetailTiming.ReceiveTimeout)
                 {
+                    // retail: ClientNet::ProcessConnection. A server that left a cookie is dropped without a word, to be logged in to again.
+                    if (ReferralCookie != 0)
+                    {
+                        Close(new ConnectionClosed(DisconnectReason.TimedOut));
+
+                        return;
+                    }
+
                     disconnecting = true;
                     closing = new ConnectionClosed(DisconnectReason.TimedOut);
                 }
@@ -799,7 +871,7 @@ namespace ACE.Networking.Client.Protocol
                     writer.WriteNetErrorDisconnect(packet.NetErrorDisconnectStringId, packet.NetErrorDisconnectTableId);
 
                 if (packet.Has(PacketHeaderFlags.TimeSync))
-                    writer.WriteTimeSync(now + serverTimeOffset);
+                    writer.WriteTimeSync(now + shared.ServerTimeOffset);
 
                 if (packet.Has(PacketHeaderFlags.EchoRequest))
                     writer.WriteEchoRequest((float)now);
@@ -919,7 +991,7 @@ namespace ACE.Networking.Client.Protocol
                 writer.WriteAck(pendingAckSequence);
 
             if ((plan.Headers & PacketHeaderFlags.TimeSync) != 0)
-                writer.WriteTimeSync(now + serverTimeOffset);
+                writer.WriteTimeSync(now + shared.ServerTimeOffset);
 
             if ((plan.Headers & PacketHeaderFlags.EchoRequest) != 0)
                 writer.WriteEchoRequest((float)now);
@@ -1098,7 +1170,7 @@ namespace ACE.Networking.Client.Protocol
         /// <summary>
         /// True when the 16-bit counter <paramref name="a"/> comes after <paramref name="b"/>, allowing for wraparound.
         /// </summary>
-        private static bool IsNewer(ushort a, ushort b)
+        internal static bool IsNewer(ushort a, ushort b)
         {
             return (short)(a - b) > 0;
         }

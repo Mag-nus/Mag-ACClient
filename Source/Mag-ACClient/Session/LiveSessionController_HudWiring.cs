@@ -815,7 +815,7 @@ namespace Mag_ACClient
                 var (oldTotal, oldLost) = linkSamples.Peek();
                 hud.LinkPacketLoss = totalNetPkts > oldTotal ? 2f * (lostNetPkts - oldLost) / (totalNetPkts - oldTotal) : 0f;
             }
-            hud.SecondsSinceLastServerPacket = Math.Max(0.0, now - lastServerPacketTime);
+            hud.SecondsSinceLastServerPacket = Math.Max(0.0, netStats.SecondsSinceData ?? 0.0);
             hud.LinkRoundTripMs = measuredPingRttMs;
             var selUseable = true;
             if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var selObj))

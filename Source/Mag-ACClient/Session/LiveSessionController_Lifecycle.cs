@@ -141,8 +141,6 @@ namespace Mag_ACClient
             lastPushedStamina = -1;
             ctx?.StopAmbientAudio();
             lastEnchantSyncTime = -10.0;
-            lastServerPacketTime = 0.0;
-            lastTransportDatagramsReceived = 0;
             linkSamples.Clear();
             nextLinkSampleTime = 0.0;
             lastSkyDayGroup = -1;

@@ -215,21 +215,29 @@ ConnectionClosed closed = await connection.Completion;
   sends those of one frame: they share packets and leave in the retail client's order, which is
   not the order queued.
 - `ServerTime` is the server's clock now. It is null until the server's first time arrives.
-- `LogOff` tells the server and closes. Disposing does the same. `Completion` then says why the
+- A server can refer the client to another, and hand the game or the logon over to it. The
+  connection follows by itself (`ClientServers`). Call `EnterWorld` after the enter world message
+  goes, and `LeaveWorld` where retail drops the world's servers: before the enter world request,
+  on the server's go-ahead and on its answer to the log off.
+- `LogOff` tells every server and closes. Disposing does the same. `Completion` then says why the
   connection ended: `LoggedOff`, `LoginTimedOut`, `TimedOut` (140 s of silence),
   `ServerDisconnected` or `ServerError` (both with the server's error ids), or `SocketError`.
 - Other options: `ClientVersion` ("1802", and ACE.Server refuses another), `LocalAddress`,
   `LocalPort`, and `SimulatedPacketLoss` for tests. `GetStatistics()` gives the counters.
-- Without a socket and a clock: `ClientProtocol` over an `IClientProtocolHost`. It is not thread
-  safe. `RetailTiming` holds the retail client's intervals, which the protocol keeps.
+- Without a socket and a clock: `ClientServers` over an `IClientServersHost`, or one server's
+  `ClientProtocol` over an `IClientProtocolHost`. Neither is thread safe. `RetailTiming` holds the retail client's intervals, which the protocol keeps.
 
 ### Differences From Retail
 
 Deliberate:
 
-- A server switch, a referral and a logon server address are read and ignored. Retail moves to
-  another server on them (`ClientNet::HandleServerSwitch`, `ClientNet::HandleReferral`,
-  [ClientNet.c]). ACE never sends them, and this is not planned.
+- Anyone who can reach the client's port could otherwise move it to a server of their own, so
+  two things are checked that retail doesn't check. A packet from an unknown server id is taken
+  only from the logon server or an address that the client was referred to, and a referral or a
+  server switch only with an encrypted checksum. Retail servers always sent them that way.
+- A logon server address moves the login requests that are still to go, as in retail. Before
+  the connection it is taken only from the login address, as everything is then: the redirected
+  request carries the password.
 - Nothing is held back. Retail sends what is queued together and holds new packets back while
   `WireRoomLeft` refuses them (`FlowQueue::Empty`, `FlowQueue::TransmitNewPackets`,
   [CFlowQueue.c]). `Send` sends at once, and `Queue` with `Flush` gives the grouping.
