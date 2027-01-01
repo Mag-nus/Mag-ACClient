@@ -4,10 +4,12 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
 using System.Text.Json;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.DatLoader.Entity.AnimationHooks;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -19,6 +21,9 @@ using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Tests.Helpers;
+
+using Landblock = ACE.Physics.Common.Landblock;
+using PhysicsObj = ACE.Physics.Common.PhysicsObj;
 
 namespace Mag_ACClient.Core.Tests.Movement
 {
@@ -219,6 +224,69 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.AreEqual(MotionCommand.TurnRight, snapshots[Character].TurnCommand);
             Assert.AreEqual(1f, snapshots[Character].TurnSpeed);
             Assert.AreNotEqual(before, motion.Position.Value.Frame.Orientation);
+        }
+
+        [TestMethod]
+        public void AScriptsHook_TurnsAndSizesTheObjectItself()
+        {
+            var physics = RequirePhysics();
+            var clock = new ManualTimeProvider();
+            var table = new ObjectTable(ObjectTracking.All);
+            using var world = new CharacterWorld(new RecordingQueue(new ListLogger()), physics, new CharacterState(), table, clock, manualTick: true);
+            var motion = new Motion(world);
+
+            table.Reset(Character);
+            world.EnterWorld(Character);
+            SendBoth(table, world, CreateMessage(Character, new WorldPosition(Holtburg, new Vector3(84f, 7.1f, 94.005f), Quaternion.Identity)));
+            SendBoth(table, world, CreateMessage(Other, new WorldPosition(Holtburg, new Vector3(84f, 12.1f, 94.005f), Quaternion.Identity)));
+            clock.Advance(0.05);
+            motion.Tick();
+            var gap = world.GetGapTo(Other).Value;
+
+            motion.ApplyScriptHook(Other, new SetOmegaHook { Axis = new Vector3(0f, 0f, 1f) });
+            motion.ApplyScriptHook(Other, new ScaleHook { End = 2f });
+            for (var i = 0; i < 10; i++)
+            {
+                clock.Advance(0.05);
+                motion.Tick();
+            }
+
+            var turned = world.PositionOf(Other).Value.Frame.Orientation;
+            Assert.AreEqual(0.5f, 2f * MathF.Atan2(turned.Z, turned.W), 0.01f);
+            Assert.IsTrue(world.GetGapTo(Other).Value < gap - 0.1f);
+        }
+
+        // retail: CPhysicsObj::animate_static_object
+        [TestMethod]
+        public void AStaticObjectOfTheDat_TurnsByItsAnimationsHook()
+        {
+            var physics = RequirePhysics();
+            var clock = new ManualTimeProvider();
+            var table = new ObjectTable(ObjectTracking.All);
+            using var world = new CharacterWorld(new RecordingQueue(new ListLogger()), physics, new CharacterState(), table, clock, manualTick: true);
+            var motion = new Motion(world);
+
+            // 0x02000494 stands there, and its animation turns it by -0.0268 a step
+            table.Reset(Character);
+            world.EnterWorld(Character);
+            SendBoth(table, world, CreateMessage(Character, new WorldPosition(0xB54A0002u, new Vector3(16f, 34f, 118.005f), Quaternion.Identity)));
+            clock.Advance(0.05);
+            motion.Tick();
+
+            const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            var landblocks = (Dictionary<uint, Landblock>)typeof(CharacterWorld).GetField("landblocks", Hidden).GetValue(world);
+            var animated = (List<PhysicsObj>)typeof(Landblock).GetField("animatedObjects", Hidden).GetValue(landblocks[0xB54AFFFF]);
+            var mill = animated.First(o => Vector3.Distance(o.Position.Frame.Origin, new Vector3(12.053f, 30.4146f, 118.005f)) < 0.01f);
+
+            var before = mill.Position.Frame.Orientation;
+            for (var i = 0; i < 10; i++)
+            {
+                clock.Advance(0.05);
+                motion.Tick();
+            }
+
+            var turned = mill.Position.Frame.Orientation * Quaternion.Inverse(before);
+            Assert.AreEqual(-0.26797784f, 2f * MathF.Atan(turned.Z / turned.W), 0.03f);
         }
 
         [TestMethod]

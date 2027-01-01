@@ -102,6 +102,8 @@ namespace Mag_ACClient.Assets
         public bool IsCloaked;
         public float BaseScale = 1f;
         public HookRamp Scale;
+        /// <summary>The object's turning speed about the axes of the world, from a SetOmega hook.</summary>
+        public Vector3 Omega;
         /// <summary>The least translucency a hook can set for the whole object, from its description.</summary>
         public float OriginalTranslucency;
 
@@ -220,6 +222,9 @@ namespace Mag_ACClient.Assets
                     break;
                 case ScaleHook sc:
                     Scale.Begin(CurrentScale, sc.End, sc.Time);
+                    break;
+                case SetOmegaHook so:
+                    Omega = so.Axis;
                     break;
                 case TransparentHook tr:
                     BeginRamp(Ramped.Translucency, null, tr.Start, tr.End, tr.Time);

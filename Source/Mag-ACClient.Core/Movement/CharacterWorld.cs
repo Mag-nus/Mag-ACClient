@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.Logging;
 
 using AnimationFrame = ACE.DatLoader.Entity.AnimationFrame;
 using AnimationHook = ACE.DatLoader.Entity.AnimationHook;
+using ACE.DatLoader.Entity.AnimationHooks;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -578,6 +580,29 @@ namespace Mag_ACClient.Core.Movement
                 return player == null ? default : read(player);
         }
 
+        // retail: SetOmegaHook::Execute, ScaleHook::Execute and EtherealHook::Execute
+        internal void ApplyScriptHook(uint objectId, AnimationHook hook)
+        {
+            lock (gate)
+            {
+                if (!objects.TryGetValue(objectId, out var known))
+                    return;
+
+                switch (hook)
+                {
+                    case SetOmegaHook omega:
+                        known.Body.SetOmega(omega.Axis);
+                        break;
+                    case ScaleHook scale:
+                        known.Body.SetScale(scale.End, scale.Time);
+                        break;
+                    case EtherealHook ethereal:
+                        known.Body.SetEthereal(ethereal.Ethereal != 0, false);
+                        break;
+                }
+            }
+        }
+
         /// <summary>
         /// Where an object is as it moves here, or null if it isn't known.
         /// </summary>
@@ -1038,6 +1063,11 @@ namespace Mag_ACClient.Core.Movement
                     olderStepTime = prevStepTime;
                     prevStepTime = lastStepTime;
                     lastStepTime = now;
+
+                    // retail: CPhysics::UseTime, after the other objects. A copy, as an object that turns solid can load a landblock.
+                    if (manualTick)
+                        foreach (var landblock in landblocks.Values.ToArray())
+                            landblock?.AnimateStaticObjects();
                 }
 
                 if (jumpAt is double jumpTime && now >= jumpTime)

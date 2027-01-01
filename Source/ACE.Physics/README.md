@@ -120,7 +120,7 @@ Deliberate:
 
 Not fixed yet: mistakes of the port, which `ACE.Server/Physics` had too. Each changes results, so
 none was fixed before ACE.Server moved onto the library. This copy has others fixed, which change
-a server's results too: `docs/ACE-ISSUES.md` 48, 52 and 71 to 88. Retail's side is in the files
+a server's results too: `docs/ACE-ISSUES.md` 48, 52, 71 to 88 and 90. Retail's side is in the files
 named.
 
 - The transition ([CTransition.c], [CSpherePath.c]):
@@ -158,9 +158,6 @@ named.
     too. `SetPosition` does not read flag 0x200 and adjusts the caller's position. A part's model is the setup's, in retail the first of that
     model's degrade list.
 - Frames, in ACE.Entity's `WorldFrame` ([CFrame.c]):
-  - `GRotate` builds a turn by a vector from yaw, pitch and roll, in the object's space.
-    `Frame::grotate` is one turn about the vector, in the space around. They agree about Z,
-    which is every turn rate of the dat's motions.
   - `SetVectorHeading` swaps X and Y for a direction that is not level (read, not run);
     `SetHeading` adds M13; `InterpolateRotation` is linear, retail's spherical; `Subtract` turns
     the origin by the subtracted frame's rotation; `IsValid` allows 0.001 on the quaternion's

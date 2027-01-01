@@ -639,6 +639,14 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Impact:** none against ACE, which runs as one server. A client of a server that splits the world over several can't play there.
 - **Fix and ease:** moderate: a class holding a `ClientProtocol` for each server, and small additions to it.
 
+## 90. A turn by a vector goes about the wrong axes
+
+- **Status:** Confirmed. Read in `Frame::grotate` (11.4186 code). Fixed here.
+- **ACE:** `AFrame.GRotate` takes the vector's X, Y and Z as yaw, pitch and roll, in the object's own space.
+- **Retail:** one turn about the vector, in the space around, and none below 0.0002.
+- **Impact:** none for a turn about Z of an object that stands upright, which is every creature's. Anything tilted, or with a spin about another axis, turns another way.
+- **Fix and ease:** trivial.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

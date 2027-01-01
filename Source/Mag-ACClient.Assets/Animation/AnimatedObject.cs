@@ -83,12 +83,16 @@ namespace Mag_ACClient.Assets
         public bool IsLocalPlayer { get; set; }
         /// <summary>A landblock's building, which animates like any object and is drawn like a building.</summary>
         public bool IsBuilding { get; init; }
+        /// <summary>An object the dat places, which retail steps apart from the others (CPhysicsObj::animate_static_object).</summary>
+        public bool IsDatStatic { get; init; }
         /// <summary>The world object this shows, or 0.</summary>
         public uint ObjectId { get; set; }
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
         /// <summary>Wave, volume (null for a plain SoundHook) and origin.</summary>
         public Action<uint, float?, Vector3> SoundTriggered { get; set; }
         public Action<uint, Sound, Vector3> SoundTableTriggered { get; set; }
+        /// <summary>A hook of a script that changes the object itself and not only its look, for the physics: its size, its turning speed, whether it is solid.</summary>
+        public Action<AnimationHook> ObjectHookTriggered { get; set; }
         public float EffectiveScale => Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : scale;
         public bool EffectiveNoDraw => NoDraw || Sequencer.Hooks.NoDraw;
         public bool EffectiveLightsEnabled => Sequencer.Hooks.LightsEnabledOverride ?? LightsEnabled;
@@ -168,6 +172,7 @@ namespace Mag_ACClient.Assets
                     if (SoundTableId != 0)
                         SoundTableTriggered?.Invoke(SoundTableId, st, WorldOrigin);
                 };
+                scriptRunner.ObjectHookTriggered = hook => ObjectHookTriggered?.Invoke(hook);
             }
             return scriptRunner;
         }
@@ -262,7 +267,10 @@ namespace Mag_ACClient.Assets
                 ClickFlashRemaining = Math.Max(0.0, ClickFlashRemaining - dt);
             // retail: CPhysicsObj::UpdateChild moves a held object and runs its particles and scripts, not its animation or hooks
             if (!attached)
+            {
                 Sequencer.Update(dt);
+                Turn(dt);
+            }
             scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles, attached, landInView);
             foreach (var child in Children)
             {
@@ -273,6 +281,21 @@ namespace Mag_ACClient.Assets
                 child.Child.CellId = CellId;
                 child.Child.Update(dt, viewerOrigin, drawParticles, attached: true, landInView);
             }
+        }
+
+        // The physics turns a world object.
+        private void Turn(double dt)
+        {
+            const float StepsPerSecond = 30f;
+
+            var omega = Sequencer.Hooks.Omega;
+            var speed = omega.Length();
+            if (ObjectId != 0 || speed < 0.0002f || IsDatStatic && setup?.DefaultAnimation is null or 0)
+                return;
+
+            // retail turns a static object by the whole vector in each of its steps, and others by the vector times the time
+            var angle = speed * (float)dt * (IsDatStatic ? StepsPerSecond : 1f);
+            WorldOrientation = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(omega / speed, angle) * WorldOrientation);
         }
 
         public void ApplyPhysicsHook(AnimationHook hook)

@@ -284,7 +284,8 @@ namespace Mag_ACClient.Assets
                     {
                         Scale = objectScale,
                         ShadowCellIds = ShadowCells(),
-                        IsBuilding = isBuilding
+                        IsBuilding = isBuilding,
+                        IsDatStatic = true
                     };
                     if (cellId != 0)
                         anim.SetCellPose(cellId, frame.Origin, frame.Orientation);

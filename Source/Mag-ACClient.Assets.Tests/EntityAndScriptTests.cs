@@ -50,6 +50,65 @@ namespace Mag_ACClient.Assets.Tests
             CollectionAssert.AreEqual(expected, TextureDecoder.ToRgba(texture));
         }
 
+        // One block whose pixels are of the third color: red 31 and 0 as the ends, in this order or the other, and an alpha of 8 or 128.
+        [TestMethod]
+        [DataRow(SurfacePixelFormat.PFID_DXT3, 7u, false, new byte[] { 170, 0, 0, 136 })]
+        [DataRow(SurfacePixelFormat.PFID_DXT3, 6u, false, new byte[] { 170, 0, 0, 136 })]
+        [DataRow(SurfacePixelFormat.PFID_DXT3, 6u, true, new byte[] { 128, 0, 0, 136 })]
+        [DataRow(SurfacePixelFormat.PFID_DXT2, 7u, false, new byte[] { 170, 0, 0, 136 })]
+        [DataRow(SurfacePixelFormat.PFID_DXT2, 6u, false, new byte[] { 255, 0, 0, 136 })]
+        [DataRow(SurfacePixelFormat.PFID_DXT2, 6u, true, new byte[] { 239, 0, 0, 136 })]
+        [DataRow(SurfacePixelFormat.PFID_DXT5, 6u, true, new byte[] { 128, 0, 0, 128 })]
+        [DataRow(SurfacePixelFormat.PFID_DXT4, 6u, true, new byte[] { 254, 0, 0, 128 })]
+        public void TextureDecoder_ConvertsInterfaceImagesAsD3DX(SurfacePixelFormat format, uint category, bool lesserFirst, byte[] expected)
+        {
+            byte[] alpha = format is SurfacePixelFormat.PFID_DXT2 or SurfacePixelFormat.PFID_DXT3
+                ? [0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88]
+                : [128, 0, 0, 0, 0, 0, 0, 0];
+            byte[] ends = lesserFirst ? [0, 0, 0, 0xF8] : [0, 0xF8, 0, 0];
+            var texture = new Texture { Width = 1, Height = 1, DataCategory = category, Format = format, SourceData = [.. alpha, .. ends, 0xAA, 0xAA, 0xAA, 0xAA] };
+
+            CollectionAssert.AreEqual(expected, TextureDecoder.ToRgba(texture));
+        }
+
+        [TestMethod]
+        [DataRow(true, 30)]
+        [DataRow(false, 1)]
+        public void SetOmega_TurnsAStaticObjectByStepsAndOthersByTime(bool isStatic, int turnsInASecond)
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            // its animation turns it by -0.0268 about Z
+            var visual = new AnimatedObject(0x02000490) { IsDatStatic = isStatic };
+            visual.Update(0.1);
+            var before = visual.WorldOrientation;
+            for (var i = 0; i < 100; i++)
+                visual.Update(0.01);
+
+            var turned = visual.WorldOrientation * Quaternion.Inverse(before);
+            Assert.AreEqual(-0.026797784f * turnsInASecond, 2f * MathF.Atan2(turned.Z, turned.W), 1e-3f);
+        }
+
+        [TestMethod]
+        public void AScriptsHooksThatChangeTheObject_AreTold()
+        {
+            var script = new PhysicsScript();
+            foreach (var hook in new[] { AnimationHookType.SetOmega, AnimationHookType.Scale, AnimationHookType.Ethereal, AnimationHookType.NoDraw })
+                script.ScriptData.Add(new PhysicsScriptData { Hook = ReadHook(hook, AnimationHookDir.Both, w => w.Write(new byte[12])) });
+
+            var told = new List<AnimationHookType>();
+            var runner = new PhysicsScriptRunner(_ => script) { ObjectHookTriggered = hook => told.Add(hook.HookType) };
+            runner.QueueScript(1);
+            runner.Update(0.1, Vector3.Zero, Quaternion.Identity);
+
+            CollectionAssert.AreEqual(new[] { AnimationHookType.SetOmega, AnimationHookType.Scale, AnimationHookType.Ethereal }, told);
+        }
+
         [TestMethod]
         public void TextureDecoder_P8UsesExpandedPaletteDirectlyAndClipMapZeroesFullArgb()
         {

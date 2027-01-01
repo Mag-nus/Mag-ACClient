@@ -246,8 +246,8 @@ namespace Mag_ACClient.Render
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             if (background != null)
-                DrawAnimatedObject(background, Vector3.Zero, Quaternion.Identity);
-            DrawAnimatedObject(character, Vector3.Zero, rot);
+                DrawAnimatedObject(background, Vector3.Zero, background.WorldOrientation);
+            DrawAnimatedObject(character, Vector3.Zero, character.WorldOrientation * rot);
             FlushAlphaLists();
             End();
         }
@@ -282,7 +282,7 @@ namespace Mag_ACClient.Render
 
             Begin(viewProj, eyePos, portalSky, skyPass: false, applySunAmbientBoost: false);
             gl.Disable(EnableCap.CullFace);
-            DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity);
+            DrawAnimatedObject(tunnel, Vector3.Zero, tunnel.WorldOrientation);
             FlushAlphaLists();
             End();
         }

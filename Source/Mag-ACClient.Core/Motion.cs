@@ -472,6 +472,11 @@ namespace Mag_ACClient.Core
         public float CopySnapshots(Dictionary<uint, WorldObjectSnapshot> destination) =>
             world != null ? world.CopySnapshots(destination) : 1f;
 
+        /// <summary>
+        /// Carries out a script's hook that changes an object itself, for a host that plays the scripts.
+        /// </summary>
+        internal void ApplyScriptHook(uint objectId, AnimationHook hook) => world?.ApplyScriptHook(objectId, hook);
+
         private static bool HandleKey(CharacterCommands commands, MotionCommand command, bool start)
         {
             commands.HandleKeyboardCommand((uint)command, start);

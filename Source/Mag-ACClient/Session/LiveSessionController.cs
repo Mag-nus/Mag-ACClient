@@ -296,7 +296,11 @@ namespace Mag_ACClient
                 ShowDisconnected(ctx, FormatCharacterError(CharacterError.SubscriptionExpired));
 
             // before any phase that makes visuals, entering the world included
-            bridge.VisualMade ??= ctx.WireObjectAudio;
+            bridge.VisualMade ??= visual =>
+            {
+                ctx.WireObjectAudio(visual);
+                visual.ObjectHookTriggered = hook => client?.Motion.ApplyScriptHook(visual.ObjectId, hook);
+            };
 
             switch (phase)
             {

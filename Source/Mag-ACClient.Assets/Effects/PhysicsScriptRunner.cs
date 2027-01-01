@@ -43,6 +43,8 @@ namespace Mag_ACClient.Assets
         /// <summary>Wave and volume (null for a plain SoundHook).</summary>
         public Action<uint, float?> SoundTriggered { get; set; }
         public Action<Sound> SoundTableTriggered { get; set; }
+        /// <summary>A hook that changes the object itself and not only its look.</summary>
+        public Action<AnimationHook> ObjectHookTriggered { get; set; }
 
         public PhysicsScriptRunner(Func<uint, PhysicsScript> loadScript = null, Func<uint, ParticleEmitterInfo> loadEmitterInfo = null, VisualHookState sharedHooks = null)
         {
@@ -209,6 +211,8 @@ namespace Mag_ACClient.Assets
                     break;
                 default:
                     Hooks.Apply(hook);
+                    if (hook is SetOmegaHook or ScaleHook or EtherealHook)
+                        ObjectHookTriggered?.Invoke(hook);
                     break;
             }
         }

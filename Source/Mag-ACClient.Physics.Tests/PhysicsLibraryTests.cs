@@ -42,6 +42,22 @@ namespace Mag_ACClient.Physics.Tests
             Assert.IsFalse(floor.CheckWalkable(new Sphere(new Vector3(10.4f, 10.4f, 0.5f), 0.5f), Vector3.UnitZ));
         }
 
+        // retail: Frame::grotate
+        [TestMethod]
+        public void ATurnByAVector_IsAboutItInTheSpaceAround()
+        {
+            var frame = new WorldFrame(Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2));
+
+            frame.GRotate(new Vector3(MathF.PI / 2, 0, 0));
+            // the object's Y pointed to -X, which a turn about X leaves, and its X to Y, which goes up
+            Assert.IsTrue(Vector3.Distance(-Vector3.UnitX, Vector3.Transform(Vector3.UnitY, frame.Orientation)) < 1e-5f);
+            Assert.IsTrue(Vector3.Distance(Vector3.UnitZ, Vector3.Transform(Vector3.UnitX, frame.Orientation)) < 1e-5f);
+
+            var before = frame.Orientation;
+            frame.GRotate(new Vector3(0, 0, 0.00019f));
+            Assert.AreEqual(before, frame.Orientation);
+        }
+
         [TestMethod]
         public void AFloor_IsWalkableFromItsBackToo()
         {

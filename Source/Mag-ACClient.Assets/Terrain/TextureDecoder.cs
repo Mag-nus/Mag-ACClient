@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Numerics;
 using Microsoft.Extensions.Logging;
 using StbImageSharp;
 
@@ -16,6 +17,9 @@ namespace Mag_ACClient.Assets
     /// </summary>
     public static class TextureDecoder
     {
+        // the data category of interface images, which retail converts to 32 bits whatever their format
+        private const uint InterfaceCategory = 6;
+
         private static readonly ILogger log = LogManager.GetLogger(typeof(TextureDecoder));
         private static readonly ConcurrentDictionary<uint, bool> unreadable = new();
 
@@ -130,7 +134,10 @@ namespace Mag_ACClient.Assets
                 case SurfacePixelFormat.PFID_DXT3:
                 case SurfacePixelFormat.PFID_DXT4:
                 case SurfacePixelFormat.PFID_DXT5:
-                    DecodeBlocks(texture.Format == SurfacePixelFormat.PFID_DXT2 ? SurfacePixelFormat.PFID_DXT3 : texture.Format == SurfacePixelFormat.PFID_DXT4 ? SurfacePixelFormat.PFID_DXT5 : texture.Format, src, width, height, rgba);
+                    if (texture.DataCategory == InterfaceCategory)
+                        ConvertBlocks(texture.Format, src, width, height, rgba);
+                    else
+                        DecodeBlocks(texture.Format == SurfacePixelFormat.PFID_DXT2 ? SurfacePixelFormat.PFID_DXT3 : texture.Format == SurfacePixelFormat.PFID_DXT4 ? SurfacePixelFormat.PFID_DXT5 : texture.Format, src, width, height, rgba);
                     break;
                 case SurfacePixelFormat.PFID_R8G8B8:
                     for (int i = 0, p = 0; i < width * height; i++, p += 3)
@@ -149,8 +156,10 @@ namespace Mag_ACClient.Assets
                         SetPixel(rgba, i, src[p + 2], src[p + 1], src[p], 255);
                     break;
                 case SurfacePixelFormat.PFID_A8:
+                    // retail: D3DX gives an alpha without colors black
+                    var alphaColor = (byte)(texture.DataCategory == InterfaceCategory ? 0 : 255);
                     for (var i = 0; i < width * height; i++)
-                        SetPixel(rgba, i, 255, 255, 255, src[i]);
+                        SetPixel(rgba, i, alphaColor, alphaColor, alphaColor, src[i]);
                     break;
                 case SurfacePixelFormat.PFID_L8:
                     for (var i = 0; i < width * height; i++)
@@ -163,8 +172,8 @@ namespace Mag_ACClient.Assets
                 case SurfacePixelFormat.PFID_R5G6B5:
                     for (int i = 0, p = 0; i < width * height; i++, p += 2)
                     {
-                        var (r, g, b) = Unpack565((ushort)(src[p] | src[p + 1] << 8));
-                        SetPixel(rgba, i, r, g, b, 255);
+                        var v = src[p] | src[p + 1] << 8;
+                        SetPixel(rgba, i, ToByte(v >> 11, 31), ToByte(v >> 5 & 0x3F, 63), ToByte(v & 0x1F, 31), 255);
                     }
                     break;
                 case SurfacePixelFormat.PFID_A1R5G5B5:
@@ -173,9 +182,9 @@ namespace Mag_ACClient.Assets
                     for (int i = 0, p = 0; i < width * height; i++, p += 2)
                     {
                         var v = src[p] | src[p + 1] << 8;
-                        var r = (byte)(((v >> 10) & 0x1F) * 255 / 31);
-                        var g = (byte)(((v >> 5) & 0x1F) * 255 / 31);
-                        var b = (byte)((v & 0x1F) * 255 / 31);
+                        var r = ToByte(v >> 10 & 0x1F, 31);
+                        var g = ToByte(v >> 5 & 0x1F, 31);
+                        var b = ToByte(v & 0x1F, 31);
                         var a = (byte)(hasAlpha && (v & 0x8000) == 0 ? 0 : 255);
                         SetPixel(rgba, i, r, g, b, a);
                     }
@@ -213,9 +222,9 @@ namespace Mag_ACClient.Assets
                     for (int i = 0, p = 0; i < width * height; i++, p += 4)
                     {
                         var v = BitConverter.ToUInt32(src, p);
-                        var low = (byte)((v & 0x3FF) >> 2);
-                        var high = (byte)((v >> 20 & 0x3FF) >> 2);
-                        SetPixel(rgba, i, redLow ? low : high, (byte)((v >> 10 & 0x3FF) >> 2), redLow ? high : low, (byte)((v >> 30) * 85));
+                        var low = ToByte((int)(v & 0x3FF), 1023);
+                        var high = ToByte((int)(v >> 20 & 0x3FF), 1023);
+                        SetPixel(rgba, i, redLow ? low : high, ToByte((int)(v >> 10 & 0x3FF), 1023), redLow ? high : low, (byte)((v >> 30) * 85));
                     }
                     break;
                 case SurfacePixelFormat.PFID_INDEX16:
@@ -264,12 +273,78 @@ namespace Mag_ACClient.Assets
             rgba[p + 3] = a;
         }
 
+        // to the nearest, as D3DX does
+        private static byte ToByte(int value, int highest) => (byte)((value * 255 + highest / 2) / highest);
+
         private static (byte, byte, byte) Unpack565(ushort value)
         {
             var r = value >> 11;
             var g = value >> 5 & 0x3F;
             var b = value & 0x1F;
             return ((byte)(r << 3 | r >> 2), (byte)(g << 2 | g >> 4), (byte)(b << 3 | b >> 2));
+        }
+
+        /// <summary>
+        /// Decodes the blocks of an interface image, which retail converts on the CPU. Unlike a graphics card, D3DX takes three colors and black
+        /// in the DXT2 to DXT5 formats too when the first color is not the greater, and divides the colors of DXT2 and DXT4 by the alpha.
+        /// retail: RenderSurface::SelectSurfaceFormat, D3DXTex::D3DXDecodeDXT1 to D3DXDecodeDXT5
+        /// </summary>
+        private static void ConvertBlocks(SurfacePixelFormat format, byte[] src, int width, int height, byte[] rgba)
+        {
+            static Vector4 Unpack(ushort value) => new Vector4((value >> 11) / 31f, (value >> 5 & 0x3F) / 63f, (value & 0x1F) / 31f, 1f);
+            static byte Round(float value) => (byte)(Math.Clamp(value, 0f, 1f) * 255f + 0.5f);
+
+            var blockSize = format == SurfacePixelFormat.PFID_DXT1 ? 8 : 16;
+            var blocksX = (width + 3) / 4;
+            var blocksY = (height + 3) / 4;
+            var colors = new Vector4[4];
+            var alphas = new float[8];
+
+            for (var blockIndex = 0; blockIndex < blocksX * blocksY; blockIndex++)
+            {
+                var block = blockIndex * blockSize;
+                var color = block + blockSize - 8;
+
+                var c0 = BitConverter.ToUInt16(src, color);
+                var c1 = BitConverter.ToUInt16(src, color + 2);
+                colors[0] = Unpack(c0);
+                colors[1] = Unpack(c1);
+                var step = colors[1] - colors[0];
+                colors[2] = colors[0] + step * (c0 > c1 ? 1f / 3f : 0.5f);
+                colors[3] = c0 > c1 ? colors[0] + step * (2f / 3f) : Vector4.Zero;
+
+                if (format is SurfacePixelFormat.PFID_DXT4 or SurfacePixelFormat.PFID_DXT5)
+                {
+                    alphas[0] = src[block] / 255f;
+                    alphas[1] = src[block + 1] / 255f;
+                    var steps = src[block] > src[block + 1] ? 7 : 5;
+                    for (var i = 1; i < steps; i++)
+                        alphas[i + 1] = ((steps - i) * alphas[0] + i * alphas[1]) / steps;
+                    if (steps == 5)
+                        (alphas[6], alphas[7]) = (0f, 1f);
+                }
+
+                var alphaBits = format == SurfacePixelFormat.PFID_DXT1 ? 0 : BitConverter.ToUInt64(src, block);
+                var indices = BitConverter.ToUInt32(src, color + 4);
+                for (var i = 0; i < 16; i++)
+                {
+                    var x = blockIndex % blocksX * 4 + i % 4;
+                    var y = blockIndex / blocksX * 4 + i / 4;
+                    if (x >= width || y >= height)
+                        continue;
+
+                    var c = colors[(indices >> (2 * i)) & 3];
+                    if (format is SurfacePixelFormat.PFID_DXT2 or SurfacePixelFormat.PFID_DXT3)
+                        c.W = (alphaBits >> (4 * i) & 0xF) / 15f;
+                    else if (format is SurfacePixelFormat.PFID_DXT4 or SurfacePixelFormat.PFID_DXT5)
+                        c.W = alphas[alphaBits >> (16 + 3 * i) & 7];
+
+                    if (format is SurfacePixelFormat.PFID_DXT2 or SurfacePixelFormat.PFID_DXT4)
+                        c = c.W == 0f ? Vector4.Zero : new Vector4(c.X / c.W, c.Y / c.W, c.Z / c.W, c.W);
+
+                    SetPixel(rgba, y * width + x, Round(c.X), Round(c.Y), Round(c.Z), Round(c.W));
+                }
+            }
         }
 
         private static void DecodeBlocks(SurfacePixelFormat format, byte[] src, int width, int height, byte[] rgba)

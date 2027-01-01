@@ -156,12 +156,15 @@ namespace ACE.Entity
         }
 
         /// <summary>
-        /// Turns the frame by angles about the axes of the space it is in.
+        /// Turns the frame about a vector of the space it is in, by the vector's length in radians.
         /// </summary>
+        // retail: Frame::grotate, which leaves out a turn below 0.0002
         public void GRotate(Vector3 rotation)
         {
-            if (rotation != Vector3.Zero)
-                Orientation *= Quaternion.CreateFromYawPitchRoll(rotation.X, rotation.Y, rotation.Z);
+            var angle = rotation.Length();
+
+            if (angle >= 0.0002f)
+                Orientation = Quaternion.CreateFromAxisAngle(rotation / angle, angle) * Orientation;
 
             Orientation = Quaternion.Normalize(Orientation);
         }
