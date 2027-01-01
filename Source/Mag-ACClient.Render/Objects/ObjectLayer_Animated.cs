@@ -365,7 +365,7 @@ namespace Mag_ACClient.Render
 
         private static bool SphereInFrustum(Vector4[] planes, AnimatedObject obj, Vector3 rootOrigin)
         {
-            var (center, radius) = obj.GetSelectionSphere(rootOrigin);
+            var (center, radius) = obj.GetDrawSphere(rootOrigin);
             var pad = MathF.Max(radius, 1f) + 2f;
             for (var i = 0; i < planes.Length; i++)
             {

@@ -95,6 +95,23 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void TheDrawSphere_ReachesPartsFarFromTheObject()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            // its animation holds both parts 12 m out and turns the object, so that they circle it
+            var visual = new AnimatedObject(0x02000494) { IsDatStatic = true };
+            visual.Update(0.1);
+
+            Assert.IsTrue(visual.GetDrawSphere(Vector3.Zero).Radius > 11f);
+        }
+
+        [TestMethod]
         public void AScriptsHooksThatChangeTheObject_AreTold()
         {
             var script = new PhysicsScript();

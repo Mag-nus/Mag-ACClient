@@ -452,6 +452,19 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
+        /// The selection sphere, widened to where the animation has the parts now, for leaving out what is out of view.
+        /// </summary>
+        public (Vector3 Center, float Radius) GetDrawSphere(Vector3 rootOrigin)
+        {
+            var (center, radius) = GetSelectionSphere(rootOrigin);
+            var frames = Sequencer.GetCurrentFrames();
+            if (frames != null)
+                for (var i = 0; i < frames.Count; i++)
+                    radius = MathF.Max(radius, Vector3.Distance(center, Vector3.Transform(frames[i].Origin * EffectiveScale, WorldOrientation) + rootOrigin));
+            return (center, radius);
+        }
+
+        /// <summary>
         /// Computes the world-space root origin and orientation of a child attached at <paramref name="location"/> via <see cref="SetupModel.HoldingLocations"/>.
         /// </summary>
         public (Vector3 Origin, Quaternion Orientation) GetChildWorldTransform(ParentLocation location, Vector3 rootOrigin, Quaternion rootOrientation, float rootScale)
