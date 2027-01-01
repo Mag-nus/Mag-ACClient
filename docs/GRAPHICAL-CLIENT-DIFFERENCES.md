@@ -129,7 +129,7 @@ The last two are logged in `ACE-ISSUES.md` (38 and 42), since a new copy from AC
   - They are a second way to automate a character, beside the scripts. A mod uses, moves, casts and attacks through calls of its own to Core (`Mods/Api/ModGameFacades.cs`), so what the script engine refuses or waits for doesn't hold for it.
 - **Live bridge:** `--live-bridge <port>` takes JSON commands on this computer only: read the state, press keys, take a screenshot, run a script. `--ui-script` plays a file of steps, in a format of its own.
 - **Without a server:** it shows a place from the dat files, for checking the drawing.
-- **Command line:** it has no `--script`, `--log-level`, `--version` or `--dats none`. It alone has `--password-file`, `--data-dir` and the options for mods and pictures.
+- **Command line:** it has no `--script`, `--log-level`, `--version` or `--dats none`. It alone has `--password-file`, `--data-dir`, `--language` (as retail's `-language`) and the options for mods and pictures.
 - **Projects:** `Assets`, `Audio`, `Physics`, `Render`, `UI` and `Mods.Abstractions`, each `Mag-ACClient.` and most with tests.
 - **Docs, on the branch:** `INTENDED-DEVIATIONS.md`, `OPEN-DIVERGENCES.md` and `RETAIL-BUGS.md` list where it departs from retail, and `CHECKED-DIVERGENCES.md` the suspected differences that were dropped.
 

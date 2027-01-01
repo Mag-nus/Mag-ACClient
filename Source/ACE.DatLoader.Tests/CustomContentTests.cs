@@ -127,6 +127,18 @@ namespace ACE.DatLoader.Tests
         }
 
         [TestMethod]
+        public void Language_IsTheOneTheDatsList_ElseEnglish()
+        {
+            var names = new Dictionary<uint, string> { { 0, "Invalid" }, { 1, "English" }, { 2, "Deutsch" } };
+
+            Assert.AreEqual((2u, "Deutsch"), DatManager.ResolveLanguage(names, "DEUTSCH"));
+            Assert.AreEqual((1u, "English"), DatManager.ResolveLanguage(names, null));
+            Assert.AreEqual((1u, "English"), DatManager.ResolveLanguage(names, "Klingon"));
+            Assert.AreEqual((1u, "English"), DatManager.ResolveLanguage(names, "Invalid"));
+            Assert.AreEqual((1u, "English"), DatManager.ResolveLanguage(new Dictionary<uint, string>(), "Deutsch"));
+        }
+
+        [TestMethod]
         public void DidMappers_HoldTheServersTableBesideTheClients()
         {
             var mapper = new DidMapper();

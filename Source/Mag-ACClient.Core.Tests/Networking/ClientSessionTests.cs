@@ -36,6 +36,23 @@ namespace Mag_ACClient.Core.Tests.Networking
         private static readonly TimeSpan timeout = TimeSpan.FromSeconds(10);
 
         [TestMethod]
+        public async Task TheDatCheck_IsAnsweredWithTheClientsLanguage()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var session = NewSession(server, language: 3);
+                _ = session.LogInAsync();
+
+                await server.AcceptAsync();
+                await server.SendAsync(TestMessages.Interrogation(), GameMessageGroup.DatabaseQueue);
+
+                var answer = await server.ReceiveAsync();
+                Assert.AreEqual(3u, BitConverter.ToUInt32(answer.Data, 4));
+                await session.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task LogsIn_AndEntersTheWorld()
         {
             using (var server = new ScriptedServer())
@@ -435,7 +452,7 @@ namespace Mag_ACClient.Core.Tests.Networking
         }
 
         private static ClientSession NewSession(ScriptedServer server, TimeSpan? loginCompleteDelay = null, TimeSpan? enterWorldTimeout = null,
-            TimeSpan? positionReportDelay = null, ArrivedMessageHandler handler = null)
+            TimeSpan? positionReportDelay = null, ArrivedMessageHandler handler = null, uint language = 1)
         {
             return new ClientSession(new ClientSessionOptions
             {
@@ -449,6 +466,7 @@ namespace Mag_ACClient.Core.Tests.Networking
                 LoginCompleteDelay = loginCompleteDelay ?? TimeSpan.Zero,
                 PositionReportDelay = positionReportDelay ?? TimeSpan.FromSeconds(2),
                 EnterWorldTimeout = enterWorldTimeout ?? TimeSpan.FromSeconds(110),
+                Language = language,
             }, handler ?? (_ => { }));
         }
     }

@@ -82,8 +82,8 @@ namespace Mag_ACClient
 
             if (args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--data-dir folder] [--size WxH] [--radius 8] [--mods on|off] [--mods-dir folder] [--enable-mod name] [--disable-mod name] [--ui-script path] [--ui-out dir] [--headless on|off]");
-                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--data-dir folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z] [--mods on|off] [--mods-dir folder] [--ui-script path] [--ui-out dir] [--headless on|off]");
+                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--language name] [--data-dir folder] [--size WxH] [--radius 8] [--mods on|off] [--mods-dir folder] [--enable-mod name] [--disable-mod name] [--ui-script path] [--ui-out dir] [--headless on|off]");
+                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--language name] [--data-dir folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z] [--mods on|off] [--mods-dir folder] [--ui-script path] [--ui-out dir] [--headless on|off]");
                 return 0;
             }
 
@@ -288,6 +288,9 @@ namespace Mag_ACClient
                     case "--headless":
                         headlessWindow = value == "on";
                         break;
+                    case "--language":
+                        DatManager.Language = value;
+                        break;
                     case "--data-dir":
                         dataDir = value;
                         break;
@@ -329,6 +332,12 @@ namespace Mag_ACClient
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatPatchApplier.OpenDats(dats);
+            // retail: CLCache::SetLanguageInternal, which the client does not start without
+            if (DatManager.Language != null && DatManager.LanguageDat == null)
+            {
+                Console.Error.WriteLine($"{DatManager.LanguageFileName} is missing from '{dats}'.");
+                return 1;
+            }
             var isInteractiveRun = string.IsNullOrEmpty(options.ScreenshotPath) && dumpTexture == null && heightAt == null;
             ModManager.Initialize(modsDir, modsDisabled, enableMods, disableMods, useStartupSentinel: isInteractiveRun);
 

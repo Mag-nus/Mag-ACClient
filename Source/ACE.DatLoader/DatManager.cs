@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 using Microsoft.Extensions.Logging;
 
 using ACE.Common.Logging;
+using ACE.DatLoader.FileTypes;
 
 namespace ACE.DatLoader
 {
@@ -25,6 +28,23 @@ namespace ACE.DatLoader
         public static PortalDatDatabase PortalDat { get; private set; }
         public static DatDatabase HighResDat { get; private set; }
         public static LanguageDatDatabase LanguageDat { get; private set; }
+
+        // retail: DBObj::GetByEnum(0xC, 1)
+        private const uint LanguageEnum = 0xC;
+        private const uint EnumMapperGroup = 1;
+
+        /// <summary>
+        /// The language the client is set to, by the name the dats give it, or null for English. To be set before <see cref="Initialize"/>.
+        /// retail: the -language command line option
+        /// </summary>
+        public static string Language { get; set; }
+
+        /// <summary>
+        /// The id of the language whose dat is opened, which the server is told.
+        /// </summary>
+        public static uint LanguageId { get; private set; } = 1;
+
+        public static string LanguageFileName { get; private set; } = "client_local_English.dat";
 
         public static void CloseAll()
         {
@@ -87,6 +107,31 @@ namespace ACE.DatLoader
             }
         }
 
+        private static Dictionary<uint, string> ReadLanguageNames()
+        {
+            var names = new Dictionary<uint, string>();
+            // The enum's own table is empty; the names are in the one it is based on.
+            for (var id = PortalDat?.GetDidByEnum(LanguageEnum, EnumMapperGroup) ?? 0; id != 0 && PortalDat.AllFiles.ContainsKey(id); )
+            {
+                var mapper = PortalDat.ReadFromDat<EnumMapper>(id);
+                foreach (var entry in mapper.IdToStringMap)
+                    names.TryAdd(entry.Key, entry.Value);
+                id = mapper.BaseEnumMap;
+            }
+            return names;
+        }
+
+        // A name that the dats don't list means English. retail: Client::GetLanguage, CLCache::SetLanguageInternal
+        internal static (uint Id, string Name) ResolveLanguage(IReadOnlyDictionary<uint, string> names, string language)
+        {
+            const uint english = 1;
+            var id = names.FirstOrDefault(entry => string.Equals(entry.Value, language, StringComparison.OrdinalIgnoreCase)).Key;
+            if (id == 0)
+                id = english;
+
+            return (id, names.GetValueOrDefault(id, "English"));
+        }
+
         public static void Initialize(string datFileDirectory, bool keepOpen = false, bool loadCell = true)
         {
             var datDir = Path.GetFullPath(Path.Combine(datFileDirectory));
@@ -139,9 +184,12 @@ namespace ACE.DatLoader
                     log.LogWarning("{DatFile} iteration does not match expected end-of-retail version of {ITERATION_HIRES}.", datFile, ITERATION_HIRES);
             }
 
+            (LanguageId, var languageName) = ResolveLanguage(ReadLanguageNames(), Language);
+            LanguageFileName = $"client_local_{languageName}.dat";
+
             try
             {
-                datFile = Path.Combine(datDir, "client_local_English.dat");
+                datFile = Path.Combine(datDir, LanguageFileName);
                 RecoverInterruptedWrite(datFile);
                 LanguageDat = new LanguageDatDatabase(datFile, keepOpen);
                 count = LanguageDat.AllFiles.Count;

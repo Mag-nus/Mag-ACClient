@@ -20,9 +20,6 @@ namespace Mag_ACClient.Core.Movement
         public const string PortalFileName = "client_portal.dat";
         public const string CellFileName = "client_cell_1.dat";
 
-        // Only the titles' names are read from it, and the clients do without it.
-        private const string LanguageFileName = "client_local_English.dat";
-
         /// <summary>
         /// The folder inside the program's own that the files can be in.
         /// </summary>
@@ -45,7 +42,8 @@ namespace Mag_ACClient.Core.Movement
             Spells = new SpellCatalog(data.PortalDat);
             Routes = new RouteMap(data);
 
-            var language = Path.Combine(folder, LanguageFileName);
+            // Only the titles' names are read from it, and the clients do without it.
+            var language = Path.Combine(folder, DatManager.LanguageFileName);
             Titles = new TitleNames(() => Data.PortalDat, File.Exists(language) ? language : null);
         }
 

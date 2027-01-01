@@ -28,12 +28,6 @@ namespace Mag_ACClient.Core.Networking
     {
         private const TaskCreationOptions Async = TaskCreationOptions.RunContinuationsAsynchronously;
 
-        /// <summary>
-        /// The client's language.
-        /// retail: DBCache::GetLocalLanguage
-        /// </summary>
-        private const uint English = 1;
-
         private readonly ClientSessionOptions options;
         private readonly TimeProvider timeProvider;
         private readonly ILogger logger;
@@ -843,7 +837,7 @@ namespace Mag_ACClient.Core.Networking
             if ((productId & 4) != 0 && options.Dats.HighRes is { } highRes)
                 iterations.Add(highRes);
 
-            Send(new GameMessageDDDInterrogationResponse(English, iterations, Array.Empty<DatIterationList>(), Flags: 0));
+            Send(new GameMessageDDDInterrogationResponse(options.Language, iterations, Array.Empty<DatIterationList>(), Flags: 0));
             SessionLog.DatCheckAnswered(logger);
         }
 

@@ -89,6 +89,7 @@ namespace Mag_ACClient
                         StepLocalPort = preferences?.ComputeUniquePort == true
                     },
                     Dats = dats,
+                    Language = DatManager.LanguageId,
                     PatchesDats = true,
                     LoginCompleteDelay = TimeSpan.FromSeconds(1.5),
                     ManualLoginCompleteNotification = true

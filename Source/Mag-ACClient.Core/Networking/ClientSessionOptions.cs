@@ -18,6 +18,12 @@ namespace Mag_ACClient.Core.Networking
         public DatIterations Dats { get; init; } = DatIterations.EndOfRetail;
 
         /// <summary>
+        /// The id of the client's language, which it tells the server when that checks the dats. 1 is English.
+        /// retail: DBCache::GetLocalLanguage
+        /// </summary>
+        public uint Language { get; init; } = 1;
+
+        /// <summary>
         /// The host handles the server's DDD messages and writes the patch into the dats.
         /// </summary>
         public bool PatchesDats { get; init; }

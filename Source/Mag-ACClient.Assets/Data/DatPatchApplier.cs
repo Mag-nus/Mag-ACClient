@@ -89,7 +89,7 @@ namespace Mag_ACClient.Assets
             if (fileType == CellFileType && fileId == CellFileId)
                 return "client_cell_1.dat";
             if (fileType == LanguageFileType && fileId == LanguageFileId)
-                return "client_local_English.dat";
+                return DatManager.LanguageFileName;
             if (fileType == HighResFileType && fileId == HighResFileId)
                 return "client_highres.dat";
             return null;
