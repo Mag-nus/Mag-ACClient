@@ -63,7 +63,9 @@ namespace Mag_ACClient.Core.Tests
                 var script = Start(client, log, @"
                     on('appear', function(thing) print('+', thing.kind, thing.name, string.format('%.0f', thing.distance)) end)
                     on('leave', function(thing) print('-', thing.kind, thing.name) end)
-                    print('listening')
+                    -- a timer's turn comes once the script waits
+                    local stop
+                    stop = every(0.01, function() stop() print('listening') end)
                     local first = wait_for('appear', 5)
                     print('waited for', first.name)");
 
@@ -87,7 +89,7 @@ namespace Mag_ACClient.Core.Tests
                 await WorldScript.WaitForAsync(() => log.Has("[script] Information: -\tplayer\tStranger"), "the last of them");
 
                 AssertPrinted(log, "+\tplayer\tStranger\t10", "+\tmonster\tDrudge Skulker\t5", "-\tmonster\tDrudge Skulker", "+\tplayer\tStranger\t10", "-\tplayer\tStranger");
-                Assert.IsTrue(log.Has("[script] Information: waited for\tStranger"));
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: waited for\tStranger"), "the wait for the first of them");
 
                 await script.DisposeAsync();
                 await client.DisposeAsync();
