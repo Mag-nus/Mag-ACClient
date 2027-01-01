@@ -68,11 +68,11 @@ namespace Mag_ACClient.UI
         {
             public bool PassToChildren;
             public List<MediaDesc> Media;
-            public uint? AlphaMaskTextureId;
             public bool? Visible;
             public bool? BlocksClicks;
             public bool? Draggable;
-            public byte? ResizeEdges;
+            public byte ResizeEdges;
+            public byte ResizeEdgesSet;
             public bool? ButtonIsCheckBox;
             public bool? ButtonClickWhenDisabled;
             public bool? ButtonHotClick;
@@ -154,6 +154,8 @@ namespace Mag_ACClient.UI
             public uint[] ActionKeyCellIds;
             public (uint LayoutId, uint ElementId)[] RowTemplates;
             public uint[] BoardPieceTextures;
+
+            public byte ResizeEdgesOver(StateVisual under) => (byte)(under.ResizeEdges & ~ResizeEdgesSet | ResizeEdges);
         }
 
         private List<UiElement> drawOrderScratch;
@@ -193,7 +195,17 @@ namespace Mag_ACClient.UI
         public bool DrawAfterChildren { get; set; }
         public int TilingOffsetX { get; set; }
         public int TilingOffsetY { get; set; }
-        public string TooltipText { get; set; }
+        private string tooltipText;
+        private bool tooltipSetByOwner;
+        public string TooltipText
+        {
+            get => tooltipText;
+            set
+            {
+                tooltipText = value;
+                tooltipSetByOwner = true;
+            }
+        }
         public string AutoTooltipText { get; private set; }
         // retail: UIElement_Text::RecalculateTruncation puts a cut-off text in place of the tooltip
         public string EffectiveTooltipText => !string.IsNullOrEmpty(AutoTooltipText) ? AutoTooltipText : TooltipText;
@@ -209,7 +221,17 @@ namespace Mag_ACClient.UI
         public int MaxHeight { get; set; }
         public int MinWidth { get; set; }
         public int MinHeight { get; set; }
-        public float FillFraction { get; set; } = 1f;
+        private float fillFraction = 1f;
+        private bool fillSetByOwner;
+        public float FillFraction
+        {
+            get => fillFraction;
+            set
+            {
+                fillFraction = value;
+                fillSetByOwner = true;
+            }
+        }
         public float? MeterTargetFraction { get; private set; }
         public bool MeterFrameMode { get; set; }
         public bool MeterMoveFill { get; set; }
@@ -227,6 +249,8 @@ namespace Mag_ACClient.UI
         private double? mediaPause;
         // set by the first frame; retail's Message steps wait for the element to be initialized
         private bool initialized;
+        // the sounds reached before that, when the element is not in its tree yet
+        private List<MediaDesc> earlySounds;
         /// <summary>Plays the sounds the media of this element and its descendants reach; set on a screen's root.</summary>
         public Action<uint, uint> MediaSound { get; set; }
         /// <summary>Hears the messages the media of this element and its descendants send.</summary>
@@ -352,6 +376,7 @@ namespace Mag_ACClient.UI
         public Action<UiElement, UiDrawList, UiRect> CustomDraw { get; set; }
         public Action<UiElement, UiDrawList, UiRect> PostCustomDraw { get; set; }
 
+        private static readonly StateVisual NoVisual = new StateVisual();
         private readonly StateVisual baseVisual = new StateVisual();
         private (uint Layout, uint Element) baseRef;
         private readonly record struct AnchoredBox(
@@ -362,9 +387,6 @@ namespace Mag_ACClient.UI
         private AnchoredBox anchorResult;
 
         private readonly Dictionary<uint, StateVisual> stateVisuals = new Dictionary<uint, StateVisual>();
-
-        private static readonly Dictionary<uint, Dictionary<uint, string>> StringTableCache = new Dictionary<uint, Dictionary<uint, string>>();
-        private static readonly Dictionary<uint, Dictionary<uint, string[]>> StringTablePartsCache = new Dictionary<uint, Dictionary<uint, string[]>>();
 
         public void AddChild(UiElement child)
         {
@@ -424,66 +446,13 @@ namespace Mag_ACClient.UI
             if (stateId == StateId)
                 return;
 
-            if (previous != null)
-            {
-                RestoreOverriddenBaseProperties(previous);
-                // Back to an element with no media of its own, the state's picture goes with it.
-                if (next == baseVisual && next.Media == null && previous.Media?.Exists(m => m.Type is MediaType.Image or MediaType.Animation) == true)
-                    ImageTextureId = 0;
-            }
-
             StateId = stateId;
-            if (next != baseVisual)
-                ApplyVisual(next);
-            else if (next.Media != null)
-                StartMedia(next.Media);
             if (next.PassToChildren)
                 foreach (var child in Children)
                     child.SetState(stateId);
-        }
-
-        private void RestoreOverriddenBaseProperties(StateVisual prevSv)
-        {
-            if (prevSv.Visible.HasValue)
-                Visible = baseVisual.Visible ?? true;
-            if (prevSv.Alpha.HasValue)
-                Alpha = baseVisual.Alpha ?? 1f;
-            if (prevSv.DrawAfterChildren.HasValue)
-                DrawAfterChildren = baseVisual.DrawAfterChildren ?? false;
-            if (prevSv.TilingOffsetX.HasValue)
-                TilingOffsetX = baseVisual.TilingOffsetX ?? 0;
-            if (prevSv.TilingOffsetY.HasValue)
-                TilingOffsetY = baseVisual.TilingOffsetY ?? 0;
-            if (prevSv.FontId.HasValue)
-                FontId = baseVisual.FontId ?? 0x40000000u;
-            if (prevSv.TextColor.HasValue)
-                TextColor = baseVisual.TextColor ?? UiColor.White;
-            if (prevSv.TextOneLine.HasValue)
-                TextOneLine = baseVisual.TextOneLine ?? false;
-            if (prevSv.TextEditable.HasValue)
-                TextEditable = baseVisual.TextEditable ?? false;
-            if (prevSv.TextSelectable.HasValue)
-                TextSelectable = baseVisual.TextSelectable ?? false;
-            if (prevSv.TruncateString != null)
-                TruncateString = baseVisual.TruncateString;
-            if (prevSv.AutoTooltipOnTruncate.HasValue)
-                AutoTooltipOnTruncate = baseVisual.AutoTooltipOnTruncate ?? false;
-            if (prevSv.TextOutlineEnabled.HasValue)
-                TextOutlineEnabled = baseVisual.TextOutlineEnabled ?? false;
-            if (prevSv.TextOutlineColor.HasValue)
-                TextOutlineColor = baseVisual.TextOutlineColor ?? UiColor.Black;
-            if (prevSv.HorizontalJustification.HasValue)
-                HorizontalJustification = baseVisual.HorizontalJustification ?? 2u;
-            if (prevSv.VerticalJustification.HasValue)
-                VerticalJustification = baseVisual.VerticalJustification ?? 4u;
-            if (prevSv.MarginLeft.HasValue)
-                MarginLeft = baseVisual.MarginLeft ?? 0;
-            if (prevSv.MarginRight.HasValue)
-                MarginRight = baseVisual.MarginRight ?? 0;
-            if (prevSv.MarginTop.HasValue)
-                MarginTop = baseVisual.MarginTop ?? 0;
-            if (prevSv.MarginBottom.HasValue)
-                MarginBottom = baseVisual.MarginBottom ?? 0;
+            ApplyVisual(previous ?? baseVisual, next);
+            // retail: a state without media leaves what the last one showed
+            StartMedia(next.Media);
         }
 
         /// <summary>
@@ -624,10 +593,7 @@ namespace Mag_ACClient.UI
             var idx = Math.Clamp((int)((MeterFrameTextures.Length - 1) * Math.Clamp(FillFraction, 0f, 1f) + 0.5f), 0, MeterFrameTextures.Length - 1);
             var tex = MeterFrameTextures[idx];
             if (tex != 0)
-            {
-                ImageTextureId = tex;
-                ImageDrawMode = MeterFrameDrawMode;
-            }
+                SetImage(tex, MeterFrameDrawMode);
             else if (MeterFrameMode)
                 ImageTextureId = 0;
         }

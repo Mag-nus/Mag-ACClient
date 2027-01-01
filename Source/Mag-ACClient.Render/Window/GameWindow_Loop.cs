@@ -66,6 +66,7 @@ namespace Mag_ACClient.Render
             }
             finally
             {
+                options.Hud?.Keyboard.EndTaps();
                 lastUpdateMs = (System.Diagnostics.Stopwatch.GetTimestamp() - updTick0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 lastUpdateAllocBytes = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - updAlloc0);
             }

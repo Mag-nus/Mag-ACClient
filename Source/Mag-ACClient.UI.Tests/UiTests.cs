@@ -269,6 +269,88 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(8, el.MarginBottom);
             Assert.IsFalse(el.TextOutlineEnabled);
             Assert.IsTrue(el.Visible, "Active state 0x3B=false must unhide an element hidden at base level.");
+
+            derived.DefaultState = UiElement.StateNormal;
+            Assert.IsFalse(UiElement.FromElementDesc(derived, layout).Visible, "The base goes ahead of a default state until the state changes.");
+        }
+
+        private static StateDesc StateWith(uint stateId, params BaseProperty[] properties)
+        {
+            var state = new StateDesc { StateId = stateId };
+            foreach (var property in properties)
+                state.Properties[property.Id] = property;
+            return state;
+        }
+
+        [TestMethod]
+        public void UiElement_SetState_SetsOnlyWhatDiffersBetweenTheStates()
+        {
+            var hidden = new BaseProperty { Id = 0x3Bu, PropertyType = BasePropertyType.Bool, ValueBool = true };
+            var margin = new BaseProperty { Id = 0x23u, PropertyType = BasePropertyType.Integer, ValueInt = 5 };
+            var tooltipBox = new BaseProperty { Id = 0x47u, PropertyType = BasePropertyType.Enum, ValueEnum = 0x10000395u };
+            var tooltipsOff = new BaseProperty { Id = 0x4Bu, PropertyType = BasePropertyType.Bool };
+            var gold = new BaseProperty { Id = 0x1Bu, PropertyType = BasePropertyType.Color, ValueColor = 0xFFDAA755u };
+            var text = new BaseProperty { Id = 0x17u, PropertyType = BasePropertyType.StringInfo, ValueString = new StringInfo { m_Override = 1 } };
+            var bottomEdge = new BaseProperty { Id = 0x2Au, PropertyType = BasePropertyType.Bool, ValueBool = true };
+            var topEdge = new BaseProperty { Id = 0x2Du, PropertyType = BasePropertyType.Bool, ValueBool = true };
+
+            var desc = new ElementDesc { ElementId = 1, Width = 40, Height = 20 };
+            desc.Properties[0x2Au] = bottomEdge;
+            desc.States[0x10000001u] = StateWith(0x10000001u, hidden, margin, tooltipBox, tooltipsOff, gold, text, topEdge);
+            desc.States[0x10000002u] = StateWith(0x10000002u, hidden, margin);
+            var element = UiElement.FromElementDesc(desc);
+
+            element.SetState(0x10000001u);
+            Assert.IsFalse(element.Visible);
+            Assert.AreEqual(5, element.MarginLeft);
+            Assert.AreEqual(0x10000395u, element.TooltipRootId);
+            Assert.AreEqual(UiElement.ResizeEdgeBottom | UiElement.ResizeEdgeTop, element.ResizeEdges);
+            element.Text = "set by the game";
+            element.Visible = true;
+
+            element.SetState(0x10000002u);
+            Assert.IsTrue(element.Visible, "Both states say the same, so what the game set stays.");
+            Assert.AreEqual(5, element.MarginLeft);
+            Assert.AreEqual(0u, element.TooltipRootId);
+            Assert.AreEqual(UiElement.ResizeEdgeBottom, element.ResizeEdges);
+            Assert.IsTrue(string.IsNullOrEmpty(element.Text), "The text went with the state that gave one.");
+            Assert.AreEqual(new UiColor(0xDA, 0xA7, 0x55), element.TextColor, "A colour no longer given stays.");
+            Assert.IsFalse(element.TooltipEnabled, "Without a default in the dats a switch is off.");
+
+            element.SetState(0u);
+            Assert.AreEqual(0, element.MarginLeft);
+            element.TooltipText = "the game's own";
+            element.FillFraction = 0.25f;
+            element.SetState(0x10000001u);
+            Assert.AreEqual("the game's own", element.TooltipText);
+            Assert.AreEqual(0.25f, element.FillFraction);
+        }
+
+        [TestMethod]
+        public void UiElement_Media_MasksCursorsAndDrawModesFollowTheirSteps()
+        {
+            var desc = new ElementDesc { ElementId = 1, Width = 40, Height = 20 };
+            var shown = desc.States[0x10000001u] = new StateDesc { StateId = 0x10000001u };
+            shown.Media.Add(new MediaDesc { Type = MediaType.Alpha, File = 0x06000002u });
+            shown.Media.Add(new MediaDesc { Type = MediaType.Cursor, File = 0x06000003u });
+            shown.Media.Add(new MediaDesc { Type = MediaType.Image, File = 0x06000001u, DrawMode = 4 });
+            var cleared = desc.States[0x10000002u] = new StateDesc { StateId = 0x10000002u };
+            cleared.Media.Add(new MediaDesc { Type = MediaType.Pause, MinDuration = 1f, MaxDuration = 1f });
+            cleared.Media.Add(new MediaDesc { Type = MediaType.Alpha });
+            cleared.Media.Add(new MediaDesc { Type = MediaType.Cursor });
+            var element = UiElement.FromElementDesc(desc);
+
+            element.SetState(0x10000001u);
+            Assert.AreEqual(0x06000002u, element.AlphaMaskTextureId);
+            Assert.AreEqual(0x06000003u, element.CursorMedia.File);
+            Assert.AreEqual(1u, element.ImageDrawMode, "Any mode but 2 and 3 is opaque.");
+
+            element.SetState(0x10000002u);
+            element.UpdateAnimations(0.5);
+            Assert.AreEqual(0x06000002u, element.AlphaMaskTextureId);
+            element.UpdateAnimations(1.0);
+            Assert.AreEqual(0u, element.AlphaMaskTextureId);
+            Assert.IsNull(element.CursorMedia);
         }
 
         [TestMethod]
@@ -344,13 +426,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0x06000001u, list.Quads[3].TextureId);
             Assert.AreEqual(0x06000001u, list.Quads[4].TextureId);
             Assert.AreEqual(0x06000001u, list.Quads[5].TextureId);
-        }
-
-        [TestMethod]
-        public void UiElement_NormalizeRetailStringTableText_TrimsExcessSpacesAndUnescapes()
-        {
-            var normalized = UiElement.NormalizeRetailStringTableText("Sentence one.  Sentence two.\\n\\qQuoted\\q\\t\\tEnd");
-            Assert.AreEqual("Sentence one. Sentence two.\n\"Quoted\"\t\tEnd", normalized);
         }
 
         [TestMethod]
@@ -557,11 +632,10 @@ namespace Mag_ACClient.UI.Tests
             root.MediaSound = (file, _) => sounds.Add(file);
             Assert.IsFalse(element.OwnsSurface);
 
-            // the fade starts at the step after the sound, so it moves from the second frame
             root.UpdateAnimations(0.1);
             root.UpdateAnimations(0.5);
             CollectionAssert.AreEqual(new[] { 0x0A000001u }, sounds);
-            Assert.AreEqual(0.5f, window.SurfaceOpacity, 0.001f);
+            Assert.AreEqual(0.6f, window.SurfaceOpacity, 0.001f);
             Assert.AreEqual(1f, element.Alpha);
         }
 
@@ -647,13 +721,6 @@ namespace Mag_ACClient.UI.Tests
             el.MeterAnimate = false;
             el.SetMeterTarget(0.2f);
             Assert.AreEqual(0.2f, el.FillFraction, 0.001f);
-        }
-
-        [TestMethod]
-        public void UiElement_NormalizeRetailStringTableText_HandlesKeepSpacesAndLeadingWhitespace()
-        {
-            Assert.AreEqual("Hello world", UiElement.NormalizeRetailStringTableText("  \n\t  Hello   world"));
-            Assert.AreEqual("  Hello   world", UiElement.NormalizeRetailStringTableText("{{keepspaces}}  Hello   world"));
         }
 
         [TestMethod]

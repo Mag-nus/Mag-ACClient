@@ -293,6 +293,9 @@ void main()
         }
         private readonly HashSet<string> heldAttackKeys = new HashSet<string>();
         private readonly HashSet<string> heldMouseBinds = new HashSet<string>();
+        // The keys and buttons whose press the bindings got, so that they get the release too.
+        private readonly HashSet<string> keysToBindings = new HashSet<string>();
+        private readonly HashSet<string> keysToKeyboardPage = new HashSet<string>();
         // The button pressed while a keyboard page cell waited, which binds on its release.
         private MouseButton? capturedButton;
         private Key? heldEditKey;
@@ -624,6 +627,9 @@ void main()
                     autoRun = false;
                     mouseLookBinding = null;
                     heldMouseBinds.Clear();
+                    keysToBindings.Clear();
+                    keysToKeyboardPage.Clear();
+                    options.Hud?.Keyboard.ForgetKeysDown();
                     EndMouseLook();
                     options.Hud?.CancelItemDrag();
 
@@ -748,6 +754,8 @@ void main()
                             options.Hud.CurrentKeyModifiers = mods;
                         if (ActiveScreen != null)
                             ActiveScreen.CurrentKeyModifiers = mods;
+                        if (MouseBindName(button) is string pressed)
+                            PressBindKey(pressed);
                         // a keyboard page cell that waits takes the button, on its release
                         // any other press forgets one whose release never came
                         capturedButton = options.Hud != null && options.Hud.IsAwaitingKeybind && MouseBindName(button) != null ? button : null;
@@ -819,11 +827,11 @@ void main()
                         if (MouseBindName(button) is string released)
                         {
                             taken = heldMouseBinds.Contains(released);
-                            ReleaseBinding(released);
+                            var bind = ReleaseBindKey(released);
                             if (capturedButton == button)
                             {
                                 capturedButton = null;
-                                options.Hud?.HandleKeyboardBindInput(WithHeldModifiers(released));
+                                options.Hud?.HandleKeyboardBindInput(bind);
                                 return;
                             }
                         }
@@ -862,9 +870,11 @@ void main()
                         var delta = (int)MathF.Sign(scroll.Y);
                         if (options.OnModScroll != null && options.OnModScroll(mx, my, delta, mods))
                             return;
+                        var wheelKey = delta > 0 ? "MouseWheelUp" : "MouseWheelDown";
                         if (options.Hud != null && options.Hud.IsAwaitingKeybind && delta != 0)
                         {
-                            options.Hud.HandleKeyboardBindInput(WithHeldModifiers(delta > 0 ? "MouseWheelUp" : "MouseWheelDown"));
+                            PressBindKey(wheelKey);
+                            options.Hud.HandleKeyboardBindInput(ReleaseBindKey(wheelKey));
                             return;
                         }
                         if (ActiveScreen != null && (ActiveScreen.HandleScroll(mx, my, delta) || ActiveScreen.ContainsPoint(mx, my)))
@@ -873,30 +883,20 @@ void main()
                             return;
                         if (options.Hud != null && delta != 0)
                         {
-                            var held = GetBindModifiers();
-                            var wheelKey = delta > 0 ? "MouseWheelUp" : "MouseWheelDown";
-                            var shift = (held & ModKeyModifiers.Shift) != 0;
-                            var ctrl = (held & ModKeyModifiers.Control) != 0;
-                            var alt = (held & ModKeyModifiers.Alt) != 0;
-                            if (options.Hud.Keyboard.TryResolveAction(wheelKey, shift, ctrl, alt, out var wheelAction))
+                            // retail: a notch is a press and a release
+                            PressBindKey(wheelKey);
+                            keysToBindings.Add(wheelKey);
+                            if (options.Hud.Keyboard.TryResolvePress(wheelKey, out var wheelAction))
                             {
                                 // retail: a notch is one frame of the camera key
                                 if (wheelAction == "CameraZoomIn")
-                                {
                                     followCamera?.Zoom(-MathF.Abs(scroll.Y) * followCamera.AdjustmentSpeed / 60f);
-                                    return;
-                                }
-                                if (wheelAction == "CameraZoomOut")
-                                {
+                                else if (wheelAction == "CameraZoomOut")
                                     followCamera?.Zoom(MathF.Abs(scroll.Y) * followCamera.AdjustmentSpeed / 60f);
-                                    return;
-                                }
-                                if (DispatchKeyboardAction(wheelKey, wheelAction))
-                                {
-                                    ReleaseBinding(wheelKey);
-                                    return;
-                                }
+                                else
+                                    DispatchKeyboardAction(wheelKey, wheelAction);
                             }
+                            ReleaseBindKey(wheelKey);
                         }
                     };
                 }
@@ -1414,6 +1414,8 @@ void main()
             rightLookActive = false;
             mouseLookBinding = null;
             heldMouseBinds.Clear();
+            keysToBindings.Clear();
+            keysToKeyboardPage.Clear();
             EndMouseLook();
             ambientScheduler?.Reset();
             audioBackend?.StopAll();
@@ -1652,15 +1654,6 @@ void main()
             var kb = Keyboard;
             if (kb != null)
                 kb.ClipboardText = text ?? string.Empty;
-        }
-
-        // As bindings count them: retail's keymaps make a modifier of either Ctrl and Alt, but only of the left Shift.
-        private ModKeyModifiers GetBindModifiers()
-        {
-            var mods = GetCurrentKeyModifiers();
-            if (Keyboard?.IsKeyPressed(Key.ShiftLeft) != true)
-                mods &= ~ModKeyModifiers.Shift;
-            return mods;
         }
 
         private ModKeyModifiers GetCurrentKeyModifiers()

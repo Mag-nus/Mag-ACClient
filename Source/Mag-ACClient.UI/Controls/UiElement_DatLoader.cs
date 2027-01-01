@@ -326,7 +326,8 @@ namespace Mag_ACClient.UI
             DrawAfterChildren = false;
             TilingOffsetX = 0;
             TilingOffsetY = 0;
-            FillFraction = 1f;
+            fillFraction = 1f;
+            fillSetByOwner = false;
             MeterTargetFraction = null;
             MeterFrameMode = false;
             MeterMoveFill = false;
@@ -360,7 +361,8 @@ namespace Mag_ACClient.UI
             MarginRight = 0;
             MarginTop = 0;
             MarginBottom = 0;
-            TooltipText = null;
+            tooltipText = null;
+            tooltipSetByOwner = false;
             TooltipEnabled = true;
             TooltipRootId = 0;
             TooltipLayoutId = 0;
@@ -402,20 +404,24 @@ namespace Mag_ACClient.UI
             RowTemplates = null;
             BoardPieceTextures = null;
 
-            ApplyVisual(baseVisual);
-
-            var initialState = StateId != 0 && stateVisuals.ContainsKey(StateId)
-                ? StateId
-                : stateVisuals.ContainsKey(StateNormal)
-                    ? StateNormal
-                    : stateVisuals.ContainsKey(StateTabUnselected) ? StateTabUnselected : 0u;
-            if (initialState != 0 && stateVisuals.TryGetValue(initialState, out var sv))
+            var first = stateVisuals.GetValueOrDefault(StateId);
+            // retail: UIElement::Initialize sets the base's properties after those of the first state
+            ApplyReadProperties(NoVisual, NoVisual, first ?? baseVisual);
+            ApplySetProperties(NoVisual, NoVisual, baseVisual, first ?? baseVisual);
+            earlySounds = null;
+            StartMedia(baseVisual.Media);
+            if (first != null)
             {
-                StateId = initialState;
-                ApplyVisual(sv);
-                if (sv.PassToChildren)
+                StartMedia(first.Media);
+                if (first.PassToChildren)
                     foreach (var child in Children)
-                        child.SetState(initialState);
+                        child.SetState(StateId);
+            }
+            else
+            {
+                StateId = 0;
+                // what a button or tab turns to once it is made
+                SetState(HasState(StateNormal) ? StateNormal : StateTabUnselected);
             }
             UpdateMeterFrame();
 
@@ -431,6 +437,9 @@ namespace Mag_ACClient.UI
                         child.MouseVisible = false;
         }
 
+        private static readonly (uint Property, byte Edge)[] ResizeEdgeProperties =
+            { (0x2Au, ResizeEdgeBottom), (0x2Bu, ResizeEdgeLeft), (0x2Cu, ResizeEdgeRight), (0x2Du, ResizeEdgeTop) };
+
         private static void MergeStateIntoVisual(StateVisual target, StateDesc state)
         {
             // retail: StateDesc::Incorporate, where the flag is set the value replaces the base's, false too
@@ -440,46 +449,19 @@ namespace Mag_ACClient.UI
             if (state.Media.Count > 0)
                 (target.Media ??= new List<MediaDesc>()).AddRange(state.Media);
 
-            foreach (var media in state.Media)
-            {
-                if (media.Type == MediaType.Alpha && media.File != 0)
-                {
-                    // MediaType.Alpha is a mouse hit-test cutout mask only, never drawn.
-                    target.AlphaMaskTextureId = media.File;
-                }
-            }
-
             if (state.Properties.TryGetValue(0x3Au, out var pDraggable))
                 target.Draggable = pDraggable.ValueBool;
 
             if (state.Properties.TryGetValue(0x3Bu, out var pHidden))
                 target.Visible = !pHidden.ValueBool;
 
-            // Retail UIElement_ResizeBar border edge booleans: 0x2A Bottom, 0x2B Left, 0x2C Right, 0x2D Top.
-            byte resizeEdges = target.ResizeEdges ?? 0;
-            var hasResizeEdge = false;
-            if (state.Properties.TryGetValue(0x2Au, out var pEdgeB))
-            {
-                hasResizeEdge = true;
-                if (pEdgeB.ValueBool) resizeEdges |= ResizeEdgeBottom; else resizeEdges &= unchecked((byte)~ResizeEdgeBottom);
-            }
-            if (state.Properties.TryGetValue(0x2Bu, out var pEdgeL))
-            {
-                hasResizeEdge = true;
-                if (pEdgeL.ValueBool) resizeEdges |= ResizeEdgeLeft; else resizeEdges &= unchecked((byte)~ResizeEdgeLeft);
-            }
-            if (state.Properties.TryGetValue(0x2Cu, out var pEdgeR))
-            {
-                hasResizeEdge = true;
-                if (pEdgeR.ValueBool) resizeEdges |= ResizeEdgeRight; else resizeEdges &= unchecked((byte)~ResizeEdgeRight);
-            }
-            if (state.Properties.TryGetValue(0x2Du, out var pEdgeT))
-            {
-                hasResizeEdge = true;
-                if (pEdgeT.ValueBool) resizeEdges |= ResizeEdgeTop; else resizeEdges &= unchecked((byte)~ResizeEdgeTop);
-            }
-            if (hasResizeEdge)
-                target.ResizeEdges = resizeEdges;
+            // Retail UIElement_ResizeBar border edge booleans.
+            foreach (var (property, edge) in ResizeEdgeProperties)
+                if (state.Properties.TryGetValue(property, out var pEdge))
+                {
+                    target.ResizeEdgesSet |= edge;
+                    target.ResizeEdges = (byte)(pEdge.ValueBool ? target.ResizeEdges | edge : target.ResizeEdges & ~edge);
+                }
 
             // Retail UIElement_Button properties: 0xB CheckBox, 0xC ClickWhenDisabled, 0xF HotClick, 0x10 Delay, 0x11 Repeat.
             if (state.Properties.TryGetValue(0xBu, out var pBtnCheck))
@@ -565,11 +547,7 @@ namespace Mag_ACClient.UI
                 target.ItemListSlotCount = pFixedSize.ValueInt;
 
             if (state.Properties.TryGetValue(0x17u, out var pText) && pText.PropertyType == BasePropertyType.StringInfo && pText.ValueString != null)
-            {
-                var resolved = ResolveStringInfo(pText.ValueString);
-                if (!string.IsNullOrEmpty(resolved))
-                    target.Text = resolved;
-            }
+                target.Text = ResolveStringInfo(pText.ValueString);
 
             // Retail UIElement_Text::OnSetAttribute uses 0x27 for Selectable (not 0x13).
             if (state.Properties.TryGetValue(0x27u, out var pSelectable))
@@ -583,11 +561,7 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0x20u, out var pOneLine))
                 target.TextOneLine = pOneLine.ValueBool;
             if (state.Properties.TryGetValue(0xC7u, out var pTrunc) && pTrunc.PropertyType == BasePropertyType.StringInfo && pTrunc.ValueString != null)
-            {
-                var truncStr = ResolveStringInfo(pTrunc.ValueString);
-                if (!string.IsNullOrEmpty(truncStr))
-                    target.TruncateString = truncStr;
-            }
+                target.TruncateString = ResolveValidStringInfo(pTrunc.ValueString);
             if (state.Properties.TryGetValue(0xD0u, out var pAutoTip))
                 target.AutoTooltipOnTruncate = pAutoTip.ValueBool;
 
@@ -657,11 +631,7 @@ namespace Mag_ACClient.UI
 
             // Retail tooltip properties: 0x47/0x48 the box's element and layout, 0x49 StringInfo text, 0x4B enabled, 0x50 per-element delay seconds.
             if (state.Properties.TryGetValue(0x49u, out var pTip) && pTip.PropertyType == BasePropertyType.StringInfo && pTip.ValueString != null)
-            {
-                var tip = ResolveStringInfo(pTip.ValueString);
-                if (!string.IsNullOrEmpty(tip))
-                    target.TooltipText = tip;
-            }
+                target.TooltipText = ResolveValidStringInfo(pTip.ValueString);
             if (state.Properties.TryGetValue(0x47u, out var pTipRoot))
                 target.TooltipRootId = pTipRoot.ValueEnum;
             if (state.Properties.TryGetValue(0x48u, out var pTipLayout))
@@ -769,275 +739,158 @@ namespace Mag_ACClient.UI
             return result;
         }
 
-        private void ApplyVisual(StateVisual sv)
+        // retail: UIElement::SetState compares the properties of the two states, each laid over the base's, and sets only those that differ:
+        // what the game itself set stays under a state that says the same as the last, and one no longer there takes the MasterProperty's default.
+        private void ApplyVisual(StateVisual from, StateVisual to)
         {
-            if (sv.Media != null)
-                StartMedia(sv.Media);
-            if (sv.AlphaMaskTextureId.HasValue)
-                AlphaMaskTextureId = sv.AlphaMaskTextureId.Value;
-            if (sv.Visible.HasValue)
-                Visible = sv.Visible.Value;
-            if (sv.BlocksClicks.HasValue)
-                BlocksClicks = sv.BlocksClicks.Value;
-            if (sv.Draggable.HasValue)
-                Draggable = sv.Draggable.Value;
-            if (sv.ResizeEdges.HasValue)
-                ResizeEdges = sv.ResizeEdges.Value;
-            if (sv.ButtonIsCheckBox.HasValue)
-                ButtonIsCheckBox = sv.ButtonIsCheckBox.Value;
-            if (sv.ButtonClickWhenDisabled.HasValue)
-                ButtonClickWhenDisabled = sv.ButtonClickWhenDisabled.Value;
-            if (sv.ButtonHotClick.HasValue)
-                ButtonHotClick = sv.ButtonHotClick.Value;
-            if (sv.ButtonHotClickDelay.HasValue)
-                ButtonHotClickDelay = sv.ButtonHotClickDelay.Value;
-            if (sv.ButtonHotClickRepeat.HasValue)
-                ButtonHotClickRepeat = sv.ButtonHotClickRepeat.Value;
-            if (sv.Alpha.HasValue)
-                Alpha = sv.Alpha.Value;
-            if (sv.MaxWidth.HasValue)
-                MaxWidth = sv.MaxWidth.Value;
-            if (sv.MaxHeight.HasValue)
-                MaxHeight = sv.MaxHeight.Value;
-            if (sv.MinWidth.HasValue)
-                MinWidth = sv.MinWidth.Value;
-            if (sv.MinHeight.HasValue)
-                MinHeight = sv.MinHeight.Value;
-            if (sv.DrawAfterChildren.HasValue)
-                DrawAfterChildren = sv.DrawAfterChildren.Value;
-            if (sv.OwnsSurface.HasValue)
-                OwnsSurface = sv.OwnsSurface.Value;
-            if (sv.TilingOffsetX.HasValue)
-                TilingOffsetX = sv.TilingOffsetX.Value;
-            if (sv.TilingOffsetY.HasValue)
-                TilingOffsetY = sv.TilingOffsetY.Value;
-            if (sv.MeterPosition.HasValue)
-                FillFraction = sv.MeterPosition.Value;
-            if (sv.MeterFrameMode.HasValue)
-                MeterFrameMode = sv.MeterFrameMode.Value;
-            if (sv.MeterMoveFill.HasValue)
-                MeterMoveFill = sv.MeterMoveFill.Value;
-            if (sv.MeterAnimate.HasValue)
-                MeterAnimate = sv.MeterAnimate.Value;
-            if (sv.MeterAnimDuration.HasValue)
-                MeterAnimDuration = sv.MeterAnimDuration.Value;
-            if (sv.MeterTargetPosition.HasValue)
-                SetMeterTarget(sv.MeterTargetPosition.Value);
-            if (sv.MeterFrameTextures != null)
-                MeterFrameTextures = sv.MeterFrameTextures;
-            if (sv.MeterFrameDrawMode.HasValue)
-                MeterFrameDrawMode = sv.MeterFrameDrawMode.Value;
-            if (sv.MeterDirection.HasValue && sv.MeterDirection.Value != 0)
-                FillDirection = sv.MeterDirection.Value;
-            if (sv.ItemSlotTemplateId.HasValue)
-                ItemSlotTemplateId = sv.ItemSlotTemplateId.Value;
-            if (sv.ItemListColumns.HasValue)
-                ItemListColumns = sv.ItemListColumns.Value;
-            if (sv.ItemListSlotCount.HasValue)
-                ItemListSlotCount = sv.ItemListSlotCount.Value;
-            if (sv.MaxTextLength.HasValue)
-                MaxTextLength = sv.MaxTextLength.Value;
-            if (sv.TextTrimsFromTop.HasValue)
-                TextTrimsFromTop = sv.TextTrimsFromTop.Value;
-            if (sv.Text != null)
-                Text = sv.Text;
-            if (sv.FontId.HasValue)
-                FontId = sv.FontId.Value;
-            if (sv.TextColor.HasValue)
-                TextColor = sv.TextColor.Value;
-            if (sv.FontColors != null)
-                FontColors = sv.FontColors;
-            if (sv.GameIntegers != null)
-                foreach (var (id, value) in sv.GameIntegers)
-                    (GameIntegers ??= new Dictionary<uint, int>())[id] = value;
-            if (sv.TextOneLine.HasValue)
-                TextOneLine = sv.TextOneLine.Value;
-            if (sv.TextEditable.HasValue)
-                TextEditable = sv.TextEditable.Value;
-            if (sv.TextSelectable.HasValue)
-                TextSelectable = sv.TextSelectable.Value;
-            if (sv.TruncateString != null)
-                TruncateString = sv.TruncateString;
-            if (sv.AutoTooltipOnTruncate.HasValue)
-                AutoTooltipOnTruncate = sv.AutoTooltipOnTruncate.Value;
-            if (sv.TextOutlineEnabled.HasValue)
-                TextOutlineEnabled = sv.TextOutlineEnabled.Value;
-            if (sv.TextOutlineColor.HasValue)
-                TextOutlineColor = sv.TextOutlineColor.Value;
-            if (sv.HorizontalJustification.HasValue)
-                HorizontalJustification = sv.HorizontalJustification.Value;
-            if (sv.VerticalJustification.HasValue)
-                VerticalJustification = sv.VerticalJustification.Value;
-            if (sv.MarginLeft.HasValue)
-                MarginLeft = sv.MarginLeft.Value;
-            if (sv.MarginRight.HasValue)
-                MarginRight = sv.MarginRight.Value;
-            if (sv.MarginTop.HasValue)
-                MarginTop = sv.MarginTop.Value;
-            if (sv.MarginBottom.HasValue)
-                MarginBottom = sv.MarginBottom.Value;
-            if (sv.TooltipText != null)
-                TooltipText = sv.TooltipText;
-            if (sv.TooltipRootId.HasValue)
-                TooltipRootId = sv.TooltipRootId.Value;
-            if (sv.TooltipLayoutId.HasValue)
-                TooltipLayoutId = sv.TooltipLayoutId.Value;
-            if (sv.TooltipEnabled.HasValue)
-                TooltipEnabled = sv.TooltipEnabled.Value;
-            if (sv.TooltipDelay.HasValue)
-                TooltipDelay = sv.TooltipDelay.Value;
-            if (sv.MenuListId.HasValue)
-                MenuListId = sv.MenuListId.Value;
-            if (sv.MenuCentersPopup.HasValue)
-                MenuCentersPopup = sv.MenuCentersPopup.Value;
-            if (sv.MenuOpensUpward.HasValue)
-                MenuOpensUpward = sv.MenuOpensUpward.Value;
-            if (sv.ListFillsRowsFirst.HasValue)
-                ListFillsRowsFirst = sv.ListFillsRowsFirst.Value;
-            if (sv.MenuPopupElementId.HasValue)
-                MenuPopupElementId = sv.MenuPopupElementId.Value;
-            if (sv.MenuPopupLayoutId.HasValue)
-                MenuPopupLayoutId = sv.MenuPopupLayoutId.Value;
-            if (sv.MenuDisplayElementId.HasValue)
-                MenuDisplayElementId = sv.MenuDisplayElementId.Value;
-            if (sv.MenuRowTemplateId.HasValue)
-                MenuRowTemplateId = sv.MenuRowTemplateId.Value;
-            if (sv.MenuRowTemplateLayoutId.HasValue)
-                MenuRowTemplateLayoutId = sv.MenuRowTemplateLayoutId.Value;
-            if (sv.ScrollbarDecButtonId.HasValue)
-                ScrollbarDecButtonId = sv.ScrollbarDecButtonId.Value;
-            if (sv.ScrollbarIncButtonId.HasValue)
-                ScrollbarIncButtonId = sv.ScrollbarIncButtonId.Value;
-            if (sv.ScrollbarIsHorizontal.HasValue)
-                ScrollbarIsHorizontal = sv.ScrollbarIsHorizontal.Value;
-            if (sv.ScrollbarHideDisabled.HasValue)
-                ScrollbarHideDisabled = sv.ScrollbarHideDisabled.Value;
-            if (sv.ScrollbarGhostWhenDisabled.HasValue)
-                ScrollbarGhostWhenDisabled = sv.ScrollbarGhostWhenDisabled.Value;
-            if (sv.ScrollbarMoveToTouched.HasValue)
-                ScrollbarMoveToTouched = sv.ScrollbarMoveToTouched.Value;
-            if (sv.ScrollbarProportional.HasValue)
-                ScrollbarProportional = sv.ScrollbarProportional.Value;
-            if (sv.ScrollbarMinThumbSize.HasValue)
-                ScrollbarMinThumbSize = sv.ScrollbarMinThumbSize.Value;
-            if (sv.ShortcutNumeralTextures != null)
-                ShortcutNumeralTextures = sv.ShortcutNumeralTextures;
-            if (sv.ShortcutNumeralAltTextures != null)
-                ShortcutNumeralAltTextures = sv.ShortcutNumeralAltTextures;
-            if (sv.ShortcutNumeralEmptyTextures != null)
-                ShortcutNumeralEmptyTextures = sv.ShortcutNumeralEmptyTextures;
-            if (sv.PanelTabPairs != null)
-                PanelTabPairs = sv.PanelTabPairs;
-            if (sv.InputAction.HasValue)
-                InputAction = sv.InputAction.Value;
-            if (sv.ScrollbarId.HasValue)
-                ScrollbarId = sv.ScrollbarId.Value;
-            if (sv.HorizontalScrollbarId.HasValue)
-                HorizontalScrollbarId = sv.HorizontalScrollbarId.Value;
-            if (sv.TooltipTextId.HasValue)
-                TooltipTextId = sv.TooltipTextId.Value;
-            if (sv.GameElementIds != null)
-                foreach (var (id, value) in sv.GameElementIds)
-                    (GameElementIds ??= new Dictionary<uint, uint>())[id] = value;
-            if (sv.GameDataIds != null)
-                foreach (var (id, value) in sv.GameDataIds)
-                    (GameDataIds ??= new Dictionary<uint, uint>())[id] = value;
-            if (sv.ActionKeyCellIds != null)
-                ActionKeyCellIds = sv.ActionKeyCellIds;
-            if (sv.RowTemplates != null)
-                RowTemplates = sv.RowTemplates;
-            if (sv.BoardPieceTextures != null)
-                BoardPieceTextures = sv.BoardPieceTextures;
+            ApplyReadProperties(from, baseVisual, to);
+            ApplySetProperties(from, baseVisual, to, baseVisual);
         }
 
-        // Retail StringInfo::InqString order: PSUtils::TrimExcessSpaces (strip leading whitespace + collapse space/tab runs unless {{keepspaces}}) before StringTableMetaLanguage::UnescapeString (\n/\r/\t/\q).
-        public static string NormalizeRetailStringTableText(string raw, bool trimLeadingWhitespace = true)
+        // Those retail hands to OnSetAttribute when they change.
+        private void ApplySetProperties(StateVisual from, StateVisual fromBase, StateVisual to, StateVisual toBase)
         {
-            if (string.IsNullOrEmpty(raw))
-                return raw;
+            Visible = Changed(from.Visible ?? fromBase.Visible, to.Visible ?? toBase.Visible, Visible, true);
+            BlocksClicks = Changed(from.BlocksClicks ?? fromBase.BlocksClicks, to.BlocksClicks ?? toBase.BlocksClicks, BlocksClicks);
+            Draggable = Changed(from.Draggable ?? fromBase.Draggable, to.Draggable ?? toBase.Draggable, Draggable);
+            Alpha = Changed(from.Alpha ?? fromBase.Alpha, to.Alpha ?? toBase.Alpha, Alpha, 0f);
+            OwnsSurface = Changed(from.OwnsSurface ?? fromBase.OwnsSurface, to.OwnsSurface ?? toBase.OwnsSurface, OwnsSurface);
+            TilingOffsetX = Changed(from.TilingOffsetX ?? fromBase.TilingOffsetX, to.TilingOffsetX ?? toBase.TilingOffsetX, TilingOffsetX);
+            TilingOffsetY = Changed(from.TilingOffsetY ?? fromBase.TilingOffsetY, to.TilingOffsetY ?? toBase.TilingOffsetY, TilingOffsetY);
+            MaxTextLength = Changed(from.MaxTextLength ?? fromBase.MaxTextLength, to.MaxTextLength ?? toBase.MaxTextLength, MaxTextLength);
+            TextTrimsFromTop = Changed(from.TextTrimsFromTop ?? fromBase.TextTrimsFromTop, to.TextTrimsFromTop ?? toBase.TextTrimsFromTop, TextTrimsFromTop);
+            TextOneLine = Changed(from.TextOneLine ?? fromBase.TextOneLine, to.TextOneLine ?? toBase.TextOneLine, TextOneLine);
+            TextEditable = Changed(from.TextEditable ?? fromBase.TextEditable, to.TextEditable ?? toBase.TextEditable, TextEditable);
+            TextSelectable = Changed(from.TextSelectable ?? fromBase.TextSelectable, to.TextSelectable ?? toBase.TextSelectable, TextSelectable);
+            TruncateString = Changed(from.TruncateString ?? fromBase.TruncateString, to.TruncateString ?? toBase.TruncateString, TruncateString);
+            TextOutlineEnabled = Changed(from.TextOutlineEnabled ?? fromBase.TextOutlineEnabled, to.TextOutlineEnabled ?? toBase.TextOutlineEnabled, TextOutlineEnabled);
+            HorizontalJustification = Changed(from.HorizontalJustification ?? fromBase.HorizontalJustification, to.HorizontalJustification ?? toBase.HorizontalJustification, HorizontalJustification);
+            VerticalJustification = Changed(from.VerticalJustification ?? fromBase.VerticalJustification, to.VerticalJustification ?? toBase.VerticalJustification, VerticalJustification);
+            MarginLeft = Changed(from.MarginLeft ?? fromBase.MarginLeft, to.MarginLeft ?? toBase.MarginLeft, MarginLeft);
+            MarginRight = Changed(from.MarginRight ?? fromBase.MarginRight, to.MarginRight ?? toBase.MarginRight, MarginRight);
+            MarginTop = Changed(from.MarginTop ?? fromBase.MarginTop, to.MarginTop ?? toBase.MarginTop, MarginTop);
+            MarginBottom = Changed(from.MarginBottom ?? fromBase.MarginBottom, to.MarginBottom ?? toBase.MarginBottom, MarginBottom);
+            TooltipEnabled = Changed(from.TooltipEnabled ?? fromBase.TooltipEnabled, to.TooltipEnabled ?? toBase.TooltipEnabled, TooltipEnabled, false);
+            ListFillsRowsFirst = Changed(from.ListFillsRowsFirst ?? fromBase.ListFillsRowsFirst, to.ListFillsRowsFirst ?? toBase.ListFillsRowsFirst, ListFillsRowsFirst);
+            ScrollbarDecButtonId = Changed(from.ScrollbarDecButtonId ?? fromBase.ScrollbarDecButtonId, to.ScrollbarDecButtonId ?? toBase.ScrollbarDecButtonId, ScrollbarDecButtonId);
+            ScrollbarIncButtonId = Changed(from.ScrollbarIncButtonId ?? fromBase.ScrollbarIncButtonId, to.ScrollbarIncButtonId ?? toBase.ScrollbarIncButtonId, ScrollbarIncButtonId);
+            ScrollbarIsHorizontal = Changed(from.ScrollbarIsHorizontal ?? fromBase.ScrollbarIsHorizontal, to.ScrollbarIsHorizontal ?? toBase.ScrollbarIsHorizontal, ScrollbarIsHorizontal);
+            ScrollbarHideDisabled = Changed(from.ScrollbarHideDisabled ?? fromBase.ScrollbarHideDisabled, to.ScrollbarHideDisabled ?? toBase.ScrollbarHideDisabled, ScrollbarHideDisabled);
+            ScrollbarGhostWhenDisabled = Changed(from.ScrollbarGhostWhenDisabled ?? fromBase.ScrollbarGhostWhenDisabled, to.ScrollbarGhostWhenDisabled ?? toBase.ScrollbarGhostWhenDisabled, ScrollbarGhostWhenDisabled);
+            ScrollbarMoveToTouched = Changed(from.ScrollbarMoveToTouched ?? fromBase.ScrollbarMoveToTouched, to.ScrollbarMoveToTouched ?? toBase.ScrollbarMoveToTouched, ScrollbarMoveToTouched);
+            ScrollbarProportional = Changed(from.ScrollbarProportional ?? fromBase.ScrollbarProportional, to.ScrollbarProportional ?? toBase.ScrollbarProportional, ScrollbarProportional);
+            ScrollbarId = Changed(from.ScrollbarId ?? fromBase.ScrollbarId, to.ScrollbarId ?? toBase.ScrollbarId, ScrollbarId);
+            HorizontalScrollbarId = Changed(from.HorizontalScrollbarId ?? fromBase.HorizontalScrollbarId, to.HorizontalScrollbarId ?? toBase.HorizontalScrollbarId, HorizontalScrollbarId);
 
-            const string KeepSpacesTag = "{{keepspaces}}";
-            var keepSpaces = raw.IndexOf(KeepSpacesTag, StringComparison.OrdinalIgnoreCase) >= 0;
-            var source = keepSpaces ? raw.Replace(KeepSpacesTag, string.Empty, StringComparison.OrdinalIgnoreCase) : raw;
+            // retail: UIElement::OnSetAttribute turns it on whatever the value, and nothing turns it off
+            DrawAfterChildren |= (from.DrawAfterChildren ?? fromBase.DrawAfterChildren) != (to.DrawAfterChildren ?? toBase.DrawAfterChildren);
 
-            string trimmed;
-            if (keepSpaces)
-                trimmed = source;
-            else
+            TextOutlineColor = Changed(from.TextOutlineColor ?? fromBase.TextOutlineColor, to.TextOutlineColor ?? toBase.TextOutlineColor, TextOutlineColor);
+            var toText = to.Text ?? toBase.Text;
+            if (toText != (from.Text ?? fromBase.Text))
             {
-                var start = 0;
-                if (trimLeadingWhitespace)
-                    while (start < source.Length && (source[start] == ' ' || source[start] == '\t' || source[start] == '\n' || source[start] == '\r' || source[start] == '\f'))
-                        start++;
-
-                var trimSb = new System.Text.StringBuilder(source.Length - start);
-                var prevSpace = false;
-                for (var i = start; i < source.Length; i++)
-                {
-                    var ch = source[i];
-                    if (ch == ' ' || ch == '\t')
-                    {
-                        if (!prevSpace)
-                            trimSb.Append(ch);
-                        prevSpace = true;
-                    }
-                    else
-                    {
-                        trimSb.Append(ch);
-                        prevSpace = false;
-                    }
-                }
-                trimmed = trimSb.ToString();
+                Text = toText;
+                TextColorRuns = null;
             }
 
-            var sb = new System.Text.StringBuilder(trimmed.Length);
-            for (var i = 0; i < trimmed.Length; i++)
-            {
-                var ch = trimmed[i];
-                if (ch == '\\' && i + 1 < trimmed.Length)
-                {
-                    var next = trimmed[i + 1];
-                    char unescaped = next switch
-                    {
-                        'n' => '\n',
-                        'r' => '\r',
-                        't' => '\t',
-                        'q' => '"',
-                        '[' or ']' or '!' or '{' or '}' or '#' or '\\' or '|' or '^' or '$' => next,
-                        _ => '\0'
-                    };
-                    if (unescaped != '\0')
-                    {
-                        sb.Append(unescaped);
-                        i++;
-                        continue;
-                    }
-                }
-                sb.Append(ch);
-            }
-            return sb.ToString();
+            // The game's own meter level goes ahead of any state's.
+            if (!fillSetByOwner)
+                fillFraction = Changed(from.MeterPosition ?? fromBase.MeterPosition, to.MeterPosition ?? toBase.MeterPosition, fillFraction);
+            var toTarget = to.MeterTargetPosition ?? toBase.MeterTargetPosition;
+            if (toTarget != (from.MeterTargetPosition ?? fromBase.MeterTargetPosition))
+                SetMeterTarget(toTarget ?? 0f);
         }
 
-        private static string ResolveStringInfo(StringInfo info)
+        // Those retail looks up when it needs them.
+        private void ApplyReadProperties(StateVisual from, StateVisual fromBase, StateVisual to)
         {
-            if (info == null || info.TableId == 0 || info.StringId == 0 || DatManager.LanguageDat == null)
-                return null;
+            ButtonIsCheckBox = Changed(from.ButtonIsCheckBox ?? fromBase.ButtonIsCheckBox, to.ButtonIsCheckBox ?? baseVisual.ButtonIsCheckBox, ButtonIsCheckBox);
+            ButtonClickWhenDisabled = Changed(from.ButtonClickWhenDisabled ?? fromBase.ButtonClickWhenDisabled, to.ButtonClickWhenDisabled ?? baseVisual.ButtonClickWhenDisabled, ButtonClickWhenDisabled);
+            ButtonHotClick = Changed(from.ButtonHotClick ?? fromBase.ButtonHotClick, to.ButtonHotClick ?? baseVisual.ButtonHotClick, ButtonHotClick);
+            ButtonHotClickDelay = Changed(from.ButtonHotClickDelay ?? fromBase.ButtonHotClickDelay, to.ButtonHotClickDelay ?? baseVisual.ButtonHotClickDelay, ButtonHotClickDelay);
+            ButtonHotClickRepeat = Changed(from.ButtonHotClickRepeat ?? fromBase.ButtonHotClickRepeat, to.ButtonHotClickRepeat ?? baseVisual.ButtonHotClickRepeat, ButtonHotClickRepeat);
+            FillDirection = Changed(from.MeterDirection ?? fromBase.MeterDirection, to.MeterDirection ?? baseVisual.MeterDirection, FillDirection, MeterDirectionLeft);
+            MeterFrameMode = Changed(from.MeterFrameMode ?? fromBase.MeterFrameMode, to.MeterFrameMode ?? baseVisual.MeterFrameMode, MeterFrameMode);
+            MeterMoveFill = Changed(from.MeterMoveFill ?? fromBase.MeterMoveFill, to.MeterMoveFill ?? baseVisual.MeterMoveFill, MeterMoveFill);
+            MeterAnimate = Changed(from.MeterAnimate ?? fromBase.MeterAnimate, to.MeterAnimate ?? baseVisual.MeterAnimate, MeterAnimate);
+            MeterAnimDuration = Changed(from.MeterAnimDuration ?? fromBase.MeterAnimDuration, to.MeterAnimDuration ?? baseVisual.MeterAnimDuration, MeterAnimDuration);
+            MeterFrameTextures = Changed(from.MeterFrameTextures ?? fromBase.MeterFrameTextures, to.MeterFrameTextures ?? baseVisual.MeterFrameTextures, MeterFrameTextures);
+            MeterFrameDrawMode = Changed(from.MeterFrameDrawMode ?? fromBase.MeterFrameDrawMode, to.MeterFrameDrawMode ?? baseVisual.MeterFrameDrawMode, MeterFrameDrawMode, 0u);
+            MaxWidth = Changed(from.MaxWidth ?? fromBase.MaxWidth, to.MaxWidth ?? baseVisual.MaxWidth, MaxWidth);
+            MaxHeight = Changed(from.MaxHeight ?? fromBase.MaxHeight, to.MaxHeight ?? baseVisual.MaxHeight, MaxHeight);
+            MinWidth = Changed(from.MinWidth ?? fromBase.MinWidth, to.MinWidth ?? baseVisual.MinWidth, MinWidth);
+            MinHeight = Changed(from.MinHeight ?? fromBase.MinHeight, to.MinHeight ?? baseVisual.MinHeight, MinHeight);
+            ItemSlotTemplateId = Changed(from.ItemSlotTemplateId ?? fromBase.ItemSlotTemplateId, to.ItemSlotTemplateId ?? baseVisual.ItemSlotTemplateId, ItemSlotTemplateId);
+            ItemListColumns = Changed(from.ItemListColumns ?? fromBase.ItemListColumns, to.ItemListColumns ?? baseVisual.ItemListColumns, ItemListColumns);
+            ItemListSlotCount = Changed(from.ItemListSlotCount ?? fromBase.ItemListSlotCount, to.ItemListSlotCount ?? baseVisual.ItemListSlotCount, ItemListSlotCount);
+            AutoTooltipOnTruncate = Changed(from.AutoTooltipOnTruncate ?? fromBase.AutoTooltipOnTruncate, to.AutoTooltipOnTruncate ?? baseVisual.AutoTooltipOnTruncate, AutoTooltipOnTruncate);
+            TooltipRootId = Changed(from.TooltipRootId ?? fromBase.TooltipRootId, to.TooltipRootId ?? baseVisual.TooltipRootId, TooltipRootId);
+            TooltipLayoutId = Changed(from.TooltipLayoutId ?? fromBase.TooltipLayoutId, to.TooltipLayoutId ?? baseVisual.TooltipLayoutId, TooltipLayoutId);
+            TooltipDelay = Changed(from.TooltipDelay ?? fromBase.TooltipDelay, to.TooltipDelay ?? baseVisual.TooltipDelay, TooltipDelay);
+            MenuListId = Changed(from.MenuListId ?? fromBase.MenuListId, to.MenuListId ?? baseVisual.MenuListId, MenuListId);
+            MenuCentersPopup = Changed(from.MenuCentersPopup ?? fromBase.MenuCentersPopup, to.MenuCentersPopup ?? baseVisual.MenuCentersPopup, MenuCentersPopup);
+            MenuOpensUpward = Changed(from.MenuOpensUpward ?? fromBase.MenuOpensUpward, to.MenuOpensUpward ?? baseVisual.MenuOpensUpward, MenuOpensUpward);
+            MenuPopupElementId = Changed(from.MenuPopupElementId ?? fromBase.MenuPopupElementId, to.MenuPopupElementId ?? baseVisual.MenuPopupElementId, MenuPopupElementId);
+            MenuPopupLayoutId = Changed(from.MenuPopupLayoutId ?? fromBase.MenuPopupLayoutId, to.MenuPopupLayoutId ?? baseVisual.MenuPopupLayoutId, MenuPopupLayoutId);
+            MenuDisplayElementId = Changed(from.MenuDisplayElementId ?? fromBase.MenuDisplayElementId, to.MenuDisplayElementId ?? baseVisual.MenuDisplayElementId, MenuDisplayElementId);
+            MenuRowTemplateId = Changed(from.MenuRowTemplateId ?? fromBase.MenuRowTemplateId, to.MenuRowTemplateId ?? baseVisual.MenuRowTemplateId, MenuRowTemplateId);
+            MenuRowTemplateLayoutId = Changed(from.MenuRowTemplateLayoutId ?? fromBase.MenuRowTemplateLayoutId, to.MenuRowTemplateLayoutId ?? baseVisual.MenuRowTemplateLayoutId, MenuRowTemplateLayoutId);
+            ScrollbarMinThumbSize = Changed(from.ScrollbarMinThumbSize ?? fromBase.ScrollbarMinThumbSize, to.ScrollbarMinThumbSize ?? baseVisual.ScrollbarMinThumbSize, ScrollbarMinThumbSize);
+            ShortcutNumeralTextures = Changed(from.ShortcutNumeralTextures ?? fromBase.ShortcutNumeralTextures, to.ShortcutNumeralTextures ?? baseVisual.ShortcutNumeralTextures, ShortcutNumeralTextures);
+            ShortcutNumeralAltTextures = Changed(from.ShortcutNumeralAltTextures ?? fromBase.ShortcutNumeralAltTextures, to.ShortcutNumeralAltTextures ?? baseVisual.ShortcutNumeralAltTextures, ShortcutNumeralAltTextures);
+            ShortcutNumeralEmptyTextures = Changed(from.ShortcutNumeralEmptyTextures ?? fromBase.ShortcutNumeralEmptyTextures, to.ShortcutNumeralEmptyTextures ?? baseVisual.ShortcutNumeralEmptyTextures, ShortcutNumeralEmptyTextures);
+            PanelTabPairs = Changed(from.PanelTabPairs ?? fromBase.PanelTabPairs, to.PanelTabPairs ?? baseVisual.PanelTabPairs, PanelTabPairs);
+            InputAction = Changed(from.InputAction ?? fromBase.InputAction, to.InputAction ?? baseVisual.InputAction, InputAction);
+            TooltipTextId = Changed(from.TooltipTextId ?? fromBase.TooltipTextId, to.TooltipTextId ?? baseVisual.TooltipTextId, TooltipTextId);
+            ActionKeyCellIds = Changed(from.ActionKeyCellIds ?? fromBase.ActionKeyCellIds, to.ActionKeyCellIds ?? baseVisual.ActionKeyCellIds, ActionKeyCellIds);
+            RowTemplates = Changed(from.RowTemplates ?? fromBase.RowTemplates, to.RowTemplates ?? baseVisual.RowTemplates, RowTemplates);
+            BoardPieceTextures = Changed(from.BoardPieceTextures ?? fromBase.BoardPieceTextures, to.BoardPieceTextures ?? baseVisual.BoardPieceTextures, BoardPieceTextures);
 
-            if (!StringTableCache.TryGetValue(info.TableId, out var map))
+            // a set of flags, each a property of its own
+            ResizeEdges = Changed<byte>(from.ResizeEdgesOver(fromBase), to.ResizeEdgesOver(baseVisual), ResizeEdges);
+            // retail: UIElement_Text::DoFontReset, where a font or colour no longer given stays as it was
+            FontColors = to.FontColors ?? baseVisual.FontColors;
+            var font = (to.FontId ?? baseVisual.FontId, to.TextColor ?? baseVisual.TextColor, to.TextOutlineColor ?? baseVisual.TextOutlineColor);
+            if (font != (from.FontId ?? fromBase.FontId, from.TextColor ?? fromBase.TextColor, from.TextOutlineColor ?? fromBase.TextOutlineColor))
             {
-                map = new Dictionary<uint, string>();
-                if (DatManager.LanguageDat.AllFiles.ContainsKey(info.TableId))
-                {
-                    var table = DatManager.LanguageDat.ReadFromDat<StringTable>(info.TableId);
-                    foreach (var entry in table.StringTableData)
-                        if (entry.Strings.Count > 0)
-                            map[entry.Id] = NormalizeRetailStringTableText(string.Concat(entry.Strings));
-                }
-                StringTableCache[info.TableId] = map;
+                FontId = font.Item1 ?? FontId;
+                TextColor = font.Item2 ?? TextColor;
+                TextColorRuns = null;
             }
 
-            return map.TryGetValue(info.StringId, out var text) ? text : null;
+            // The game's own tooltip goes ahead of any state's.
+            if (!tooltipSetByOwner)
+                tooltipText = to.TooltipText ?? baseVisual.TooltipText;
+
+            GameIntegers = Merged(baseVisual.GameIntegers, to.GameIntegers);
+            GameElementIds = Merged(baseVisual.GameElementIds, to.GameElementIds);
+            GameDataIds = Merged(baseVisual.GameDataIds, to.GameDataIds);
         }
+
+        private static T Changed<T>(T? from, T? to, T current, T removed = default) where T : struct =>
+            EqualityComparer<T?>.Default.Equals(from, to) ? current : to ?? removed;
+
+        private static T? Changed<T>(T? from, T? to, T? current) where T : struct =>
+            EqualityComparer<T?>.Default.Equals(from, to) ? current : to;
+
+        private static T Changed<T>(T from, T to, T current) where T : class => Equals(from, to) ? current : to;
+
+        private static Dictionary<uint, T> Merged<T>(Dictionary<uint, T> under, Dictionary<uint, T> over)
+        {
+            if (under == null || over == null)
+                return over ?? under;
+            var merged = new Dictionary<uint, T>(under);
+            foreach (var (id, value) in over)
+                merged[id] = value;
+            return merged;
+        }
+
+        // retail: UIElement_Text::OnSetAttribute 0x17, which clears the text only when the property names no string at all
+        private static string ResolveStringInfo(StringInfo info) =>
+            info.m_strToken != StringInfo.LiteralToken && info.StringId == 0 && info.TableId == 0 ? string.Empty : StringTableText.Get(info);
+
+        // Truncation and tooltips take only a string that exists
+        private static string ResolveValidStringInfo(StringInfo info) => StringTableText.IsValid(info) ? StringTableText.Get(info) : string.Empty;
 
         private static UiColor FromArgb(uint argb)
         {
@@ -1045,36 +898,6 @@ namespace Mag_ACClient.UI
             if (a == 0)
                 a = 255;
             return new UiColor((byte)(argb >> 16), (byte)(argb >> 8), (byte)argb, a);
-        }
-
-        /// <summary>
-        /// Reads cached string parts for <paramref name="stringId"/> from <paramref name="tableId"/> in the loaded language DAT (with literal <c>\n</c> unescaped), or null if absent.
-        /// </summary>
-        public static IReadOnlyList<string> ResolveStringTableParts(uint tableId, uint stringId)
-        {
-            if (DatManager.LanguageDat == null)
-                return null;
-
-            if (!StringTablePartsCache.TryGetValue(tableId, out var map))
-            {
-                map = new Dictionary<uint, string[]>();
-                if (DatManager.LanguageDat.AllFiles.ContainsKey(tableId))
-                {
-                    var table = DatManager.LanguageDat.ReadFromDat<StringTable>(tableId);
-                    if (table?.StringTableData != null)
-                        foreach (var entry in table.StringTableData)
-                            if (entry.Strings != null && entry.Strings.Count > 0)
-                            {
-                                var arr = new string[entry.Strings.Count];
-                                for (var i = 0; i < arr.Length; i++)
-                                    arr[i] = NormalizeRetailStringTableText(entry.Strings[i] ?? string.Empty, trimLeadingWhitespace: i == 0);
-                                map[entry.Id] = arr;
-                            }
-                }
-                StringTablePartsCache[tableId] = map;
-            }
-
-            return map.TryGetValue(stringId, out var parts) ? parts : null;
         }
 
         // The colour wheel images of gmCGAppearancePage and gmBarberUI.
@@ -1098,37 +921,15 @@ namespace Mag_ACClient.UI
             return resolved;
         }
 
-        public static string ResolveStringTableText(uint tableId, uint stringId, string fallback = null)
-        {
-            var parts = ResolveStringTableParts(tableId, stringId);
-            if (parts == null || parts.Count == 0)
-                return fallback;
-
-            return string.Concat(parts);
-        }
+        public static string ResolveStringTableText(uint tableId, uint stringId, string fallback = null) => FormatStringTableText(tableId, stringId, fallback);
 
         /// <summary>
-        /// Reads a text that has one variable, and puts a value in its place.
+        /// Reads a text with variables, and fills them in by name. See <see cref="StringTableText.Create"/> for the values.
         /// </summary>
-        public static string FormatStringTableText(uint tableId, uint stringId, string value, string fallback)
+        public static string FormatStringTableText(uint tableId, uint stringId, string fallback, params (string Name, object Value)[] variables)
         {
-            var parts = ResolveStringTableParts(tableId, stringId);
-            return parts != null && parts.Count > 0 ? string.Join(value, parts) : fallback;
-        }
-
-        /// <summary>
-        /// Reads a text with variables, and puts the values in their places in order.
-        /// </summary>
-        public static string FormatStringTableText(uint tableId, uint stringId, string[] values, string fallback)
-        {
-            var parts = ResolveStringTableParts(tableId, stringId);
-            if (parts == null || parts.Count == 0)
-                return fallback;
-
-            var text = parts[0];
-            for (var i = 1; i < parts.Count; i++)
-                text += (i <= values.Length ? values[i - 1] : string.Empty) + parts[i];
-            return text;
+            var info = StringTableText.Create(tableId, stringId, variables);
+            return StringTableText.IsValid(info) ? StringTableText.Get(info) : fallback;
         }
     }
 }

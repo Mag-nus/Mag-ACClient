@@ -476,7 +476,7 @@ namespace Mag_ACClient.UI
 
         // retail: ID_SecureTrade_TotalItemsLabel
         private static string TotalItemsText(int count) =>
-            UiElement.FormatStringTableText(ChatStringTableId, 0x07B8DB4Cu, count.ToString(), $"Total Items: {count}");
+            UiElement.FormatStringTableText(ChatStringTableId, 0x07B8DB4Cu, $"Total Items: {count}", ("ITEMS", count));
 
         // retail: gmVendorUI::RecvNotice_ItemListBeginDrag
         private void BeginSellListDrag(uint objectId)

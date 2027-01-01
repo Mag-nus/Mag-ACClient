@@ -377,26 +377,20 @@ namespace Mag_ACClient.UI
 
         private static string FormatQueueMessage(int queuePos)
         {
-            var parts = UiElement.ResolveStringTableParts(PregameStringTableId, StrPatchQueue);
-            if (parts != null && parts.Count >= 2)
-                return $"{parts[0]}{AppraisalSystem.Commas(queuePos)}{parts[1]}";
-            return $"Too many people patching.  We're #{AppraisalSystem.Commas(queuePos)} in line...";
+            return UiElement.FormatStringTableText(PregameStringTableId, StrPatchQueue,
+                $"Too many people patching.  We're #{AppraisalSystem.Commas(queuePos)} in line...", ("total", queuePos));
         }
 
         private static string FormatPatchProgressMessage(int percent, long totalKb)
         {
-            var parts = UiElement.ResolveStringTableParts(PregameStringTableId, StrPatchProgress);
-            if (parts != null && parts.Count >= 3)
-                return $"{parts[0]}{percent}{parts[1]}{AppraisalSystem.Commas(totalKb)}{parts[2]}";
-            return $"{percent}% of {AppraisalSystem.Commas(totalKb)}K complete...";
+            return UiElement.FormatStringTableText(PregameStringTableId, StrPatchProgress,
+                $"{percent}% of {AppraisalSystem.Commas(totalKb)}K complete...", ("percent", percent), ("total", totalKb));
         }
 
         private static string FormatDeleteWarning(string characterName)
         {
-            var parts = UiElement.ResolveStringTableParts(PregameStringTableId, StrDeleteWarning);
-            if (parts != null && parts.Count >= 2)
-                return $"{parts[0]}{characterName}{parts[1]}";
-            return $"WARNING! {characterName} will be deleted. Type 'DELETE' in the box below and press the Done button.";
+            return UiElement.FormatStringTableText(PregameStringTableId, StrDeleteWarning,
+                $"WARNING! {characterName} will be deleted. Type 'DELETE' in the box below and press the Done button.", ("PLAYER", characterName));
         }
 
         public UiElement RootElement => root;

@@ -121,7 +121,7 @@ namespace Mag_ACClient.UI
             var hasTarget = SpeakTargetId != 0;
             var squelch = UiElement.FormatStringTableText(ChatStringTableId,
                 CharGenController.ComputeRetailStringHash(hasTarget ? "ID_Chat_SquelchSelected" : "ID_Chat_SquelchSelectedNoSelection"),
-                SpeakTargetName, hasTarget ? $"Squelch (ignore) {SpeakTargetName}" : "Squelch (ignore) Selected");
+                hasTarget ? $"Squelch (ignore) {SpeakTargetName}" : "Squelch (ignore) Selected", ("VALUE", SpeakTargetName));
             // retail: gmMainChatUI::HandleSelection and SetSelected highlight the focus and a squelched target
             var squelched = hasTarget && IsSpeakTargetSquelched?.Invoke(SpeakTargetId) == true;
             var entries = new List<DropdownEntry>(14)
@@ -139,7 +139,7 @@ namespace Mag_ACClient.UI
 
             Add(HudChatTalkFocus.Monarch, ChatString("ID_Chat_TellToMonarch", "Tell to Monarch"));
             Add(HudChatTalkFocus.TellSelected, hasTarget
-                ? UiElement.FormatStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash("ID_Chat_TellToSelected"), SpeakTargetName, $"Tell to {SpeakTargetName}")
+                ? UiElement.FormatStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash("ID_Chat_TellToSelected"), $"Tell to {SpeakTargetName}", ("VALUE", SpeakTargetName))
                 : ChatString("ID_Chat_TellToSelectedNoSelection", "Tell to Selected"));
             Add(HudChatTalkFocus.Patron, ChatString("ID_Chat_TellToPatron", "Tell to Patron"));
             Add(HudChatTalkFocus.Say, ChatString("ID_Chat_TellToAll", "Chat to All"));

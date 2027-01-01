@@ -54,6 +54,8 @@ namespace Mag_ACClient.UI
         private UiElement miniGameLampEl;
         private UiElement vitaeTextEl;
         private UiElement linkStatusTextEl;
+        private (float PacketLoss, float? RoundTripMs)? linkStatusShown;
+        private string linkStatusText;
         private UiElement buffsListEl;
         private UiElement buffsScrollEl;
         private UiElement buffsInfoEl;

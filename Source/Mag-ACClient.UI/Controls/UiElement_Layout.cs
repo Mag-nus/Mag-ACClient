@@ -621,6 +621,12 @@ namespace Mag_ACClient.UI
                 return;
 
             initialized = true;
+            if (earlySounds != null)
+            {
+                foreach (var sound in earlySounds)
+                    PlayMediaSound(sound);
+                earlySounds = null;
+            }
             // retail: media steps run on the global loop, shown or not
             if (media != null)
             {
@@ -654,6 +660,8 @@ namespace Mag_ACClient.UI
 
         private void StartMedia(List<MediaDesc> newMedia)
         {
+            if (newMedia == null || newMedia.Count == 0)
+                return;
             media = newMedia;
             mediaIndex = 0;
             mediaElapsed = 0.0;
@@ -662,32 +670,32 @@ namespace Mag_ACClient.UI
         }
 
         // retail: MediaMachine::Update (0x00465BA0), which runs a state's media as a list of steps.
-        // Masks are read when the element is built, movies by the intro screen.
+        // Movies are played by the intro screen.
         private void RunMedia()
         {
             while (mediaIndex < media.Count)
             {
                 var step = media[mediaIndex];
                 // These reach beyond the element, so they wait for it to be in its tree
-                if (!initialized && step.Type is MediaType.Fade or MediaType.Sound or MediaType.Message)
+                if (!initialized && step.Type is MediaType.Fade or MediaType.Message)
                     return;
                 switch (step.Type)
                 {
                     case MediaType.Image:
-                        ImageTextureId = step.File;
-                        ImageDrawMode = step.DrawMode;
+                        SetImage(step.File, step.DrawMode);
+                        break;
+                    case MediaType.Alpha:
+                        // a mask for the mouse alone, never drawn
+                        AlphaMaskTextureId = step.File;
                         break;
                     case MediaType.Cursor:
                         // retail: MediaMachine::Update_Cursor, the cursor shown while the mouse is over this element
-                        CursorMedia = step;
+                        CursorMedia = step.File != 0 ? step : null;
                         break;
                     case MediaType.Animation:
                         var played = step.Duration > 0f ? Math.Min((float)(mediaElapsed / step.Duration), 1f) : 0f;
                         if (step.Frames.Count > 0)
-                        {
-                            ImageTextureId = step.Frames[(int)((step.Frames.Count - 1) * played + 0.5f)];
-                            ImageDrawMode = step.DrawMode;
-                        }
+                            SetImage(step.Frames[(int)((step.Frames.Count - 1) * played + 0.5f)], step.DrawMode);
                         if (played < 1f)
                             return;
                         break;
@@ -704,8 +712,10 @@ namespace Mag_ACClient.UI
                             return;
                         break;
                     case MediaType.Sound:
-                        if (step.File != 0 && !ScreenRoot.ScreenPlaysFadesAndSounds)
-                            ScreenRoot.MediaSound?.Invoke(step.File, step.SType);
+                        if (!initialized)
+                            (earlySounds ??= new List<MediaDesc>()).Add(step);
+                        else
+                            PlayMediaSound(step);
                         break;
                     case MediaType.Message:
                         if (Random.Shared.NextDouble() <= step.Probability)
@@ -735,6 +745,19 @@ namespace Mag_ACClient.UI
                 mediaPause = null;
             }
             media = null;
+        }
+
+        private void PlayMediaSound(MediaDesc sound)
+        {
+            if (sound.File != 0 && !ScreenRoot.ScreenPlaysFadesAndSounds)
+                ScreenRoot.MediaSound?.Invoke(sound.File, sound.SType);
+        }
+
+        // retail: UIRegion::SetImageByDID, where any mode but these two is opaque. An image set without a mode is blended.
+        private void SetImage(uint textureId, uint drawMode)
+        {
+            ImageTextureId = textureId;
+            ImageDrawMode = drawMode is 2u or 3u ? drawMode : 1u;
         }
 
         private UiElement ScreenRoot => Parent?.ScreenRoot ?? this;

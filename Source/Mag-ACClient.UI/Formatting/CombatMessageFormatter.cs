@@ -236,9 +236,9 @@ namespace Mag_ACClient.UI
             var needed = threshold - vitaeCpPool;
             var neededText = needed.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             // retail: gmVitaeUI, ID_Vitae_Text_Vitae, _Skills and _Experience
-            var text = UiElement.FormatStringTableText(StringTableId, 0x045D7665, penaltyPct.ToString(), $"Due to your recent death, you have temporarily lost {penaltyPct}% of your Vitae, or life force.\n\n") +
-                UiElement.FormatStringTableText(StringTableId, 0x05A64473, penaltyPct.ToString(), $"This means that your health, stamina, mana, and skills are temporarily reduced by {penaltyPct}%. A reduction of less than 15% will not hinder you much, but beware losing much more than that.\n\n") +
-                UiElement.FormatStringTableText(StringTableId, 0x0DCD8C35, neededText, $"You will regain 1% of your Vitae once you earn {neededText} more experience.");
+            var text = UiElement.FormatStringTableText(StringTableId, 0x045D7665, $"Due to your recent death, you have temporarily lost {penaltyPct}% of your Vitae, or life force.\n\n", ("PERCENT", penaltyPct)) +
+                UiElement.FormatStringTableText(StringTableId, 0x05A64473, $"This means that your health, stamina, mana, and skills are temporarily reduced by {penaltyPct}%. A reduction of less than 15% will not hinder you much, but beware losing much more than that.\n\n", ("PERCENT", penaltyPct)) +
+                UiElement.FormatStringTableText(StringTableId, 0x0DCD8C35, $"You will regain 1% of your Vitae once you earn {neededText} more experience.", ("EXPERIENCE", needed));
             return (penaltyPct, needed, text);
         }
     }

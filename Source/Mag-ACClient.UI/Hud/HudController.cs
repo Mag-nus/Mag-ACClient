@@ -108,6 +108,8 @@ namespace Mag_ACClient.UI
         public float CurrentFps { get; private set; }
         public float DegradeBias { get; set; }
         private UiElement framerateEl;
+        private (float Fps, float DegradeBias)? framerateShown;
+        private string framerateText;
         private readonly float[] lastFrameTimes = new float[20];
         private int nextFrameTime;
         public double ServerClockSeconds { get; set; }
@@ -688,8 +690,16 @@ namespace Mag_ACClient.UI
                 return;
 
             framerateEl.Visible = ShowFramerateDisplay;
-            if (ShowFramerateDisplay)
-                framerateEl.Text = UiElement.FormatStringTableText(DatIds.UiStrings, 0x0DCFFF73u, new[] { CurrentFps.ToString("F2", CultureInfo.InvariantCulture), DegradeBias.ToString("F2", CultureInfo.InvariantCulture) }, string.Empty);
+            if (!ShowFramerateDisplay)
+                return;
+
+            if (framerateShown != (CurrentFps, DegradeBias))
+            {
+                framerateShown = (CurrentFps, DegradeBias);
+                framerateText = UiElement.FormatStringTableText(DatIds.UiStrings, 0x0DCFFF73u, string.Empty,
+                    ("fps", ((double)CurrentFps, 2)), ("deg", ((double)DegradeBias, 2)));
+            }
+            framerateEl.Text = framerateText;
         }
 
         private void MountFramerateDisplay()

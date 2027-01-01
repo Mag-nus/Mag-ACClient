@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
@@ -101,10 +100,13 @@ namespace Mag_ACClient.UI
             downloadCurrent = current;
             downloadTotal = total;
 
+            // the state brings a text of its own, so it goes first
+            if (total > 0)
+                powerBarPanel?.SetState(PowerBarStateDownload);
             if (powerBarTextEl != null)
                 powerBarTextEl.Text = total > 0
                     ? UiElement.FormatStringTableText(DatIds.UiStrings, SpellTable.ComputeHash("ID_Powerbar_DDDModeText"),
-                        new[] { current.ToString(CultureInfo.InvariantCulture), total.ToString(CultureInfo.InvariantCulture) }, string.Empty)
+                        string.Empty, ("CURRENT", current), ("TOTAL", total))
                     : string.Empty;
         }
 

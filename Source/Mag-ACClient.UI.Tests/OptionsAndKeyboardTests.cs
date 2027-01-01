@@ -338,7 +338,8 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("FirstSpell", Resolve("Delete", ctrl: true));
             Assert.AreEqual("SpellSlot1", Resolve("1"));
             Assert.AreEqual("Shortcut1", Resolve("1", ctrl: true));
-            Assert.AreEqual("Shortcut10", Resolve("1", alt: true));
+            Assert.AreEqual("ToggleFloatChat1", Resolve("1", alt: true));
+            Assert.AreEqual("Shortcut14", Resolve("5", alt: true));
 
             Assert.IsTrue(kb.IsActionHeld("MoveForward", name => name == "Up"));
             kb.AlternateCamera = true;

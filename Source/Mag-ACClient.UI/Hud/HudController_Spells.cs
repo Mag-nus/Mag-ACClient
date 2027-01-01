@@ -501,17 +501,23 @@ namespace Mag_ACClient.UI
                     && (lastLinkPingRequestSeconds < 0.0 || hudElapsedSeconds - lastLinkPingRequestSeconds >= (linkPingAnswered ? 5.0 : 120.0)))
                     RequestLinkPingNow();
 
-                var StrTable = DatIds.UiStrings;
-                var info = UiElement.ResolveStringTableText(StrTable, 0x0D632F7Fu, "The Link Indicator shows the current status of your connection to the game servers.");
-                var colors = UiElement.ResolveStringTableText(StrTable, 0x038FABF3u, "\n\nGREEN = your link is good.\nYELLOW = no packets for at least 5 sec.\nRED = no packets for at least 20 sec.");
-                var disc = UiElement.ResolveStringTableText(StrTable, 0x05481084u, "\n\nIf approximately forty seconds pass without receiving a packet, you will be disconnected from the server.");
-                var lossVal = string.Create(CultureInfo.InvariantCulture, $"{LinkPacketLoss:F2}");
-                var pingVal = LinkRoundTripMs.HasValue
-                    ? string.Create(CultureInfo.InvariantCulture, $"{LinkRoundTripMs.Value:F0}")
-                    : "????";
-                var lossLine = UiElement.FormatStringTableText(StrTable, 0x0CADBA93u, lossVal, $"\n\n\nPacket loss for the last 10 sec: {lossVal}%");
-                var pingLine = UiElement.FormatStringTableText(StrTable, 0x0D6485F7u, pingVal, $"\n\nRoundtrip Ping time to Server: {pingVal} ms\n(Includes Internet latency)");
-                linkStatusTextEl.Text = info + colors + disc + lossLine + pingLine;
+                if (linkStatusShown != (LinkPacketLoss, LinkRoundTripMs))
+                {
+                    linkStatusShown = (LinkPacketLoss, LinkRoundTripMs);
+                    var StrTable = DatIds.UiStrings;
+                    var info = UiElement.ResolveStringTableText(StrTable, 0x0D632F7Fu, "The Link Indicator shows the current status of your connection to the game servers.");
+                    var colors = UiElement.ResolveStringTableText(StrTable, 0x038FABF3u, "\n\nGREEN = your link is good.\nYELLOW = no packets for at least 5 sec.\nRED = no packets for at least 20 sec.");
+                    var disc = UiElement.ResolveStringTableText(StrTable, 0x05481084u, "\n\nIf approximately forty seconds pass without receiving a packet, you will be disconnected from the server.");
+                    var lossVal = string.Create(CultureInfo.InvariantCulture, $"{LinkPacketLoss:F2}");
+                    var pingVal = LinkRoundTripMs.HasValue
+                        ? string.Create(CultureInfo.InvariantCulture, $"{LinkRoundTripMs.Value:F0}")
+                        : "????";
+                    var lossLine = UiElement.FormatStringTableText(StrTable, 0x0CADBA93u, $"\n\n\nPacket loss for the last 10 sec: {lossVal}%", ("PACKET_LOSS", ((double)LinkPacketLoss, 2)));
+                    var pingLine = UiElement.FormatStringTableText(StrTable, 0x0D6485F7u, $"\n\nRoundtrip Ping time to Server: {pingVal} ms\n(Includes Internet latency)",
+                        ("PING", LinkRoundTripMs.HasValue ? ((double)LinkRoundTripMs.Value, 0) : pingVal));
+                    linkStatusText = info + colors + disc + lossLine + pingLine;
+                }
+                linkStatusTextEl.Text = linkStatusText;
             }
 
             if (buffsLampEl != null)

@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Text;
-using System.Text.RegularExpressions;
 
 using ACE.DatLoader;
+using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.UI
 {
@@ -24,7 +24,17 @@ namespace Mag_ACClient.UI
 
         public const uint AxisPositive = 1;
         public const uint AxisNegative = 2;
-        public const uint ClickActivation = 3;
+        public const uint DownActivation = 0x01;
+        public const uint UpActivation = 0x02;
+        public const uint ClickActivation = DownActivation | UpActivation;
+        public const uint TapActivation = 0x04;
+        public const uint DoubleClickDownActivation = 0x08;
+        public const uint DoubleClickUpActivation = 0x10;
+        public const uint NearbyDownActivation = 0x20;
+        public const uint NearbyUpActivation = 0x40;
+        public const uint AnalogActivation = 0x80;
+        /// <summary>A binding with none of these acts when its key is let go.</summary>
+        public const uint PressActivations = DownActivation | DoubleClickDownActivation | NearbyDownActivation | AnalogActivation;
 
         public static readonly Guid SystemKeyboard = new("6f1d2b61-d5a0-11cf-bfc7-444553540000");
         public static readonly Guid SystemMouse = new("6f1d2b60-d5a0-11cf-bfc7-444553540000");
@@ -46,14 +56,17 @@ namespace Mag_ACClient.UI
         // retail: ControlActivationTypeToString
         private static readonly Dictionary<uint, string> ActivationNames = new()
         {
-            { 0x01, "Down" }, { 0x02, "Up" }, { ClickActivation, "Click" }, { 0x04, "Tap" }, { 0x08, "DblClickDown" }, { 0x10, "DblClickUp" },
-            { 0x18, "DblClick" }, { 0x20, "NearbyDown" }, { 0x40, "NearbyUp" }, { 0x60, "MouseDblClick" }, { 0x80, "Analog" }
+            { DownActivation, "Down" }, { UpActivation, "Up" }, { ClickActivation, "Click" }, { TapActivation, "Tap" },
+            { DoubleClickDownActivation, "DblClickDown" }, { DoubleClickUpActivation, "DblClickUp" }, { DoubleClickDownActivation | DoubleClickUpActivation, "DblClick" },
+            { NearbyDownActivation, "NearbyDown" }, { NearbyUpActivation, "NearbyUp" }, { NearbyDownActivation | NearbyUpActivation, "MouseDblClick" },
+            { AnalogActivation, "Analog" }
         };
 
         // The DirectInput names of each device's controls, as retail writes them, and the other names it also reads.
         private static readonly Dictionary<uint, string> KeyNames = BuildKeyNames();
         private static readonly Dictionary<uint, string> MouseNames = BuildMouseNames();
         private static readonly Dictionary<uint, string> JoystickNames = BuildJoystickNames();
+        private static readonly Dictionary<uint, string> VirtualNames = new() { { 0x01, "DIV_MOUSELOOK" } };
 
         private static readonly (string Name, uint Code)[] Aliases =
         {
@@ -114,7 +127,8 @@ namespace Mag_ACClient.UI
                 "Asheron's Call: Throne of Destiny Keymap File");
             foreach (var line in (help.EndsWith('\n') ? help[..^1] : help).Split('\n'))
                 Line("#" + line);
-            Line($"\"{keymap.Name}\" [ {keymap.MapGuid.ToString().ToUpperInvariant()} ]");
+            var name = keymap.Name.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            Line($"\"{name}\" [ {keymap.MapGuid.ToString().ToUpperInvariant()} ]");
             Line(string.Empty);
 
             Line("Devices");
@@ -165,8 +179,9 @@ namespace Mag_ACClient.UI
                     var metaKeys = ReverseBits(binding.Control.Modifier);
                     if (metaKeys != 0 || binding.Activation != ClickActivation)
                         line += $" 0x{metaKeys:X8}";
-                    if (binding.Activation != ClickActivation && ActivationNames.TryGetValue(binding.Activation, out var activation))
-                        line += " " + activation;
+                    if (binding.Activation != ClickActivation)
+                        line += " " + (ActivationNames.TryGetValue(binding.Activation, out var activation) ? activation
+                            : string.Join('/', ActivationNames.Where(a => BitOperations.IsPow2(a.Key) && (a.Key & binding.Activation) != 0).Select(a => a.Value)));
                     Line(line + " ]");
                 }
                 Line("  ]");
@@ -196,6 +211,7 @@ namespace Mag_ACClient.UI
             KeyboardDevice => KeyNames,
             MouseDevice => MouseNames,
             JoystickDevice => JoystickNames,
+            VirtualDevice => VirtualNames,
             _ => null
         };
 
@@ -232,138 +248,188 @@ namespace Mag_ACClient.UI
             public List<Node> Children { get; } = new();
         }
 
+        // retail: NewParser
         private static List<Node> Parse(string text)
         {
             var top = new List<Node>();
-            var open = new Stack<List<Node>>();
+            var open = new Stack<(List<Node> Nodes, char End)>();
             var current = top;
             Node last = null;
-            foreach (var line in text.Split('\n'))
+            for (var i = 0; i < text.Length;)
             {
-                if (line.TrimStart().StartsWith('#'))
-                    continue;
-
-                foreach (Match token in Regex.Matches(line, "\"[^\"]*\"|\\[|\\]|[^\\s\\[\\]\"]+"))
+                var c = text[i];
+                if (c is ' ' or '\t' or '\r' or '\n' or ',')
+                    i++;
+                else if (c == '#')
+                    while (i < text.Length && text[i] != '\n')
+                        i++;
+                else if (c is '[' or '(' or '{')
                 {
-                    if (token.Value == "[")
+                    if (last == null)
+                        return null;
+                    open.Push((current, c == '[' ? ']' : c == '(' ? ')' : '}'));
+                    current = last.Children;
+                    last = null;
+                    i++;
+                }
+                else if (c is ']' or ')' or '}')
+                {
+                    if (open.Count == 0 || open.Peek().End != c)
+                        return null;
+                    current = open.Pop().Nodes;
+                    last = null;
+                    i++;
+                }
+                else
+                {
+                    var quoted = c == '"';
+                    if (quoted)
+                        i++;
+                    var name = new StringBuilder();
+                    while (i < text.Length && !(quoted ? text[i] is '"' or '\n' : " \t\r\n,\"#[](){}".Contains(text[i])))
                     {
-                        if (last == null)
-                            return null;
-                        open.Push(current);
-                        current = last.Children;
-                        last = null;
+                        if (text[i] == '\\' && i + 1 < text.Length)
+                            i++;
+                        name.Append(text[i++]);
                     }
-                    else if (token.Value == "]")
-                    {
-                        if (open.Count == 0)
-                            return null;
-                        current = open.Pop();
-                        last = null;
-                    }
-                    else
-                    {
-                        last = new Node { Name = token.Value.Trim('"') };
-                        current.Add(last);
-                    }
+                    if (quoted)
+                        i++;
+                    last = new Node { Name = name.ToString() };
+                    current.Add(last);
                 }
             }
             return open.Count == 0 ? top : null;
         }
 
+        // retail: strtoul, which takes hexadecimal, octal and decimal numbers
+        private static bool TryParseNumber(string text, out uint number)
+        {
+            number = 0;
+            var radix = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? 16u : text.StartsWith('0') ? 8u : 10u;
+            var total = 0ul;
+            foreach (var c in radix == 16 ? text.AsSpan(2) : text)
+            {
+                if (!char.IsAsciiHexDigit(c))
+                    return false;
+                var digit = (uint)Uri.FromHex(c);
+                total = total * radix + digit;
+                if (digit >= radix || total > uint.MaxValue)
+                    return false;
+            }
+            number = (uint)total;
+            return true;
+        }
+
+        private static bool TryParseActivation(string text, out uint activation)
+        {
+            activation = 0;
+            foreach (var part in text.Split('/'))
+            {
+                var bits = ActivationNames.FirstOrDefault(a => a.Value.Equals(part, StringComparison.OrdinalIgnoreCase)).Key;
+                if (bits == 0)
+                    return false;
+                activation |= bits;
+            }
+            return true;
+        }
+
+        // retail: CMasterInputMap::ReadGuidFromFileNode
+        private static bool TryReadGuid(Node node, out Guid id)
+        {
+            var text = node.Children.Count > 0 ? node.Children[0].Name : string.Empty;
+            id = text.Equals("GUID_SysKeyboard", StringComparison.OrdinalIgnoreCase) ? SystemKeyboard
+                : text.Equals("GUID_SysMouse", StringComparison.OrdinalIgnoreCase) ? SystemMouse : Guid.Empty;
+            return id != Guid.Empty || text.Equals("GUID_Virtual", StringComparison.OrdinalIgnoreCase) || Guid.TryParse(text, out id);
+        }
+
+        // a control is its device, its name and perhaps a part of it, such as one direction of an axis
+        // retail: ControlSpecification::FromFileNode
+        private static bool TryReadControl(Node node, Dictionary<string, uint> codes, out uint key)
+        {
+            key = 0;
+            var parts = node.Children;
+            if (parts.Count is < 2 or > 3 || !TryParseNumber(parts[0].Name, out var device) || device > 0xFF || !codes.TryGetValue(parts[1].Name, out var code))
+                return false;
+
+            var subControl = parts.Count > 2 ? Array.FindIndex(SubControlNames, n => n.Equals(parts[2].Name, StringComparison.OrdinalIgnoreCase)) : 0;
+            if (subControl < 0)
+                return false;
+
+            key = (code << 16) | ((uint)subControl << 8) | device;
+            return true;
+        }
+
         /// <summary>
         /// Reads a keymap file's text.
-        /// False for a text that is no keymap, or one without a binding of an action the client knows.
-        /// Bindings of unknown actions or controls are left out.
+        /// False for a text that is no keymap, or one with a line that can't be read: retail refuses the whole file then.
         /// </summary>
         public static bool TryRead(string text, out KeyMap keymap)
         {
             keymap = null;
             var nodes = Parse(text);
-            var maps = nodes?.Find(n => n.Name == "Bindings");
-            var devices = nodes?.Find(n => n.Name == "Devices");
-            if (maps == null || devices == null)
+            var actionMap = HudKeyActions.ReadActionMap();
+            // its name, devices, metakeys and bindings, in this order
+            if (nodes?.Count != 4 || actionMap == null || !TryReadGuid(nodes[0], out var mapGuid))
                 return false;
 
-            var result = new KeyMap { Name = nodes[0].Name };
-            if (nodes[0].Children.Count > 0 && Guid.TryParse(nodes[0].Children[0].Name, out var mapGuid))
-                result.MapGuid = mapGuid;
-
-            foreach (var device in devices.Children)
+            var result = new KeyMap { Name = nodes[0].Name, MapGuid = mapGuid };
+            foreach (var device in nodes[1].Children)
             {
-                var type = DeviceNames.FirstOrDefault(d => d.Value == device.Name).Key;
-                var id = device.Children.Count > 0 ? device.Children[0].Name : string.Empty;
-                if (type == 0)
+                var type = DeviceNames.FirstOrDefault(d => d.Value.Equals(device.Name, StringComparison.OrdinalIgnoreCase)).Key;
+                if (type == 0 || !TryReadGuid(device, out var id))
                     return false;
-
-                Guid.TryParse(id, out var guid);
-                result.Devices.Add(new KeyMapDevice { Type = type, Id = id == "GUID_SysKeyboard" ? SystemKeyboard : id == "GUID_SysMouse" ? SystemMouse : guid });
+                result.Devices.Add(new KeyMapDevice { Type = type, Id = id });
             }
 
-            var codes = new Dictionary<byte, Dictionary<string, uint>>();
+            var codes = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
             foreach (var type in DeviceNames.Keys)
-            {
-                var names = ControlNames(type);
-                if (names != null)
-                    codes[type] = names.ToDictionary(n => n.Value, n => n.Key, StringComparer.OrdinalIgnoreCase);
-            }
+                foreach (var (code, name) in ControlNames(type))
+                    codes[name] = code;
             foreach (var (name, code) in Aliases)
-                codes[name.StartsWith("DIK_", StringComparison.Ordinal) ? KeyboardDevice : MouseDevice][name] = code;
+                codes[name] = code;
 
-            // a control is its device, its name and perhaps a part of it, such as one direction of an axis
-            bool TryReadControl(Node node, out uint key)
+            foreach (var metaKey in nodes[2].Children)
             {
-                key = 0;
-                var parts = node.Children;
-                if (parts.Count < 2 || !int.TryParse(parts[0].Name, out var device) || device < 0 || device >= result.Devices.Count
-                    || !codes.TryGetValue(result.Devices[device].Type, out var names) || !names.TryGetValue(parts[1].Name, out var code))
+                if (!TryParseNumber(metaKey.Name, out var number) || number is < 1 or > 32 || !TryReadControl(metaKey, codes, out var key)
+                    || (key & 0xFF) >= result.Devices.Count)
                     return false;
-
-                var subControl = parts.Count > 2 ? Array.IndexOf(SubControlNames, parts[2].Name) : 0;
-                if (subControl < 0)
-                    return false;
-
-                key = (code << 16) | ((uint)subControl << 8) | (uint)device;
-                return true;
+                result.MetaKeys.Add(new KeyMapControl { Key = key, Modifier = 0x80000000u >> (int)(number - 1) });
             }
-
-            foreach (var metaKey in nodes.Find(n => n.Name == "MetaKeys")?.Children ?? new List<Node>())
-                if (int.TryParse(metaKey.Name, out var number) && number >= 1 && number <= 32 && TryReadControl(metaKey, out var key))
-                    result.MetaKeys.Add(new KeyMapControl { Key = key, Modifier = 0x80000000u >> (number - 1) });
 
             var actionIds = ReadNames(ActionNameEnum).ToDictionary(n => n.Value, n => n.Key, StringComparer.Ordinal);
             var mapIds = ReadNames(MapNameEnum).ToDictionary(n => n.Value, n => n.Key, StringComparer.Ordinal);
-            var count = 0;
-            foreach (var map in maps.Children)
+            var mapsRead = new HashSet<uint>();
+            foreach (var map in nodes[3].Children)
             {
-                if (!mapIds.TryGetValue(map.Name, out var mapId))
-                    continue;
+                if (!mapIds.TryGetValue(map.Name, out var mapId) || !mapsRead.Add(mapId))
+                    return false;
 
-                if (!result.InputMaps.TryGetValue(mapId, out var bindings))
-                    result.InputMaps[mapId] = bindings = new List<KeyMapBinding>();
+                actionMap.InputMaps.TryGetValue(mapId, out var allowed);
                 foreach (var action in map.Children)
                 {
-                    if (!actionIds.TryGetValue(action.Name, out var actionId) || action.Children.Count == 0 || !TryReadControl(action.Children[0], out var key))
-                        continue;
-
+                    var fields = action.Children;
                     var metaKeys = 0u;
                     var activation = ClickActivation;
-                    foreach (var field in action.Children.Skip(1))
-                        if (field.Name.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-                            uint.TryParse(field.Name.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out metaKeys);
-                        else
-                            activation = ActivationNames.FirstOrDefault(a => a.Value.Equals(field.Name, StringComparison.OrdinalIgnoreCase)).Key;
-                    bindings.Add(new KeyMapBinding
+                    ActionMapValue value = null;
+                    if (!actionIds.TryGetValue(action.Name, out var actionId) || fields.Count == 0 || !TryReadControl(fields[0], codes, out var key)
+                        || (fields.Count > 1 && !TryParseNumber(fields[1].Name, out metaKeys))
+                        || (fields.Count > 2 && !TryParseActivation(fields[2].Name, out activation))
+                        // action 1 is DoNothing, which any map takes
+                        || (allowed?.TryGetValue(actionId, out value) != true && actionId != 1))
+                        return false;
+
+                    // retail: CInputMap::VerifyActivationAndToggleType, what repeats or goes on needs a key that is held
+                    if ((ToggleType?)value?.ToggleType is ToggleType.AutoRepeat or ToggleType.Continuous && (activation & PressActivations) == 0)
+                        continue;
+
+                    HudKeyActions.AddBinding(result, actionMap, mapId, new KeyMapBinding
                     {
                         Control = new KeyMapControl { Key = key, Modifier = ReverseBits(metaKeys) },
                         Activation = activation,
                         ActionId = actionId
                     });
-                    count++;
                 }
             }
-
-            if (count == 0)
-                return false;
 
             keymap = result;
             return true;

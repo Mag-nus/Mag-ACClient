@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 
 using ACE.DatLoader.FileTypes;
@@ -443,6 +444,11 @@ namespace Mag_ACClient.UI
         // The keymap the bindings were taken from, and the default one while Reset to Defaults isn't saved yet.
         private KeyMap keymap = HudKeyActions.BuildDefaultKeymap();
         private KeyMap restored;
+        // what a waiting cell captures is named for the keymap the page is editing
+        private KeyMap PressedKeymap => AwaitingEntry == null ? keymap : restored ?? keymap;
+
+        private readonly Dictionary<string, (string Key, uint Activation, KeyMapControl Control)> readBinds = new(StringComparer.Ordinal);
+        private readonly HashSet<string> tappedActions = new(StringComparer.Ordinal);
 
         public string KeymapFile { get; set; } = DefaultKeymapFile;
         public HudKeyBindingEntry AwaitingEntry { get; set; }
@@ -495,6 +501,7 @@ namespace Mag_ACClient.UI
         {
             keymap = source;
             restored = null;
+            readBinds.Clear();
             var binds = HudKeyActions.ReadBinds(source);
             foreach (var e in Entries)
             {
@@ -568,7 +575,8 @@ namespace Mag_ACClient.UI
                     if (string.IsNullOrEmpty(bind) || !HudKeyActions.TryGetControl(result, bind, out var control))
                         continue;
 
-                    var binding = HudKeyActions.NewBinding(control, e.ActionId);
+                    HudKeyActions.SplitBind(bind, out _, out _, out var activation);
+                    var binding = HudKeyActions.NewBinding(control, e.ActionId, activation);
                     if (used < places.Count)
                         bindings[places[used++]] = binding;
                     else
@@ -632,7 +640,7 @@ namespace Mag_ACClient.UI
                     if ((ReferenceEquals(e, excludeEntry) && s == excludeSlot)
                         || (excludeEntry != null && !excludeEntry.ConflictingMaps.Contains(e.MapId)))
                         continue;
-                    if (string.Equals(e.Binds[s], keyName, StringComparison.OrdinalIgnoreCase))
+                    if (HudKeyActions.IsConflicting(e.Binds[s], keyName))
                         result.Add((e, s));
                 }
             }
@@ -653,7 +661,7 @@ namespace Mag_ACClient.UI
             foreach (var mapId in entry.ConflictingMaps)
                 if (current.InputMaps.TryGetValue(mapId, out var bindings)
                     // action 1 is DoNothing
-                    && bindings.Exists(b => b.ActionId > 1 && string.Equals(HudKeyActions.BindName(current, b), bind, StringComparison.OrdinalIgnoreCase)
+                    && bindings.Exists(b => b.ActionId > 1 && HudKeyActions.IsConflicting(HudKeyActions.BindName(current, b), bind)
                         && !Entries.Exists(e => e.MapId == mapId && e.ActionId == b.ActionId)))
                     return true;
             return false;
@@ -702,6 +710,8 @@ namespace Mag_ACClient.UI
         {
             if (string.IsNullOrEmpty(actionKey) || isKeyNamePressed == null)
                 return false;
+            if (tappedActions.Contains(actionKey))
+                return true;
 
             for (var i = 0; i < Entries.Count; i++)
             {
@@ -714,17 +724,38 @@ namespace Mag_ACClient.UI
                     if (string.IsNullOrWhiteSpace(binds[s]))
                         continue;
 
-                    ParseBind(binds[s], out _, out _, out _, out var mainKey);
-                    if (mainKey.Length > 0 && isKeyNamePressed(mainKey)
-                        // either Ctrl and either Alt is the modifier; of the Shifts only the left one
-                        && TryResolveAction(mainKey, isKeyNamePressed("Shift"), isKeyNamePressed("Ctrl") || isKeyNamePressed("RightCtrl"),
-                            isKeyNamePressed("Alt") || isKeyNamePressed("RightAlt"), out var resolved)
-                        && resolved == actionKey)
+                    var key = ReadBind(binds[s]).Key;
+                    if (!isKeyNamePressed(key))
+                        continue;
+
+                    if (!keysDown.TryGetValue(key, out var press))
+                        press = new KeyPress(HeldModifiers(key, isKeyNamePressed), KeymapText.DownActivation, 0, default);
+                    if (TryResolveAction(key, press, out var resolved) && resolved == actionKey)
                         return true;
                 }
                 return false;
             }
             return false;
+        }
+
+        /// <summary>
+        /// An action bound to a release or a tap starts and ends at once, so one that is held counts as held until <see cref="EndTaps"/>.
+        /// retail: CInputManager::FireActionEvent
+        /// </summary>
+        public void TapAction(string actionKey) => tappedActions.Add(actionKey);
+
+        public void EndTaps() => tappedActions.Clear();
+
+        // The control is null for a name this keymap has no control for.
+        private (string Key, uint Activation, KeyMapControl Control) ReadBind(string bind)
+        {
+            if (!readBinds.TryGetValue(bind, out var read))
+            {
+                HudKeyActions.SplitBind(bind, out _, out var key, out var activation);
+                HudKeyActions.TryGetControl(keymap, bind, out var control);
+                readBinds[bind] = read = (key, activation, control);
+            }
+            return read;
         }
 
         // 1 while the map's mode is on, -1 while it is off, 0 for a map that always takes keys.
@@ -737,15 +768,82 @@ namespace Mag_ACClient.UI
             _ => 0
         };
 
-        // retail: QualifiedControl::IsBetterMatch, a binding applies when its modifiers are among those held, and the one asking for most wins.
-        // Between equals, the map of the mode that is on wins, then Shift over Ctrl over Alt.
-        public bool TryResolveAction(string keyName, bool shift, bool ctrl, bool alt, out string actionKey)
+        /// <summary>A key or button that went down or up: the modifiers held when it went down, and what the event counts as.</summary>
+        public readonly record struct KeyPress(uint Modifiers, uint Activation, double Time, Vector2 Pointer);
+
+        private readonly Dictionary<string, KeyPress> keysDown = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, KeyPress> lastPresses = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool IsKeyDown(string keyName) => keysDown.ContainsKey(keyName);
+
+        /// <summary>
+        /// The modifiers that the other held keys and buttons give a key.
+        /// </summary>
+        public uint HeldModifiers(string keyName, Func<string, bool> isHeld) =>
+            HudKeyActions.HeldModifiers(PressedKeymap, name => !name.Equals(keyName, StringComparison.OrdinalIgnoreCase) && isHeld(name));
+
+        /// <summary>
+        /// Takes note of a key or button going down. A second press soon after the first is a double click.
+        /// retail: CInputManager_WIN32::FireInputEvent
+        /// </summary>
+        public void PressKey(string keyName, Func<string, bool> isHeld, double time, Vector2 pointer)
+        {
+            var activation = KeymapText.DownActivation;
+            if (lastPresses.TryGetValue(keyName, out var last) && time - last.Time <= InputSettings.DoubleClickSeconds)
+            {
+                activation |= KeymapText.DoubleClickDownActivation;
+                if (MathF.Abs(pointer.X - last.Pointer.X) <= InputSettings.DoubleClickWidth / 2f && MathF.Abs(pointer.Y - last.Pointer.Y) <= InputSettings.DoubleClickHeight / 2f)
+                    activation |= KeymapText.NearbyDownActivation;
+            }
+            keysDown[keyName] = lastPresses[keyName] = new KeyPress(HeldModifiers(keyName, isHeld), activation, time, pointer);
+        }
+
+        /// <summary>
+        /// Takes note of a key or button being let go, which keeps the modifiers of its press. Null for one whose press was not seen.
+        /// </summary>
+        public KeyPress? ReleaseKey(string keyName, double time)
+        {
+            if (!keysDown.Remove(keyName, out var press))
+                return null;
+
+            var activation = KeymapText.UpActivation;
+            if ((press.Activation & KeymapText.DoubleClickDownActivation) != 0)
+            {
+                activation |= KeymapText.DoubleClickUpActivation;
+                if ((press.Activation & KeymapText.NearbyDownActivation) != 0)
+                    activation |= KeymapText.NearbyUpActivation;
+                lastPresses.Remove(keyName);
+            }
+            else if (time - press.Time <= InputSettings.DoubleClickSeconds / 2)
+                activation |= KeymapText.TapActivation;
+            return press with { Activation = activation };
+        }
+
+        public void ForgetKeysDown() => keysDown.Clear();
+
+        /// <summary>
+        /// The key's bound name with the modifiers of its press.
+        /// </summary>
+        public string BindName(string keyName, KeyPress press) => HudKeyActions.ModifierPrefix(PressedKeymap, press.Modifiers) + keyName;
+
+        /// <summary>
+        /// The action of a key that is down, by the press noted for it.
+        /// </summary>
+        public bool TryResolvePress(string keyName, out string actionKey)
+        {
+            actionKey = null;
+            return keysDown.TryGetValue(keyName, out var press) && TryResolveAction(keyName, press, out actionKey);
+        }
+
+        // retail: QualifiedControl::IsBetterMatch, a binding applies when its modifiers are among those held and it takes the key's activation.
+        // The highest activation wins, then the most modifiers, then the highest of their bits, then the map of the mode that is on.
+        public bool TryResolveAction(string keyName, KeyPress press, out string actionKey)
         {
             actionKey = null;
             if (string.IsNullOrWhiteSpace(keyName))
                 return false;
 
-            var best = -1;
+            var best = (Activation: 0u, Count: 0, Modifiers: 0u, MapRank: -1);
             for (var i = 0; i < Entries.Count; i++)
             {
                 var entry = Entries[i];
@@ -754,46 +852,27 @@ namespace Mag_ACClient.UI
                     continue;
                 foreach (var bind in entry.SavedBinds)
                 {
-                    if (string.IsNullOrWhiteSpace(bind) || bind[0] == '/')
+                    if (string.IsNullOrWhiteSpace(bind))
                         continue;
 
-                    ParseBind(bind, out var reqShift, out var reqCtrl, out var reqAlt, out var mainKey);
-                    if (!string.Equals(mainKey, keyName, StringComparison.OrdinalIgnoreCase)
-                        || (reqShift && !shift) || (reqCtrl && !ctrl) || (reqAlt && !alt))
+                    var (key, activation, control) = ReadBind(bind);
+                    if (!key.Equals(keyName, StringComparison.OrdinalIgnoreCase) || (activation & press.Activation) == 0
+                        || control == null || (control.Modifier & ~press.Modifiers) != 0)
                         continue;
 
-                    var rank = (((reqShift ? 1 : 0) + (reqCtrl ? 1 : 0) + (reqAlt ? 1 : 0)) * 2 + mapRank) * 8
-                        + (reqShift ? 4 : 0) + (reqCtrl ? 2 : 0) + (reqAlt ? 1 : 0);
-                    if (rank > best)
+                    var rank = (activation, BitOperations.PopCount(control.Modifier), control.Modifier, mapRank);
+                    if (rank.CompareTo(best) > 0)
                     {
                         best = rank;
                         actionKey = entry.ActionKey;
                     }
                 }
             }
+
+            // what a press starts, its release only ends
+            if ((press.Activation & KeymapText.DownActivation) == 0 && (best.Activation & KeymapText.PressActivations) != 0)
+                actionKey = null;
             return actionKey != null;
-        }
-
-        private static void ParseBind(string bind, out bool shift, out bool ctrl, out bool alt, out string mainKey)
-        {
-            shift = false;
-            ctrl = false;
-            alt = false;
-            mainKey = bind.Trim();
-            if (!mainKey.Contains('+', StringComparison.Ordinal))
-                return;
-
-            var parts = mainKey.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            for (var i = 0; i < parts.Length - 1; i++)
-            {
-                if (parts[i].Equals("Shift", StringComparison.OrdinalIgnoreCase))
-                    shift = true;
-                else if (parts[i].Equals("Ctrl", StringComparison.OrdinalIgnoreCase) || parts[i].Equals("Control", StringComparison.OrdinalIgnoreCase))
-                    ctrl = true;
-                else if (parts[i].Equals("Alt", StringComparison.OrdinalIgnoreCase))
-                    alt = true;
-            }
-            mainKey = parts.Length > 0 ? parts[^1] : string.Empty;
         }
     }
 }

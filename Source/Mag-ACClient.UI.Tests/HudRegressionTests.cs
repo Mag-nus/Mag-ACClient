@@ -572,8 +572,8 @@ namespace Mag_ACClient.UI.Tests
 
             Assert.IsTrue(kb.TryResolveAction("R", shift: false, ctrl: false, alt: true, out var use));
             Assert.AreEqual("UseSelection", use);
-            Assert.IsTrue(kb.TryResolveAction("1", shift: false, ctrl: false, alt: true, out var tenth));
-            Assert.AreEqual("Shortcut10", tenth);
+            Assert.IsTrue(kb.TryResolveAction("1", shift: false, ctrl: false, alt: true, out var window));
+            Assert.AreEqual("ToggleFloatChat1", window);
         }
 
         [TestMethod]

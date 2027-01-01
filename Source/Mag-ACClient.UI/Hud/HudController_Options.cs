@@ -82,8 +82,8 @@ namespace Mag_ACClient.UI
             SetKeyboardModalOpen(!Keyboard.IsOpen);
         }
 
-        private static string KeymapString(string id, string fallback, params string[] values) =>
-            UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash(id), values, fallback);
+        private static string KeymapString(string id, string fallback, params (string Name, object Value)[] variables) =>
+            UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash(id), fallback, variables);
 
         // retail: UIOption_ActionKeyMap::InitiateBinding
         private void BeginKeyCapture(HudKeyBindingEntry entry, int slot)
@@ -92,7 +92,7 @@ namespace Mag_ACClient.UI
             Keyboard.AwaitingSlot = slot;
             ShowWaitDialog(KeymapString("ID_ActionKeyMap_MapInstructions",
                 $"The next key you press or mouse button that you click will be mapped to the '{entry.Label}' action.\n\nPress the ESC key to cancel.",
-                entry.Label), DialogQueueKeymap);
+                ("ACTION", entry.Label)), DialogQueueKeymap);
         }
 
         private void EndKeyCapture()
@@ -132,7 +132,7 @@ namespace Mag_ACClient.UI
             if (Keyboard.IsBoundToFixedAction(keyName, entry))
             {
                 ShowPopupNotice(KeymapString("ID_ActionKeyMap_NonUserBindableBinding",
-                    $"'{shownName}' is currently bound to a non user-bindable action. Please select a different binding.", shownName),
+                    $"'{shownName}' is currently bound to a non user-bindable action. Please select a different binding.", ("KEY", shownName)),
                     modal: true, queue: DialogQueueKeymap);
                 return true;
             }
@@ -151,10 +151,11 @@ namespace Mag_ACClient.UI
 
             var text = labels.Count == 1
                 ? KeymapString("ID_ActionKeyMap_OverwriteExistingBinding",
-                    $"'{shownName}' is currently bound to '{labels[0]}'. Do you wish to erase that binding?", shownName, labels[0])
+                    $"'{shownName}' is currently bound to '{labels[0]}'. Do you wish to erase that binding?", ("KEY", shownName), ("ACTION", labels[0]))
                 : KeymapString("ID_ActionKeyMap_OverwriteExistingBindings",
                     $"'{shownName}' conflicts with the following bindings:\n{string.Join("\n", labels)}\nDo you wish to erase those bindings?",
-                    shownName, string.Join("\n", labels.ConvertAll(label => KeymapString("ID_ActionKeyMap_Binding", $"'{label}' ('{shownName}')", label, shownName))));
+                    ("KEY", shownName),
+                    ("BINDINGS", string.Join("\n", labels.ConvertAll(label => KeymapString("ID_ActionKeyMap_Binding", $"'{label}' ('{shownName}')", ("ACTION", label), ("KEY", shownName))))));
             ShowLocalConfirmation(text, accepted =>
             {
                 if (!accepted)
@@ -362,8 +363,8 @@ namespace Mag_ACClient.UI
             // retail: PlayerOptionPage::OnOptionChanged, a new resolution is kept only if confirmed in time
             if (confirmResolution && !string.Equals(resolution, p.GetString("Display", "Resolution"), StringComparison.OrdinalIgnoreCase))
             {
-                string ConfirmText(int seconds) => UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_ConfirmChange"), seconds.ToString(CultureInfo.InvariantCulture),
-                    $"You are attempting to change the gameplay resolution.  The game will revert to previous settings if the 'Yes' button is not selected within {seconds} seconds.");
+                string ConfirmText(int seconds) => UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_ConfirmChange"),
+                    $"You are attempting to change the gameplay resolution.  The game will revert to previous settings if the 'Yes' button is not selected within {seconds} seconds.", ("time", seconds));
                 ShowLocalConfirmation(
                     ConfirmText(10),
                     accepted =>
@@ -589,10 +590,10 @@ namespace Mag_ACClient.UI
                     if ((File.GetAttributes(fullPath) & FileAttributes.ReadOnly) != 0)
                     {
                         ShowPopupNotice(KeymapString("ID_KeyMapCantOverwriteReadOnlyKeymap_Label",
-                            $"Could not overwrite {fileName}. Keymap was not saved.", fileName), modal: true, queue: DialogQueueKeymap);
+                            $"Could not overwrite {fileName}. Keymap was not saved.", ("KEYMAP", fileName)), modal: true, queue: DialogQueueKeymap);
                         return;
                     }
-                    ShowLocalConfirmation(KeymapString("ID_KeyMapOverwriteKeymap_Label", $"Overwrite {fileName}?", fileName), accepted =>
+                    ShowLocalConfirmation(KeymapString("ID_KeyMapOverwriteKeymap_Label", $"Overwrite {fileName}?", ("KEYMAP", fileName)), accepted =>
                     {
                         if (accepted)
                             CommitSaveKeymapAs(fileName, fullPath);
@@ -847,7 +848,7 @@ namespace Mag_ACClient.UI
                 cell.Text = bind;
                 SetOptionTooltip(cell, string.IsNullOrEmpty(bind)
                     ? KeymapString("ID_ActionKeyMap_TT_NewBinding", "Left-Click to add a binding for this action.")
-                    : KeymapString("ID_ActionKeyMap_TT_ExistingBinding", $"('{bind}') Left-Click to change this binding. Right-click to remove it.", bind));
+                    : KeymapString("ID_ActionKeyMap_TT_ExistingBinding", $"('{bind}') Left-Click to change this binding. Right-click to remove it.", ("VALUE", bind)));
                 cell.Clicked = _ => BeginKeyCapture(entry, slot);
                 visibleKeybindCells.Add((cell, entry, slot));
             }

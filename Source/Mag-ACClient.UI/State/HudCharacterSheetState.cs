@@ -3,11 +3,12 @@ using System.Collections.Generic;
 using System.Globalization;
 
 using ACE.DatLoader;
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using System.Text;
-using System.Text.RegularExpressions;
 using Mag_ACClient.Assets;
+using StringInfo = ACE.DatLoader.Entity.StringInfo;
 
 namespace Mag_ACClient.UI
 {
@@ -178,12 +179,13 @@ namespace Mag_ACClient.UI
             int IntVal(PropertyInt prop, int fallback = 0) => getInt != null ? getInt(prop) ?? fallback : fallback;
 
             var text = new StringBuilder();
-            void Add(string id, params object[] values) => text.Append(CharacterInfoText("ID_CharacterInfo_" + id, values));
+            void Add(string id, params (string Name, object Value)[] variables) =>
+                text.Append(UiElement.FormatStringTableText(CharacterStringTableId, SpellTable.ComputeHash("ID_CharacterInfo_" + id), string.Empty, variables));
 
             if (getInt?.Invoke(PropertyInt.CreationTimestamp) is int birth)
-                Add("Birth", DateTimeOffset.FromUnixTimeSeconds(birth).ToLocalTime().ToString("M/d/yyyy h:mm:ss tt", CultureInfo.InvariantCulture));
+                Add("Birth", ("DATE", DateTimeOffset.FromUnixTimeSeconds(birth).ToLocalTime().ToString("M/d/yyyy h:mm:ss tt", CultureInfo.InvariantCulture)));
             if (getInt?.Invoke(PropertyInt.Age) is int age)
-                Add("Played", FormatPlayedDuration(age));
+                Add("Played", ("DURATION", PlayedDuration(age)));
 
             var deaths = IntVal(PropertyInt.NumDeaths);
             if (deaths == 0)
@@ -193,11 +195,11 @@ namespace Mag_ACClient.UI
             else if (deaths == 2)
                 Add("Deaths_Two");
             else
-                Add("Deaths_Many", deaths);
+                Add("Deaths_Many", ("DEATHS", deaths));
 
             var enlightenment = IntVal(PropertyInt.Enlightenment);
             if (enlightenment > 0)
-                Add("Enlightenment_Tiers", enlightenment);
+                Add("Enlightenment_Tiers", ("ENLIGHTENMENT", enlightenment));
 
             var resistScore = rawStrength + rawEndurance;
             var resistTier = resistScore > 440 ? "Indomitable"
@@ -214,19 +216,20 @@ namespace Mag_ACClient.UI
                 : regenScore > 200 ? "Poor"
                 : "None";
             text.Append('\n');
-            Add("Resists", resistTier, resistTier, regenTier);
+            Add("Resists", ("RESIST", resistTier), ("REGEN", regenTier));
 
             text.Append('\n');
-            Add("Innates", innateStrength, innateEndurance, innateCoordination, innateQuickness, innateFocus, innateSelf);
+            Add("Innates", ("STRENGTH", innateStrength), ("ENDURANCE", innateEndurance), ("COORDINATION", innateCoordination),
+                ("QUICKNESS", innateQuickness), ("FOCUS", innateFocus), ("SELF", innateSelf));
 
             text.Append('\n');
-            Add("Chess", IntVal(PropertyInt.ChessRank, 1400));
-            Add("Fishing", IntVal(PropertyInt.FakeFishingSkill));
+            Add("Chess", ("CHESS", IntVal(PropertyInt.ChessRank, 1400)));
+            Add("Fishing", ("FISHING", IntVal(PropertyInt.FakeFishingSkill)));
 
             text.Append('\n');
             var meleeMastery = IntVal(PropertyInt.MeleeMastery);
             if (meleeMastery > 0)
-                Add("Mastery_Melee", meleeMastery switch
+                Add("Mastery_Melee", ("MASTERY", meleeMastery switch
                 {
                     1 => "Unarmed Weapons",
                     2 => "Swords",
@@ -237,32 +240,32 @@ namespace Mag_ACClient.UI
                     7 => "Staves",
                     11 => "Two Handed Weapons",
                     _ => "Unknown"
-                });
+                }));
             var rangedMastery = IntVal(PropertyInt.RangedMastery);
             if (rangedMastery > 0)
-                Add("Mastery_Ranged", rangedMastery switch
+                Add("Mastery_Ranged", ("MASTERY", rangedMastery switch
                 {
                     8 => "Bows",
                     9 => "Crossbows",
                     10 => "Thrown Weapons",
                     12 => "Magical Spells",
                     _ => "Unknown"
-                });
+                }));
             var summoningMastery = IntVal(PropertyInt.SummoningMastery);
             if (summoningMastery > 0)
-                Add("Mastery_Summoning", summoningMastery switch
+                Add("Mastery_Summoning", ("MASTERY", summoningMastery switch
                 {
                     1 => "Primalist",
                     2 => "Necromancer",
                     3 => "Naturalist",
                     _ => "Unknown"
-                });
+                }));
 
             void AddCounted(PropertyInt prop, string id, int multiplier = 1)
             {
                 var value = IntVal(prop);
                 if (value > 0)
-                    Add(id, value * multiplier);
+                    Add(id, ("NUM_AUGMENTATIONS", value * multiplier));
             }
 
             // The first five ranks of these four are the aura's, the rest the Seer's.
@@ -270,9 +273,9 @@ namespace Mag_ACClient.UI
             {
                 var total = IntVal(prop);
                 if (total > 0)
-                    Add("Luminance_Base_" + name, Math.Min(5, total));
+                    Add("Luminance_Base_" + name, ("NUM_AUGMENTATIONS", Math.Min(5, total)));
                 if (total > 5)
-                    Add("Luminance_Spec_" + name, total - 5);
+                    Add("Luminance_Spec_" + name, ("NUM_AUGMENTATIONS", total - 5));
             }
 
             Add("Luminance_Header");
@@ -296,14 +299,14 @@ namespace Mag_ACClient.UI
             {
                 var over = Math.Max(0, encumbranceVal - encumbranceCapacity);
                 var loadMod = loadRatio >= 2.0f ? 0.0f : Math.Clamp(2.0f - loadRatio, 0f, 1f);
-                Add("Load_Burdened", over, Math.Clamp((10 - (int)(loadMod * 10.0f)) * 10, 0, 100));
+                Add("Load_Burdened", ("BURDEN", over), ("PENALTY", Math.Clamp((10 - (int)(loadMod * 10.0f)) * 10, 0, 100)));
             }
             else
                 Add("Load_None");
 
             var carryAugs = IntVal(PropertyInt.AugmentationIncreasedCarryingCapacity);
             if (carryAugs > 0)
-                Add("Load_Augmentations", carryAugs, carryAugs * 20);
+                Add("Load_Augmentations", ("NUM_AUGMENTATIONS", carryAugs), ("ADDITIONAL_LOAD", carryAugs * 20));
 
             return text.ToString().TrimEnd('\n');
         }
@@ -356,58 +359,27 @@ namespace Mag_ACClient.UI
             (PropertyInt.AugmentationJackOfAllTrades, "JackOfAllTrades")
         };
 
-        // A sentence of the dat with its values filled in, and "{time[1]|times}" made to agree with the last one.
-        private static string CharacterInfoText(string id, object[] values)
+        // retail: TimeUtils::QueryDuration, which gives the dat's ID_DurationFormat a blank for a unit that is zero.
+        private static StringInfo PlayedDuration(int seconds)
         {
-            var parts = UiElement.ResolveStringTableParts(CharacterStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash(id));
-            if (parts == null)
-                return string.Empty;
-
-            var text = new StringBuilder(parts[0]);
-            for (var i = 1; i < parts.Count; i++)
+            var units = new (string Name, int Length)[]
             {
-                if (i <= values.Length)
-                    text.Append(values[i - 1] is int number ? number.ToString("N0", CultureInfo.InvariantCulture) : values[i - 1]);
-                text.Append(parts[i]);
+                ("YEARS", 31536000), ("MONTHS", 2592000), ("WEEKS", 604800), ("DAYS", 86400), ("HOURS", 3600), ("MINUTES", 60), ("SECONDS", 1)
+            };
+            var variables = new (string, object)[units.Length];
+            for (var i = 0; i < units.Length; i++)
+            {
+                var count = seconds / units[i].Length;
+                seconds %= units[i].Length;
+                variables[i] = (units[i].Name, count > 0 ? count : string.Empty);
             }
-
-            var one = values.Length > 0 && values[^1] is 1;
-            return Regex.Replace(text.ToString(), @"\{([^{}|]*)\[1\]\|([^{}]*)\}", m => m.Groups[one ? 1 : 2].Value);
-        }
-
-        // retail: TimeUtils::QueryDuration, which fills the dat's ID_DurationFormat and gives it a blank for a unit that is zero.
-        private static string FormatPlayedDuration(int seconds)
-        {
-            var lengths = new[] { 31536000, 2592000, 604800, 86400, 3600, 60, 1 };
-            var values = new string[lengths.Length];
-            for (var i = 0; i < lengths.Length; i++)
-            {
-                var count = seconds / lengths[i];
-                seconds %= lengths[i];
-                values[i] = count > 0 ? count.ToString(CultureInfo.InvariantCulture) : string.Empty;
-            }
-
-            var text = UiElement.FormatStringTableText(DurationStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash("ID_DurationFormat"), values, string.Empty);
-
-            // "#4:{ day[1!b]| days[!b]}" is chosen by the fourth value, and a "#4:" with no braces only names it
-            var chosen = Regex.Replace(text, @"#(\d):\{([^{}]*)\}", m =>
-            {
-                var value = values[m.Groups[1].Value[0] - '1'];
-                if (value.Length == 0)
-                    return string.Empty;
-                var options = m.Groups[2].Value.Split('|');
-                var option = value == "1" ? options[0] : options[^1];
-                var marker = option.IndexOf('[');
-                return marker < 0 ? option : option[..marker];
-            });
-            // retail: StringTableMetaLanguage::TrimExcessSpaces, as each unit brings the space before it even when it is the first
-            return Regex.Replace(chosen, @"#\d:", string.Empty).Trim();
+            return StringTableText.Create(DurationStringTableId, SpellTable.ComputeHash("ID_DurationFormat"), variables);
         }
 
         // retail: gmStatManagementUI, the Character panel's texts in the dat's string table.
         public static string StatManagementText(string id)
         {
-            return UiElement.ResolveStringTableText(CharacterStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash("ID_StatManagement_" + id), string.Empty);
+            return UiElement.ResolveStringTableText(CharacterStringTableId, SpellTable.ComputeHash("ID_StatManagement_" + id), string.Empty);
         }
 
         public static uint ResolveStatIcon(bool isVital, uint id)

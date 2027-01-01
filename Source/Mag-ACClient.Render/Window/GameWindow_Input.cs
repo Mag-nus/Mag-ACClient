@@ -138,6 +138,7 @@ namespace Mag_ACClient.Render
 
         private void OnKeyDown(Key key)
         {
+            PressBindKey(FormatBindKeyName(key));
             if (IsModTextInputFocused)
             {
                 BeginEditKeyRepeat(key);
@@ -180,10 +181,9 @@ namespace Mag_ACClient.Render
                 else
                 {
                     // retail: the key that toggles the keyboard page also closes it
-                    var modifiers = GetBindModifiers();
                     var name = FormatBindKeyName(key);
-                    if (options.Hud.Keyboard.TryResolveAction(name, modifiers.HasFlag(ModKeyModifiers.Shift), modifiers.HasFlag(ModKeyModifiers.Control),
-                            modifiers.HasFlag(ModKeyModifiers.Alt), out var action) && action == "ToggleKeyboard")
+                    keysToKeyboardPage.Add(name);
+                    if (options.Hud.Keyboard.TryResolvePress(name, out var action) && action == "ToggleKeyboard")
                         DispatchKeyboardAction(name, action);
                 }
                 return;
@@ -201,10 +201,9 @@ namespace Mag_ACClient.Render
 
             if (key == Key.Escape)
             {
-                var held = GetBindModifiers();
+                keysToBindings.Add("Escape");
                 string escapeAction = null;
-                options.Hud?.Keyboard.TryResolveAction("Escape", held.HasFlag(ModKeyModifiers.Shift), held.HasFlag(ModKeyModifiers.Control),
-                    held.HasFlag(ModKeyModifiers.Alt), out escapeAction);
+                options.Hud?.Keyboard.TryResolvePress("Escape", out escapeAction);
                 var endsSession = options.Hud == null
                     ? GetCurrentKeyModifiers().HasFlag(ModKeyModifiers.Shift)
                     : escapeAction == "EndSession";
@@ -265,8 +264,7 @@ namespace Mag_ACClient.Render
             if (options.PlayerBody != null && followCamera != null)
             {
                 var combatKb = Keyboard;
-                var held = GetBindModifiers();
-                var shiftHeldCombat = held.HasFlag(ModKeyModifiers.Shift);
+                var held = GetCurrentKeyModifiers();
                 var ctrlHeldCombat = held.HasFlag(ModKeyModifiers.Control);
                 var altHeldCombat = held.HasFlag(ModKeyModifiers.Alt);
                 // retail: UIElement_Text::OnAction takes copy only for a text in use; otherwise the key's binding runs
@@ -279,7 +277,8 @@ namespace Mag_ACClient.Render
                 }
                 var combatMode = options.Hud?.CurrentCombatMode ?? CombatMode.NonCombat;
                 var keyName = FormatBindKeyName(key);
-                if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(keyName, shiftHeldCombat, ctrlHeldCombat, altHeldCombat, out var boundAction))
+                keysToBindings.Add(keyName);
+                if (options.Hud != null && options.Hud.Keyboard.TryResolvePress(keyName, out var boundAction))
                 {
                     if (DispatchKeyboardAction(keyName, boundAction))
                         return;
@@ -320,12 +319,38 @@ namespace Mag_ACClient.Render
             if (heldEditKey == key)
                 heldEditKey = null;
 
-            var keyName = FormatBindKeyName(key);
-            ReleaseBinding(keyName);
+            var bind = ReleaseBindKey(FormatBindKeyName(key));
 
-            // retail: UIOption_ActionKeyMap::KeyHitHandler takes the release, so a modifier held then is part of the binding
+            // retail: UIOption_ActionKeyMap::KeyHitHandler takes the release, which has the modifiers of its press
             if (options.Hud != null && options.Hud.IsAwaitingKeybind)
-                options.Hud.HandleKeyboardBindInput(WithHeldModifiers(keyName));
+                options.Hud.HandleKeyboardBindInput(bind);
+        }
+
+        private void PressBindKey(string keyName)
+        {
+            var keyboard = options.Hud?.Keyboard;
+            keyboard?.PressKey(keyName, name => keyboard.IsKeyDown(name) || IsBindKeyPressed(Keyboard, name), elapsedSeconds, lastMouse);
+        }
+
+        // Ends what the key or button holds, and does what is bound to its release, such as a tap.
+        // The name it returns has the modifiers of the press before it, as a binding has them.
+        private string ReleaseBindKey(string keyName)
+        {
+            ReleaseBinding(keyName);
+            var toBindings = keysToBindings.Remove(keyName);
+            var toKeyboardPage = keysToKeyboardPage.Remove(keyName);
+            if (options.Hud?.Keyboard.ReleaseKey(keyName, elapsedSeconds) is not { } release)
+                return keyName;
+
+            var bind = options.Hud.Keyboard.BindName(keyName, release);
+            if ((toBindings || toKeyboardPage) && !options.SkipWorldRender && !options.Hud.IsAwaitingKeybind
+                && options.Hud.Keyboard.TryResolveAction(keyName, release, out var action) && (toBindings || action == "ToggleKeyboard"))
+            {
+                options.Hud.Keyboard.TapAction(action);
+                DispatchKeyboardAction(keyName, action);
+                ReleaseBinding(keyName);
+            }
+            return bind;
         }
 
         // The key or button ends what it holds, whatever has taken the input since it went down.
@@ -346,20 +371,6 @@ namespace Mag_ACClient.Render
         {
             if (heldAttackKeys.Add(keyName))
                 options.OnAttackKey?.Invoke(height, true);
-        }
-
-        // The name with the held modifiers before it, as a binding has them.
-        private string WithHeldModifiers(string keyName)
-        {
-            var modifiers = GetBindModifiers();
-            var prefix = string.Empty;
-            if (keyName is not ("Ctrl" or "RightCtrl") && modifiers.HasFlag(ModKeyModifiers.Control))
-                prefix += "Ctrl+";
-            if (keyName is not ("Alt" or "RightAlt") && modifiers.HasFlag(ModKeyModifiers.Alt))
-                prefix += "Alt+";
-            if (keyName is not ("Shift" or "RightShift") && modifiers.HasFlag(ModKeyModifiers.Shift))
-                prefix += "Shift+";
-            return prefix + keyName;
         }
 
         // in the order of HudKeyActions.MouseButtonNames
@@ -385,9 +396,8 @@ namespace Mag_ACClient.Render
             if (options.Hud == null)
                 return button == "MouseMiddle" && DispatchKeyboardAction(button, "CameraMouseLook");
 
-            var modifiers = GetBindModifiers();
-            if (!options.Hud.Keyboard.TryResolveAction(button, modifiers.HasFlag(ModKeyModifiers.Shift), modifiers.HasFlag(ModKeyModifiers.Control),
-                modifiers.HasFlag(ModKeyModifiers.Alt), out var action))
+            keysToBindings.Add(button);
+            if (!options.Hud.Keyboard.TryResolvePress(button, out var action))
                 return false;
 
             // retail: CInputManager gives a press to one action, and a player's binding comes before what the button does on its own
