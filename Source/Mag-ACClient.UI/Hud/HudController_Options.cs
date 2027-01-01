@@ -82,8 +82,8 @@ namespace Mag_ACClient.UI
             SetKeyboardModalOpen(!Keyboard.IsOpen);
         }
 
-        private static string KeymapString(string id, string fallback, params (string Name, object Value)[] variables) =>
-            UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash(id), fallback, variables);
+        private static string KeymapString(string id, params (string Name, object Value)[] variables) =>
+            UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash(id), variables);
 
         // retail: UIOption_ActionKeyMap::InitiateBinding
         private void BeginKeyCapture(HudKeyBindingEntry entry, int slot)
@@ -91,7 +91,6 @@ namespace Mag_ACClient.UI
             Keyboard.AwaitingEntry = entry;
             Keyboard.AwaitingSlot = slot;
             ShowWaitDialog(KeymapString("ID_ActionKeyMap_MapInstructions",
-                $"The next key you press or mouse button that you click will be mapped to the '{entry.Label}' action.\n\nPress the ESC key to cancel.",
                 ("ACTION", entry.Label)), DialogQueueKeymap);
         }
 
@@ -131,8 +130,7 @@ namespace Mag_ACClient.UI
             var shownName = HudKeyActions.DisplayName(keyName);
             if (Keyboard.IsBoundToFixedAction(keyName, entry))
             {
-                ShowPopupNotice(KeymapString("ID_ActionKeyMap_NonUserBindableBinding",
-                    $"'{shownName}' is currently bound to a non user-bindable action. Please select a different binding.", ("KEY", shownName)),
+                ShowPopupNotice(KeymapString("ID_ActionKeyMap_NonUserBindableBinding", ("KEY", shownName)),
                     modal: true, queue: DialogQueueKeymap);
                 return true;
             }
@@ -150,12 +148,10 @@ namespace Mag_ACClient.UI
                     labels.Add(conflict.Entry.Label);
 
             var text = labels.Count == 1
-                ? KeymapString("ID_ActionKeyMap_OverwriteExistingBinding",
-                    $"'{shownName}' is currently bound to '{labels[0]}'. Do you wish to erase that binding?", ("KEY", shownName), ("ACTION", labels[0]))
+                ? KeymapString("ID_ActionKeyMap_OverwriteExistingBinding", ("KEY", shownName), ("ACTION", labels[0]))
                 : KeymapString("ID_ActionKeyMap_OverwriteExistingBindings",
-                    $"'{shownName}' conflicts with the following bindings:\n{string.Join("\n", labels)}\nDo you wish to erase those bindings?",
                     ("KEY", shownName),
-                    ("BINDINGS", string.Join("\n", labels.ConvertAll(label => KeymapString("ID_ActionKeyMap_Binding", $"'{label}' ('{shownName}')", ("ACTION", label), ("KEY", shownName))))));
+                    ("BINDINGS", string.Join("\n", labels.ConvertAll(label => KeymapString("ID_ActionKeyMap_Binding", ("ACTION", label), ("KEY", shownName))))));
             ShowLocalConfirmation(text, accepted =>
             {
                 if (!accepted)
@@ -167,14 +163,14 @@ namespace Mag_ACClient.UI
             return true;
         }
 
-        private static string OptionText(string token, string fallback)
-        {
-            if (token == null)
-                return fallback;
+        private static string OptionText(string token) =>
+            UiElement.ResolveStringTableText(OptionTable(token), CharGenController.ComputeRetailStringHash(token));
 
-            var tableId = token.StartsWith("ID_ChatOption_TextFilter_", StringComparison.Ordinal) ? DatIds.OptionsStrings : DatIds.PreferenceStrings;
-            return UiElement.ResolveStringTableText(tableId, CharGenController.ComputeRetailStringHash(token), fallback);
-        }
+        private static string OptionHelp(string token) =>
+            UiElement.FindStringTableText(OptionTable(token), CharGenController.ComputeRetailStringHash(token));
+
+        private static uint OptionTable(string token) =>
+            token.StartsWith("ID_ChatOption_TextFilter_", StringComparison.Ordinal) ? DatIds.OptionsStrings : DatIds.PreferenceStrings;
 
         private void BindOptionsPanelElements(UiElement optionsPage)
         {
@@ -363,8 +359,7 @@ namespace Mag_ACClient.UI
             // retail: PlayerOptionPage::OnOptionChanged, a new resolution is kept only if confirmed in time
             if (confirmResolution && !string.Equals(resolution, p.GetString("Display", "Resolution"), StringComparison.OrdinalIgnoreCase))
             {
-                string ConfirmText(int seconds) => UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_ConfirmChange"),
-                    $"You are attempting to change the gameplay resolution.  The game will revert to previous settings if the 'Yes' button is not selected within {seconds} seconds.", ("time", seconds));
+                string ConfirmText(int seconds) => UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_ConfirmChange"), ("time", seconds));
                 ShowLocalConfirmation(
                     ConfirmText(10),
                     accepted =>
@@ -387,8 +382,7 @@ namespace Mag_ACClient.UI
             // retail: gmConfigUI, on any change into or out of the high resolution textures
             static bool IsVeryHigh(string detail) => string.Equals(detail, "VeryHigh", StringComparison.OrdinalIgnoreCase);
             if (IsVeryHigh(landDetail) != IsVeryHigh(p.LandscapeTextureDetail) || IsVeryHigh(envDetail) != IsVeryHigh(p.EnvironmentTextureDetail))
-                ShowPopupNotice(UiElement.ResolveStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_HighResChange"),
-                    "You are activating or de-activating high-resolution textures. Please press Apply to confirm this change. You must re-start the game to load the new textures properly."));
+                ShowPopupNotice(UiElement.ResolveStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_HighResChange")));
         }
 
         private void ApplyLiveConfig()
@@ -563,8 +557,7 @@ namespace Mag_ACClient.UI
             }
             var current = available.Find(name => name.Equals(Keyboard.KeymapFile, StringComparison.OrdinalIgnoreCase));
 
-            ShowLocalChoice(KeymapString("ID_KeyMapLoadKeymap_Label",
-                "Select a keymap from the list. WARNING: Any changes you have made to the current keymap will be lost!"),
+            ShowLocalChoice(KeymapString("ID_KeyMapLoadKeymap_Label"),
                 available, current, fileName =>
                 {
                     if (!Keyboard.LoadFromKeymapFile(Path.Combine(dir, fileName)))
@@ -578,7 +571,7 @@ namespace Mag_ACClient.UI
         private void PromptSaveKeymapAs()
         {
             var dir = GetKeymapDirectory();
-            ShowLocalTextPrompt(KeymapString("ID_KeyMapSaveKeymap_Label", "Enter a name to save your customized keymap:"), string.Empty, input =>
+            ShowLocalTextPrompt(KeymapString("ID_KeyMapSaveKeymap_Label"), string.Empty, input =>
             {
                 var fileName = HudKeyboardState.NormalizeKeymapFilename(input);
                 if (fileName == null)
@@ -589,11 +582,10 @@ namespace Mag_ACClient.UI
                 {
                     if ((File.GetAttributes(fullPath) & FileAttributes.ReadOnly) != 0)
                     {
-                        ShowPopupNotice(KeymapString("ID_KeyMapCantOverwriteReadOnlyKeymap_Label",
-                            $"Could not overwrite {fileName}. Keymap was not saved.", ("KEYMAP", fileName)), modal: true, queue: DialogQueueKeymap);
+                        ShowPopupNotice(KeymapString("ID_KeyMapCantOverwriteReadOnlyKeymap_Label", ("KEYMAP", fileName)), modal: true, queue: DialogQueueKeymap);
                         return;
                     }
-                    ShowLocalConfirmation(KeymapString("ID_KeyMapOverwriteKeymap_Label", $"Overwrite {fileName}?", ("KEYMAP", fileName)), accepted =>
+                    ShowLocalConfirmation(KeymapString("ID_KeyMapOverwriteKeymap_Label", ("KEYMAP", fileName)), accepted =>
                     {
                         if (accepted)
                             CommitSaveKeymapAs(fileName, fullPath);
@@ -847,8 +839,8 @@ namespace Mag_ACClient.UI
                 var bind = HudKeyActions.DisplayName(entry.Binds[slot]);
                 cell.Text = bind;
                 SetOptionTooltip(cell, string.IsNullOrEmpty(bind)
-                    ? KeymapString("ID_ActionKeyMap_TT_NewBinding", "Left-Click to add a binding for this action.")
-                    : KeymapString("ID_ActionKeyMap_TT_ExistingBinding", $"('{bind}') Left-Click to change this binding. Right-click to remove it.", ("VALUE", bind)));
+                    ? KeymapString("ID_ActionKeyMap_TT_NewBinding")
+                    : KeymapString("ID_ActionKeyMap_TT_ExistingBinding", ("VALUE", bind)));
                 cell.Clicked = _ => BeginKeyCapture(entry, slot);
                 visibleKeybindCells.Add((cell, entry, slot));
             }
@@ -916,10 +908,10 @@ namespace Mag_ACClient.UI
                 {
                     if (i > 0)
                         AddOptionRow(listEl, DividerTemplate);
-                    AddOptionHeader(listEl, OptionText(option.Token, option.Label));
+                    AddOptionHeader(listEl, OptionText(option.Token));
                 }
                 else if (AddOptionRow(listEl, CheckboxTemplate)?.FindById(OptionCheckboxId) is { } box)
-                    BindOptionCheckbox(box, OptionText(option.Token, option.Label), OptionText(option.Token + "_Help", null),
+                    BindOptionCheckbox(box, OptionText(option.Token), OptionHelp(option.Token + "_Help"),
                         () => Options.GetPendingCharacterOption(option.Option), value => ChangeCharacterOption(option.Option, value), charOptionSyncs);
             }
             AddOptionRow(listEl, DividerTemplate);
@@ -936,7 +928,7 @@ namespace Mag_ACClient.UI
                 {
                     if (i > 0)
                         AddOptionRow(listEl, DividerTemplate);
-                    AddOptionHeader(listEl, OptionText(option.Token, option.Label));
+                    AddOptionHeader(listEl, OptionText(option.Token));
                     // a window's filters are a list of their own, as tall as its rows
                     filters = option.WindowIndex >= 0 ? AddOptionRow(listEl, ChatFiltersTemplate) : null;
                 }
@@ -948,7 +940,7 @@ namespace Mag_ACClient.UI
                     filters.ResizeAuthored(filters.AuthoredWidth, filters.Children.Count * filterRow.AuthoredHeight);
                     var list = filters;
                     // retail: UIOption_CheckboxBitfield64::Refresh, checked with any of the row's types on
-                    BindOptionCheckbox(box, OptionText(option.Token, option.Label), OptionText(option.Token + "_Desc", null),
+                    BindOptionCheckbox(box, OptionText(option.Token), OptionHelp(option.Token + "_Desc"),
                         () => (Options.PendingChatFilters[option.WindowIndex] & option.ChannelMask) != 0,
                         value => ChangeChatOptions(() =>
                         {
@@ -976,11 +968,11 @@ namespace Mag_ACClient.UI
             if (AddOptionRow(listEl, inactive ? SliderTemplate : LabelledSliderTemplate) is not { } row)
                 return;
 
-            SetChildText(row, OptionSliderLabelId, UiElement.ResolveStringTableText(DatIds.OptionsStrings, inactive ? 0x0BB249E9u : 0x0CE74559u, option.Label));
+            SetChildText(row, OptionSliderLabelId, UiElement.ResolveStringTableText(DatIds.OptionsStrings, inactive ? 0x0BB249E9u : 0x0CE74559u));
             if (!inactive)
             {
-                SetChildText(row, OptionMinLabelId, OptionText("ID_UI_Value_Transparent", "Transparent"));
-                SetChildText(row, OptionMaxLabelId, OptionText("ID_UI_Value_Opaque", "Opaque"));
+                SetChildText(row, OptionMinLabelId, OptionText("ID_UI_Value_Transparent"));
+                SetChildText(row, OptionMaxLabelId, OptionText("ID_UI_Value_Opaque"));
             }
             if (row.FindById(OptionSliderId) is { } slider)
                 BindOptionSlider(slider, UiElement.ResolveStringTableText(DatIds.OptionsStrings, inactive ? 0x0E688803u : 0x053DD8C3u),
@@ -1004,7 +996,7 @@ namespace Mag_ACClient.UI
                 {
                     if (i > 0)
                         AddOptionRow(listEl, DividerTemplate);
-                    AddOptionHeader(listEl, OptionText(option.Token, option.Label));
+                    AddOptionHeader(listEl, OptionText(option.Token));
                     continue;
                 }
 
@@ -1019,8 +1011,8 @@ namespace Mag_ACClient.UI
                 if (AddOptionRow(listEl, template) is not { } row)
                     continue;
 
-                var label = OptionText(option.Token, option.Label);
-                var help = OptionText(option.Token + "_Help", null);
+                var label = OptionText(option.Token);
+                var help = OptionHelp(option.Token + "_Help");
                 if (option.Kind == HudConfigOptionKind.Choice)
                 {
                     AddOptionMenu(row, option, label, help);
@@ -1034,13 +1026,13 @@ namespace Mag_ACClient.UI
                     SetChildText(row, OptionSliderLabelId, label);
                 if (labelled)
                 {
-                    SetChildText(row, OptionMinLabelId, OptionText("ID_Graphics_Value_" + option.MinLabel, option.MinLabel));
-                    SetChildText(row, OptionMaxLabelId, OptionText("ID_Graphics_Value_" + option.MaxLabel, option.MaxLabel));
+                    SetChildText(row, OptionMinLabelId, OptionText("ID_Graphics_Value_" + option.MinLabel));
+                    SetChildText(row, OptionMaxLabelId, OptionText("ID_Graphics_Value_" + option.MaxLabel));
                 }
                 if (row.FindById(OptionSliderId) is not { } slider)
                     continue;
 
-                BindOptionSlider(slider, option.SliderToken != null ? OptionText(option.SliderToken + "_Help", null) : help,
+                BindOptionSlider(slider, option.SliderToken != null ? OptionHelp(option.SliderToken + "_Help") : help,
                     () => (GetConfigFloat(Options.PendingPreferences, option.Key) - option.Min) / (option.Max - option.Min),
                     value => ChangeConfig(store => SetConfigFloat(store, option.Key, option.Min + value * (option.Max - option.Min))),
                     configOptionSyncs);
@@ -1086,7 +1078,8 @@ namespace Mag_ACClient.UI
         {
             if (option.ChoiceTokenPrefix == null)
                 return value;
-            return OptionText(option.ChoiceTokenPrefix + value.Replace("Extra ", "X").Replace(" ", string.Empty), value);
+            var token = option.ChoiceTokenPrefix + value.Replace("Extra ", "X").Replace(" ", string.Empty);
+            return UiElement.FindStringTableText(OptionTable(token), CharGenController.ComputeRetailStringHash(token)) ?? value;
         }
 
         private bool HandleOptionSliderMouseDown(int x, int y)

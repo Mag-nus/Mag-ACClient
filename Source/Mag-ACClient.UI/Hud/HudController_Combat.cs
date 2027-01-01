@@ -16,13 +16,13 @@ namespace Mag_ACClient.UI
             return el;
         }
 
-        private UiElement BindCombatOptionBox(UiElement page, uint elementId, CharacterOption option, string token, string defaultLabel)
+        private UiElement BindCombatOptionBox(UiElement page, uint elementId, CharacterOption option, string token)
         {
             var el = page.FindById(elementId);
             if (el != null)
             {
-                el.Text = OptionText("ID_CombatPanelOption_" + token, defaultLabel);
-                el.TooltipText = OptionText("ID_PlayerOption_" + token + "_Help", null);
+                el.Text = OptionText("ID_CombatPanelOption_" + token);
+                el.TooltipText = OptionHelp("ID_PlayerOption_" + token + "_Help");
                 el.Clicked = _ =>
                 {
                     bool next;
@@ -105,8 +105,8 @@ namespace Mag_ACClient.UI
                 powerBarPanel?.SetState(PowerBarStateDownload);
             if (powerBarTextEl != null)
                 powerBarTextEl.Text = total > 0
-                    ? UiElement.FormatStringTableText(DatIds.UiStrings, SpellTable.ComputeHash("ID_Powerbar_DDDModeText"),
-                        string.Empty, ("CURRENT", current), ("TOTAL", total))
+                    ? UiElement.FindStringTableText(DatIds.UiStrings, SpellTable.ComputeHash("ID_Powerbar_DDDModeText"),
+                        ("CURRENT", current), ("TOTAL", total)) ?? string.Empty
                     : string.Empty;
         }
 
@@ -343,9 +343,9 @@ namespace Mag_ACClient.UI
                     combatLowBtn = combatWindowPage.FindById(CombatHeightLowId);
 
                     // retail: gmCombatUI::PostInit sets each box's label and tooltip.
-                    combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "AutoRepeatAttack", "Repeat Attacks");
-                    combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "AutoTarget", "Auto Target");
-                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "ViewCombatTarget", "Keep in View");
+                    combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "AutoRepeatAttack");
+                    combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "AutoTarget");
+                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "ViewCombatTarget");
                 }
                 root.AddChild(comb);
             }

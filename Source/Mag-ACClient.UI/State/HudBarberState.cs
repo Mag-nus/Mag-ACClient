@@ -93,36 +93,36 @@ namespace Mag_ACClient.UI
         public bool ShowNoseAndMouth => !IsGearKnight && !IsOlthoi;
         public bool ShowEyesArrows => !IsGearKnight && !IsOlthoi;
 
-        private static string Label(string id, string fallback) =>
-            UiElement.ResolveStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash(id), fallback).TrimEnd('\r', '\n');
+        private static string Label(string id) =>
+            UiElement.ResolveStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash(id)).TrimEnd('\r', '\n');
 
         public bool SupportsOption1 => HeritageGroup == 9u || HeritageGroup == 11u || HeritageGroup == 5u || HeritageGroup == 10u;
 
         public string Option1Label => HeritageGroup switch
         {
-            9u => Label("ID_Barber_Empyrean_Earthbound", "Suppress Levitation"),
-            11u => Label("ID_Barber_Undead_NoFlame", "Suppress Flames"),
-            5u or 10u => Label("ID_Barber_Shadow_NoCrown", "Suppress Crown"),
+            9u => Label("ID_Barber_Empyrean_Earthbound"),
+            11u => Label("ID_Barber_Undead_NoFlame"),
+            5u or 10u => Label("ID_Barber_Shadow_NoCrown"),
             _ => string.Empty
         };
 
         public string HairLabel => IsGearKnight
-            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_HairButton"), "Head")
+            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_HairButton"))
             : IsOlthoi
-                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_HairButton"), "Head")
-                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_HairStyle"), "Hair Style");
+                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_HairButton"))
+                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_HairStyle"));
 
         public string EyesLabel => IsGearKnight
-            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_EyesButton"), "Core")
+            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_EyesButton"))
             : IsOlthoi
-                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_EyesButton"), "Eyes")
-                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_Eyes"), "Eyes");
+                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_EyesButton"))
+                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_Eyes"));
 
         public string SkinLabel => IsGearKnight
-            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_SkinButton"), "Armor")
+            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_SkinButton"))
             : IsOlthoi
-                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_SkinButton"), "Carapace")
-                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_Skin"), "Skin");
+                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_SkinButton"))
+                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_Skin"));
 
         /// <summary>
         /// Retail gmBarberUI (0x100005A6): Empyreans immediately switch between floating and earthbound motion tables on FinishBarber.

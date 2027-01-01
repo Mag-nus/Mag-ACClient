@@ -791,7 +791,7 @@ namespace Mag_ACClient.UI
 
             if (int64s.TryGetValue(PropertyInt64.AugmentationCost, out var augmentation))
             {
-                var cost = UiElement.FormatStringTableText(ExamineStringTableId, SpellTable.ComputeHash(AugmentationCostToken), null, ("EXPERIENCE", augmentation));
+                var cost = UiElement.FindStringTableText(ExamineStringTableId, SpellTable.ComputeHash(AugmentationCostToken), ("EXPERIENCE", augmentation));
                 if (cost != null)
                     Add(cost.Trim('\n'));
             }

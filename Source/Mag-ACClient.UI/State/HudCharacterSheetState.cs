@@ -180,7 +180,7 @@ namespace Mag_ACClient.UI
 
             var text = new StringBuilder();
             void Add(string id, params (string Name, object Value)[] variables) =>
-                text.Append(UiElement.FormatStringTableText(CharacterStringTableId, SpellTable.ComputeHash("ID_CharacterInfo_" + id), string.Empty, variables));
+                text.Append(UiElement.FindStringTableText(CharacterStringTableId, SpellTable.ComputeHash("ID_CharacterInfo_" + id), variables));
 
             if (getInt?.Invoke(PropertyInt.CreationTimestamp) is int birth)
                 Add("Birth", ("DATE", DateTimeOffset.FromUnixTimeSeconds(birth).ToLocalTime().ToString("M/d/yyyy h:mm:ss tt", CultureInfo.InvariantCulture)));
@@ -379,7 +379,7 @@ namespace Mag_ACClient.UI
         // retail: gmStatManagementUI, the Character panel's texts in the dat's string table.
         public static string StatManagementText(string id)
         {
-            return UiElement.ResolveStringTableText(CharacterStringTableId, SpellTable.ComputeHash("ID_StatManagement_" + id), string.Empty);
+            return UiElement.FindStringTableText(CharacterStringTableId, SpellTable.ComputeHash("ID_StatManagement_" + id)) ?? string.Empty;
         }
 
         public static uint ResolveStatIcon(bool isVital, uint id)

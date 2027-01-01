@@ -134,8 +134,7 @@ namespace Mag_ACClient.UI
         {
             var prompt = UiElement.ResolveStringTableText(
                 DatIds.UiStrings,
-                0x0EB1C41Du,
-                "This will exit your character from the game world.\n\nAre you sure?");
+                0x0EB1C41Du);
             ShowLogoutConfirmation(prompt, () => LeaveWorldRequested?.Invoke());
         }
 
@@ -143,8 +142,7 @@ namespace Mag_ACClient.UI
         {
             var prompt = UiElement.ResolveStringTableText(
                 DatIds.UiStrings,
-                0x09CF778Du,
-                "This will exit your character from the game world and close the application.\n\nAre you sure?");
+                0x09CF778Du);
             ShowLogoutConfirmation(prompt, () => QuitGameRequested?.Invoke());
         }
 

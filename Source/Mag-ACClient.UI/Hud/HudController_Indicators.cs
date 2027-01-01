@@ -168,7 +168,7 @@ namespace Mag_ACClient.UI
 
         private static string EffectsText(string id)
         {
-            return UiElement.ResolveStringTableText(EffectsStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash(id), string.Empty);
+            return UiElement.FindStringTableText(EffectsStringTableId, ACE.DatLoader.FileTypes.SpellTable.ComputeHash(id)) ?? string.Empty;
         }
 
         // The effects list on screen, or null.

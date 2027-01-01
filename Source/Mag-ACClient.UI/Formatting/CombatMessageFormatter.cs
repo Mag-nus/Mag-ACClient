@@ -229,16 +229,15 @@ namespace Mag_ACClient.UI
             // retail: rounded half up, in doubles
             var penaltyPct = Math.Max(0, 100 - (int)(clamped * 100.0 + 0.5));
             if (penaltyPct < 1)
-                return (0, 0, UiElement.ResolveStringTableText(StringTableId, 0x0142DDEC, "Your Vitae, or life force, is at full strength."));
+                return (0, 0, UiElement.ResolveStringTableText(StringTableId, 0x0142DDEC));
 
             var level = (uint)Math.Max(1, deathLevel > 0 ? deathLevel : characterLevel);
             var threshold = (long)((Math.Pow(level, 2.5) * 2.5 + 20.0) * Math.Pow(clamped, 5.0) + 0.5);
             var needed = threshold - vitaeCpPool;
-            var neededText = needed.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             // retail: gmVitaeUI, ID_Vitae_Text_Vitae, _Skills and _Experience
-            var text = UiElement.FormatStringTableText(StringTableId, 0x045D7665, $"Due to your recent death, you have temporarily lost {penaltyPct}% of your Vitae, or life force.\n\n", ("PERCENT", penaltyPct)) +
-                UiElement.FormatStringTableText(StringTableId, 0x05A64473, $"This means that your health, stamina, mana, and skills are temporarily reduced by {penaltyPct}%. A reduction of less than 15% will not hinder you much, but beware losing much more than that.\n\n", ("PERCENT", penaltyPct)) +
-                UiElement.FormatStringTableText(StringTableId, 0x0DCD8C35, $"You will regain 1% of your Vitae once you earn {neededText} more experience.", ("EXPERIENCE", needed));
+            var text = UiElement.FormatStringTableText(StringTableId, 0x045D7665, ("PERCENT", penaltyPct)) +
+                UiElement.FormatStringTableText(StringTableId, 0x05A64473, ("PERCENT", penaltyPct)) +
+                UiElement.FormatStringTableText(StringTableId, 0x0DCD8C35, ("EXPERIENCE", needed));
             return (penaltyPct, needed, text);
         }
     }

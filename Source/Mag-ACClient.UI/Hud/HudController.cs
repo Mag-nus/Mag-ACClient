@@ -696,8 +696,8 @@ namespace Mag_ACClient.UI
             if (framerateShown != (CurrentFps, DegradeBias))
             {
                 framerateShown = (CurrentFps, DegradeBias);
-                framerateText = UiElement.FormatStringTableText(DatIds.UiStrings, 0x0DCFFF73u, string.Empty,
-                    ("fps", ((double)CurrentFps, 2)), ("deg", ((double)DegradeBias, 2)));
+                framerateText = UiElement.FindStringTableText(DatIds.UiStrings, 0x0DCFFF73u,
+                    ("fps", ((double)CurrentFps, 2)), ("deg", ((double)DegradeBias, 2))) ?? string.Empty;
             }
             framerateEl.Text = framerateText;
         }

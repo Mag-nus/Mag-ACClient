@@ -176,7 +176,7 @@ namespace Mag_ACClient
 
                 if (ctx.ElapsedSeconds - lastLoginProgressSeconds > LoginTimeoutSeconds)
                 {
-                    ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
+                    ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost));
                     return;
                 }
 
@@ -326,7 +326,7 @@ namespace Mag_ACClient
                     if (client != null && client.Session.Characters is GameMessageCharacterList list)
                         EnterCharacterSelect(ctx, list, allowAutoEnter: false);
                     else
-                        ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
+                        ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost));
                 },
                 CreateSubmitted = result =>
                 {
@@ -394,7 +394,7 @@ namespace Mag_ACClient
                     ctx.SetScreen(pregame, renderWorld: false);
             }
             else
-                ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
+                ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost));
         }
 
         private void ReturnToCharacterSelect(GameWindowContext ctx, GameMessageCharacterList list, string error)
@@ -519,55 +519,57 @@ namespace Mag_ACClient
         // retail: gmUIFlow::RecvNotice_CharacterError, which says nothing for a code it does not know (null here)
         public static string FormatCharacterError(CharacterError error)
         {
-            var (key, fallback) = error switch
+            var key = error switch
             {
-                CharacterError.Logon => ("ID_CHAR_ERROR_LOGON", "Cannot have two accounts logged on at the same time."),
-                CharacterError.AccountLogin => ("ID_CHAR_ERROR_ACCOUNT_LOGON", "Server could not access your account information. Please try again in a few minutes."),
-                CharacterError.ServerCrash1 or CharacterError.ServerCrash2 => ("ID_CHAR_ERROR_SERVER_CRASH", "The server has disconnected. Please try again in a few minutes."),
-                CharacterError.Logoff => ("ID_CHAR_ERROR_LOGOFF", "Server could not log off your character."),
-                CharacterError.Delete => ("ID_CHAR_ERROR_DELETE", "Server could not delete your character."),
-                CharacterError.AccountInvalid => ("ID_CHAR_ERROR_ACCOUNT_INVALID", "The account name you specified was not valid."),
-                CharacterError.AccountDoesntExist => ("ID_CHAR_ERROR_ACCOUNT_DOESNT_EXIST", "The account you specified doesn't exist."),
-                // The dat's text for this one is another error's identifier (docs/RETAIL-BUGS.md)
-                CharacterError.EnterGameGeneric => (null, "Could not enter the game with this character."),
-                CharacterError.EnterGameStressAccount => ("ID_CHAR_ERROR_ENTER_GAME_STRESS_ACCOUNT", "You cannot enter the game with a stress creating character."),
-                CharacterError.EnterGameCharacterInWorld => ("ID_CHAR_ERROR_ENTER_GAME_CHARACTER_IN_WORLD", "One of your characters is still in the world. Please try again in a few minutes."),
-                CharacterError.EnterGamePlayerAccountMissing => ("ID_CHAR_ERROR_ENTER_GAME_PLAYER_ACCOUNT_MISSING", "Server unable to find player account. Please try again later."),
-                CharacterError.EnterGameCharacterNotOwned => ("ID_CHAR_ERROR_ENTER_GAME_CHARACTER_NOT_OWNED", "You do not own this character."),
-                CharacterError.EnterGameCharacterInWorldServer => ("ID_CHAR_ERROR_ENTER_GAME_CHARACTER_IN_WORLD_SERVER", "One of your characters is currently in the world. Please try again later. This is likely an internal server error."),
-                CharacterError.EnterGameOldCharacter => ("ID_CHAR_ERROR_ENTER_GAME_OLD_CHARACTER", "That character is incompatible with this server."),
-                CharacterError.EnterGameCorruptCharacter => ("ID_CHAR_ERROR_ENTER_GAME_CORRUPT_CHARACTER", "This character's data has been corrupted. Please delete it and create a new character."),
-                CharacterError.EnterGameStartServerDown => ("ID_CHAR_ERROR_ENTER_GAME_START_SERVER_DOWN", "This character's starting server is experiencing difficulties.  Please try again in a few minutes."),
-                CharacterError.EnterGameCouldntPlaceCharacter => ("ID_CHAR_ERROR_ENTER_GAME_COULDNT_PLACE_CHARACTER", "This character couldn't be placed in the world right now. Please try again in a few minutes."),
-                CharacterError.LogonServerFull => ("ID_CHAR_ERROR_LOGON_SERVER_FULL", "Sorry, but the Asheron's Call server is full currently. Please try again later."),
-                CharacterError.EnterGameCharacterLocked => ("ID_CHAR_ERROR_ENTER_GAME_CHARACTER_LOCKED", "A save of this character is still in progress, please try again later."),
-                CharacterError.SubscriptionExpired => ("ID_CHAR_ERROR_SUBSCRIPTION_EXPIRED", "Your subscription to this game has expired."),
-                _ => default
+                CharacterError.Logon => "ID_CHAR_ERROR_LOGON",
+                CharacterError.AccountLogin => "ID_CHAR_ERROR_ACCOUNT_LOGON",
+                CharacterError.ServerCrash1 or CharacterError.ServerCrash2 => "ID_CHAR_ERROR_SERVER_CRASH",
+                CharacterError.Logoff => "ID_CHAR_ERROR_LOGOFF",
+                CharacterError.Delete => "ID_CHAR_ERROR_DELETE",
+                CharacterError.AccountInvalid => "ID_CHAR_ERROR_ACCOUNT_INVALID",
+                CharacterError.AccountDoesntExist => "ID_CHAR_ERROR_ACCOUNT_DOESNT_EXIST",
+                CharacterError.EnterGameStressAccount => "ID_CHAR_ERROR_ENTER_GAME_STRESS_ACCOUNT",
+                CharacterError.EnterGameCharacterInWorld => "ID_CHAR_ERROR_ENTER_GAME_CHARACTER_IN_WORLD",
+                CharacterError.EnterGamePlayerAccountMissing => "ID_CHAR_ERROR_ENTER_GAME_PLAYER_ACCOUNT_MISSING",
+                CharacterError.EnterGameCharacterNotOwned => "ID_CHAR_ERROR_ENTER_GAME_CHARACTER_NOT_OWNED",
+                CharacterError.EnterGameCharacterInWorldServer => "ID_CHAR_ERROR_ENTER_GAME_CHARACTER_IN_WORLD_SERVER",
+                CharacterError.EnterGameCorruptCharacter => "ID_CHAR_ERROR_ENTER_GAME_CORRUPT_CHARACTER",
+                CharacterError.EnterGameStartServerDown => "ID_CHAR_ERROR_ENTER_GAME_START_SERVER_DOWN",
+                CharacterError.EnterGameCouldntPlaceCharacter => "ID_CHAR_ERROR_ENTER_GAME_COULDNT_PLACE_CHARACTER",
+                CharacterError.LogonServerFull => "ID_CHAR_ERROR_LOGON_SERVER_FULL",
+                CharacterError.EnterGameCharacterLocked => "ID_CHAR_ERROR_ENTER_GAME_CHARACTER_LOCKED",
+                CharacterError.SubscriptionExpired => "ID_CHAR_ERROR_SUBSCRIPTION_EXPIRED",
+                _ => null
             };
-            return key == null ? fallback : PregameString(key, fallback);
+            // The dat's text for this one is another error's identifier (docs/RETAIL-BUGS.md)
+            if (error == CharacterError.EnterGameGeneric)
+                return "Could not enter the game with this character.";
+            // The dat has no text for this one (docs/RETAIL-BUGS.md)
+            if (error == CharacterError.EnterGameOldCharacter)
+                return "That character is incompatible with this server.";
+            return key == null ? null : PregameString(key);
         }
 
-        private static string PregameString(string key, string fallback) =>
-            PregameController.GetRetailString(CharGenController.ComputeRetailStringHash(key), fallback);
+        private static string PregameString(string key) =>
+            PregameController.GetRetailString(CharGenController.ComputeRetailStringHash(key));
 
         // retail: gmCharGenMainUI's answer to a refused creation
         public static string FormatCharacterCreateResponse(CharacterGenerationVerificationResponse response) => response switch
         {
-            CharacterGenerationVerificationResponse.NameInUse => PregameString("ID_Character_Err_NameReserved", "That character name is already in use."),
-            CharacterGenerationVerificationResponse.NameBanned => PregameString("ID_Character_Err_NameBanned", "That character name is not allowed."),
-            CharacterGenerationVerificationResponse.AdminPrivilegeDenied => PregameString("ID_Character_Err_NameAdminDenied", "Administrative privileges are required for that character."),
-            _ => PregameString("ID_Character_Err_NameDBDown", "The server cannot create your new character at this time. Please try again later.")
+            CharacterGenerationVerificationResponse.NameInUse => PregameString("ID_Character_Err_NameReserved"),
+            CharacterGenerationVerificationResponse.NameBanned => PregameString("ID_Character_Err_NameBanned"),
+            CharacterGenerationVerificationResponse.AdminPrivilegeDenied => PregameString("ID_Character_Err_NameAdminDenied"),
+            _ => PregameString("ID_Character_Err_NameDBDown")
         };
 
         // retail: gmCharacterManagementUI::RecvNotice_CharGenVerificationResponse, which shows nothing for another answer (null here)
         public static string FormatCharacterRestoreResponse(CharacterGenerationVerificationResponse response) => response switch
         {
-            CharacterGenerationVerificationResponse.NameInUse => PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_NAME_IN_USE",
-                "Sorry, another character already exists by that name. Your character can not be restored."),
+            CharacterGenerationVerificationResponse.NameInUse => PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_NAME_IN_USE"),
             CharacterGenerationVerificationResponse.Corrupt =>
-                PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_CORRUPT", "Sorry, that character can not be restored."),
+                PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_CORRUPT"),
             CharacterGenerationVerificationResponse.DatabaseDown =>
-                PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_DATABASE_DOWN", "Sorry, that character can not be restored."),
+                PregameString("ID_CharacterManagement_CG_VERIFICATION_RESPONSE_DATABASE_DOWN"),
             _ => null
         };
 
@@ -632,7 +634,7 @@ namespace Mag_ACClient
         }
 
         private void ShowConnectionLost(GameWindowContext ctx) =>
-            ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
+            ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost));
 
         private void ShowDisconnected(GameWindowContext ctx, string message)
         {
@@ -658,7 +660,7 @@ namespace Mag_ACClient
             pregame = new PregameController(PregameScreenMode.Disconnected, loadRetailLayouts: true)
             {
                 StatusMessage = string.IsNullOrWhiteSpace(message)
-                    ? PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!")
+                    ? PregameController.GetRetailString(PregameController.StrConnectionLost)
                     : message,
                 ConnectProgress = 0f,
                 PatchProgress = 0f,

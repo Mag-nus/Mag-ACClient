@@ -187,12 +187,12 @@ namespace Mag_ACClient.UI
         private const uint TownHeaderId = 0x10000408u;
         private const uint TownDescId = 0x10000409u;
         private const uint StrTownHowTo = 0x0BB6CB7Fu; // ID_CharGen_TownHowTo
-        private static readonly (uint StartAreaIdx, uint PinId, uint HeaderStateId, uint DescStringId, string FallbackDescription)[] TownMappings =
+        private static readonly (uint StartAreaIdx, uint PinId, uint HeaderStateId, uint DescStringId)[] TownMappings =
         {
-            (0u, 0x1000040Du, 0x10000034u, 0x0F4011C4u, "Holtburg is a sturdy Aluvian settlement in the northern plains of Osteth."),
-            (1u, 0x1000040Fu, 0x10000037u, 0x024BCDA4u, "Shoushi is a tranquil Sho town nestled in the southern valleys."),
-            (2u, 0x1000040Eu, 0x10000036u, 0x0F1D0FC4u, "Yaraq is a warm Gharu'ndim oasis town at the edge of the A'mun Desert."),
-            (3u, 0x1000040Bu, 0x10000035u, 0x08227F04u, "Sanamar is the royal port town of the Viamontian domain.")
+            (0u, 0x1000040Du, 0x10000034u, 0x0F4011C4u),
+            (1u, 0x1000040Fu, 0x10000037u, 0x024BCDA4u),
+            (2u, 0x1000040Eu, 0x10000036u, 0x0F1D0FC4u),
+            (3u, 0x1000040Bu, 0x10000035u, 0x08227F04u)
         };
 
         // Page 6 — Summary (0x2100004B:0x100003FE).
@@ -228,7 +228,7 @@ namespace Mag_ACClient.UI
         }
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
-        private List<(bool IsHeader, string HeaderTitle, uint SkillId)> skillRows;
+        private List<(bool IsHeader, string HeaderKey, uint SkillId)> skillRows;
         private readonly List<UiElement> retailButtons = new List<UiElement>();
         private readonly Dictionary<CharGenPage, (UiElement Tab, UiElement Page)> retailPages = new Dictionary<CharGenPage, (UiElement, UiElement)>();
         private readonly List<(CharGenAttr Attr, UiElement Row, UiElement LockBtn, UiElement Slider, UiElement ValueEl)> retailAttrRows = new List<(CharGenAttr, UiElement, UiElement, UiElement, UiElement)>();
@@ -456,7 +456,7 @@ namespace Mag_ACClient.UI
         public void RequestExitConfirmation()
         {
             dialog.ShowConfirm(
-                PregameController.GetRetailString(StrCharGenExitWarning, "Are you sure you want to exit character creation?"),
+                PregameController.GetRetailString(StrCharGenExitWarning),
                 () => ExitConfirmed?.Invoke());
         }
 
@@ -465,7 +465,7 @@ namespace Mag_ACClient.UI
             if (CurrentPage == CharGenPage.Summary)
             {
                 dialog.ShowConfirm(
-                    PregameController.GetRetailString(StrCharGenRandomizeWarning, "Randomizing your character will reset all customizations. Continue?"),
+                    PregameController.GetRetailString(StrCharGenRandomizeWarning),
                     () =>
                     {
                         Model.RandomizePage(CharGenPage.Summary, rng);
@@ -483,7 +483,7 @@ namespace Mag_ACClient.UI
             var formatted = CharGenModel.FormatName(Model.Name);
             if (string.IsNullOrEmpty(formatted))
             {
-                ShowError(PregameController.GetRetailString(StrCharGenNoNameWarning, "You must enter a name for this character!"));
+                ShowError(PregameController.GetRetailString(StrCharGenNoNameWarning));
                 return;
             }
 
@@ -492,7 +492,7 @@ namespace Mag_ACClient.UI
             if (!Model.IsOlthoi && Model.RemainingAttributeCredits > 0)
             {
                 dialog.ShowConfirm(
-                    PregameController.GetRetailString(StrCharGenCreditWarning, $"You have {Model.RemainingAttributeCredits} attribute credits left. Continue anyway?"),
+                    PregameController.GetRetailString(StrCharGenCreditWarning),
                     SubmitCreation);
                 return;
             }
@@ -505,11 +505,10 @@ namespace Mag_ACClient.UI
             var result = Model.BuildResult(targetSlot);
             if (!Model.VerifyResult(result, out _))
             {
-                ShowError(PregameController.GetRetailString(ComputeRetailStringHash("ID_Character_Err_NameDBDown"),
-                    "The server cannot create your new character at this time. Please try again later."));
+                ShowError(PregameController.GetRetailString(ComputeRetailStringHash("ID_Character_Err_NameDBDown")));
                 return;
             }
-            ShowWait(PregameController.GetRetailString(PregameController.StrPleaseWait, "Creating character..."));
+            ShowWait(PregameController.GetRetailString(PregameController.StrPleaseWait));
             CreateSubmitted?.Invoke(result);
         }
 
@@ -847,7 +846,7 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private List<(bool IsHeader, string HeaderTitle, uint SkillId)> BuildGroupedSkillRows()
+        private List<(bool IsHeader, string HeaderKey, uint SkillId)> BuildGroupedSkillRows()
         {
             var avail = Model.GetAvailableSkills();
             var skillTable = DatManager.PortalDat?.SkillTable?.SkillBaseHash;
@@ -858,16 +857,16 @@ namespace Mag_ACClient.UI
             var usable = untrainedAll.Where(id => skillTable == null || !skillTable.TryGetValue(id, out var sb) || sb.MinLevel <= 1).ToList();
             var unusable = untrainedAll.Where(id => skillTable != null && skillTable.TryGetValue(id, out var sb) && sb.MinLevel > 1).ToList();
 
-            result.Add((true, "Specialized Skills", 0u));
+            result.Add((true, "ID_CharGen_Specialized", 0u));
             foreach (var id in spec)
                 result.Add((false, null, id));
-            result.Add((true, "Trained Skills", 0u));
+            result.Add((true, "ID_CharGen_Trained", 0u));
             foreach (var id in trained)
                 result.Add((false, null, id));
-            result.Add((true, "Useable Untrained Skills", 0u));
+            result.Add((true, "ID_CharGen_UseableUntrained", 0u));
             foreach (var id in usable)
                 result.Add((false, null, id));
-            result.Add((true, "Unuseable Untrained Skills", 0u));
+            result.Add((true, "ID_CharGen_UnuseableUntrained", 0u));
             foreach (var id in unusable)
                 result.Add((false, null, id));
             return result;
@@ -900,7 +899,7 @@ namespace Mag_ACClient.UI
             foreach (var item in BuildGroupedSkillRows())
             {
                 if (item.IsHeader)
-                    lines.Add((true, item.HeaderTitle, string.Empty));
+                    lines.Add((true, PregameController.GetRetailString(ComputeRetailStringHash(item.HeaderKey)), string.Empty));
                 else
                     lines.Add((false, Model.GetSkillName(item.SkillId), Model.ComputeSkillScore(item.SkillId).ToString()));
             }

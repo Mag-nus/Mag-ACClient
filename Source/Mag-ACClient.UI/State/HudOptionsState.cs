@@ -13,7 +13,7 @@ using Mag_ACClient.Core;
 namespace Mag_ACClient.UI
 {
     /// <param name="Token">The retail name of the label in the string table. The help is under the same name with _Help.</param>
-    public readonly record struct HudCharOptionRow(bool IsHeader, string Label, CharacterOption Option = default, string Token = null);
+    public readonly record struct HudCharOptionRow(bool IsHeader, CharacterOption Option = default, string Token = null);
 
     public enum HudConfigOptionKind
     {
@@ -27,7 +27,6 @@ namespace Mag_ACClient.UI
     public readonly record struct HudConfigOptionRow(
         HudConfigOptionKind Kind,
         string Key,
-        string Label,
         float Min = 0f,
         float Max = 1f,
         string[] Choices = null,
@@ -54,7 +53,7 @@ namespace Mag_ACClient.UI
         Olthoi = 13
     }
 
-    public readonly record struct HudChatOptionRow(bool IsHeader, bool IsSlider, int WindowIndex, int ChannelBit, string Label, ulong ChannelMask = 0ul, string Token = null);
+    public readonly record struct HudChatOptionRow(bool IsHeader, bool IsSlider, int WindowIndex, int ChannelBit, ulong ChannelMask = 0ul, string Token = null);
 
     public sealed class HudOptionsState
     {
@@ -65,67 +64,67 @@ namespace Mag_ACClient.UI
         // Retail EoR 11.6096 gmCharacterSettingsUI::InitOptions — all 50 toggles grouped in their exact 6 sections.
         public static readonly HudCharOptionRow[] CharacterOptionRows =
         {
-            new(true, "User Interface Behavior", Token: "ID_CharacterOption_UIBehavior_Section"),
-            new(false, "Keep Combat Targets in View", CharacterOption.KeepCombatTargetsInView, "ID_PlayerOption_ViewCombatTarget"),
-            new(false, "Salvage Multiple Materials at Once", CharacterOption.SalvageMultipleMaterialsAtOnce, "ID_PlayerOption_SalvageMultiple"),
-            new(false, "Use Main Pack as Default for Picking Up Items", CharacterOption.UseMainPackAsDefaultForPickingUpItems, "ID_PlayerOption_MainPackPreferred"),
+            new(true, Token: "ID_CharacterOption_UIBehavior_Section"),
+            new(false, CharacterOption.KeepCombatTargetsInView, "ID_PlayerOption_ViewCombatTarget"),
+            new(false, CharacterOption.SalvageMultipleMaterialsAtOnce, "ID_PlayerOption_SalvageMultiple"),
+            new(false, CharacterOption.UseMainPackAsDefaultForPickingUpItems, "ID_PlayerOption_MainPackPreferred"),
 
-            new(true, "User Interface Display", Token: "ID_CharacterOption_UIDisplay_Section"),
-            new(false, "Vivid Targeting Indicator", CharacterOption.VividTargetingIndicator, "ID_PlayerOption_VividTargetingIndicator"),
-            new(false, "Display 3D Tooltips", CharacterOption.Display3dTooltips, "ID_PlayerOption_ShowTooltips"),
-            new(false, "Show Coordinates by the Radar", CharacterOption.ShowCoordinatesByTheRadar, "ID_PlayerOption_CoordinatesOnRadar"),
-            new(false, "Side By Side Vitals", CharacterOption.SideBySideVitals, "ID_PlayerOption_SideBySideVitals"),
-            new(false, "Display Spell Durations", CharacterOption.DisplaySpellDurations, "ID_PlayerOption_SpellDuration"),
-            new(false, "Disable Most Weather Effects", CharacterOption.DisableMostWeatherEffects, "ID_PlayerOption_DisableMostWeatherEffects"),
-            new(false, "Disable Distance Fog", CharacterOption.DisableDistanceFog, "ID_PlayerOption_DisableDistanceFog"),
-            new(false, "Always Daylight Outdoors", CharacterOption.AlwaysDaylightOutdoors, "ID_PlayerOption_PersistentAtDay"),
-            new(false, "Disable House Restriction Effects", CharacterOption.DisableHouseRestrictionEffects, "ID_PlayerOption_DisableHouseRestrictionEffects"),
-            new(false, "Use Crafting Chance of Success Dialog", CharacterOption.UseCraftingChanceOfSuccessDialog, "ID_PlayerOption_UseCraftSuccessDialog"),
-            new(false, "Confirm Use of Rare Gems", CharacterOption.ConfirmUseOfRareGems, "ID_PlayerOption_ConfirmVolatileRareUse"),
-            new(false, "Display Timestamps", CharacterOption.DisplayTimestamps, "ID_PlayerOption_DisplayTimeStamps"),
-            new(false, "Filter Language", CharacterOption.FilterLanguage, "ID_PlayerOption_FilterLanguage"),
-            new(false, "Show Your Helm or Head Gear", CharacterOption.ShowYourHelmOrHeadGear, "ID_PlayerOption_ShowHelm"),
-            new(false, "Show Your Cloak", CharacterOption.ShowYourCloak, "ID_PlayerOption_ShowCloak"),
+            new(true, Token: "ID_CharacterOption_UIDisplay_Section"),
+            new(false, CharacterOption.VividTargetingIndicator, "ID_PlayerOption_VividTargetingIndicator"),
+            new(false, CharacterOption.Display3dTooltips, "ID_PlayerOption_ShowTooltips"),
+            new(false, CharacterOption.ShowCoordinatesByTheRadar, "ID_PlayerOption_CoordinatesOnRadar"),
+            new(false, CharacterOption.SideBySideVitals, "ID_PlayerOption_SideBySideVitals"),
+            new(false, CharacterOption.DisplaySpellDurations, "ID_PlayerOption_SpellDuration"),
+            new(false, CharacterOption.DisableMostWeatherEffects, "ID_PlayerOption_DisableMostWeatherEffects"),
+            new(false, CharacterOption.DisableDistanceFog, "ID_PlayerOption_DisableDistanceFog"),
+            new(false, CharacterOption.AlwaysDaylightOutdoors, "ID_PlayerOption_PersistentAtDay"),
+            new(false, CharacterOption.DisableHouseRestrictionEffects, "ID_PlayerOption_DisableHouseRestrictionEffects"),
+            new(false, CharacterOption.UseCraftingChanceOfSuccessDialog, "ID_PlayerOption_UseCraftSuccessDialog"),
+            new(false, CharacterOption.ConfirmUseOfRareGems, "ID_PlayerOption_ConfirmVolatileRareUse"),
+            new(false, CharacterOption.DisplayTimestamps, "ID_PlayerOption_DisplayTimeStamps"),
+            new(false, CharacterOption.FilterLanguage, "ID_PlayerOption_FilterLanguage"),
+            new(false, CharacterOption.ShowYourHelmOrHeadGear, "ID_PlayerOption_ShowHelm"),
+            new(false, CharacterOption.ShowYourCloak, "ID_PlayerOption_ShowCloak"),
 
-            new(true, "Grouping", Token: "ID_CharacterOption_Grouping_Section"),
-            new(false, "Ignore Allegiance Requests", CharacterOption.IgnoreAllegianceRequests, "ID_PlayerOption_IgnoreAllegianceRequests"),
-            new(false, "Ignore Fellowship Requests", CharacterOption.IgnoreFellowshipRequests, "ID_PlayerOption_IgnoreFellowshipRequests"),
-            new(false, "Show Allegiance Logons", CharacterOption.ShowAllegianceLogons, "ID_PlayerOption_DisplayAllegianceLogonNotifications"),
-            new(false, "Share Fellowship Exp and Luminance", CharacterOption.ShareFellowshipExpAndLuminance, "ID_PlayerOption_FellowshipShareXP"),
-            new(false, "Share Fellowship Loot", CharacterOption.ShareFellowshipLoot, "ID_PlayerOption_FellowshipShareLoot"),
-            new(false, "Automatically Accept Fellowship Requests", CharacterOption.AutomaticallyAcceptFellowshipRequests, "ID_PlayerOption_FellowshipAutoAcceptRequests"),
+            new(true, Token: "ID_CharacterOption_Grouping_Section"),
+            new(false, CharacterOption.IgnoreAllegianceRequests, "ID_PlayerOption_IgnoreAllegianceRequests"),
+            new(false, CharacterOption.IgnoreFellowshipRequests, "ID_PlayerOption_IgnoreFellowshipRequests"),
+            new(false, CharacterOption.ShowAllegianceLogons, "ID_PlayerOption_DisplayAllegianceLogonNotifications"),
+            new(false, CharacterOption.ShareFellowshipExpAndLuminance, "ID_PlayerOption_FellowshipShareXP"),
+            new(false, CharacterOption.ShareFellowshipLoot, "ID_PlayerOption_FellowshipShareLoot"),
+            new(false, CharacterOption.AutomaticallyAcceptFellowshipRequests, "ID_PlayerOption_FellowshipAutoAcceptRequests"),
 
-            new(true, "Other Players", Token: "ID_CharacterOption_OtherPlayers_Section"),
-            new(false, "Accept Corpse Looting Permissions", CharacterOption.AcceptCorpseLootingPermissions, "ID_PlayerOption_AcceptLootPermits"),
-            new(false, "Attempt to Deceive Other Players", CharacterOption.AttemptToDeceiveOtherPlayers, "ID_PlayerOption_UseDeception"),
-            new(false, "Let Other Players Give You Items", CharacterOption.LetOtherPlayersGiveYouItems, "ID_PlayerOption_AllowGive"),
-            new(false, "Ignore All Trade Requests", CharacterOption.IgnoreAllTradeRequests, "ID_PlayerOption_IgnoreTradeRequests"),
-            new(false, "Drag Item to Player Opens Trade", CharacterOption.DragItemToPlayerOpensTrade, "ID_PlayerOption_DragItemOnPlayerOpensSecureTrade"),
-            new(false, "Allow Others to See Your Date of Birth", CharacterOption.AllowOthersToSeeYourDateOfBirth, "ID_PlayerOption_DisplayDateOfBirth"),
-            new(false, "Allow Others to See Your Age", CharacterOption.AllowOthersToSeeYourAge, "ID_PlayerOption_DisplayAge"),
-            new(false, "Allow Others to See Your Chess Rank", CharacterOption.AllowOthersToSeeYourChessRank, "ID_PlayerOption_DisplayChessRank"),
-            new(false, "Allow Others to See Your Fishing Skill", CharacterOption.AllowOthersToSeeYourFishingSkill, "ID_PlayerOption_DisplayFishingSkill"),
-            new(false, "Allow Others to See Your Number of Deaths", CharacterOption.AllowOthersToSeeYourNumberOfDeaths, "ID_PlayerOption_DisplayNumberDeaths"),
-            new(false, "Allow Others to See Your Number of Titles", CharacterOption.AllowOthersToSeeYourNumberOfTitles, "ID_PlayerOption_DisplayNumberCharacterTitles"),
+            new(true, Token: "ID_CharacterOption_OtherPlayers_Section"),
+            new(false, CharacterOption.AcceptCorpseLootingPermissions, "ID_PlayerOption_AcceptLootPermits"),
+            new(false, CharacterOption.AttemptToDeceiveOtherPlayers, "ID_PlayerOption_UseDeception"),
+            new(false, CharacterOption.LetOtherPlayersGiveYouItems, "ID_PlayerOption_AllowGive"),
+            new(false, CharacterOption.IgnoreAllTradeRequests, "ID_PlayerOption_IgnoreTradeRequests"),
+            new(false, CharacterOption.DragItemToPlayerOpensTrade, "ID_PlayerOption_DragItemOnPlayerOpensSecureTrade"),
+            new(false, CharacterOption.AllowOthersToSeeYourDateOfBirth, "ID_PlayerOption_DisplayDateOfBirth"),
+            new(false, CharacterOption.AllowOthersToSeeYourAge, "ID_PlayerOption_DisplayAge"),
+            new(false, CharacterOption.AllowOthersToSeeYourChessRank, "ID_PlayerOption_DisplayChessRank"),
+            new(false, CharacterOption.AllowOthersToSeeYourFishingSkill, "ID_PlayerOption_DisplayFishingSkill"),
+            new(false, CharacterOption.AllowOthersToSeeYourNumberOfDeaths, "ID_PlayerOption_DisplayNumberDeaths"),
+            new(false, CharacterOption.AllowOthersToSeeYourNumberOfTitles, "ID_PlayerOption_DisplayNumberCharacterTitles"),
 
-            new(true, "Character Behavior", Token: "ID_CharacterOption_CharacterBehavior_Section"),
-            new(false, "Run as Default Movement", CharacterOption.RunAsDefaultMovement, "ID_PlayerOption_ToggleRun"),
-            new(false, "Advanced Combat Interface", CharacterOption.AdvancedCombatInterface, "ID_PlayerOption_AdvancedCombatUI"),
-            new(false, "Auto-Target", CharacterOption.AutoTarget, "ID_PlayerOption_AutoTarget"),
-            new(false, "Auto-Repeat Attacks", CharacterOption.AutoRepeatAttacks, "ID_PlayerOption_AutoRepeatAttack"),
-            new(false, "Use Charge Attack", CharacterOption.UseChargeAttack, "ID_PlayerOption_UseChargeAttack"),
-            new(false, "Lead Missile Targets", CharacterOption.LeadMissileTargets, "ID_PlayerOption_LeadMissileTargets"),
-            new(false, "Use Fast Missiles", CharacterOption.UseFastMissiles, "ID_PlayerOption_UseFastMissiles"),
+            new(true, Token: "ID_CharacterOption_CharacterBehavior_Section"),
+            new(false, CharacterOption.RunAsDefaultMovement, "ID_PlayerOption_ToggleRun"),
+            new(false, CharacterOption.AdvancedCombatInterface, "ID_PlayerOption_AdvancedCombatUI"),
+            new(false, CharacterOption.AutoTarget, "ID_PlayerOption_AutoTarget"),
+            new(false, CharacterOption.AutoRepeatAttacks, "ID_PlayerOption_AutoRepeatAttack"),
+            new(false, CharacterOption.UseChargeAttack, "ID_PlayerOption_UseChargeAttack"),
+            new(false, CharacterOption.LeadMissileTargets, "ID_PlayerOption_LeadMissileTargets"),
+            new(false, CharacterOption.UseFastMissiles, "ID_PlayerOption_UseFastMissiles"),
 
-            new(true, "Chat", Token: "ID_CharacterOption_Chat_Section"),
-            new(false, "Stay in Chat Mode After Sending Message", CharacterOption.StayInChatModeAfterSendingMessage, "ID_PlayerOption_StayInChatMode"),
-            new(false, "Listen to Allegiance Chat", CharacterOption.ListenToAllegianceChat, "ID_PlayerOption_HearAllegianceChat"),
-            new(false, "Listen to General Chat", CharacterOption.ListenToGeneralChat, "ID_PlayerOption_HearGeneralChat"),
-            new(false, "Listen to Trade Chat", CharacterOption.ListenToTradeChat, "ID_PlayerOption_HearTradeChat"),
-            new(false, "Listen to LFG Chat", CharacterOption.ListenToLFGChat, "ID_PlayerOption_HearLFGChat"),
-            new(false, "Listen to Roleplay Chat", CharacterOption.ListenToRoleplayChat, "ID_PlayerOption_HearRoleplayChat"),
-            new(false, "Listen to Society Chat", CharacterOption.ListenToSocietyChat, "ID_PlayerOption_HearSocietyChat"),
-            new(false, "Hear PK Deaths", CharacterOption.ListenToPKDeathMessages, "ID_PlayerOption_HearPKDeaths")
+            new(true, Token: "ID_CharacterOption_Chat_Section"),
+            new(false, CharacterOption.StayInChatModeAfterSendingMessage, "ID_PlayerOption_StayInChatMode"),
+            new(false, CharacterOption.ListenToAllegianceChat, "ID_PlayerOption_HearAllegianceChat"),
+            new(false, CharacterOption.ListenToGeneralChat, "ID_PlayerOption_HearGeneralChat"),
+            new(false, CharacterOption.ListenToTradeChat, "ID_PlayerOption_HearTradeChat"),
+            new(false, CharacterOption.ListenToLFGChat, "ID_PlayerOption_HearLFGChat"),
+            new(false, CharacterOption.ListenToRoleplayChat, "ID_PlayerOption_HearRoleplayChat"),
+            new(false, CharacterOption.ListenToSocietyChat, "ID_PlayerOption_HearSocietyChat"),
+            new(false, CharacterOption.ListenToPKDeathMessages, "ID_PlayerOption_HearPKDeaths")
         };
 
         public static readonly string[] SoundFeatureChoices = { "Stereo", "Mono" };
@@ -144,44 +143,44 @@ namespace Mag_ACClient.UI
         // Retail EoR 11.6096 gmConfigUI::InitOptions — 6 sections in exact retail order.
         public static readonly HudConfigOptionRow[] ConfigOptionRows =
         {
-            new(HudConfigOptionKind.Header, "", "Sound Options", Token: "ID_Sound_SoundSection"),
-            new(HudConfigOptionKind.Choice, "SoundFeatures", "Sound Features", Choices: SoundFeatureChoices, Token: "ID_Sound_SoundFeatures", ChoiceTokenPrefix: "ID_Sound_"),
-            new(HudConfigOptionKind.BoolSlider, "EffectSound", "Sound Effects", 0f, 1f, Token: "ID_Sound_DisableSound", SliderToken: "ID_Sound_EffectVolume"),
-            new(HudConfigOptionKind.BoolSlider, "AmbientSound", "Ambient Sounds", 0f, 1f, Token: "ID_Sound_DisableAmbientSound", SliderToken: "ID_Sound_AmbientVolume"),
-            new(HudConfigOptionKind.BoolSlider, "InterfaceSound", "Interface Sounds", 0f, 1f, Token: "ID_Sound_DisableInterfaceSound", SliderToken: "ID_Sound_InterfaceVolume"),
-            new(HudConfigOptionKind.Bool, "PlaySoundOnlyWhenActive", "Play Sound Only When Active", Token: "ID_Sound_NoFocusNoSound"),
+            new(HudConfigOptionKind.Header, "", Token: "ID_Sound_SoundSection"),
+            new(HudConfigOptionKind.Choice, "SoundFeatures", Choices: SoundFeatureChoices, Token: "ID_Sound_SoundFeatures", ChoiceTokenPrefix: "ID_Sound_"),
+            new(HudConfigOptionKind.BoolSlider, "EffectSound", 0f, 1f, Token: "ID_Sound_DisableSound", SliderToken: "ID_Sound_EffectVolume"),
+            new(HudConfigOptionKind.BoolSlider, "AmbientSound", 0f, 1f, Token: "ID_Sound_DisableAmbientSound", SliderToken: "ID_Sound_AmbientVolume"),
+            new(HudConfigOptionKind.BoolSlider, "InterfaceSound", 0f, 1f, Token: "ID_Sound_DisableInterfaceSound", SliderToken: "ID_Sound_InterfaceVolume"),
+            new(HudConfigOptionKind.Bool, "PlaySoundOnlyWhenActive", Token: "ID_Sound_NoFocusNoSound"),
 
-            new(HudConfigOptionKind.Header, "", "Camera Options", Token: "ID_Camera_CameraSection"),
-            new(HudConfigOptionKind.FloatSlider, "CameraStiffness", "Camera Stiffness", 0.2857f, 1f, MinLabel: "Soft", MaxLabel: "Hard", Token: "ID_Camera_Stiffness"),
-            new(HudConfigOptionKind.FloatSlider, "CameraAdjustmentSpeed", "Camera Adjustment Speed", 5f, 80f, MinLabel: "Slow", MaxLabel: "Fast", Token: "ID_Camera_AdjustmentSpeed"),
-            new(HudConfigOptionKind.FloatSlider, "FieldOfView", "Field of View", 10f, 160f, MinLabel: "Narrow", MaxLabel: "Wide", Token: "ID_Graphics_FieldOfView"),
-            new(HudConfigOptionKind.Bool, "AlignCameraToSlope", "Align Camera to Slope", Token: "ID_Camera_AlignToSlope"),
+            new(HudConfigOptionKind.Header, "", Token: "ID_Camera_CameraSection"),
+            new(HudConfigOptionKind.FloatSlider, "CameraStiffness", 0.2857f, 1f, MinLabel: "Soft", MaxLabel: "Hard", Token: "ID_Camera_Stiffness"),
+            new(HudConfigOptionKind.FloatSlider, "CameraAdjustmentSpeed", 5f, 80f, MinLabel: "Slow", MaxLabel: "Fast", Token: "ID_Camera_AdjustmentSpeed"),
+            new(HudConfigOptionKind.FloatSlider, "FieldOfView", 10f, 160f, MinLabel: "Narrow", MaxLabel: "Wide", Token: "ID_Graphics_FieldOfView"),
+            new(HudConfigOptionKind.Bool, "AlignCameraToSlope", Token: "ID_Camera_AlignToSlope"),
 
-            new(HudConfigOptionKind.Header, "", "Graphics Options", Token: "ID_Graphics_GraphicsSection"),
-            new(HudConfigOptionKind.Choice, "Resolution", "Resolution", Choices: ResolutionChoices, Token: "ID_Rendering_DisplayResolution"),
-            new(HudConfigOptionKind.Bool, "FullScreen", "Full Screen", Token: "ID_Rendering_FullScreen"),
-            new(HudConfigOptionKind.Bool, "SyncToRefresh", "Sync to Refresh", Token: "ID_Rendering_SyncToDisplayRefresh"),
-            new(HudConfigOptionKind.FloatSlider, "ScreenBrightness", "Screen Brightness", -1f, 1f, MinLabel: "Dark", MaxLabel: "Bright", Token: "ID_Graphics_ScreenBrightness"),
-            new(HudConfigOptionKind.Bool, "AutomaticDegrades", "Automatic Degrades", Token: "ID_Graphics_AdaptiveDegrade"),
-            new(HudConfigOptionKind.FloatSlider, "GraphicsPerformance", "Graphics Performance", -1f, 1f, MinLabel: "Speed", MaxLabel: "Detail", Token: "ID_Graphics_AdaptiveDegradeBias"),
-            new(HudConfigOptionKind.FloatSlider, "DegradeDistance", "Degrade Distance", 0f, 100f, MinLabel: "Close", MaxLabel: "Far", Token: "ID_Graphics_DegradeDistance"),
+            new(HudConfigOptionKind.Header, "", Token: "ID_Graphics_GraphicsSection"),
+            new(HudConfigOptionKind.Choice, "Resolution", Choices: ResolutionChoices, Token: "ID_Rendering_DisplayResolution"),
+            new(HudConfigOptionKind.Bool, "FullScreen", Token: "ID_Rendering_FullScreen"),
+            new(HudConfigOptionKind.Bool, "SyncToRefresh", Token: "ID_Rendering_SyncToDisplayRefresh"),
+            new(HudConfigOptionKind.FloatSlider, "ScreenBrightness", -1f, 1f, MinLabel: "Dark", MaxLabel: "Bright", Token: "ID_Graphics_ScreenBrightness"),
+            new(HudConfigOptionKind.Bool, "AutomaticDegrades", Token: "ID_Graphics_AdaptiveDegrade"),
+            new(HudConfigOptionKind.FloatSlider, "GraphicsPerformance", -1f, 1f, MinLabel: "Speed", MaxLabel: "Detail", Token: "ID_Graphics_AdaptiveDegradeBias"),
+            new(HudConfigOptionKind.FloatSlider, "DegradeDistance", 0f, 100f, MinLabel: "Close", MaxLabel: "Far", Token: "ID_Graphics_DegradeDistance"),
 
-            new(HudConfigOptionKind.Header, "", "Texture Options", Token: "ID_Graphics_TextureSection"),
-            new(HudConfigOptionKind.Choice, "LandscapeTextureDetail", "Landscape Texture Detail", Choices: TextureDetailChoices, Token: "ID_Graphics_LandscapeTextureDetail", ChoiceTokenPrefix: "ID_Graphics_Value_"),
-            new(HudConfigOptionKind.Choice, "EnvironmentTextureDetail", "Environment Texture Detail", Choices: TextureDetailChoices, Token: "ID_Graphics_EnvironmentTextureDetail", ChoiceTokenPrefix: "ID_Graphics_Value_"),
-            new(HudConfigOptionKind.Choice, "TextureFiltering", "Texture Filtering", Choices: TextureFilterChoices, Token: "ID_Graphics_TextureFiltering", ChoiceTokenPrefix: "ID_Graphics_TextureFiltering_"),
-            new(HudConfigOptionKind.Choice, "LandscapeDrawDistance", "Landscape Draw Distance", Choices: DrawDistanceChoices, Token: "ID_Graphics_LandscapeDrawDistance", ChoiceTokenPrefix: "ID_Graphics_Value_"),
-            new(HudConfigOptionKind.Bool, "BuildingDetailTextures", "Building Detail Textures", Token: "ID_Graphics_BuildingDetailTextures"),
-            new(HudConfigOptionKind.Bool, "MultiPassAlpha", "Multi-Pass Alpha", Token: "ID_Graphics_MultiPassAlpha"),
+            new(HudConfigOptionKind.Header, "", Token: "ID_Graphics_TextureSection"),
+            new(HudConfigOptionKind.Choice, "LandscapeTextureDetail", Choices: TextureDetailChoices, Token: "ID_Graphics_LandscapeTextureDetail", ChoiceTokenPrefix: "ID_Graphics_Value_"),
+            new(HudConfigOptionKind.Choice, "EnvironmentTextureDetail", Choices: TextureDetailChoices, Token: "ID_Graphics_EnvironmentTextureDetail", ChoiceTokenPrefix: "ID_Graphics_Value_"),
+            new(HudConfigOptionKind.Choice, "TextureFiltering", Choices: TextureFilterChoices, Token: "ID_Graphics_TextureFiltering", ChoiceTokenPrefix: "ID_Graphics_TextureFiltering_"),
+            new(HudConfigOptionKind.Choice, "LandscapeDrawDistance", Choices: DrawDistanceChoices, Token: "ID_Graphics_LandscapeDrawDistance", ChoiceTokenPrefix: "ID_Graphics_Value_"),
+            new(HudConfigOptionKind.Bool, "BuildingDetailTextures", Token: "ID_Graphics_BuildingDetailTextures"),
+            new(HudConfigOptionKind.Bool, "MultiPassAlpha", Token: "ID_Graphics_MultiPassAlpha"),
 
-            new(HudConfigOptionKind.Header, "", "Input Options", Token: "ID_Input_InputSection"),
-            new(HudConfigOptionKind.FloatSlider, "MouseLookSensitivity", "Mouse Look Sensitivity", 0.01f, 1f, Token: "ID_Input_MouseLookSensitivity"),
-            new(HudConfigOptionKind.Bool, "InvertMouseY", "Invert Mouse Look Y Axis", Token: "ID_Input_InvertMouseLookYAxis"),
-            new(HudConfigOptionKind.Bool, "TurnWithTheMouse", "Use Mouse Turning", Token: "ID_Input_UseMouseTurning"),
+            new(HudConfigOptionKind.Header, "", Token: "ID_Input_InputSection"),
+            new(HudConfigOptionKind.FloatSlider, "MouseLookSensitivity", 0.01f, 1f, Token: "ID_Input_MouseLookSensitivity"),
+            new(HudConfigOptionKind.Bool, "InvertMouseY", Token: "ID_Input_InvertMouseLookYAxis"),
+            new(HudConfigOptionKind.Bool, "TurnWithTheMouse", Token: "ID_Input_UseMouseTurning"),
 
-            new(HudConfigOptionKind.Header, "", "UI Options", Token: "ID_UI_UISection"),
-            new(HudConfigOptionKind.Choice, "ChatFontFace", "Chat Font Face", Choices: ChatFontFaceChoices, Token: "ID_UI_ChatFontFace", ChoiceTokenPrefix: "ID_UI_Value_"),
-            new(HudConfigOptionKind.Choice, "ChatFontSize", "Chat Font Size", Choices: ChatFontSizeChoices, Token: "ID_UI_ChatFontSize", ChoiceTokenPrefix: "ID_UI_Value_")
+            new(HudConfigOptionKind.Header, "", Token: "ID_UI_UISection"),
+            new(HudConfigOptionKind.Choice, "ChatFontFace", Choices: ChatFontFaceChoices, Token: "ID_UI_ChatFontFace", ChoiceTokenPrefix: "ID_UI_Value_"),
+            new(HudConfigOptionKind.Choice, "ChatFontSize", Choices: ChatFontSizeChoices, Token: "ID_UI_ChatFontSize", ChoiceTokenPrefix: "ID_UI_Value_")
         };
 
         public static readonly HudChatOptionRow[] ChatOptionRows = BuildChatOptionRows();
@@ -204,34 +203,33 @@ namespace Mag_ACClient.UI
         {
             var rows = new List<HudChatOptionRow>
             {
-                new(true, false, -1, -1, "General Chat Options", Token: "ID_ChatOption_GeneralOptions_Section"),
-                new(false, true, 0, 0, "Inactive Opacity"),
-                new(false, true, 0, 1, "Active Opacity")
+                new(true, false, -1, -1, Token: "ID_ChatOption_GeneralOptions_Section"),
+                new(false, true, 0, 0),
+                new(false, true, 0, 1)
             };
-            string[] windowNames = { "Main Chat Window", "Chat Window 1", "Chat Window 2", "Chat Window 3", "Chat Window 4" };
             string[] windowTokens = { "MainChatWindow", "FloatyChatWindow1", "FloatyChatWindow2", "FloatyChatWindow3", "FloatyChatWindow4" };
-            (string Name, ulong Mask, string Token)[] sharedChannels =
+            (ulong Mask, string Token)[] sharedChannels =
             {
-                ("Combat", 0x00600040ul, "ID_ChatOption_TextFilter_Combat"),
-                ("Magic", 0x00020080ul, "ID_ChatOption_TextFilter_Magic"),
-                ("Area Speech", 0x00001004ul, "ID_ChatOption_TextFilter_AreaSpeech"),
-                ("Tells", 0x00000018ul, "ID_ChatOption_TextFilter_Tells"),
-                ("Allegiance", 0x00040C00ul, "ID_ChatOption_TextFilter_Allegience"),
-                ("Fellowship", 0x00080000ul, "ID_ChatOption_TextFilter_Fellowship"),
-                ("General", 0x08000000ul, "ID_ChatOption_TextFilter_General"),
-                ("Trade", 0x10000000ul, "ID_ChatOption_TextFilter_Trade"),
-                ("LFG", 0x20000000ul, "ID_ChatOption_TextFilter_LFG"),
-                ("Roleplay", 0x40000000ul, "ID_ChatOption_TextFilter_Roleplay"),
-                ("Society", 0x100000000ul, "ID_ChatOption_TextFilter_Society"),
-                ("Error", 0x04000000ul, "ID_ChatOption_TextFilter_Error")
+                (0x00600040ul, "ID_ChatOption_TextFilter_Combat"),
+                (0x00020080ul, "ID_ChatOption_TextFilter_Magic"),
+                (0x00001004ul, "ID_ChatOption_TextFilter_AreaSpeech"),
+                (0x00000018ul, "ID_ChatOption_TextFilter_Tells"),
+                (0x00040C00ul, "ID_ChatOption_TextFilter_Allegience"),
+                (0x00080000ul, "ID_ChatOption_TextFilter_Fellowship"),
+                (0x08000000ul, "ID_ChatOption_TextFilter_General"),
+                (0x10000000ul, "ID_ChatOption_TextFilter_Trade"),
+                (0x20000000ul, "ID_ChatOption_TextFilter_LFG"),
+                (0x40000000ul, "ID_ChatOption_TextFilter_Roleplay"),
+                (0x100000000ul, "ID_ChatOption_TextFilter_Society"),
+                (0x04000000ul, "ID_ChatOption_TextFilter_Error")
             };
-            for (var w = 0; w < windowNames.Length; w++)
+            for (var w = 0; w < windowTokens.Length; w++)
             {
-                rows.Add(new(true, false, w, -1, windowNames[w], Token: $"ID_ChatOption_{windowTokens[w]}_Section"));
+                rows.Add(new(true, false, w, -1, Token: $"ID_ChatOption_{windowTokens[w]}_Section"));
                 if (w > 0)
-                    rows.Add(new(false, false, w, 0, "Gameplay", 0x83912021ul, "ID_ChatOption_TextFilter_Gameplay"));
+                    rows.Add(new(false, false, w, 0, 0x83912021ul, "ID_ChatOption_TextFilter_Gameplay"));
                 for (var c = 0; c < sharedChannels.Length; c++)
-                    rows.Add(new(false, false, w, c + 1, sharedChannels[c].Name, sharedChannels[c].Mask, sharedChannels[c].Token));
+                    rows.Add(new(false, false, w, c + 1, sharedChannels[c].Mask, sharedChannels[c].Token));
             }
             return rows.ToArray();
         }

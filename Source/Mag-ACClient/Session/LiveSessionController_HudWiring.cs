@@ -1116,14 +1116,14 @@ namespace Mag_ACClient
 
             return type switch
             {
-                ConfirmationType.SwearAllegiance => FormatConfirmationString("ID_Allegiance_AcceptSwearConfirmation", rawText, $"{rawText} would like to swear allegiance to you. Do you accept?"),
-                ConfirmationType.Fellowship => FormatConfirmationString("ID_Fellowship_FellowshipRequest", rawText, $"{rawText} has invited you to join their fellowship. Do you accept?"),
+                ConfirmationType.SwearAllegiance => FormatConfirmationString("ID_Allegiance_AcceptSwearConfirmation", rawText),
+                ConfirmationType.Fellowship => FormatConfirmationString("ID_Fellowship_FellowshipRequest", rawText),
                 _ => rawText
             };
         }
 
-        private static string FormatConfirmationString(string key, string name, string fallback) =>
-            UiElement.FormatStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash(key), fallback, ("PLAYER", name));
+        private static string FormatConfirmationString(string key, string name) =>
+            UiElement.FormatStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash(key), ("PLAYER", name));
 
         // retail: gmMapUI places the house by Position::get_outside_cell_id, so that one indoors has its place too
         private static bool TryOutsideCoords(WorldPosition position, out double coordX, out double coordY)

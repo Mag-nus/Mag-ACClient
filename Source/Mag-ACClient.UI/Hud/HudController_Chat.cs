@@ -74,23 +74,23 @@ namespace Mag_ACClient.UI
             ActiveTalkFocus = focus;
             if (chatTargetMenuBtn != null)
             {
-                var (name, fallback) = focus switch
+                var name = focus switch
                 {
-                    HudChatTalkFocus.TellSelected => ("Selected", "Tell"),
-                    HudChatTalkFocus.Fellowship => ("Fellows", "Fell"),
-                    HudChatTalkFocus.Patron => ("Patron", "Pat"),
-                    HudChatTalkFocus.Monarch => ("Monarch", "Mon"),
-                    HudChatTalkFocus.Vassals => ("Vassals", "Vas"),
-                    HudChatTalkFocus.Allegiance => ("Allegiance", "Alg"),
-                    HudChatTalkFocus.General => ("General", "Gen"),
-                    HudChatTalkFocus.Trade => ("Trade", "Trade"),
-                    HudChatTalkFocus.Lfg => ("LFG", "LFG"),
-                    HudChatTalkFocus.Roleplay => ("Roleplay", "RP"),
-                    HudChatTalkFocus.Society => ("Society", "Soc"),
-                    HudChatTalkFocus.Olthoi => ("Olthoi", "Olt"),
-                    _ => (string.Empty, "Chat")
+                    HudChatTalkFocus.TellSelected => "Selected",
+                    HudChatTalkFocus.Fellowship => "Fellows",
+                    HudChatTalkFocus.Patron => "Patron",
+                    HudChatTalkFocus.Monarch => "Monarch",
+                    HudChatTalkFocus.Vassals => "Vassals",
+                    HudChatTalkFocus.Allegiance => "Allegiance",
+                    HudChatTalkFocus.General => "General",
+                    HudChatTalkFocus.Trade => "Trade",
+                    HudChatTalkFocus.Lfg => "LFG",
+                    HudChatTalkFocus.Roleplay => "Roleplay",
+                    HudChatTalkFocus.Society => "Society",
+                    HudChatTalkFocus.Olthoi => "Olthoi",
+                    _ => string.Empty
                 };
-                var label = ChatString("ID_Chat_ChatTargetMenu" + name, fallback);
+                var label = ChatString("ID_Chat_ChatTargetMenu" + name);
                 var updatedChild = false;
                 foreach (var child in chatTargetMenuBtn.Children)
                     if (child.Type == 12u || !string.IsNullOrEmpty(child.Text))
@@ -103,8 +103,8 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private static string ChatString(string id, string fallback) =>
-            UiElement.ResolveStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash(id), fallback);
+        private static string ChatString(string id) =>
+            UiElement.ResolveStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash(id));
 
         // retail: gmMainChatUI::InitTalkFocusMenu lists every entry, in this order, and ghosts those that can't be picked.
         public void ToggleTalkFocusDropdown()
@@ -120,8 +120,7 @@ namespace Mag_ACClient.UI
 
             var hasTarget = SpeakTargetId != 0;
             var squelch = UiElement.FormatStringTableText(ChatStringTableId,
-                CharGenController.ComputeRetailStringHash(hasTarget ? "ID_Chat_SquelchSelected" : "ID_Chat_SquelchSelectedNoSelection"),
-                hasTarget ? $"Squelch (ignore) {SpeakTargetName}" : "Squelch (ignore) Selected", ("VALUE", SpeakTargetName));
+                CharGenController.ComputeRetailStringHash(hasTarget ? "ID_Chat_SquelchSelected" : "ID_Chat_SquelchSelectedNoSelection"), ("VALUE", SpeakTargetName));
             // retail: gmMainChatUI::HandleSelection and SetSelected highlight the focus and a squelched target
             var squelched = hasTarget && IsSpeakTargetSquelched?.Invoke(SpeakTargetId) == true;
             var entries = new List<DropdownEntry>(14)
@@ -137,21 +136,21 @@ namespace Mag_ACClient.UI
                     State: chosen && available ? TalkFocusHighlightState : 0u));
             }
 
-            Add(HudChatTalkFocus.Monarch, ChatString("ID_Chat_TellToMonarch", "Tell to Monarch"));
+            Add(HudChatTalkFocus.Monarch, ChatString("ID_Chat_TellToMonarch"));
             Add(HudChatTalkFocus.TellSelected, hasTarget
-                ? UiElement.FormatStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash("ID_Chat_TellToSelected"), $"Tell to {SpeakTargetName}", ("VALUE", SpeakTargetName))
-                : ChatString("ID_Chat_TellToSelectedNoSelection", "Tell to Selected"));
-            Add(HudChatTalkFocus.Patron, ChatString("ID_Chat_TellToPatron", "Tell to Patron"));
-            Add(HudChatTalkFocus.Say, ChatString("ID_Chat_TellToAll", "Chat to All"));
-            Add(HudChatTalkFocus.Vassals, ChatString("ID_Chat_TellToVassals", "Tell to Vassals"));
-            Add(HudChatTalkFocus.Fellowship, ChatString("ID_Chat_TellToFellows", "Tell to Fellows"));
-            Add(HudChatTalkFocus.Allegiance, ChatString("ID_Chat_TellToAllegiance", "Tell to Allegiance"));
-            Add(HudChatTalkFocus.General, ChatString("ID_Chat_TellToGeneral", "Tell to General Chat"));
-            Add(HudChatTalkFocus.Trade, ChatString("ID_Chat_TellToTrade", "Tell to Trade Chat"));
-            Add(HudChatTalkFocus.Lfg, ChatString("ID_Chat_TellToLFG", "Tell to LFG Chat"));
-            Add(HudChatTalkFocus.Roleplay, ChatString("ID_Chat_TellToRoleplay", "Tell to Roleplay Chat"));
-            Add(HudChatTalkFocus.Society, ChatString("ID_Chat_TellToSociety", "Tell to Society Chat"));
-            Add(HudChatTalkFocus.Olthoi, ChatString("ID_Chat_TellToOlthoi", "Tell to Olthoi Chat"));
+                ? UiElement.FormatStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash("ID_Chat_TellToSelected"), ("VALUE", SpeakTargetName))
+                : ChatString("ID_Chat_TellToSelectedNoSelection"));
+            Add(HudChatTalkFocus.Patron, ChatString("ID_Chat_TellToPatron"));
+            Add(HudChatTalkFocus.Say, ChatString("ID_Chat_TellToAll"));
+            Add(HudChatTalkFocus.Vassals, ChatString("ID_Chat_TellToVassals"));
+            Add(HudChatTalkFocus.Fellowship, ChatString("ID_Chat_TellToFellows"));
+            Add(HudChatTalkFocus.Allegiance, ChatString("ID_Chat_TellToAllegiance"));
+            Add(HudChatTalkFocus.General, ChatString("ID_Chat_TellToGeneral"));
+            Add(HudChatTalkFocus.Trade, ChatString("ID_Chat_TellToTrade"));
+            Add(HudChatTalkFocus.Lfg, ChatString("ID_Chat_TellToLFG"));
+            Add(HudChatTalkFocus.Roleplay, ChatString("ID_Chat_TellToRoleplay"));
+            Add(HudChatTalkFocus.Society, ChatString("ID_Chat_TellToSociety"));
+            Add(HudChatTalkFocus.Olthoi, ChatString("ID_Chat_TellToOlthoi"));
 
             OpenDropdown(new ActiveDropdownState
             {
@@ -379,15 +378,15 @@ namespace Mag_ACClient.UI
 
         private static string GetDefaultFloatingChatTitle(int windowNumber)
         {
-            var (stringId, fallback) = windowNumber switch
+            var stringId = windowNumber switch
             {
-                1 => (0x0997AF25u, "Chat Window 1: Speech"),
-                2 => (0x0997AAB5u, "Chat Window 2: Allegiance"),
-                3 => (0x0997AA45u, "Chat Window 3: Fellowship"),
-                4 => (0x0997AA55u, "Chat Window 4: Channels"),
-                _ => (0u, $"Chat Window {windowNumber}")
+                1 => 0x0997AF25u,
+                2 => 0x0997AAB5u,
+                3 => 0x0997AA45u,
+                4 => 0x0997AA55u,
+                _ => 0u
             };
-            return UiElement.ResolveStringTableText(ChatStringTableId, stringId, fallback);
+            return stringId == 0 ? $"Chat Window {windowNumber}" : UiElement.ResolveStringTableText(ChatStringTableId, stringId);
         }
 
         public bool SetFloatingChatWindowTitle(int windowNumber, string title)

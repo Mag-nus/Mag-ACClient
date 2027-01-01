@@ -231,8 +231,8 @@ namespace Mag_ACClient.UI
             var label = key switch
             {
                 // the dat names only these two
-                "Ctrl" => UiElement.ResolveStringTableText(KeyNameTableId, 0x04CD833C, "Left Ctrl"),
-                "Alt" => UiElement.ResolveStringTableText(KeyNameTableId, 0x014152D5, "Left Alt"),
+                "Ctrl" => UiElement.ResolveStringTableText(KeyNameTableId, 0x04CD833C),
+                "Alt" => UiElement.ResolveStringTableText(KeyNameTableId, 0x014152D5),
                 _ => RightKeyLabel(key)
             };
             if (LayoutKeyName?.Invoke(key) is { Length: > 0 } typed)
@@ -243,7 +243,7 @@ namespace Mag_ACClient.UI
                 prefix += modifier switch
                 {
                     "SuperLeft" or "SuperRight" => UiElement.ResolveStringTableText(DatIds.ModifierNameStrings,
-                        CharGenController.ComputeRetailStringHash(modifier == "SuperLeft" ? "DIK_LWIN" : "DIK_RWIN"), "Windows"),
+                        CharGenController.ComputeRetailStringHash(modifier == "SuperLeft" ? "DIK_LWIN" : "DIK_RWIN")),
                     _ => RightKeyLabel(modifier)
                 } + "+";
             return prefix + label;
@@ -347,7 +347,7 @@ namespace Mag_ACClient.UI
             return entries;
         }
 
-        private static string Text(uint table, uint hash, string fallback) => UiElement.ResolveStringTableText(table, hash, fallback);
+        private static string Text(uint table, uint hash, string name) => UiElement.FindStringTableText(table, hash) ?? name;
 
         /// <summary>
         /// The keymap a player starts with: the dat's two default keymaps as one.

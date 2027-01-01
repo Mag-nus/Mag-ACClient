@@ -228,7 +228,7 @@ namespace Mag_ACClient
             CloseHud();
             enteringCharacterName = slot.Name;
             enterSwitchedToPortal = false;
-            pregame?.ShowWait(PregameController.GetRetailString(PregameController.StrEnteringWorld, "Entering World"));
+            pregame?.ShowWait(PregameController.GetRetailString(PregameController.StrEnteringWorld));
 
             if (options.Verbose)
                 Console.WriteLine($"Entering world as '{slot.Name}' (0x{slot.CharacterId:X8})...");

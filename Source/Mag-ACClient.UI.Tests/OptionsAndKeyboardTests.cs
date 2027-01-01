@@ -68,7 +68,7 @@ namespace Mag_ACClient.UI.Tests
                 Assert.Inconclusive("Retail DATs not found.");
 
             static void Check(uint tableId, string token) =>
-                Assert.IsNotNull(UiElement.ResolveStringTableText(tableId, CharGenController.ComputeRetailStringHash(token)), token);
+                Assert.IsNotNull(UiElement.FindStringTableText(tableId, CharGenController.ComputeRetailStringHash(token)), token);
 
             foreach (var row in HudOptionsState.CharacterOptionRows)
             {

@@ -188,7 +188,6 @@ namespace Mag_ACClient.UI
 
         // retail: gmVitalsUI::Update
         private static string VitalBarLabel(int current, int maximum) =>
-            UiElement.FormatStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash("ID_Vitals_VitalBarLabel"),
-                string.Create(CultureInfo.InvariantCulture, $"{current:N0}/{maximum:N0}"), ("CUR", current), ("MAX", maximum));
+            UiElement.FormatStringTableText(DatIds.UiStrings, CharGenController.ComputeRetailStringHash("ID_Vitals_VitalBarLabel"), ("CUR", current), ("MAX", maximum));
     }
 }

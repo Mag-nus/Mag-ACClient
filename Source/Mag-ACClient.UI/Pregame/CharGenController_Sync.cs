@@ -234,7 +234,7 @@ namespace Mag_ACClient.UI
             {
                 townHeaderEl = tPair.Page.FindById(TownHeaderId);
                 townDescEl = tPair.Page.FindById(TownDescId);
-                foreach (var (areaIdx, pinId, _, _, _) in TownMappings)
+                foreach (var (areaIdx, pinId, _, _) in TownMappings)
                 {
                     var pin = tPair.Page.FindById(pinId);
                     var captured = areaIdx;
@@ -398,11 +398,11 @@ namespace Mag_ACClient.UI
                     {
                         lastHeritageDescId = hId;
                         heritageDescEl.TextScroll.Offset = 0;
-                        var startHdr = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageStartingSkillsHeader, string.Empty);
-                        var startSkills = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageStartingSkills, string.Empty);
-                        var bonusHdr = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageBonusSkillsHeader, string.Empty);
-                        var bonusSkills = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, bonusSkillsId, string.Empty);
-                        var lore = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, loreId, string.Empty);
+                        var startHdr = UiElement.FindStringTableText(PregameController.PregameStringTableId, StrHeritageStartingSkillsHeader) ?? string.Empty;
+                        var startSkills = UiElement.FindStringTableText(PregameController.PregameStringTableId, StrHeritageStartingSkills) ?? string.Empty;
+                        var bonusHdr = UiElement.FindStringTableText(PregameController.PregameStringTableId, StrHeritageBonusSkillsHeader) ?? string.Empty;
+                        var bonusSkills = UiElement.FindStringTableText(PregameController.PregameStringTableId, bonusSkillsId) ?? string.Empty;
+                        var lore = UiElement.FindStringTableText(PregameController.PregameStringTableId, loreId) ?? string.Empty;
 
                         // retail: gmCGHeritagePage writes the skill headings in colour 1 of the text element.
                         var green = heritageDescEl.FontColors is { Count: > 1 } colors ? colors[1] : heritageDescEl.TextColor;
@@ -463,10 +463,7 @@ namespace Mag_ACClient.UI
 
             if (profDescEl != null && hg != null && Model.TemplateIndex >= 0 && Model.TemplateIndex < hg.Templates.Count)
             {
-                var fallback = $"{hg.Templates[Model.TemplateIndex].Name}\n\nAdjust attributes using the sliders or lock individual attributes to preserve them while rebalancing.";
-                profDescEl.Text = activeDescId != 0
-                    ? PregameController.GetRetailString(activeDescId, fallback)
-                    : fallback;
+                profDescEl.Text = activeDescId != 0 ? PregameController.GetRetailString(activeDescId) : string.Empty;
             }
 
             if (profCreditsValEl != null)
@@ -575,12 +572,12 @@ namespace Mag_ACClient.UI
                     if (Model.IsGearKnight)
                     {
                         if (hairEl != null)
-                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_HairButton"), "Head");
+                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_HairButton"));
                         if (eyesEl != null)
-                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_EyesButton"), "Core");
+                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_EyesButton"));
                         if (skinEl != null)
                         {
-                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_SkinButton"), "Armor");
+                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_SkinButton"));
                             skinEl.AuthoredY = 90;
                         }
                         zoomedIn = true;
@@ -590,12 +587,12 @@ namespace Mag_ACClient.UI
                     else if (Model.IsOlthoi)
                     {
                         if (hairEl != null)
-                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_HairButton"), "Head");
+                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_HairButton"));
                         if (eyesEl != null)
-                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_EyesButton"), "Eyes");
+                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_EyesButton"));
                         if (skinEl != null)
                         {
-                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_SkinButton"), "Carapace");
+                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_SkinButton"));
                             skinEl.AuthoredY = 90;
                         }
                         zoomedIn = true;
@@ -605,12 +602,12 @@ namespace Mag_ACClient.UI
                     else
                     {
                         if (hairEl != null)
-                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_HairStyle"), "Hair Style");
+                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_HairStyle"));
                         if (eyesEl != null)
-                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_Eyes"), "Eyes");
+                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_Eyes"));
                         if (skinEl != null)
                         {
-                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_Skin"), "Skin");
+                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_Skin"));
                             skinEl.AuthoredY = 180;
                         }
                     }
@@ -690,7 +687,7 @@ namespace Mag_ACClient.UI
                 return;
 
             // Retail gmCGTownPage::SetTown keeps all 4 town pins visible and sets states 0x10000034..0x10000037 on gmCGTownPage (0x100003D5).
-            foreach (var (areaIdx, pinId, headerState, descStringId, fallbackDesc) in TownMappings)
+            foreach (var (areaIdx, pinId, headerState, descStringId) in TownMappings)
             {
                 var pin = tPair.Page.FindById(pinId);
                 var selected = Model.StartArea == areaIdx;
@@ -712,8 +709,8 @@ namespace Mag_ACClient.UI
                     }
                     if (townDescEl != null)
                     {
-                        var townText = PregameController.GetRetailString(descStringId, fallbackDesc);
-                        var howTo = PregameController.GetRetailString(StrTownHowTo, string.Empty);
+                        var townText = PregameController.GetRetailString(descStringId);
+                        var howTo = PregameController.FindRetailString(StrTownHowTo);
                         townDescEl.Text = string.IsNullOrWhiteSpace(howTo) ? townText : $"{townText}\n\n{howTo}";
                     }
                 }
@@ -729,7 +726,7 @@ namespace Mag_ACClient.UI
             if (summaryNameEl != null)
             {
                 var placeholder = string.IsNullOrEmpty(Model.Name) && (summaryNamePromptPending || !summaryNameFocused);
-                var prompt = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NamePrompt"), "[ Name ]");
+                var prompt = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NamePrompt"));
                 summaryNameEl.Text = placeholder ? prompt : Model.Name;
                 summaryNameEl.CaretVisible = summaryNameFocused && !placeholder;
                 var editor = SyncedNameEditor();
@@ -746,32 +743,25 @@ namespace Mag_ACClient.UI
             {
                 lastSummaryHowToKey = howToKey;
                 summaryHowToEl.TextScroll.Offset = 0;
-                var intro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowTo, "Review your character summary and enter your character's name above, then click FINISH.");
+                var intro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowTo);
                 var namesKey = GetRetailNamingConventionStringKey(Model.HeritageGroup, Model.Gender);
                 var namesText = namesKey != null
-                    ? UiElement.ResolveStringTableText(PregameController.PregameStringTableId, ComputeRetailStringHash(namesKey), string.Empty)
+                    ? UiElement.FindStringTableText(PregameController.PregameStringTableId, ComputeRetailStringHash(namesKey)) ?? string.Empty
                     : string.Empty;
-                var outro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowToEnd, string.Empty);
+                var outro = UiElement.FindStringTableText(PregameController.PregameStringTableId, StrSummaryHowToEnd) ?? string.Empty;
                 summaryHowToEl.Text = string.Concat(intro, namesText, outro);
             }
         }
 
-        private void FillSkillRow(UiElement row, (bool IsHeader, string HeaderTitle, uint SkillId) item)
+        private void FillSkillRow(UiElement row, (bool IsHeader, string HeaderKey, uint SkillId) item)
         {
             if (item.IsHeader)
             {
                 if (row.FindById(SkillHeaderTitleId) is not { } title)
                     return;
 
-                var key = item.HeaderTitle switch
-                {
-                    "Specialized Skills" => "ID_CharGen_Specialized",
-                    "Trained Skills" => "ID_CharGen_Trained",
-                    "Useable Untrained Skills" => "ID_CharGen_UseableUntrained",
-                    _ => "ID_CharGen_UnuseableUntrained"
-                };
-                title.Text = PregameController.GetRetailString(ComputeRetailStringHash(key), item.HeaderTitle);
-                title.TooltipText = PregameController.GetRetailString(ComputeRetailStringHash(key + "_Tooltip"), null);
+                title.Text = PregameController.GetRetailString(ComputeRetailStringHash(item.HeaderKey));
+                title.TooltipText = PregameController.FindRetailString(ComputeRetailStringHash(item.HeaderKey + "_Tooltip"));
                 title.MouseVisible = true;
                 return;
             }

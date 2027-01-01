@@ -121,7 +121,7 @@ namespace Mag_ACClient.UI.Tests
                 Assert.Inconclusive("No retail dats.");
 
             string Text(string id, params (string, object)[] variables) =>
-                UiElement.FormatStringTableText(DatIds.UiStrings, SpellTable.ComputeHash(id), "fallback", variables);
+                UiElement.FindStringTableText(DatIds.UiStrings, SpellTable.ComputeHash(id), variables);
 
             Assert.AreEqual("You have augmented your Innate Focus 1 time.\n\n", Text("ID_CharacterInfo_Augmentation_Attribute_Focus", ("NUM_AUGMENTATIONS", 1)));
             Assert.AreEqual("You have augmented your Innate Focus 10 times.\n\n", Text("ID_CharacterInfo_Augmentation_Attribute_Focus", ("NUM_AUGMENTATIONS", 10)));

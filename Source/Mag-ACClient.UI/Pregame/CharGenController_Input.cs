@@ -262,7 +262,7 @@ namespace Mag_ACClient.UI
                     var editor = SyncedNameEditor();
                     if (editor.Length >= MaxCharacterNameLength && !editor.HasSelection)
                     {
-                        ShowError(PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NameTooLong"), "Character names cannot exceed 32 characters."));
+                        ShowError(PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NameTooLong")));
                         return true;
                     }
                     editor.InsertChar(c);

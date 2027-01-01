@@ -921,15 +921,21 @@ namespace Mag_ACClient.UI
             return resolved;
         }
 
-        public static string ResolveStringTableText(uint tableId, uint stringId, string fallback = null) => FormatStringTableText(tableId, stringId, fallback);
+        public static string ResolveStringTableText(uint tableId, uint stringId) => FormatStringTableText(tableId, stringId);
 
         /// <summary>
         /// Reads a text with variables, and fills them in by name. See <see cref="StringTableText.Create"/> for the values.
         /// </summary>
-        public static string FormatStringTableText(uint tableId, uint stringId, string fallback, params (string Name, object Value)[] variables)
+        public static string FormatStringTableText(uint tableId, uint stringId, params (string Name, object Value)[] variables) =>
+            StringTableText.Get(StringTableText.Create(tableId, stringId, variables));
+
+        /// <summary>
+        /// For a text that need not be there: null when the dat lacks it, in place of retail's error text.
+        /// </summary>
+        public static string FindStringTableText(uint tableId, uint stringId, params (string Name, object Value)[] variables)
         {
             var info = StringTableText.Create(tableId, stringId, variables);
-            return StringTableText.IsValid(info) ? StringTableText.Get(info) : fallback;
+            return StringTableText.IsValid(info) ? StringTableText.Get(info) : null;
         }
     }
 }

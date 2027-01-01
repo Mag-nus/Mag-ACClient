@@ -505,16 +505,12 @@ namespace Mag_ACClient.UI
                 {
                     linkStatusShown = (LinkPacketLoss, LinkRoundTripMs);
                     var StrTable = DatIds.UiStrings;
-                    var info = UiElement.ResolveStringTableText(StrTable, 0x0D632F7Fu, "The Link Indicator shows the current status of your connection to the game servers.");
-                    var colors = UiElement.ResolveStringTableText(StrTable, 0x038FABF3u, "\n\nGREEN = your link is good.\nYELLOW = no packets for at least 5 sec.\nRED = no packets for at least 20 sec.");
-                    var disc = UiElement.ResolveStringTableText(StrTable, 0x05481084u, "\n\nIf approximately forty seconds pass without receiving a packet, you will be disconnected from the server.");
-                    var lossVal = string.Create(CultureInfo.InvariantCulture, $"{LinkPacketLoss:F2}");
-                    var pingVal = LinkRoundTripMs.HasValue
-                        ? string.Create(CultureInfo.InvariantCulture, $"{LinkRoundTripMs.Value:F0}")
-                        : "????";
-                    var lossLine = UiElement.FormatStringTableText(StrTable, 0x0CADBA93u, $"\n\n\nPacket loss for the last 10 sec: {lossVal}%", ("PACKET_LOSS", ((double)LinkPacketLoss, 2)));
-                    var pingLine = UiElement.FormatStringTableText(StrTable, 0x0D6485F7u, $"\n\nRoundtrip Ping time to Server: {pingVal} ms\n(Includes Internet latency)",
-                        ("PING", LinkRoundTripMs.HasValue ? ((double)LinkRoundTripMs.Value, 0) : pingVal));
+                    var info = UiElement.ResolveStringTableText(StrTable, 0x0D632F7Fu);
+                    var colors = UiElement.ResolveStringTableText(StrTable, 0x038FABF3u);
+                    var disc = UiElement.ResolveStringTableText(StrTable, 0x05481084u);
+                    var lossLine = UiElement.FormatStringTableText(StrTable, 0x0CADBA93u, ("PACKET_LOSS", ((double)LinkPacketLoss, 2)));
+                    var pingLine = UiElement.FormatStringTableText(StrTable, 0x0D6485F7u,
+                        ("PING", LinkRoundTripMs.HasValue ? ((double)LinkRoundTripMs.Value, 0) : "????"));
                     linkStatusText = info + colors + disc + lossLine + pingLine;
                 }
                 linkStatusTextEl.Text = linkStatusText;
@@ -709,8 +705,8 @@ namespace Mag_ACClient.UI
         {
             if (entry.Component is not { } comp)
             {
-                row.Text = componentHeadings[entry.Category] ??= UiElement.ResolveStringTableText(ComponentStringTableId,
-                    ACE.DatLoader.FileTypes.SpellTable.ComputeHash("ID_SpellComp_Category_" + ComponentCategoryIds[entry.Category]), string.Empty);
+                row.Text = componentHeadings[entry.Category] ??= UiElement.FindStringTableText(ComponentStringTableId,
+                    ACE.DatLoader.FileTypes.SpellTable.ComputeHash("ID_SpellComp_Category_" + ComponentCategoryIds[entry.Category])) ?? string.Empty;
                 return;
             }
 

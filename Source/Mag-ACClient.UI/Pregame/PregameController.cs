@@ -274,8 +274,8 @@ namespace Mag_ACClient.UI
             dialog = new RetailDialogHost(loadRetailLayouts);
             dialog.UiSoundTriggered = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
 
-            statusMessage = GetRetailString(StrConnectProgress, "Connect progress");
-            PatchStatusMessage = GetRetailString(StrUpdateProgress, "Update progress");
+            statusMessage = GetRetailString(StrConnectProgress);
+            PatchStatusMessage = GetRetailString(StrUpdateProgress);
 
             var (layoutId, rootElementId) = mode switch
             {
@@ -302,8 +302,11 @@ namespace Mag_ACClient.UI
             root = new UiElement { ElementId = layoutId, AuthoredWidth = 800, AuthoredHeight = 600, RightEdge = 1, BottomEdge = 1 };
         }
 
-        public static string GetRetailString(uint stringId, string fallback) =>
-            UiElement.ResolveStringTableText(PregameStringTableId, stringId, fallback)?.TrimEnd('\r', '\n') ?? fallback;
+        public static string GetRetailString(uint stringId) =>
+            UiElement.ResolveStringTableText(PregameStringTableId, stringId).TrimEnd('\r', '\n');
+
+        public static string FindRetailString(uint stringId) =>
+            UiElement.FindStringTableText(PregameStringTableId, stringId)?.TrimEnd('\r', '\n');
 
         /// <summary>
         /// Sets the Login/DataPatch connection progress and updates retail state <c>0x1</c> / <c>0x1000003B</c> / <c>0x1000003C</c> on <c>0x10000420</c>.
@@ -317,17 +320,17 @@ namespace Mag_ACClient.UI
             if (ConnectProgress <= 0f)
             {
                 targetState = StateConnectDefault;
-                statusMessage = GetRetailString(StrConnectProgress, "Connect progress");
+                statusMessage = GetRetailString(StrConnectProgress);
             }
             else if (ConnectProgress < 1f)
             {
                 targetState = StateConnecting;
-                statusMessage = GetRetailString(StrConnecting, "Connecting...");
+                statusMessage = GetRetailString(StrConnecting);
             }
             else
             {
                 targetState = StateConnected;
-                statusMessage = GetRetailString(StrConnected, "Connected!");
+                statusMessage = GetRetailString(StrConnected);
             }
 
             if (statusTextEl != null && statusTextEl.HasState(targetState))
@@ -343,17 +346,17 @@ namespace Mag_ACClient.UI
             {
                 case DataPatchPhase.Idle:
                     PatchProgress = 0f;
-                    PatchStatusMessage = GetRetailString(StrUpdateProgress, "Update progress");
+                    PatchStatusMessage = GetRetailString(StrUpdateProgress);
                     break;
                 // retail: gmDataPatchUI::OnDDDEvent, where only received bytes and the end move the meter
                 case DataPatchPhase.LookingForData:
-                    PatchStatusMessage = GetRetailString(StrLookingForData, "Looking for data to patch...");
+                    PatchStatusMessage = GetRetailString(StrLookingForData);
                     break;
                 case DataPatchPhase.Queued:
                     PatchStatusMessage = FormatQueueMessage(queuePosition);
                     break;
                 case DataPatchPhase.Patching:
-                    PatchStatusMessage = GetRetailString(StrPatchingData, "Patching data...");
+                    PatchStatusMessage = GetRetailString(StrPatchingData);
                     break;
                 case DataPatchPhase.Progress:
                     // retail: gmDataPatchUI::OnDDDEvent, nothing to fetch counts as all fetched
@@ -365,7 +368,7 @@ namespace Mag_ACClient.UI
                     break;
                 case DataPatchPhase.Done:
                     PatchProgress = 1f;
-                    PatchStatusMessage = GetRetailString(StrPatchingDone, "Patching Done!");
+                    PatchStatusMessage = GetRetailString(StrPatchingDone);
                     break;
                 case DataPatchPhase.Error:
                     PatchStatusMessage = string.IsNullOrWhiteSpace(errorDetail)
@@ -377,20 +380,17 @@ namespace Mag_ACClient.UI
 
         private static string FormatQueueMessage(int queuePos)
         {
-            return UiElement.FormatStringTableText(PregameStringTableId, StrPatchQueue,
-                $"Too many people patching.  We're #{AppraisalSystem.Commas(queuePos)} in line...", ("total", queuePos));
+            return UiElement.FormatStringTableText(PregameStringTableId, StrPatchQueue, ("total", queuePos));
         }
 
         private static string FormatPatchProgressMessage(int percent, long totalKb)
         {
-            return UiElement.FormatStringTableText(PregameStringTableId, StrPatchProgress,
-                $"{percent}% of {AppraisalSystem.Commas(totalKb)}K complete...", ("percent", percent), ("total", totalKb));
+            return UiElement.FormatStringTableText(PregameStringTableId, StrPatchProgress, ("percent", percent), ("total", totalKb));
         }
 
         private static string FormatDeleteWarning(string characterName)
         {
-            return UiElement.FormatStringTableText(PregameStringTableId, StrDeleteWarning,
-                $"WARNING! {characterName} will be deleted. Type 'DELETE' in the box below and press the Done button.", ("PLAYER", characterName));
+            return UiElement.FormatStringTableText(PregameStringTableId, StrDeleteWarning, ("PLAYER", characterName));
         }
 
         public UiElement RootElement => root;
@@ -697,7 +697,7 @@ namespace Mag_ACClient.UI
             {
                 var id1Hash = CharGenController.ComputeRetailStringHash("ID_Credits1");
                 foreach (var fileId in DatManager.LanguageDat.AllFiles.Keys)
-                    if ((fileId >> 24) == 0x23u && UiElement.ResolveStringTableText(fileId, id1Hash, null) != null)
+                    if ((fileId >> 24) == 0x23u && UiElement.FindStringTableText(fileId, id1Hash) != null)
                     {
                         creditsChunkCount = Math.Max(1, AppendRetailCreditChunks(fileId, lines));
                         break;
@@ -716,7 +716,7 @@ namespace Mag_ACClient.UI
             for (var i = 1; i <= 500; i++)
             {
                 var hash = CharGenController.ComputeRetailStringHash($"ID_Credits{i}");
-                var chunk = UiElement.ResolveStringTableText(tableDid, hash, null);
+                var chunk = UiElement.FindStringTableText(tableDid, hash);
                 if (chunk == null)
                     break;
                 sb.Append(chunk);
@@ -1122,7 +1122,7 @@ namespace Mag_ACClient.UI
             if (HasActiveModal)
                 return;
 
-            var prompt = GetRetailString(StrConfirmExit, "Are you sure you want to leave?");
+            var prompt = GetRetailString(StrConfirmExit);
             dialog.ShowConfirm(prompt, () => ExitRequested?.Invoke());
         }
 
@@ -1132,7 +1132,7 @@ namespace Mag_ACClient.UI
         public void BeginDeleteConfirmation(CharacterSlotInfo slot)
         {
             var warning = FormatDeleteWarning(slot.Name);
-            var requiredWord = GetRetailString(StrDeleteWord, "DELETE");
+            var requiredWord = GetRetailString(StrDeleteWord);
             dialog.ShowTextInputConfirm(warning, requiredWord, () => DeleteCharacterRequested?.Invoke(slot));
         }
 
@@ -1149,7 +1149,7 @@ namespace Mag_ACClient.UI
         /// </summary>
         public void ShowWait(string message = null)
         {
-            var text = string.IsNullOrWhiteSpace(message) ? GetRetailString(StrPleaseWait, "Please Wait") : message;
+            var text = string.IsNullOrWhiteSpace(message) ? GetRetailString(StrPleaseWait) : message;
             dialog.ShowWait(text);
         }
 

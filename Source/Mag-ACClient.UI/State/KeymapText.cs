@@ -123,8 +123,7 @@ namespace Mag_ACClient.UI
             var text = new StringBuilder();
             void Line(string line) => text.Append(line).Append("\r\n");
 
-            var help = UiElement.ResolveStringTableText(HelpStringTableId, CharGenController.ComputeRetailStringHash("ID_KeymapHelp"),
-                "Asheron's Call: Throne of Destiny Keymap File");
+            var help = UiElement.ResolveStringTableText(HelpStringTableId, CharGenController.ComputeRetailStringHash("ID_KeymapHelp"));
             foreach (var line in (help.EndsWith('\n') ? help[..^1] : help).Split('\n'))
                 Line("#" + line);
             var name = keymap.Name.Replace("\\", "\\\\").Replace("\"", "\\\"");

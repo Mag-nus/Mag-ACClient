@@ -697,13 +697,13 @@ namespace Mag_ACClient.UI.Tests
             foreach (var row in HudOptionsState.ConfigOptionRows)
             {
                 if (row.Kind == HudConfigOptionKind.Header)
-                    headers.Add(row.Label);
+                    headers.Add(row.Token);
                 else
                     keys.Add(row.Key);
             }
 
             CollectionAssert.AreEqual(
-                new[] { "Sound Options", "Camera Options", "Graphics Options", "Texture Options", "Input Options", "UI Options" },
+                new[] { "ID_Sound_SoundSection", "ID_Camera_CameraSection", "ID_Graphics_GraphicsSection", "ID_Graphics_TextureSection", "ID_Input_InputSection", "ID_UI_UISection" },
                 headers);
             Assert.IsTrue(keys.Contains("Resolution"));
             Assert.IsTrue(keys.Contains("FullScreen"));
