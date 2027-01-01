@@ -180,7 +180,11 @@ namespace ACE.Physics.Common
         {
             var mover = transition.ObjectInfo.Object;
 
-            if (!mover.IsPlayer || transition.CollisionInfo.VerifiedRestrictions || transition.SpherePath.BeginCell?.Id == Id)
+            if (!mover.IsPlayer)
+                return TransitionState.OK;
+
+            // retail asks at every step. On a server that makes housing barriers bounce (ACE #2891)
+            if (mover.World.IsServer && (transition.CollisionInfo.VerifiedRestrictions || transition.SpherePath.BeginCell?.Id == Id))
                 return TransitionState.OK;
 
             var weenie = mover.WeenieObj;
@@ -208,12 +212,11 @@ namespace ACE.Physics.Common
 
         /// <summary>
         /// Collects the cells that the spheres at a position reach into.
-        /// The set is added to, never emptied: the cells of earlier calls stay in it.
         /// </summary>
         /// <returns>The cell that holds the centre of the first sphere, when wantCell is set.</returns>
         public static ObjCell FindCellList(PhysicsWorld world, in WorldPosition position, int numSphere, ReadOnlySpan<Sphere> spheres, CellArray cellArray, bool wantCell, SpherePath path)
         {
-            cellArray.AddedOutside = false;
+            cellArray.Clear();
 
             var visibleCell = world.GetLandCell(position.Cell);
 
@@ -231,7 +234,7 @@ namespace ACE.Physics.Common
 
             if (visibleCell != null && numSphere != 0)
             {
-                for (var i = 0; i < cellArray.Cells.Count; i++)
+                for (var i = 0; i < cellArray.Count; i++)
                 {
                     var cell = cellArray.GetCellAt(i);
 
@@ -243,8 +246,10 @@ namespace ACE.Physics.Common
 
                 if (wantCell)
                 {
-                    foreach (var cell in cellArray.Cells.Values)
+                    for (var i = 0; i < cellArray.Count; i++)
                     {
+                        var cell = cellArray.GetCellAt(i);
+
                         if (cell == null)
                             continue;
 
@@ -260,26 +265,23 @@ namespace ACE.Physics.Common
                                 if (path != null)
                                     path.HitsInteriorCell = true;
 
-                                return currCell;
+                                break;
                             }
                         }
                     }
                 }
-            }
 
-            if (!cellArray.LoadCells && (position.Cell & 0xFFFF) >= 0x100)
-            {
-                // removing from a dictionary does not end a walk through it
-                foreach (var cell in cellArray.Cells.Values)
+                if (!cellArray.LoadCells && visibleCell is EnvCell envCell)
                 {
-                    if (cell == null)
-                        continue;
+                    for (var i = 0; i < cellArray.Count;)
+                    {
+                        var cellId = cellArray.GetCellIdAt(i);
 
-                    if (visibleCell.Id == cell.Id)
-                        continue;
-
-                    if (!((EnvCell)visibleCell).HasVisibleCell(cell.Id))
-                        cellArray.RemoveCell(cell);
+                        if (cellId == envCell.Id || envCell.IsOnVisibleList(cellId))
+                            i++;
+                        else
+                            cellArray.RemoveCellAt(i);
+                    }
                 }
             }
 

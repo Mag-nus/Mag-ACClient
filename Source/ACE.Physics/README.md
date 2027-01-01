@@ -98,9 +98,13 @@ Deliberate:
 - An inelastic object that is stopped reports a collision with the environment, so that a
   server's spell projectile explodes (ACE #1028). Retail only zeroes the velocity
   (`CPhysicsObj::handle_all_collisions`).
-- A cell is asked who may enter only when the move did not begin in it, and once in a move, or
-  housing barriers bounce (ACE #2891). Retail asks at every step
-  (`CObjCell::check_entry_restrictions`, [CObjCell.c]).
+- In a server's world a cell is asked who may enter only when the move did not begin in it, and
+  once in a move, or housing barriers bounce (ACE #2891). A client's asks at every step, as
+  retail does (`CObjCell::check_entry_restrictions`, [CObjCell.c]).
+- An object placed on land that is new to a client, and refused there, keeps its place and waits
+  without a cell until its host enters it again. Retail has not read such land by then, and the
+  object waits for it (`CObjectMaint::GotoLostCell`, [CObjMaint.c]). A host that keeps landblocks
+  longer than retail says which count as new (`IsLandInView`).
 - The parts of an object without a collision tree are not moved with it (ACE #962), unless the
   world sets `UpdateAllParts`, as a client that draws does. A server does not pay for them.
 - A placement that may slide and does not fit at once starts over only for an object without a
@@ -108,43 +112,34 @@ Deliberate:
   condition (`CTransition::validate_placement_transition`).
 - A cell that is asked for is loaded: by a server's world itself, by a client's host if it chooses
   (`LandblockSource`). Retail never loads for a question: a cell outside its window is missing.
+  What stands still in a client's world doesn't load the landblock beside it either, or one would
+  load the next: its cells there are missing until that landblock comes.
 - A motion table's `re_modify` gives up a chain of modifiers past 32 levels. Retail's has no guard
   (`CMotionTable::re_modify`, [CMTable.c]) and runs out of stack on four motion tables of the
   dat: 0x090001A9, 0x090001FE, 0x0900020F and 0x09000230, with a turn and a sidestep or two turns.
 
 Not fixed yet: mistakes of the port, which `ACE.Server/Physics` had too. Each changes results, so
-none was fixed before ACE.Server moved onto the library. Retail's side is in the files named.
+none was fixed before ACE.Server moved onto the library. This copy has others fixed, which change
+a server's results too: `docs/ACE-ISSUES.md` 48, 52 and 71 to 88. Retail's side is in the files
+named.
 
 - The transition ([CTransition.c], [CSpherePath.c]):
-  - `ValidateTransition` takes two frames for the same by their origins alone.
   - `CollisionInfo.Init` empties one list where `COLLISIONINFO::init` clears nine fields, and
     normals are stored at the length given, not as unit vectors.
   - `CheckWalkable` keeps the checked position where `RestoreCheckPos` reads it;
-    `ValidateWalkable` answers "adjusted" every time; `TransitionalInsert` leaves "hit the back
-    of a polygon" set; a turn on the spot sets the checked position before the rotation.
+    `TransitionalInsert` leaves "hit the back of a polygon" set; a turn on the spot sets the
+    checked position before the rotation.
   - The placement search steps round its rings with pi; retail's constant is 3.1415999.
-- Shapes ([CSphere.c], [CCylSphere.c], [CPolygon.c], [CBSPTree.c]):
-  - `SlideSphere` answers OK for Collided when the two normals are opposite.
-  - A polygon's `CheckWalkable` refuses one that faces away from "up", and stops at the first
-    edge the centre lies outside of.
-  - A tree: `PlacementInsert` keeps the hit polygon and the doubled radius between tries;
-    `FindCollisions` checks the second sphere of a path-clipped object in the air;
-    `StepSphereDown` does not mark the cells to be found again; `AdjustToPlacementPoly` turns
-    the radius round once where retail does twice.
-  - A cylinder: a step down onto it sets no contact cell, and the second sphere slides with the
-    first one's offset.
-  - `Plane.IntersectBox` adds its tolerance to the distance; `BBox.LocalToGlobal` can make a
-    tilted box smaller; `CylinderDistance` of one cylinder above another answers the sideways
-    overlap (retail: the gap in height; the direction is read from a lost comparison).
-- Cells ([CObjCell.c], [CEnvCell.c], [CLandCell.c]):
+- Shapes ([CCylSphere.c], [CBSPTree.c]):
+  - A tree's `StepSphereDown` does not mark the cells to be found again.
+  - `CylinderDistance` of one cylinder above another answers the sideways overlap (retail: the
+    gap in height; the direction is read from a lost comparison).
+- Cells ([CObjCell.c], [CEnvCell.c]):
   - The object loop of a cell skips the mover by id, not by object (`find_obj_collisions`).
     Scenery, the dat's objects and ACE's sight object all have id 0, so the sight check sees
     through scenery and the dat's objects. The child list compares ids likewise.
-  - A search's set of cells is not emptied first (`find_cell_list`), so a transition's holds
-    every cell along the path, and it is pruned as if "do not load cells" were set.
-  - `CheckBuildingTransit` for parts adds the cell on the other side than retail's;
-    `AddAllOutsideCells` measures from every part in turn; `EnvCell.PointInCell` asks the tree
-    of a cell without portals, where retail answers "outside".
+  - `EnvCell.PointInCell` asks the tree of a cell without portals, where retail answers
+    "outside".
   - An entry taken off a cell's list leaves the order; retail moves the last one into the gap.
 - Motions ([CMTable.c], [CMotionInterp.c], [CMoveToManager.c]):
   - An action by way of the style's default substate counts, for the way back, the animations
@@ -482,8 +477,6 @@ Not fixed yet, or not compared:
 
 - Indoors `GetAutonomyBlipDistance` gives 25 m to every player. Retail gives 25 m to the client's
   own player and 20 m to every other object.
-- An object with a collision tree that came from the server and reached for a missing cell keeps
-  it as missing: a mover's own set of cells is never emptied.
 - Not compared with retail: `MoveOrTeleport`, `AcceptMovement` and the Apply methods against
   `CPhysicsObj::unpack_movement` ([CPhysicsObj.c]), and the last client beyond its jump rules.
 - The client's code has no other implementation to be compared with: its tests show that it

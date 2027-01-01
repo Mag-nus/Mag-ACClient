@@ -175,7 +175,8 @@ namespace ACE.Physics.Common
             if (CellInRange(cellID))
             {
                 var block_x = (blockCellID >> BlockPartShift & BlockX_Mask) >> MaxBlockShift << LandblockShift;
-                if (block_x >= 0 && block_x < LandLength)
+                var block_y = (blockCellID >> BlockPartShift & BlockY_Mask) << LandblockShift;
+                if (block_x < LandLength && block_y < LandLength)
                     return true;
             }
             return false;

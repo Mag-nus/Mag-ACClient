@@ -101,9 +101,8 @@ namespace ACE.Physics.Common
 
                     if (path.NumSphere > 1)
                     {
-                        // the first sphere's offset goes with the second sphere here, as it always has
                         if (CollidesWithSphere(globSphere1, disp1, radsum))
-                            return SlideSphere(transition, globSphere1, disp, radsum, 1);
+                            return SlideSphere(transition, globSphere1, disp1, radsum, 1);
                     }
                 }
                 else if ((obj.State & ObjectInfoState.PathClipped) != 0)
@@ -352,8 +351,8 @@ namespace ACE.Physics.Common
                 var contactPoint = new Vector3(checkPos.Center.X, checkPos.Center.Y, checkPos.Center.Z + (deltaz - checkPos.Radius));
                 var contactPlane = new Plane(normal, -Vector3.Dot(normal, contactPoint));
 
-                // the cell of the contact plane is left as it was
                 transition.CollisionInfo.SetContactPlane(contactPlane, true);
+                transition.CollisionInfo.ContactPlaneCellId = path.CheckPos.Cell;
 
                 path.WalkInterp = interp;
                 path.AddOffsetToCheckPos(new Vector3(0, 0, deltaz));

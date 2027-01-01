@@ -118,7 +118,8 @@ namespace Mag_ACClient.Physics
 
             physicsWorld = new PhysicsWorld(new PhysicsData(DatManager.PortalDat, DatManager.CellDat), PhysicsRole.Client)
             {
-                LandblockSource = LoadSafeLandblock
+                LandblockSource = LoadSafeLandblock,
+                HeldLandblockSource = id => physicsLandblocks.GetValueOrDefault(id)
             };
             return physicsWorld;
         }
@@ -203,7 +204,6 @@ namespace Mag_ACClient.Physics
             Span<AceSphere> spheres = stackalloc AceSphere[1];
             spheres[0] = new AceSphere(origin, MathF.Max(0.01f, radius));
             var cellArray = new CellArray();
-            cellArray.SetDynamic();
             var curPos = new WorldPosition(currentCellId, new WorldFrame(origin, Quaternion.Identity));
             var resolved = ObjCell.FindCellList(world, curPos, 1, spheres, cellArray, wantCell: true, path: null);
             if (resolved != null)
@@ -537,8 +537,12 @@ namespace Mag_ACClient.Physics
             }
             if (stale != null && stale.Count > 0)
             {
-                for (var i = 0; i < stale.Count; i++)
-                    physicsLandblocks.Remove(stale[i]);
+                foreach (var id in stale)
+                {
+                    // the landblocks that stay would otherwise keep its objects, and get them a second time when it is read again
+                    physicsLandblocks[id].ReleaseShadowObjs();
+                    physicsLandblocks.Remove(id);
+                }
                 viewerProbe = null;
                 rayProbe = null;
             }

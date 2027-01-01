@@ -1,39 +1,57 @@
-using System;
 using System.Collections.Generic;
 
 namespace ACE.Physics.Common
 {
     /// <summary>
-    /// The cells that something touches.<para />
-    /// Looking for the cells again does not empty the set: it grows until it is cleared. A transition clears its set when it is done,
-    /// so its set holds every cell touched along the path. The cells are walked in the order of the dictionary, which the results depend on.
+    /// The cells that something touches, in the order they were found, which the results depend on. Looking for the cells again empties the set first.
     /// </summary>
     public sealed class CellArray
     {
         public bool AddedOutside;
 
-        public bool LoadCells;
+        /// <summary>
+        /// Whether the cells are for something that moves: cells that can't be seen from an indoor position stay in the set.
+        /// </summary>
+        public bool LoadCells = true;
+
+        private readonly List<(uint Id, ObjCell Cell)> cells = new List<(uint Id, ObjCell Cell)>();
+
+        public int Count => cells.Count;
 
         /// <summary>
-        /// A cell that is not loaded is in the set as null.
+        /// Empties the set, for an object that does not move.
         /// </summary>
-        public readonly Dictionary<uint, ObjCell> Cells = new Dictionary<uint, ObjCell>();
-
         public void SetStatic()
         {
-            AddedOutside = false;
+            Clear();
             LoadCells = false;
         }
 
+        /// <summary>
+        /// Empties the set, for an object that moves.
+        /// </summary>
         public void SetDynamic()
         {
-            AddedOutside = false;
+            Clear();
             LoadCells = true;
         }
 
+        public void Clear()
+        {
+            AddedOutside = false;
+            cells.Clear();
+        }
+
+        /// <param name="cell">Null for a cell that is not loaded.</param>
         public void AddCell(uint cellId, ObjCell cell)
         {
-            Cells.TryAdd(cellId, cell);
+            foreach (var entry in cells)
+            {
+                if (entry.Id == cellId)
+                    return;
+            }
+
+            cells.Add((cellId, cell));
         }
 
         /// <summary>
@@ -41,27 +59,21 @@ namespace ACE.Physics.Common
         /// </summary>
         public ObjCell GetCellAt(int index)
         {
-            foreach (var cell in Cells.Values)
-            {
-                if (index == 0)
-                    return cell;
-
-                index--;
-            }
-
-            throw new ArgumentOutOfRangeException(nameof(index));
+            return cells[index].Cell;
         }
 
-        public void RemoveCell(ObjCell cell)
+        public uint GetCellIdAt(int index)
         {
-            Cells.Remove(cell.Id);
+            return cells[index].Id;
         }
 
-        public void Reset()
+        /// <summary>
+        /// retail: CELLARRAY::remove_cell moves the last cell into the gap.
+        /// </summary>
+        public void RemoveCellAt(int index)
         {
-            AddedOutside = false;
-            LoadCells = false;
-            Cells.Clear();
+            cells[index] = cells[^1];
+            cells.RemoveAt(cells.Count - 1);
         }
     }
 }

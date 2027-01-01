@@ -159,33 +159,28 @@ namespace ACE.Physics.Common
         }
 
         /// <summary>
-        /// Whether a cell with this low half of an id is on the list of visible cells, loaded or not.
+        /// Whether a cell, given by its full id, is on the list of visible cells, loaded or not.
         /// </summary>
-        public bool IsOnVisibleList(uint cellId)
+        public bool IsOnVisibleList(uint fullCellId)
         {
-            for (var i = 0; i < visibleCount; i++)
-            {
-                if (visibleKeys[i] == cellId)
-                    return true;
-            }
-
-            return false;
+            return fullCellId >> 16 == Id >> 16 && Array.IndexOf(visibleKeys, (ushort)fullCellId, 0, visibleCount) >= 0;
         }
 
         /// <summary>
-        /// Whether a loaded visible cell has this full id.
+        /// The cell behind a portal, or null when the portal leads outside or the dat does not have the cell.
+        /// It need not be on the list of visible cells.
         /// </summary>
-        public bool HasVisibleCell(uint fullCellId)
+        private EnvCell GetOtherCell(CellPortal portal)
         {
-            for (var i = 0; i < visibleCount; i++)
-            {
-                var cell = visibleCells[i];
+            if (portal.OtherCellId == ushort.MaxValue)
+                return null;
 
-                if (cell != null && cell.Id == fullCellId)
-                    return true;
-            }
+            return GetVisible(portal.OtherCellId) ?? world.GetLandCell(GetOtherCellId(portal)) as EnvCell;
+        }
 
-            return false;
+        private uint GetOtherCellId(CellPortal portal)
+        {
+            return Id & 0xFFFF0000 | portal.OtherCellId;
         }
 
         /// <summary>
@@ -252,7 +247,7 @@ namespace ACE.Physics.Common
 
                 var intersect = portalPoly.Plane.IntersectBox(box);
 
-                if (intersect == Sidedness.Crossing || intersect == Sidedness.Positive && portal.PortalSide || intersect == Sidedness.Negative && !portal.PortalSide)
+                if (intersect == Sidedness.Crossing || intersect == Sidedness.Negative && portal.PortalSide || intersect == Sidedness.Positive && !portal.PortalSide)
                 {
                     if (!CellStructure.BoxIntersectsCell(box))
                         continue;
@@ -292,7 +287,7 @@ namespace ACE.Physics.Common
             {
                 foreach (var portal in Portals)
                 {
-                    var envCell = GetVisible(portal.OtherCellId);
+                    var envCell = GetOtherCell(portal);
 
                     if (envCell != null && envCell.PointInCell(origin))
                         return envCell;
@@ -353,11 +348,11 @@ namespace ACE.Physics.Common
                         break;
                     }
 
-                    var otherCell = GetVisible(portal.OtherCellId);
+                    var otherCell = GetOtherCell(portal);
 
                     if (otherCell == null)
                     {
-                        cellArray.AddCell(portal.OtherCellId, null);
+                        cellArray.AddCell(GetOtherCellId(portal), null);
                         break;
                     }
 
@@ -403,7 +398,7 @@ namespace ACE.Physics.Common
                 }
                 else
                 {
-                    var otherCell = GetVisible(portal.OtherCellId);
+                    var otherCell = GetOtherCell(portal);
 
                     if (otherCell != null)
                     {
@@ -431,7 +426,7 @@ namespace ACE.Physics.Common
 
                             if (dist > -radius && portalSide || dist < radius && !portalSide)
                             {
-                                cellArray.AddCell(portal.OtherCellId, null);
+                                cellArray.AddCell(GetOtherCellId(portal), null);
                                 break;
                             }
                         }
@@ -482,7 +477,7 @@ namespace ACE.Physics.Common
         {
             var blockDist = LandDefs.GetBlockDist(Id, cell.Id);
 
-            if (blockDist == 0 && IsOnVisibleList(cell.Id & 0xFFFF))
+            if (blockDist == 0 && IsOnVisibleList(cell.Id))
                 return true;
 
             return SeenOutside && blockDist <= 1;

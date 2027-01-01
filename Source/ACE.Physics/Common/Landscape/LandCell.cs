@@ -111,8 +111,8 @@ namespace ACE.Physics.Common
 
                     if (lcoord != null)
                     {
-                        AddOutsideCell(world, cellArray, lcoord.Value.X, lcoord.Value.Y);
-                        CheckAddCellBoundary(world, cellArray, point, lcoord.Value, minRad, maxRad);
+                        AddOutsideCell(world, cellArray, lcoord.Value.X, lcoord.Value.Y, position.Cell);
+                        CheckAddCellBoundary(world, cellArray, point, lcoord.Value, minRad, maxRad, position.Cell);
                     }
                 }
             }
@@ -126,7 +126,7 @@ namespace ACE.Physics.Common
                 var lcoord = LandDefs.GidToLcoord(adjusted.Cell);
 
                 if (lcoord != null)
-                    AddOutsideCell(world, cellArray, lcoord.Value.X, lcoord.Value.Y);
+                    AddOutsideCell(world, cellArray, lcoord.Value.X, lcoord.Value.Y, position.Cell);
             }
         }
 
@@ -142,58 +142,75 @@ namespace ACE.Physics.Common
 
             cellArray.AddedOutside = true;
 
-            var numParts = parts.NumParts;
+            var firstPart = Array.Find(parts.Parts, part => part != null);
 
-            if (numParts == 0)
+            if (firstPart == null)
                 return;
+
+            var loc = firstPart.Pos;
+
+            if (!LandDefs.AdjustToOutside(ref loc))
+                return;
+
+            if (!world.IsServer && GetBlockCell(world, loc.Cell, id) == null)
+            {
+                // missing, so that the object is worked out again when that landblock comes (retail does so for all it holds)
+                cellArray.AddCell(loc.Cell, null);
+                return;
+            }
+
+            var lcoordOrNull = LandDefs.GidToLcoord(loc.Cell);
+
+            if (lcoordOrNull == null)
+                return;
+
+            var lcoord = lcoordOrNull.Value;
+
+            var lx = (int)(((loc.Cell & 0xFFFF) - 1) / 8);
+            var ly = (int)(((loc.Cell & 0xFFFF) - 1) % 8);
 
             var minX = 0;
             var minY = 0;
             var maxX = 0;
             var maxY = 0;
 
-            for (var i = 0; i < numParts; i++)
+            foreach (var part in parts.Parts)
             {
-                var curPart = parts.Parts[i];
-
-                var loc = curPart.Pos;
-
-                if (!LandDefs.AdjustToOutside(ref loc))
+                if (part == null)
                     continue;
 
-                var lcoordOrNull = LandDefs.GidToLcoord(loc.Cell);
+                var bbox = new BBox();
+                var sphere = part.GfxObj.PhysicsSphere ?? part.GfxObj.DrawingSphere;
 
-                if (lcoordOrNull == null)
-                    continue;
-
-                var lcoord = lcoordOrNull.Value;
-
-                var lx = (int)(((loc.Cell & 0xFFFF) - 1) / 8);
-                var ly = (int)(((loc.Cell & 0xFFFF) - 1) % 8);
-
-                for (var j = 0; j < numParts; j++)
+                if (part.GfxObj.Always2D && sphere != null)
                 {
-                    var otherPart = parts.Parts[j];
+                    // a part that turns to the viewer reaches as far on every side
+                    var reach = new Vector3(sphere.Value.Radius);
 
-                    if (otherPart == null)
-                        continue;
-
-                    var bbox = new BBox();
-                    bbox.LocalToGlobal(otherPart.GetBoundingBox(), otherPart.Pos, loc);
-
-                    var minCx = (int)Math.Floor(bbox.Min.X / 24.0f);
-                    var minCy = (int)Math.Floor(bbox.Min.Y / 24.0f);
-                    var maxCx = (int)Math.Floor(bbox.Max.X / 24.0f);
-                    var maxCy = (int)Math.Floor(bbox.Max.Y / 24.0f);
-
-                    minX = Math.Min(minCx - lx, minX);
-                    minY = Math.Min(minCy - ly, minY);
-                    maxX = Math.Max(maxCx - lx, maxX);
-                    maxY = Math.Max(maxCy - ly, maxY);
+                    bbox.Min = part.Pos.Frame.Origin - reach;
+                    bbox.Max = part.Pos.Frame.Origin + reach;
                 }
+                else
+                    bbox.LocalToGlobal(part.GetBoundingBox(), part.Pos, loc);
 
-                AddCellBlock(world, minX + (int)lcoord.X, minY + (int)lcoord.Y, maxX + (int)lcoord.X, maxY + (int)lcoord.Y, cellArray, id);
+                minX = Math.Min((int)Math.Floor(bbox.Min.X / 24.0f) - lx, minX);
+                minY = Math.Min((int)Math.Floor(bbox.Min.Y / 24.0f) - ly, minY);
+                maxX = Math.Max((int)Math.Floor(bbox.Max.X / 24.0f) - lx, maxX);
+                maxY = Math.Max((int)Math.Floor(bbox.Max.Y / 24.0f) - ly, maxY);
             }
+
+            AddCellBlock(world, minX + (int)lcoord.X, minY + (int)lcoord.Y, maxX + (int)lcoord.X, maxY + (int)lcoord.Y, cellArray, id);
+        }
+
+        /// <summary>
+        /// A land cell of an object's own landblock, or of another one that is held already. Asking for it the usual way would load the landblock.
+        /// </summary>
+        private static ObjCell GetBlockCell(PhysicsWorld world, uint cellId, uint ownCellId)
+        {
+            if (cellId >> 16 == ownCellId >> 16)
+                return world.GetLandCell(cellId);
+
+            return world.FindLandblock(cellId)?.GetLandCell(cellId);
         }
 
         private static void AddCellBlock(PhysicsWorld world, int minX, int minY, int maxX, int maxY, CellArray cellArray, uint id)
@@ -210,73 +227,60 @@ namespace ACE.Physics.Common
 
                     var cellId = (((uj >> 3) | 32 * (ui & 0xFFFFFFF8)) << 16) | ((uj & 7) + 8 * (ui & 7) + 1);
 
-                    ObjCell cell;
-
-                    if (id >> 16 == cellId >> 16)
-                        cell = world.GetLandCell(cellId);
-                    else if (world.IsServer)
-                    {
-                        // a server's landblocks come and go one at a time, so its objects keep to their own
+                    // a server's landblocks come and go one at a time, so its objects keep to their own
+                    if (world.IsServer && id >> 16 != cellId >> 16)
                         continue;
-                    }
-                    else
-                    {
-                        // retail: the cell of a landblock that is not held is added as missing. Asking for it the usual way would load the landblock
-                        cell = world.FindLandblock(cellId)?.GetLandCell(cellId);
-                    }
 
-                    cellArray.AddCell(cellId, cell);
+                    cellArray.AddCell(cellId, GetBlockCell(world, cellId, id));
                 }
             }
         }
 
-        private static void AddOutsideCell(PhysicsWorld world, CellArray cellArray, float lcoordX, float lcoordY)
+        /// <param name="id">A cell of the object's own landblock.</param>
+        private static void AddOutsideCell(PhysicsWorld world, CellArray cellArray, float lcoordX, float lcoordY, uint id)
         {
-            var x = (uint)lcoordX;
-            var y = (uint)lcoordY;
+            var cellId = (uint)LandDefs.LcoordToGid(lcoordX, lcoordY);
 
-            if (x < 2040 && y < 2040)
-            {
-                var cellId = (((y >> 3) | 32 * (x & 0xFFFFFFF8)) << 16) | ((y & 7) + 8 * (x & 7) + 1);
+            if (cellId == 0)
+                return;
 
-                var landCell = world.GetLandCell(cellId);
+            // what stands still waits for the landblock beside it (Landblock.PostInit), or one landblock would load the next. A server's never hears of it
+            var loads = cellArray.LoadCells || world.IsServer;
 
-                if (landCell != null)
-                    cellArray.AddCell(cellId, landCell);
-            }
+            cellArray.AddCell(cellId, loads ? world.GetLandCell(cellId) : GetBlockCell(world, cellId, id));
         }
 
-        private static void CheckAddCellBoundary(PhysicsWorld world, CellArray cellArray, Vector2 point, Vector2 lcoord, float minRad, float maxRad)
+        private static void CheckAddCellBoundary(PhysicsWorld world, CellArray cellArray, Vector2 point, Vector2 lcoord, float minRad, float maxRad, uint id)
         {
             float x = lcoord.X, y = lcoord.Y;
 
             if (point.X > maxRad)
             {
-                AddOutsideCell(world, cellArray, x + 1, y);
+                AddOutsideCell(world, cellArray, x + 1, y, id);
 
                 if (point.Y > maxRad)
-                    AddOutsideCell(world, cellArray, x + 1, y + 1);
+                    AddOutsideCell(world, cellArray, x + 1, y + 1, id);
 
                 if (point.Y < minRad)
-                    AddOutsideCell(world, cellArray, x + 1, y - 1);
+                    AddOutsideCell(world, cellArray, x + 1, y - 1, id);
             }
 
             if (point.X < minRad)
             {
-                AddOutsideCell(world, cellArray, x - 1, y);
+                AddOutsideCell(world, cellArray, x - 1, y, id);
 
                 if (point.Y > maxRad)
-                    AddOutsideCell(world, cellArray, x - 1, y + 1);
+                    AddOutsideCell(world, cellArray, x - 1, y + 1, id);
 
                 if (point.Y < minRad)
-                    AddOutsideCell(world, cellArray, x - 1, y - 1);
+                    AddOutsideCell(world, cellArray, x - 1, y - 1, id);
             }
 
             if (point.Y > maxRad)
-                AddOutsideCell(world, cellArray, x, y + 1);
+                AddOutsideCell(world, cellArray, x, y + 1, id);
 
             if (point.Y < minRad)
-                AddOutsideCell(world, cellArray, x, y - 1);
+                AddOutsideCell(world, cellArray, x, y - 1, id);
         }
 
         /// <summary>

@@ -130,7 +130,8 @@ namespace ACE.Physics.Common
         {
             var dp = Vector3.Dot(hitSphere.Center, Plane.Normal) + Plane.D;
 
-            if (solidCheck && (centerSolid || dp <= 0.0f))
+            // a centre that is in something solid and behind the polygon as well turns the radius round twice
+            if (solidCheck && centerSolid != dp <= 0.0f)
                 radius *= -1.0f;
 
             var diff = radius - dp;
@@ -155,7 +156,7 @@ namespace ACE.Physics.Common
         {
             var angleUp = Vector3.Dot(Plane.Normal, up);
 
-            if (angleUp < PhysicsGlobals.Epsilon)
+            if (Math.Abs(angleUp) < PhysicsGlobals.Epsilon)
                 return false;
 
             var result = true;
@@ -190,7 +191,7 @@ namespace ACE.Physics.Common
                     if (dispEdge >= 0.0f && dispEdge <= edge.LengthSquared())
                         return true;
 
-                    return false;
+                    result = false;
                 }
 
                 if (disp.LengthSquared() <= radsum)

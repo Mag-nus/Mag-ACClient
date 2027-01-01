@@ -87,6 +87,7 @@ namespace Mag_ACClient.Core.Movement
         private uint heldAgainst;
         private double lastSweep;
         private int recordsSeen;
+        private bool objectsCame;
         private double lastStepTime;
         private double prevStepTime;
         private double olderStepTime;
@@ -185,6 +186,7 @@ namespace Mag_ACClient.Core.Movement
                     CurrentTime = Now,
                     LandblockSource = GetLandblock,
                     HeldLandblockSource = FindLandblock,
+                    IsLandInView = cell => player == null || IsInView(cell),
                     UpdateAllParts = manualTick,
                     AnimationHookSink = manualTick ? RecordVisualHook : null,
                     HostPlaysScripts = manualTick,
@@ -210,10 +212,10 @@ namespace Mag_ACClient.Core.Movement
         /// </summary>
         public event Action<uint, PlayScript, float> HouseBarrierHit;
 
-        // retail: ACCWeenieObject::CanMoveInto
+        // retail: ACCWeenieObject::CanMoveInto, and CPhysicsObj::play_script, which plays nothing for what has no cell
         private void OnRefusedEntry(uint moverId, PlayScript script)
         {
-            if (!character.HasOption(CharacterOptions1.DisableHouseRestrictionEffects) && objects.TryGetValue(moverId, out var mover))
+            if (!character.HasOption(CharacterOptions1.DisableHouseRestrictionEffects) && objects.TryGetValue(moverId, out var mover) && mover.Body.CurCell != null)
                 HouseBarrierHit?.Invoke(moverId, script, mover.Body.CachedVelocity.Length() * 0.1f);
         }
 
@@ -1178,20 +1180,27 @@ namespace Mag_ACClient.Core.Movement
 
         /// <summary>
         /// What the server placed on land that was not here yet has its place and no cell. It is put in once records arrive or are given up.
+        /// A player on a house's land is kept out until the house is known: the character tries again at every frame, as in retail
+        /// (SmartBox::update_viewer), and the others when objects have come.
         /// </summary>
         private void PlaceWaiting()
         {
             var changes = physics.Data.CellDat.RecordChanges;
-            if (changes == recordsSeen)
+            var landCame = changes != recordsSeen;
+            var playersTry = objectsCame;
+
+            if (!landCame && !playersTry && player.CurCell != null)
                 return;
 
             recordsSeen = changes;
+            objectsCame = false;
 
             foreach (var entry in objects.Values)
             {
                 var body = entry.Body;
 
-                if (entry.HolderId == 0 && body.CurCell == null && body.Position.IsInWorld)
+                if (entry.HolderId == 0 && body.CurCell == null && body.Position.IsInWorld
+                    && (landCame || body == player || playersTry && entry.Weenie.IsPlayer))
                     body.EnterWorld(body.Position);
             }
         }
@@ -1441,6 +1450,8 @@ namespace Mag_ACClient.Core.Movement
 
             if (made.Weenie.IsPortal)
                 portals.Add(made.Body);
+
+            objectsCame = true;
 
             if (created.ObjectId == characterId)
                 OnOwnObject(made.Body, created.Physics);

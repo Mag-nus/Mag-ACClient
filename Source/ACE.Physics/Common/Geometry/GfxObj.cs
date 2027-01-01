@@ -33,9 +33,18 @@ namespace ACE.Physics.Common
         /// </summary>
         public readonly BBox GfxBoundBox;
 
-        public GfxObj(DatLoader.FileTypes.GfxObj gfxObj)
+        /// <summary>
+        /// Whether the part is drawn flat and turned to the viewer.
+        /// </summary>
+        public readonly bool Always2D;
+
+        /// <param name="degrades">The part's levels of detail, or null.</param>
+        public GfxObj(DatLoader.FileTypes.GfxObj gfxObj, DatLoader.FileTypes.GfxObjDegradeInfo degrades = null)
         {
             Id = gfxObj.Id;
+
+            // retail: CPhysicsPart::Always2D
+            Always2D = degrades != null && degrades.Degrades.Count > 0 && degrades.Degrades[0].DegradeMode != 1;
 
             if ((gfxObj.Flags & GfxObjFlags.HasPhysics) != 0)
             {
@@ -49,7 +58,7 @@ namespace ACE.Physics.Common
             }
 
             // the drawing tree is not built: of all of it, physics reads the sphere around it
-            var drawingSphere = gfxObj.DrawingBSP.RootNode.Sphere;
+            var drawingSphere = gfxObj.DrawingBSP?.RootNode?.Sphere;
 
             if (drawingSphere != null)
                 DrawingSphere = new Sphere(drawingSphere);

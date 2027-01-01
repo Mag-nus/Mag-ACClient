@@ -36,7 +36,10 @@ namespace ACE.Physics.Common
             if (gfxObjs.TryGetValue(gfxObjId, out var gfxObj))
                 return gfxObj;
 
-            return gfxObjs.GetOrAdd(gfxObjId, new GfxObj(PortalDat.ReadFromDat<DatLoader.FileTypes.GfxObj>(gfxObjId)));
+            var dat = PortalDat.ReadFromDat<DatLoader.FileTypes.GfxObj>(gfxObjId);
+            var degrades = dat.DIDDegrade != 0 ? PortalDat.ReadFromDat<DatLoader.FileTypes.GfxObjDegradeInfo>(dat.DIDDegrade) : null;
+
+            return gfxObjs.GetOrAdd(gfxObjId, new GfxObj(dat, degrades));
         }
 
         /// <summary>

@@ -145,6 +145,7 @@ namespace ACE.Physics.Common
                         return TransitionState.Collided;
 
                     var zDist = dist / contactPlane.Normal.Z;
+                    var result = TransitionState.OK;
 
                     if (path.StepDown || (State & ObjectInfoState.OnWalkable) == 0 || PhysicsObj.IsValidWalkable(contactPlane.Normal))
                     {
@@ -163,6 +164,7 @@ namespace ACE.Physics.Common
 
                         var offset = new Vector3(0, 0, -zDist);
                         path.AddOffsetToCheckPos(offset);
+                        result = TransitionState.Adjusted;
                     }
 
                     if ((State & ObjectInfoState.Contact) == 0 && !path.StepDown)
@@ -171,7 +173,7 @@ namespace ACE.Physics.Common
                         collision.CollidedWithEnvironment = true;
                     }
 
-                    return TransitionState.Adjusted;
+                    return result;
                 }
             }
         }

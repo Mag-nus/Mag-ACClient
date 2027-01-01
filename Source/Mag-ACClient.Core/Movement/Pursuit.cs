@@ -298,6 +298,12 @@ namespace Mag_ACClient.Core.Movement
             if (IsThereNow(player, target))
             {
                 LetGo(commands);
+
+                // it stands once a turn that was begun has ended
+                if (turnsOnTheSpot && player.IsMovingTo())
+                    return null;
+
+                turnsOnTheSpot = false;
                 isNear = true;
 
                 way = null;

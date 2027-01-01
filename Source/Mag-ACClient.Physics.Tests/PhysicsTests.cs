@@ -538,7 +538,7 @@ namespace Mag_ACClient.Physics.Tests
             Assert.AreEqual(CameraMode.Follow, cam.Mode, "Look down from the map leaves the map too.");
         }
 
-        private static string FindDatsFolder()
+        internal static string FindDatsFolder()
         {
             for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
             {
@@ -553,7 +553,7 @@ namespace Mag_ACClient.Physics.Tests
             return null;
         }
 
-        private static void EnsureDatsInitialized(string folder)
+        internal static void EnsureDatsInitialized(string folder)
         {
             if (DatManager.PortalDat != null && DatManager.CellDat != null)
                 return;

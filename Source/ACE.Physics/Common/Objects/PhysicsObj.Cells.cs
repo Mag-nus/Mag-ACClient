@@ -8,7 +8,7 @@ namespace ACE.Physics.Common
 {
     public partial class PhysicsObj
     {
-        // the cells the object reaches into; kept between calls, and never emptied
+        // the cells the object reaches into, kept between calls for its memory
         private CellArray cellArray;
 
         // The set for an object that does not move, which nobody looks at again: one for each thread, not one kept by every such object
@@ -56,8 +56,10 @@ namespace ACE.Physics.Common
         {
             var complete = true;
 
-            foreach (var cell in cells.Cells.Values)
+            for (var i = 0; i < cells.Count; i++)
             {
+                var cell = cells.GetCellAt(i);
+
                 if (cell == null)
                 {
                     complete = false;
@@ -151,8 +153,6 @@ namespace ACE.Physics.Common
         {
             cellArray ??= new CellArray();
             cellArray.SetDynamic();
-            // retail: CPhysicsObj::calc_cross_cells starts from an empty set
-            cellArray.Cells.Clear();
 
             if ((State & PhysicsState.HasPhysicsBSP) != 0)
                 FindBboxCellList(cellArray);
@@ -177,6 +177,7 @@ namespace ACE.Physics.Common
             // looking for cells can load one, whose own objects then come through here
             var cells = staticCellArray ?? new CellArray();
             staticCellArray = null;
+            cells.SetStatic();
 
             if (PartArray != null && PartArray.GetNumCylsphere() != 0 && (State & PhysicsState.HasPhysicsBSP) == 0)
                 ObjCell.FindCellList(World, Position, PartArray.GetCylSphere(), cells);
@@ -186,9 +187,8 @@ namespace ACE.Physics.Common
             RemoveShadowsFromCells();
             HasMissingCells = !AddShadowsToCell(cells);
 
-            // It starts empty, as retail's does: a cell that was missing the last time must not stay in the set as missing.
-            // And it must not hold on to the cells of a landblock that is dropped.
-            cells.Reset();
+            // it must not hold on to the cells of a landblock that is dropped
+            cells.Clear();
             staticCellArray = cells;
         }
 
@@ -213,10 +213,9 @@ namespace ACE.Physics.Common
             if (PartArray == null || CurCell == null)
                 return;
 
-            cells.AddedOutside = false;
             cells.AddCell(CurCell.Id, CurCell);
 
-            for (var i = 0; i < cells.Cells.Count; i++)
+            for (var i = 0; i < cells.Count; i++)
             {
                 var cell = cells.GetCellAt(i);
 

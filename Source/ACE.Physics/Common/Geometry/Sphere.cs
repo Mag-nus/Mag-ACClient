@@ -492,7 +492,7 @@ namespace ACE.Physics.Common
             if (!VectorExtensions.NormalizeCheckSmall(ref collisionNormal))
                 collisions.SetCollisionNormal(collisionNormal);
 
-            return TransitionState.OK;
+            return TransitionState.Collided;
         }
 
         public static TransitionState StepSphereDown(Vector3 center, float radius, Transition transition, ref Vector3 disp, float radsum)

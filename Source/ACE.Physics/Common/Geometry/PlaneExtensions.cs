@@ -21,9 +21,9 @@ namespace ACE.Physics.Common
             return new Plane(normal, -Vector3.Dot(normal, dist));
         }
 
-        public static Side GetSide(this Plane plane, Vector3 p, float bias = 0.0f)
+        public static Side GetSide(this Plane plane, Vector3 p)
         {
-            var dist = Vector3.Dot(plane.Normal, p) + plane.D + bias;
+            var dist = Vector3.Dot(plane.Normal, p) + plane.D;
 
             var side = Side.Front;
 
@@ -82,7 +82,7 @@ namespace ACE.Physics.Common
             // the cast is the client's: a side's number is read as a sidedness, and the two agree for front and behind
             foreach (var corner in corners)
             {
-                if (result != (Sidedness)GetSide(p, corner, PhysicsGlobals.Epsilon))
+                if (result != (Sidedness)GetSide(p, corner))
                     return Sidedness.Crossing;
             }
 

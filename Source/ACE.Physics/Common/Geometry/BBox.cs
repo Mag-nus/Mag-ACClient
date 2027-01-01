@@ -100,8 +100,9 @@ namespace ACE.Physics.Common
         public void LocalToGlobal(in BBox fromBox, in WorldPosition fromPos, in WorldPosition toPos)
         {
             Min = toPos.LocalToGlobal(fromPos, fromBox.Min);
-            Max = toPos.LocalToGlobal(fromPos, fromBox.Max);
+            Max = Min;
 
+            AdjustBBox(toPos.LocalToGlobal(fromPos, fromBox.Max));
             AdjustBBox(toPos.LocalToGlobal(fromPos, new Vector3(fromBox.Max.X, fromBox.Max.Y, fromBox.Min.Z)));
             AdjustBBox(toPos.LocalToGlobal(fromPos, new Vector3(fromBox.Max.X, fromBox.Min.Y, fromBox.Max.Z)));
             AdjustBBox(toPos.LocalToGlobal(fromPos, new Vector3(fromBox.Min.X, fromBox.Max.Y, fromBox.Max.Z)));
@@ -116,8 +117,9 @@ namespace ACE.Physics.Common
         public void LocalToLocal(in BBox fromBox, in WorldPosition fromPos, in WorldPosition toPos)
         {
             Min = toPos.LocalToLocal(fromPos, fromBox.Min);
-            Max = toPos.LocalToLocal(fromPos, fromBox.Max);
+            Max = Min;
 
+            AdjustBBox(toPos.LocalToLocal(fromPos, fromBox.Max));
             AdjustBBox(toPos.LocalToLocal(fromPos, new Vector3(fromBox.Max.X, fromBox.Max.Y, fromBox.Min.Z)));
             AdjustBBox(toPos.LocalToLocal(fromPos, new Vector3(fromBox.Max.X, fromBox.Min.Y, fromBox.Max.Z)));
             AdjustBBox(toPos.LocalToLocal(fromPos, new Vector3(fromBox.Min.X, fromBox.Max.Y, fromBox.Max.Z)));

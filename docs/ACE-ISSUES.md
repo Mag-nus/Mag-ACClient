@@ -336,11 +336,11 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 
 ## 52. A mover stops on steep terrain instead of sliding
 
-- **Status:** By reading (`OBJECTINFO::validate_walkable`). Not fixed.
+- **Status:** By reading (`OBJECTINFO::validate_walkable`). Fixed here.
 - **ACE:** `ObjectInfo.ValidateWalkable` answers "adjusted" every time.
 - **Retail:** answers OK for a step along a slope too steep to walk, and the move goes on to the edge slide.
 - **Impact:** the character stops dead where retail slides.
-- **Fix and ease:** changes how movement behaves: needs its own trial.
+- **Fix and ease:** trivial: "adjusted" only when the sphere was moved.
 
 ## 53. A dat with a short run of iterations can't be read
 
@@ -486,6 +486,150 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Retail:** asks the master map, which the dat's header names, for the id behind the table's enum (group 2, and 11 for the region).
 - **Impact:** none with the EoR dats. Dats that list a table under another id are read wrong, and dats without a master map now give empty tables.
 - **Fix and ease:** trivial: `PortalDatDatabase`.
+
+## 71. A search for cells keeps those of earlier searches
+
+- **Status:** Confirmed. Read in `CObjCell::find_cell_list`, `CELLARRAY::remove_cell` (11.4186 code). Fixed here.
+- **ACE:** `ObjCell.FindCellList` adds to the set it is given, returns before the pruning once it is in a room, and prunes a mover's cells like those of something that stands still.
+- **Retail:** empties the set first, prunes only for what stands still (`do_not_load_cells`), by id and with the missing cells, and fills a gap with the last cell.
+- **Impact:** a mover is checked against every cell along its path, and a step out of a door loses the land cells. A cell order other than retail's.
+- **Fix and ease:** moderate: `CellArray` becomes a list, and its users change.
+
+## 72. The edge of a floor doesn't carry
+
+- **Status:** Confirmed. Read in `CPolygon::check_walkable`, `CPolygon::check_small_walkable` (11.4186 code). Fixed here.
+- **ACE:** `Polygon.CheckWalkable` and `CheckSmallWalkable` answer no at the first edge that the centre is beyond, and for any floor that faces down.
+- **Retail:** goes on to the corner, which carries when it is within the radius, and refuses only a wall (the angle's absolute value).
+- **Impact:** a step down onto the corner of a stair or a ledge is refused.
+- **Fix and ease:** trivial.
+
+## 73. Who may enter is asked once in a move
+
+- **Status:** Confirmed. Read in `CObjCell::check_entry_restrictions` (11.4186 code). Fixed here.
+- **ACE:** `ObjCell.CheckEntryRestrictions` leaves out the cell where the move begins, and every cell after the first that let the player in (#2891).
+- **Retail:** the client asks at every step.
+- **Impact:** on a client, somebody shut out of a house while on its land walks on, and a house beside a permitted one is open. What the server should do is ACE's choice.
+- **Fix and ease:** trivial, for a client's world alone (`PhysicsWorld.IsServer`). A client that reads land at once must also let a refused arrival wait for the house to be known, as retail's waits for the land.
+
+## 74. Two opposite surfaces don't stop a sphere
+
+- **Status:** Confirmed. Read in `CSphere::slide_sphere` (11.4186 code). Fixed here.
+- **ACE:** `Sphere.SlideSphere` answers OK when the surface hit is opposite to the one stood on.
+- **Retail:** answers that it collided.
+- **Impact:** a mover between a floor and a ceiling takes the step.
+- **Fix and ease:** trivial.
+
+## 75. A placement is pushed to the wrong side of a polygon
+
+- **Status:** Confirmed. Read in `CPolygon::adjust_to_placement_poly`, `BSPTREE::placement_insert` (11.4186 code). Fixed here.
+- **ACE:** `Polygon.AdjustToPlacementPoly` turns the radius round once when the centre is both in something solid and behind the polygon, and `BspTree.PlacementInsert` keeps the polygon and the doubled radius for the next try.
+- **Retail:** turns it round twice, and starts each try with no polygon and the sphere's own radius.
+- **Impact:** something placed inside a model is pushed deeper in, or not placed.
+- **Fix and ease:** trivial.
+
+## 76. The head slides along a cylinder by the feet's offset
+
+- **Status:** Confirmed. Read in `CCylSphere::intersects_sphere` (11.4186 code). Fixed here.
+- **ACE:** `CylSphere.IntersectsSphere` passes the first sphere's offset for the second.
+- **Retail:** passes the second's.
+- **Impact:** a head that hits the underside of a cylinder is pushed up.
+- **Fix and ease:** trivial.
+
+## 77. A step down onto a cylinder doesn't name its cell
+
+- **Status:** Confirmed. Read in `CCylSphere::step_sphere_down` (11.4186 code). Fixed here.
+- **ACE:** `CylSphere.StepSphereDown` sets the contact plane without its cell.
+- **Retail:** sets both.
+- **Impact:** past a landblock's border the next step takes the plane to be 192 m away.
+- **Fix and ease:** trivial.
+
+## 78. Parts inside a building's door aren't put in the room
+
+- **Status:** Latent. Read in `CEnvCell::check_building_transit` (11.4186 code). Fixed here.
+- **ACE:** `EnvCell.CheckBuildingTransit` for parts takes the side of the portal the wrong way round.
+- **Retail:** takes a box that crosses the portal or is on the inner side.
+- **Impact:** an object whose box is wholly inside the door isn't in the room, and can be walked through there.
+- **Fix and ease:** trivial.
+
+## 79. A turned box is too small
+
+- **Status:** Confirmed. Read in `BBox::LocalToGlobal`, `BBox::LocalToLocal` (11.4186 code). Fixed here.
+- **ACE:** `BBox.LocalToGlobal` and `LocalToLocal` start with both corners as they come out of the turn, and never compare the one with the other.
+- **Retail:** starts from one corner and grows by the other seven.
+- **Impact:** a turned object can be missing from cells it reaches into.
+- **Fix and ease:** trivial.
+
+## 80. An object of several parts is listed in cells it doesn't touch
+
+- **Status:** Confirmed. Read in `CLandCell::add_all_outside_cells`, `CPhysicsPart::Always2D` (11.4186 code). Fixed here.
+- **ACE:** `LandCell.AddAllOutsideCells` measures from every part in turn and keeps the reach of the one before, throws for a part that is missing, and takes a part that turns to the viewer by its box.
+- **Retail:** measures once, from the first part there is, and takes such a part by its sphere.
+- **Impact:** needless checks, and with custom models an exception.
+- **Fix and ease:** easy: `GfxObj` has to know its levels of detail.
+
+## 81. What stands at a landblock's edge loads the next one
+
+- **Status:** Confirmed. Read in `CLandCell::add_outside_cell` (11.4186 code). Fixed here.
+- **ACE:** `LandCell.AddOutsideCell` asks for the cell the usual way, and leaves out one that isn't there.
+- **Retail:** looks among the land it holds, and lists a cell that isn't there as missing.
+- **Impact:** on a client, one landblock's trees load the next, whose trees load another. A tree at the edge of missing land isn't put in its cells when the land comes.
+- **Fix and ease:** easy. Here a mover still loads, because nothing else loads the land around a client without a screen.
+
+## 82. The second sphere of a missile hits
+
+- **Status:** Confirmed. Read in `BSPTREE::find_collisions` (11.4186 code). Fixed here.
+- **ACE:** `BspTree.FindCollisions` checks the second sphere of a path-clipped object too.
+- **Retail:** checks the first alone.
+- **Impact:** a projectile of two spheres stops at a door frame that retail's passes.
+- **Fix and ease:** trivial.
+
+## 83. A turn on the spot is no step
+
+- **Status:** Confirmed. Read in `CTransition::validate_transition`, `Frame::is_equal` (11.4186 code). Fixed here.
+- **ACE:** `Transition.ValidateTransition` compares the origins alone.
+- **Retail:** compares the orientations too.
+- **Impact:** a transition that only turns ends as if nothing was done.
+- **Fix and ease:** trivial. An update of the object goes on comparing the origins alone, as retail's does.
+
+## 84. A plane's tolerance lies on one side
+
+- **Status:** Confirmed. Read in `Plane::intersect_box`, `Plane::which_side` (11.4186 code). Fixed here.
+- **ACE:** `PlaneExtensions.IntersectBox` adds the tolerance to the distance, and compares with the tolerance again.
+- **Retail:** has the same tolerance on both sides.
+- **Impact:** a box within 0.0004 of a portal can be put on the wrong side.
+- **Fix and ease:** trivial.
+
+## 85. The water at the edge of a land cell has another depth
+
+- **Status:** Confirmed. Read in `CLandBlockStruct::calc_water_depth`, 0x532330 in the EoR client (11.4186 code). Fixed here.
+- **ACE:** `Landblock.CalcWaterDepth` takes the place modulo 24 m, so the far edge counts as the near one, and a place in the very middle counts to the far side.
+- **Retail:** compares with the middle of the cell, which itself counts to the near side.
+- **Impact:** the feet sink 0.1 m instead of 0.45 m, or the other way round, exactly at an edge or a middle.
+- **Fix and ease:** trivial.
+
+## 86. A cell north of the map counts as one
+
+- **Status:** Latent. Read in `LandDefs::inbound_valid_cellid` (11.4186 code). Fixed here.
+- **ACE:** `LandDefs.InboundValidCellId` checks the column alone.
+- **Retail:** checks the row too.
+- **Impact:** none on the EoR map.
+- **Fix and ease:** trivial.
+
+## 87. A door to a room that isn't on the list of visible ones leads nowhere
+
+- **Status:** Latent. Read in `CEnvCell::find_transit_cells`, `CEnvCell::find_visible_child_cell`, `CCellPortal::get_other_cell` (11.4186 code). Fixed here.
+- **ACE:** `EnvCell` looks for the cell behind a portal among the visible cells alone, and lists a missing one by the low half of its id.
+- **Retail:** looks among all cells it holds, and lists the full id.
+- **Impact:** none with the EoR dats. With the wider search `Landblock.GetEnvCell` has to answer null for a room the dat lacks: it makes an empty one, and the search throws on it.
+- **Fix and ease:** easy.
+
+## 88. A model without a drawing tree throws
+
+- **Status:** Latent. Read in `CGfxObj::Serialize` (11.4186 code). Fixed here.
+- **ACE:** the constructor of `GfxObj` reads the drawing tree's sphere without asking whether there is a tree.
+- **Retail:** reads it only when the model has one.
+- **Impact:** none with the EoR dats. An invisible barrier in a custom dat throws.
+- **Fix and ease:** trivial.
 
 ## Checked, no issue
 

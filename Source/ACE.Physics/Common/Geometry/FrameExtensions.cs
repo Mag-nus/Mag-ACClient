@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 using ACE.Entity;
 
@@ -12,9 +13,8 @@ namespace ACE.Physics.Common
         }
 
         /// <summary>
-        /// Physics' test for "the same frame": the origins are within the tolerance on each axis.<para />
-        /// The orientations are not compared. The code this comes from subtracts the other frame's orientation from itself, which fails only for NaN,
-        /// and whether an object counts as moved depends on that. So a turn on the spot is "the same frame".
+        /// Whether the origins are within the tolerance on each axis. The orientations are not compared, except for NaN:
+        /// an update that only turns an object has not moved it.
         /// </summary>
         public static bool IsSamePlace(this in WorldFrame frame, in WorldFrame other)
         {
@@ -29,11 +29,20 @@ namespace ACE.Physics.Common
         }
 
         /// <summary>
-        /// The same cell, and <see cref="IsSamePlace(in WorldFrame, in WorldFrame)"/> for the frames.
+        /// The same cell, and frames that are the same within the tolerance, orientations included (retail: Frame::is_equal).
         /// </summary>
         public static bool IsSamePlace(this in WorldPosition position, in WorldPosition other)
         {
-            return position.Cell == other.Cell && position.Frame.IsSamePlace(other.Frame);
+            return position.Cell == other.Cell && position.Frame.IsSamePlace(other.Frame) &&
+                IsSameOrientation(position.Frame.Orientation, other.Frame.Orientation);
+        }
+
+        private static bool IsSameOrientation(Quaternion a, Quaternion b)
+        {
+            return Math.Abs(a.W - b.W) < PhysicsGlobals.Epsilon &&
+                Math.Abs(a.X - b.X) < PhysicsGlobals.Epsilon &&
+                Math.Abs(a.Y - b.Y) < PhysicsGlobals.Epsilon &&
+                Math.Abs(a.Z - b.Z) < PhysicsGlobals.Epsilon;
         }
     }
 }

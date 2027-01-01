@@ -116,22 +116,33 @@ namespace ACE.Physics.Common
             if (CurCell == null)
                 PrepareToEnterWorld();
 
+            // retail has not read land that is new by now: the object waits there without a cell until it is let in (CObjectMaint::GotoLostCell)
+            var waitsOnNewLand = !World.IsServer && (World.FindLandblock(pos.Cell) == null || World.IsLandInView?.Invoke(pos.Cell) == false);
+
             var newCell = AdjustPosition(ref pos, transition.SpherePath.LocalSphere[0].Center, (flags & SetPositionFlags.DontCreateCells) != 0, true);
 
             if (newCell == null)
-            {
-                PrepareToLeaveVisibility();
-                StorePosition(ref pos);
-                SetActive(false);
-
-                return SetPositionError.OK;
-            }
+                return WaitForCell(ref pos);
 
             if (WeenieObj.IsStorage || WeenieObj.IsCorpse)
                 return ForceIntoCell(newCell, pos);
 
+            if ((flags & SetPositionFlags.DontCreateCells) != 0)
+                transition.CellArray.LoadCells = false;
+
+            if (waitsOnNewLand && CurCell != null)
+            {
+                PrepareToLeaveVisibility();
+                PrepareToEnterWorld();
+            }
+
             if (!CheckPositionInternal(newCell, ref pos, transition, flags))
+            {
+                if (waitsOnNewLand)
+                    return WaitForCell(ref pos);
+
                 return HandleAllCollisions(transition.CollisionInfo, false, false) ? SetPositionError.Collided : SetPositionError.NoValidPosition;
+            }
 
             if (transition.SpherePath.CurCell == null)
                 return SetPositionError.NoCell;
@@ -153,6 +164,15 @@ namespace ACE.Physics.Common
 
             if (reportEntryCollisions)
                 HandleAllCollisions(transition.CollisionInfo, false, false);
+
+            return SetPositionError.OK;
+        }
+
+        private SetPositionError WaitForCell(ref WorldPosition pos)
+        {
+            PrepareToLeaveVisibility();
+            StorePosition(ref pos);
+            SetActive(false);
 
             return SetPositionError.OK;
         }
@@ -249,7 +269,7 @@ namespace ACE.Physics.Common
                 {
                     CalcCrossCells();
                 }
-                else if (transition.CellArray.Cells.Count > 0)
+                else if (transition.CellArray.Count > 0)
                 {
                     RemoveShadowsFromCells();
                     AddShadowsToCell(transition.CellArray);

@@ -117,6 +117,12 @@ namespace ACE.Physics.Common
         /// </summary>
         public Func<uint, Landblock> HeldLandblockSource { get; set; }
 
+        /// <summary>
+        /// For a client whose host keeps landblocks for longer than retail does: whether the one of a cell is among those around the player,
+        /// which are all that retail holds. Without it, every landblock that is held counts.
+        /// </summary>
+        public Func<uint, bool> IsLandInView { get; set; }
+
         public int LandblockCount => landblocks.Count;
 
         public int ObjectCount => objects.Count;

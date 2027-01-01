@@ -143,6 +143,77 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        [DataRow(false, DisplayName = "On land seen for the first time")]
+        [DataRow(true, DisplayName = "On land it has been on before")]
+        public void ACharacterTeleportedToAHousesLand_IsThere_AndComesInOnceTheHouseIsKnown(bool known)
+        {
+            // retail's own captures have such an arrival: the client reports the new place before the house has come
+            var land = new WorldPosition(0x4B980034, new Vector3(144.862f, 77.782f, 38.005f), Quaternion.Identity);
+            const uint House = 0x74B98040;
+            var barrierHits = 0;
+            world.HouseBarrierHit += (_, _, _) => barrierHits++;
+
+            ushort sequence = 2;
+            if (known)
+            {
+                Teleport(land with { Cell = 0x4B980001, Frame = new WorldFrame(new Vector3(12, 12, 40), Quaternion.Identity) });
+                Teleport(start);
+            }
+
+            Teleport(land);
+            Assert.AreEqual(land, motion.Position.Value);
+            Assert.IsFalse(IsInACell());
+
+            clock.Advance(1);
+            Assert.AreEqual(land, motion.Position.Value);
+            Assert.IsFalse(IsInACell(), "The house is not known.");
+
+            CreateHouse(null);
+            clock.Advance(0.1);
+            Assert.IsTrue(IsInACell());
+            Assert.AreEqual(0, motion.Position.Value.Distance(land), 0.1f);
+
+            // Somebody else's now, and closed: a step is refused on the land itself, not only at its edge.
+            Send(new GameMessageObjectDelete(House, 1));
+            CreateHouse(Other);
+            var before = motion.Position.Value;
+            world.Do(commands =>
+            {
+                commands.HandleKeyboardCommand((uint)MotionCommand.WalkForward, true);
+                return true;
+            });
+            clock.Advance(1);
+            Assert.AreEqual(0, motion.Position.Value.Distance(before), 0.01f);
+            Assert.AreNotEqual(0, barrierHits);
+
+            // Kept out from the start, it shows no barrier while it waits.
+            Teleport(start);
+            barrierHits = 0;
+            Teleport(land);
+            clock.Advance(1);
+            Assert.IsFalse(IsInACell());
+            Assert.AreEqual(0, barrierHits);
+
+            bool IsInACell() => world.Read(body => body.CurCell != null);
+
+            void Teleport(WorldPosition place)
+            {
+                Assert.IsTrue(Send(new GameMessageUpdatePosition(Character, place, null, null, true, 1, sequence, sequence, ForcePositionSequence: 1)));
+                sequence++;
+            }
+
+            void CreateHouse(uint? owner)
+            {
+                Send(new GameMessageObjectCreate
+                {
+                    ObjectId = House,
+                    Physics = new PhysicsDescription { SetupId = Human, Position = land, State = PhysicsState.Ethereal, Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, owner == null ? (ushort)1 : (ushort)2) },
+                    Weenie = new WeenieDescription { Name = "House", Type = ItemType.Misc, Script = (ushort)PlayScript.RestrictionEffectBlue, HouseOwnerId = owner, HouseRestrictions = owner == null ? null : new HouseRestrictions(0, 0, Array.Empty<HouseGuest>()) },
+                });
+            }
+        }
+
+        [TestMethod]
         public void ACharacterThatArrives_SaysWhatItDoes_AndThenWhereItStands()
         {
             Assert.AreEqual(2, queue.Sent.Count);

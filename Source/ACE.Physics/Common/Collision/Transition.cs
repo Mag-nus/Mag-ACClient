@@ -59,7 +59,7 @@ namespace ACE.Physics.Common
 
             transition.ObjectInfo.Reset();
             transition.CollisionInfo.Reset();
-            transition.CellArray.Reset();
+            transition.CellArray.SetDynamic();
             transition.SpherePath.Reset();
 
             transitions.Push(transition);
@@ -197,7 +197,7 @@ namespace ACE.Physics.Common
             var newCell = ObjCell.FindCellList(ObjectInfo.Object.World, CellArray, true, SpherePath);
 
             // a check of a cell can come back here and look for the cells again, so the set is walked by position
-            for (var i = 0; i < CellArray.Cells.Count; i++)
+            for (var i = 0; i < CellArray.Count; i++)
             {
                 var cell = CellArray.GetCellAt(i);
 

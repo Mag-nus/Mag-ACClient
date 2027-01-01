@@ -378,10 +378,10 @@ namespace ACE.Physics.Common
 
             var terrainIdx = cellX * LandDefs.VertexDim + cellY;
 
-            if (point.X % 24.0f >= 12.0f)
+            if (point.X > (2 * cellX + 1) * 12.0f)
                 terrainIdx += 9;
 
-            if (point.Y % 24.0f >= 12.0f)
+            if (point.Y > (2 * cellY + 1) * 12.0f)
                 terrainIdx++;
 
             if (surfChar[Dat.Terrain[terrainIdx] >> 2 & 0x1F] != 0)
@@ -459,11 +459,13 @@ namespace ACE.Physics.Common
                 if (envCells.TryGetValue(cellId, out cell))
                     return cell;
 
-                // a room the server has yet to send is not kept as an empty one
+                // a room that is not in the dat, or that the server has yet to send, is not kept as an empty one
                 var cellDat = World.Data.CellDat;
-                if (cellDat.RequestRecord != null && !cellDat.Contains(blockCellId))
+                if (!cellDat.Contains(blockCellId))
                 {
-                    cellDat.Awaits(DatLoader.DatFileType.EnvCell, blockCellId);
+                    if (cellDat.RequestRecord != null)
+                        cellDat.Awaits(DatLoader.DatFileType.EnvCell, blockCellId);
+
                     return null;
                 }
 

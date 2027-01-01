@@ -205,7 +205,7 @@ namespace ACE.Physics.Common
 
                 return TransitionState.Adjusted;
             }
-            else if (path.NumSphere > 1)
+            else if (path.NumSphere > 1 && (obj.State & ObjectInfoState.PathClipped) == 0)
             {
                 if (RootNode.SphereIntersectsPoly(localSphere1, movement, ref hitPoly, ref contactPoint) || hitPoly != null)
                 {
@@ -291,6 +291,8 @@ namespace ACE.Physics.Common
                     if (hitPoly != null)
                     {
                         hitPoly.AdjustToPlacementPoly(ref validPos, ref validPos1, hasSecond, rad, centerSolid, clearCell);
+                        hitPoly = null;
+                        rad = validPos.Radius;
                         continue;
                     }
                 }
@@ -303,6 +305,8 @@ namespace ACE.Physics.Common
                             if (hitPoly != null)
                             {
                                 hitPoly.AdjustToPlacementPoly(ref validPos1, ref validPos, true, rad, centerSolid, clearCell);
+                                hitPoly = null;
+                                rad = validPos.Radius;
                                 continue;
                             }
                         }
